@@ -3,7 +3,7 @@
 //
 // Manages explicit matching-host filesystem delegation policy, confined
 // namespace classification, formal parameter and signature matching,
-// Linux glibc realpath and Darwin libSystem candidate selection, O_CREAT
+// POSIX argument and result translation after posix/imports.omg admission, O_CREAT
 // without-mode validation, path-argument bitmask NUL checking, and
 // guest-to-native descriptor translation. The table lives in guest_descriptors.omg.
 
@@ -66,6 +66,11 @@ public const STRUCTURAL_SHAPE_INTEGER_REF: u8 = 3u8;
 public const STRUCTURAL_SHAPE_INTEGER_RECORD: u8 = 4u8;
 public const STRUCTURAL_SHAPE_SIGNED_RECORD_ARRAY: u8 = 5u8;
 
+public const NO_ROUTE: u8 = 0;
+public const PROCESS: u8 = 1;
+public const CONFINED: u8 = 2;
+public const MAPPED_DARWIN: u8 = 3;
+
 public const LIBC_CALL_NONE: u8 = 0u8;
 public const LIBC_CALL_OPEN: u8 = 1u8;
 public const LIBC_CALL_OPEN_MODE: u8 = 2u8;
@@ -98,6 +103,8 @@ public const LIBC_CALL_FLOCK: u8 = 28u8;
 public const LIBC_CALL_DUP: u8 = 29u8;
 public const LIBC_CALL_GETDIRENTRIES64: u8 = 30u8;
 public const LIBC_CALL_DESCRIPTOR_IO: u8 = 31u8;
+public const LIBC_CALL_READLINK: u8 = 32;
+public const LIBC_CALL_ERRNO: u8 = 33;
 
 public const LIBC_ADMIT_NONE: u8 = 0u8;
 public const LIBC_ADMIT_OK: u8 = 1u8;
@@ -159,21 +166,10 @@ public data StructuralParameterInfo [copy] {
     layout_matches: bool8;
 }
 
-public data LibcCandidateSelection [copy] {
-    matched: bool8;
-    call_kind: u8;
-    descriptor_effect: u8;
-    descriptor_scalar_index: u64;
-    allows_current_directory: bool8;
-    path_argument_mask: u64;
-    flags_without_mode_index: u64;
-    expected_scalar_count: u64;
-    expected_structural_count: u64;
-    result_is_unsigned: bool8;
-    result_bits: u16;
-}
-
 public data LibcFilesystemCallState [copy] {
+    route: u8;
+    target: u8;
+    captured_count: u64;
     admit_status: u8;
     call_kind: u8;
     descriptor_effect: u8;
@@ -197,64 +193,6 @@ public data LibcResultTranslation [copy] {
     signed_result: i64;
     unsigned_result: u64;
     table_state: |descriptors|::GuestDescriptorTableState;
-}
-
-machine bytes_equal(
-    left_bytes: @[u8],
-    right_bytes: @[u8]
-) -> bool8 {
-    match left_bytes.length == right_bytes.length {
-        false -> false,
-        true -> compare_bytes_loop(left_bytes, right_bytes, 0u64)
-    }
-
-    machine compare_bytes_loop(
-        first_slice: @[u8],
-        second_slice: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires first_slice.length == second_slice.length && byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index {
-        transition byte_index < first_slice.length {
-            true ->
-                match first_slice[byte_index] == second_slice[byte_index] {
-                    true -> compare_bytes_loop(first_slice, second_slice, byte_index + 1u64),
-                    false -> false
-                },
-            false -> true
-        }
-    }
-}
-
-machine bytes_equal_after_underscore(
-    prefixed_symbol: @[u8],
-    expected_unprefixed: @[u8]
-) -> bool8 {
-    match prefixed_symbol.length >= 1u64 && prefixed_symbol.length - 1u64 == expected_unprefixed.length {
-        false -> false,
-        true ->
-            match prefixed_symbol[0u64] == 95u8 {
-                false -> false,
-                true -> compare_tail_loop(prefixed_symbol, expected_unprefixed, 0u64)
-            }
-    }
-
-    machine compare_tail_loop(
-        full_symbol: @[u8],
-        expected_tail: @[u8],
-        tail_index: u64
-    ) -> bool8
-        requires full_symbol.length >= 1u64 && full_symbol.length - 1u64 == expected_tail.length && tail_index <= expected_tail.length
-        terminates by expected_tail.length - tail_index {
-        transition tail_index < expected_tail.length {
-            true ->
-                match full_symbol[tail_index + 1u64] == expected_tail[tail_index] {
-                    true -> compare_tail_loop(full_symbol, expected_tail, tail_index + 1u64),
-                    false -> false
-                },
-            false -> true
-        }
-    }
 }
 
 // Mirrors `FilesystemContext::new` delegation policy flags.
@@ -396,36 +334,6 @@ public machine admit_core_filesystem_services(
     }
 }
 
-// Mirrors `glibc_realpath`: glibc versioned `realpath` on Linux x64 (`GLIBC_2.3`)
-// and Linux arm64 (`GLIBC_2.17`).
-public machine matches_glibc_realpath(
-    target_profile: u8,
-    object_name: @[u8],
-    symbol_name: @[u8],
-    version_name: @[u8]
-) -> bool8 {
-    let expected_object: [u8; 9] = "libc.so.6";
-    let expected_symbol: [u8; 8] = "realpath";
-    match !bytes_equal(object_name, @expected_object[..]) || !bytes_equal(symbol_name, @expected_symbol[..]) {
-        true -> false,
-        false ->
-            match target_profile == TARGET_LINUX_X64 {
-                true -> {
-                    let expected_x64_version: [u8; 9] = "GLIBC_2.3";
-                    bytes_equal(version_name, @expected_x64_version[..])
-                },
-                false ->
-                    match target_profile == TARGET_LINUX_ARM64 {
-                        true -> {
-                            let expected_arm64_version: [u8; 10] = "GLIBC_2.17";
-                            bytes_equal(version_name, @expected_arm64_version[..])
-                        },
-                        false -> false
-                    }
-            }
-    }
-}
-
 // Mirrors `scalar_matches`: requires known width and exact signedness match.
 public machine scalar_matches_formal(
     scalar_info: ScalarParameterInfo,
@@ -478,9 +386,9 @@ public machine structural_matches_formal(
                                                 false ->
                                                     match expected.kind == FORMAL_KIND_UNSIGNED_ARRAY {
                                                         true ->
-                                                            structural_info.shape == STRUCTURAL_SHAPE_FIXED_ARRAY && structural_info.element_sign == SIGN_UNSIGNED
-                                                                && structural_info.element_bits == expected.bits && structural_info.element_count == expected.count_or_minimum
-                                                                && structural_info.layout_matches,
+                                                            structural_info.shape == STRUCTURAL_SHAPE_FIXED_ARRAY && structural_info.has_literal_length
+                                                                && structural_info.element_sign == SIGN_UNSIGNED && structural_info.element_bits == expected.bits
+                                                                && structural_info.element_count == expected.count_or_minimum && structural_info.layout_matches,
                                                         false -> false
                                                     }
                                             }
@@ -491,707 +399,76 @@ public machine structural_matches_formal(
     }
 }
 
-// Mirrors `matches_parameters`: walks `parameter_order` alongside `expected`.
-public machine matches_formal_parameters(
-    parameter_order: @[u8],
-    scalar_parameters: @[ScalarParameterInfo],
-    structural_parameters: @[StructuralParameterInfo],
-    expected_formals: @[FormalParameter]
-) -> bool8 {
-    match parameter_order.length != expected_formals.length {
-        true -> false,
-        false -> walk_parameters(parameter_order, scalar_parameters, structural_parameters, expected_formals, 0u64, 0u64, 0u64)
+// The same signature walk resolves the structural argument positions used
+// for path validation and confined buffer capture. Byte views stay in the
+// view ledger. Each other storage argument must have a matching layout.
+public data ArgumentPlan [copy] {
+    valid: bool8;
+    paths: u64;
+    captured: u64;
+}
+
+public machine plan_arguments(
+    order: @[u8],
+    scalars: @[ScalarParameterInfo],
+    structurals: @[StructuralParameterInfo],
+    formals: @[FormalParameter]
+) -> ArgumentPlan {
+    let initial: ArgumentPlan = ArgumentPlan { valid: true, .. };
+    transition {
+        order.length != formals.length -> ArgumentPlan { valid: false, .. },
+        _ -> walk(order, scalars, structurals, formals, 0, 0, 0, initial)
     }
 
-    machine walk_parameters(
+    machine walk(
         order: @[u8],
         scalars: @[ScalarParameterInfo],
         structurals: @[StructuralParameterInfo],
-        expected: @[FormalParameter],
-        param_index: u64,
-        scalar_cursor: u64,
-        structural_cursor: u64
-    ) -> bool8
-        requires order.length == expected.length
-        requires param_index <= order.length
-        requires scalar_cursor <= scalars.length
-        requires structural_cursor <= structurals.length
-        terminates by order.length - param_index {
-        match param_index < order.length {
-            false -> scalar_cursor == scalars.length && structural_cursor == structurals.length,
-            true ->
-                match order[param_index] == PARAM_KIND_SCALAR {
-                    true ->
-                        match scalar_cursor < scalars.length {
-                            false -> false,
-                            true ->
-                                match scalar_matches_formal(scalars[scalar_cursor], expected[param_index]) {
-                                    false -> false,
-                                    true -> walk_parameters(order, scalars, structurals, expected, param_index + 1u64, scalar_cursor + 1u64, structural_cursor)
-                                }
-                        },
-                    false ->
-                        match order[param_index] == PARAM_KIND_STRUCTURAL {
-                            false -> false,
-                            true ->
-                                match structural_cursor < structurals.length {
-                                    false -> false,
-                                    true ->
-                                        match structural_matches_formal(structurals[structural_cursor], expected[param_index]) {
-                                            false -> false,
-                                            true ->
-                                                walk_parameters(
-                                                    order,
-                                                    scalars,
-                                                    structurals,
-                                                    expected,
-                                                    param_index + 1u64,
-                                                    scalar_cursor,
-                                                    structural_cursor + 1u64
-                                                )
-                                        }
-                                }
-                        }
-                }
-        }
-    }
-}
-
-// Mirrors `matches_signature`.
-public machine matches_formal_signature(
-    parameter_order: @[u8],
-    scalar_parameters: @[ScalarParameterInfo],
-    structural_parameters: @[StructuralParameterInfo],
-    expected_formals: @[FormalParameter],
-    result_is_scalar: bool8,
-    result_scalar: ScalarParameterInfo,
-    expected_result: FormalParameter
-) -> bool8 {
-    result_is_scalar && scalar_matches_formal(result_scalar, expected_result) && matches_formal_parameters(
-        parameter_order,
-        scalar_parameters,
-        structural_parameters,
-        expected_formals
-    )
-}
-
-// Mirrors `compute_path_argument_mask` loop in `FilesystemContext::admit`.
-public machine compute_path_argument_mask(
-    expected_formals: @[FormalParameter]
-) -> u64 {
-    scan_formals(expected_formals, 0u64, 0u64, 0u64)
-
-    machine scan_formals(
         formals: @[FormalParameter],
-        formal_index: u64,
-        structural_index: u64,
-        accumulated_mask: u64
-    ) -> u64
-        requires formal_index <= formals.length && structural_index <= formal_index
-        terminates by formals.length - formal_index {
-        transition formal_index < formals.length {
-            false -> accumulated_mask,
-            true -> {
-                let current: FormalParameter = formals[formal_index];
-                match current.kind == FORMAL_KIND_UNSIGNED_ARRAY {
-                    true -> {
-                        let next_mask: u64 = match current.count_or_minimum == 4096u64 && current.bits == 8u16 && current.access == ACCESS_SHARED_BORROW
-                                && structural_index < 64u64 {
-                            true -> accumulated_mask | (1u64 << structural_index),
-                            false -> accumulated_mask
-                        };
-                        scan_formals(formals, formal_index + 1u64, structural_index + 1u64, next_mask)
-                    },
-                    false -> {
-                        let is_other_structural: bool8 = current.kind == FORMAL_KIND_BYTE_VIEW || current.kind == FORMAL_KIND_UNSIGNED_WINDOW
-                            || current.kind == FORMAL_KIND_INTEGER_REFERENCE || current.kind == FORMAL_KIND_INTEGER_RECORD || current.kind == FORMAL_KIND_SIGNED_RECORD_ARRAY;
-                        let next_structural: u64 = match is_other_structural {
-                            true -> structural_index + 1u64,
-                            false -> structural_index
-                        };
-                        scan_formals(formals, formal_index + 1u64, next_structural, accumulated_mask)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine no_libc_candidate(
-) -> LibcCandidateSelection {
-    LibcCandidateSelection {
-        matched: false,
-        call_kind: LIBC_CALL_NONE,
-        descriptor_effect: DESCRIPTOR_EFFECT_NONE,
-        descriptor_scalar_index: 0u64,
-        allows_current_directory: false,
-        path_argument_mask: 0u64,
-        flags_without_mode_index: NO_FLAGS_WITHOUT_MODE,
-        expected_scalar_count: 0u64,
-        expected_structural_count: 0u64,
-        result_is_unsigned: false,
-        result_bits: 0u16
-    }
-}
-
-machine make_libc_candidate(
-    call_kind: u8,
-    descriptor_effect: u8,
-    allows_current_directory: bool8,
-    path_argument_mask: u64,
-    flags_without_mode_index: u64,
-    expected_scalar_count: u64,
-    expected_structural_count: u64,
-    result_is_unsigned: bool8,
-    result_bits: u16
-) -> LibcCandidateSelection {
-    LibcCandidateSelection {
-        matched: true,
-        call_kind: call_kind,
-        descriptor_effect: descriptor_effect,
-        descriptor_scalar_index: 0u64,
-        allows_current_directory: allows_current_directory,
-        path_argument_mask: path_argument_mask,
-        flags_without_mode_index: flags_without_mode_index,
-        expected_scalar_count: expected_scalar_count,
-        expected_structural_count: expected_structural_count,
-        result_is_unsigned: result_is_unsigned,
-        result_bits: result_bits
-    }
-}
-
-// Mirrors the complete Darwin `/usr/lib/libSystem.B.dylib` candidate table and
-// Linux glibc `realpath` selection in `FilesystemContext::admit`.
-public machine select_libc_filesystem_candidate(
-    policy: FilesystemContextPolicy,
-    target_profile: u8,
-    host_profile: u8,
-    object_or_install_name: @[u8],
-    symbol_name: @[u8],
-    version_name: @[u8],
-    is_darwin_descriptor_io: bool8
-) -> LibcCandidateSelection {
-    match policy.is_private || policy.mapped || target_profile != host_profile {
-        true -> no_libc_candidate(),
-        false -> {
-            let is_linux: bool8 = target_profile == TARGET_LINUX_X64 || target_profile == TARGET_LINUX_ARM64;
-            let is_darwin: bool8 = target_profile == TARGET_MACOS_ARM64 || target_profile == TARGET_MACOS_X64;
-            match is_linux {
-                true ->
-                    match matches_glibc_realpath(target_profile, object_or_install_name, symbol_name, version_name) {
-                        true -> make_libc_candidate(LIBC_CALL_REALPATH, DESCRIPTOR_EFFECT_NONE, false, 1u64, NO_FLAGS_WITHOUT_MODE, 0u64, 2u64, true, 64u16),
-                        false -> no_libc_candidate()
-                    },
-                false ->
-                    match !is_darwin {
-                        true -> no_libc_candidate(),
-                        false ->
-                            match is_darwin_descriptor_io && check_process_namespace(policy) == NAMESPACE_STATUS_OK {
-                                true ->
-                                    make_libc_candidate(
-                                        LIBC_CALL_DESCRIPTOR_IO,
-                                        DESCRIPTOR_EFFECT_IO,
-                                        false,
-                                        0u64,
-                                        NO_FLAGS_WITHOUT_MODE,
-                                        0u64,
-                                        0u64,
-                                        false,
-                                        64u16
-                                    ),
-                                false -> select_darwin_libsystem_candidate(object_or_install_name, symbol_name)
-                            }
-                    }
-            }
-        }
-    }
-
-    machine select_darwin_libsystem_candidate(
-        install_name: @[u8],
-        symbol: @[u8]
-    ) -> LibcCandidateSelection {
-        let libsystem: [u8; 26] = "/usr/lib/libSystem.B.dylib";
-        match !bytes_equal(install_name, @libsystem[..]) {
-            true -> no_libc_candidate(),
-            false -> select_darwin_symbol_batch_one(symbol)
-        }
-    }
-
-    machine select_darwin_symbol_batch_one(
-        symbol: @[u8]
-    ) -> LibcCandidateSelection {
-        let sym_open: [u8; 4] = "open";
-        let sym_open_mode: [u8; 6] = "__open";
-        let sym_creat: [u8; 5] = "creat";
-        let sym_close: [u8; 5] = "close";
-        let sym_pread: [u8; 5] = "pread";
-        let sym_pwrite: [u8; 6] = "pwrite";
-        let sym_unlink: [u8; 6] = "unlink";
-        let sym_rmdir: [u8; 5] = "rmdir";
-        let sym_realpath: [u8; 8] = "realpath";
-        let sym_mkdir: [u8; 5] = "mkdir";
-        match bytes_equal_after_underscore(symbol, @sym_open[..]) {
-            true -> make_libc_candidate(LIBC_CALL_OPEN, DESCRIPTOR_EFFECT_ACQUIRE, false, 1u64, 0u64, 1u64, 1u64, false, 32u16),
-            false ->
-                match bytes_equal_after_underscore(symbol, @sym_open_mode[..]) {
-                    true -> make_libc_candidate(LIBC_CALL_OPEN_MODE, DESCRIPTOR_EFFECT_ACQUIRE, false, 1u64, NO_FLAGS_WITHOUT_MODE, 2u64, 1u64, false, 32u16),
-                    false ->
-                        match bytes_equal_after_underscore(symbol, @sym_creat[..]) {
-                            true ->
-                                make_libc_candidate(LIBC_CALL_CREAT, DESCRIPTOR_EFFECT_ACQUIRE, false, 1u64, NO_FLAGS_WITHOUT_MODE, 1u64, 1u64, false, 32u16),
-                            false ->
-                                match bytes_equal_after_underscore(symbol, @sym_close[..]) {
-                                    true ->
-                                        make_libc_candidate(
-                                            LIBC_CALL_CLOSE,
-                                            DESCRIPTOR_EFFECT_CLOSE,
-                                            false,
-                                            0u64,
-                                            NO_FLAGS_WITHOUT_MODE,
-                                            1u64,
-                                            0u64,
-                                            false,
-                                            32u16
-                                        ),
-                                    false ->
-                                        match bytes_equal_after_underscore(symbol, @sym_pread[..]) {
-                                            true ->
-                                                make_libc_candidate(
-                                                    LIBC_CALL_PREAD,
-                                                    DESCRIPTOR_EFFECT_USE,
-                                                    false,
-                                                    0u64,
-                                                    NO_FLAGS_WITHOUT_MODE,
-                                                    2u64,
-                                                    1u64,
-                                                    false,
-                                                    64u16
-                                                ),
-                                            false ->
-                                                match bytes_equal_after_underscore(symbol, @sym_pwrite[..]) {
-                                                    true ->
-                                                        make_libc_candidate(
-                                                            LIBC_CALL_PWRITE,
-                                                            DESCRIPTOR_EFFECT_USE,
-                                                            false,
-                                                            0u64,
-                                                            NO_FLAGS_WITHOUT_MODE,
-                                                            2u64,
-                                                            1u64,
-                                                            false,
-                                                            64u16
-                                                        ),
-                                                    false ->
-                                                        match bytes_equal_after_underscore(symbol, @sym_unlink[..]) {
-                                                            true ->
-                                                                make_libc_candidate(
-                                                                    LIBC_CALL_UNLINK,
-                                                                    DESCRIPTOR_EFFECT_NONE,
-                                                                    false,
-                                                                    1u64,
-                                                                    NO_FLAGS_WITHOUT_MODE,
-                                                                    0u64,
-                                                                    1u64,
-                                                                    false,
-                                                                    32u16
-                                                                ),
-                                                            false ->
-                                                                match bytes_equal_after_underscore(symbol, @sym_rmdir[..]) {
-                                                                    true ->
-                                                                        make_libc_candidate(
-                                                                            LIBC_CALL_RMDIR,
-                                                                            DESCRIPTOR_EFFECT_NONE,
-                                                                            false,
-                                                                            1u64,
-                                                                            NO_FLAGS_WITHOUT_MODE,
-                                                                            0u64,
-                                                                            1u64,
-                                                                            false,
-                                                                            32u16
-                                                                        ),
-                                                                    false ->
-                                                                        match bytes_equal_after_underscore(symbol, @sym_realpath[..]) {
-                                                                            true ->
-                                                                                make_libc_candidate(
-                                                                                    LIBC_CALL_REALPATH,
-                                                                                    DESCRIPTOR_EFFECT_NONE,
-                                                                                    false,
-                                                                                    1u64,
-                                                                                    NO_FLAGS_WITHOUT_MODE,
-                                                                                    0u64,
-                                                                                    2u64,
-                                                                                    true,
-                                                                                    64u16
-                                                                                ),
-                                                                            false ->
-                                                                                match bytes_equal_after_underscore(symbol, @sym_mkdir[..]) {
-                                                                                    true ->
-                                                                                        make_libc_candidate(
-                                                                                            LIBC_CALL_MKDIR,
-                                                                                            DESCRIPTOR_EFFECT_NONE,
-                                                                                            false,
-                                                                                            1u64,
-                                                                                            NO_FLAGS_WITHOUT_MODE,
-                                                                                            1u64,
-                                                                                            1u64,
-                                                                                            false,
-                                                                                            32u16
-                                                                                        ),
-                                                                                    false -> select_darwin_symbol_batch_two(symbol)
-                                                                                }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
-    }
-
-    machine select_darwin_symbol_batch_two(
-        symbol: @[u8]
-    ) -> LibcCandidateSelection {
-        let sym_rename: [u8; 6] = "rename";
-        let sym_link: [u8; 4] = "link";
-        let sym_symlink: [u8; 7] = "symlink";
-        let sym_chmod: [u8; 5] = "chmod";
-        let sym_chown: [u8; 5] = "chown";
-        let sym_lchown: [u8; 6] = "lchown";
-        let sym_openat: [u8; 6] = "openat";
-        let sym_unlinkat: [u8; 8] = "unlinkat";
-        let sym_fstatat: [u8; 7] = "fstatat";
-        let sym_fstatat64: [u8; 15] = "fstatat$INODE64";
-        match bytes_equal_after_underscore(symbol, @sym_rename[..]) {
-            true -> make_libc_candidate(LIBC_CALL_RENAME, DESCRIPTOR_EFFECT_NONE, false, 3u64, NO_FLAGS_WITHOUT_MODE, 0u64, 2u64, false, 32u16),
-            false ->
-                match bytes_equal_after_underscore(symbol, @sym_link[..]) {
-                    true -> make_libc_candidate(LIBC_CALL_LINK, DESCRIPTOR_EFFECT_NONE, false, 3u64, NO_FLAGS_WITHOUT_MODE, 0u64, 2u64, false, 32u16),
-                    false ->
-                        match bytes_equal_after_underscore(symbol, @sym_symlink[..]) {
-                            true -> make_libc_candidate(LIBC_CALL_SYMLINK, DESCRIPTOR_EFFECT_NONE, false, 3u64, NO_FLAGS_WITHOUT_MODE, 0u64, 2u64, false, 32u16),
-                            false ->
-                                match bytes_equal_after_underscore(symbol, @sym_chmod[..]) {
-                                    true ->
-                                        make_libc_candidate(
-                                            LIBC_CALL_CHMOD,
-                                            DESCRIPTOR_EFFECT_NONE,
-                                            false,
-                                            1u64,
-                                            NO_FLAGS_WITHOUT_MODE,
-                                            1u64,
-                                            1u64,
-                                            false,
-                                            32u16
-                                        ),
-                                    false ->
-                                        match bytes_equal_after_underscore(symbol, @sym_chown[..]) {
-                                            true ->
-                                                make_libc_candidate(
-                                                    LIBC_CALL_CHOWN,
-                                                    DESCRIPTOR_EFFECT_NONE,
-                                                    false,
-                                                    1u64,
-                                                    NO_FLAGS_WITHOUT_MODE,
-                                                    2u64,
-                                                    1u64,
-                                                    false,
-                                                    32u16
-                                                ),
-                                            false ->
-                                                match bytes_equal_after_underscore(symbol, @sym_lchown[..]) {
-                                                    true ->
-                                                        make_libc_candidate(
-                                                            LIBC_CALL_LCHOWN,
-                                                            DESCRIPTOR_EFFECT_NONE,
-                                                            false,
-                                                            1u64,
-                                                            NO_FLAGS_WITHOUT_MODE,
-                                                            2u64,
-                                                            1u64,
-                                                            false,
-                                                            32u16
-                                                        ),
-                                                    false ->
-                                                        match bytes_equal_after_underscore(symbol, @sym_openat[..]) {
-                                                            true ->
-                                                                make_libc_candidate(
-                                                                    LIBC_CALL_OPENAT,
-                                                                    DESCRIPTOR_EFFECT_OPEN_AT,
-                                                                    true,
-                                                                    1u64,
-                                                                    1u64,
-                                                                    2u64,
-                                                                    1u64,
-                                                                    false,
-                                                                    32u16
-                                                                ),
-                                                            false ->
-                                                                match bytes_equal_after_underscore(symbol, @sym_unlinkat[..]) {
-                                                                    true ->
-                                                                        make_libc_candidate(
-                                                                            LIBC_CALL_UNLINKAT,
-                                                                            DESCRIPTOR_EFFECT_USE,
-                                                                            true,
-                                                                            1u64,
-                                                                            NO_FLAGS_WITHOUT_MODE,
-                                                                            2u64,
-                                                                            1u64,
-                                                                            false,
-                                                                            32u16
-                                                                        ),
-                                                                    false ->
-                                                                        match bytes_equal_after_underscore(symbol, @sym_fstatat[..]) || bytes_equal_after_underscore(
-                                                                                symbol,
-                                                                                @sym_fstatat64[..]
-                                                                            ) {
-                                                                            true ->
-                                                                                make_libc_candidate(
-                                                                                    LIBC_CALL_FSTATAT,
-                                                                                    DESCRIPTOR_EFFECT_USE,
-                                                                                    true,
-                                                                                    1u64,
-                                                                                    NO_FLAGS_WITHOUT_MODE,
-                                                                                    2u64,
-                                                                                    2u64,
-                                                                                    false,
-                                                                                    32u16
-                                                                                ),
-                                                                            false -> select_darwin_symbol_batch_three(symbol)
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
-    }
-
-    machine select_darwin_symbol_batch_three(
-        symbol: @[u8]
-    ) -> LibcCandidateSelection {
-        let sym_fstat: [u8; 5] = "fstat";
-        let sym_fstat64: [u8; 13] = "fstat$INODE64";
-        let sym_fchmod: [u8; 6] = "fchmod";
-        let sym_fchown: [u8; 6] = "fchown";
-        let sym_ftruncate: [u8; 9] = "ftruncate";
-        let sym_lseek: [u8; 5] = "lseek";
-        let sym_futimens: [u8; 8] = "futimens";
-        let sym_fsync: [u8; 5] = "fsync";
-        let sym_fdatasync: [u8; 9] = "fdatasync";
-        let sym_flock: [u8; 5] = "flock";
-        let sym_dup: [u8; 3] = "dup";
-        let sym_getdirentries: [u8; 17] = "__getdirentries64";
-        match bytes_equal_after_underscore(symbol, @sym_fstat[..]) || bytes_equal_after_underscore(symbol, @sym_fstat64[..]) {
-            true -> make_libc_candidate(LIBC_CALL_FSTAT, DESCRIPTOR_EFFECT_USE, false, 0u64, NO_FLAGS_WITHOUT_MODE, 1u64, 1u64, false, 32u16),
-            false ->
-                match bytes_equal_after_underscore(symbol, @sym_fchmod[..]) {
-                    true -> make_libc_candidate(LIBC_CALL_FCHMOD, DESCRIPTOR_EFFECT_USE, false, 0u64, NO_FLAGS_WITHOUT_MODE, 2u64, 0u64, false, 32u16),
-                    false ->
-                        match bytes_equal_after_underscore(symbol, @sym_fchown[..]) {
-                            true -> make_libc_candidate(LIBC_CALL_FCHOWN, DESCRIPTOR_EFFECT_USE, false, 0u64, NO_FLAGS_WITHOUT_MODE, 3u64, 0u64, false, 32u16),
-                            false ->
-                                match bytes_equal_after_underscore(symbol, @sym_ftruncate[..]) {
-                                    true ->
-                                        make_libc_candidate(
-                                            LIBC_CALL_FTRUNCATE,
-                                            DESCRIPTOR_EFFECT_USE,
-                                            false,
-                                            0u64,
-                                            NO_FLAGS_WITHOUT_MODE,
-                                            2u64,
-                                            0u64,
-                                            false,
-                                            32u16
-                                        ),
-                                    false ->
-                                        match bytes_equal_after_underscore(symbol, @sym_lseek[..]) {
-                                            true ->
-                                                make_libc_candidate(
-                                                    LIBC_CALL_LSEEK,
-                                                    DESCRIPTOR_EFFECT_USE,
-                                                    false,
-                                                    0u64,
-                                                    NO_FLAGS_WITHOUT_MODE,
-                                                    3u64,
-                                                    0u64,
-                                                    false,
-                                                    64u16
-                                                ),
-                                            false ->
-                                                match bytes_equal_after_underscore(symbol, @sym_futimens[..]) {
-                                                    true ->
-                                                        make_libc_candidate(
-                                                            LIBC_CALL_FUTIMENS,
-                                                            DESCRIPTOR_EFFECT_USE,
-                                                            false,
-                                                            0u64,
-                                                            NO_FLAGS_WITHOUT_MODE,
-                                                            1u64,
-                                                            1u64,
-                                                            false,
-                                                            32u16
-                                                        ),
-                                                    false ->
-                                                        match bytes_equal_after_underscore(symbol, @sym_fsync[..]) {
-                                                            true ->
-                                                                make_libc_candidate(
-                                                                    LIBC_CALL_FSYNC,
-                                                                    DESCRIPTOR_EFFECT_USE,
-                                                                    false,
-                                                                    0u64,
-                                                                    NO_FLAGS_WITHOUT_MODE,
-                                                                    1u64,
-                                                                    0u64,
-                                                                    false,
-                                                                    32u16
-                                                                ),
-                                                            false ->
-                                                                match bytes_equal_after_underscore(symbol, @sym_fdatasync[..]) {
-                                                                    true ->
-                                                                        make_libc_candidate(
-                                                                            LIBC_CALL_FDATASYNC,
-                                                                            DESCRIPTOR_EFFECT_USE,
-                                                                            false,
-                                                                            0u64,
-                                                                            NO_FLAGS_WITHOUT_MODE,
-                                                                            1u64,
-                                                                            0u64,
-                                                                            false,
-                                                                            32u16
-                                                                        ),
-                                                                    false ->
-                                                                        match bytes_equal_after_underscore(symbol, @sym_flock[..]) {
-                                                                            true ->
-                                                                                make_libc_candidate(
-                                                                                    LIBC_CALL_FLOCK,
-                                                                                    DESCRIPTOR_EFFECT_USE,
-                                                                                    false,
-                                                                                    0u64,
-                                                                                    NO_FLAGS_WITHOUT_MODE,
-                                                                                    2u64,
-                                                                                    0u64,
-                                                                                    false,
-                                                                                    32u16
-                                                                                ),
-                                                                            false ->
-                                                                                match bytes_equal_after_underscore(symbol, @sym_dup[..]) {
-                                                                                    true ->
-                                                                                        make_libc_candidate(
-                                                                                            LIBC_CALL_DUP,
-                                                                                            DESCRIPTOR_EFFECT_DUPLICATE,
-                                                                                            false,
-                                                                                            0u64,
-                                                                                            NO_FLAGS_WITHOUT_MODE,
-                                                                                            1u64,
-                                                                                            0u64,
-                                                                                            false,
-                                                                                            32u16
-                                                                                        ),
-                                                                                    false ->
-                                                                                        match bytes_equal_after_underscore(symbol, @sym_getdirentries[..]) {
-                                                                                            true ->
-                                                                                                make_libc_candidate(
-                                                                                                    LIBC_CALL_GETDIRENTRIES64,
-                                                                                                    DESCRIPTOR_EFFECT_USE,
-                                                                                                    false,
-                                                                                                    0u64,
-                                                                                                    NO_FLAGS_WITHOUT_MODE,
-                                                                                                    1u64,
-                                                                                                    2u64,
-                                                                                                    false,
-                                                                                                    64u16
-                                                                                                ),
-                                                                                            false -> no_libc_candidate()
-                                                                                        }
-                                                                                }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
-    }
-}
-
-// Mirrors `FilesystemContext::admit` post-selection namespace, service, and signature gates.
-public machine admit_libc_filesystem_call(
-    policy: FilesystemContextPolicy,
-    selection: LibcCandidateSelection,
-    service_admission_status: u8,
-    signature_matches: bool8
-) -> LibcFilesystemCallState {
-    match !selection.matched {
-        true ->
-            LibcFilesystemCallState {
-                admit_status: LIBC_ADMIT_NONE,
-                call_kind: LIBC_CALL_NONE,
-                descriptor_effect: DESCRIPTOR_EFFECT_NONE,
-                descriptor_scalar_index: 0u64,
-                allows_current_directory: false,
-                namespace_admission_status: NAMESPACE_STATUS_UNSUPPLIED,
-                path_argument_mask: 0u64,
-                flags_without_mode_index: NO_FLAGS_WITHOUT_MODE
-            },
-        false ->
-            match check_process_namespace(policy) != NAMESPACE_STATUS_OK {
-                true ->
-                    LibcFilesystemCallState {
-                        admit_status: LIBC_ADMIT_ERR_NAMESPACE,
-                        call_kind: selection.call_kind,
-                        descriptor_effect: selection.descriptor_effect,
-                        descriptor_scalar_index: selection.descriptor_scalar_index,
-                        allows_current_directory: selection.allows_current_directory,
-                        namespace_admission_status: check_process_namespace(policy),
-                        path_argument_mask: selection.path_argument_mask,
-                        flags_without_mode_index: selection.flags_without_mode_index
-                    },
-                false ->
-                    match selection.descriptor_effect != DESCRIPTOR_EFFECT_IO && service_admission_status != NAMESPACE_STATUS_OK {
-                        true ->
-                            LibcFilesystemCallState {
-                                admit_status: LIBC_ADMIT_ERR_SERVICES,
-                                call_kind: selection.call_kind,
-                                descriptor_effect: selection.descriptor_effect,
-                                descriptor_scalar_index: selection.descriptor_scalar_index,
-                                allows_current_directory: selection.allows_current_directory,
-                                namespace_admission_status: service_admission_status,
-                                path_argument_mask: selection.path_argument_mask,
-                                flags_without_mode_index: selection.flags_without_mode_index
+        index: u64,
+        scalar: u64,
+        structural: u64,
+        plan: ArgumentPlan
+    ) -> ArgumentPlan
+        requires order.length == formals.length && index <= order.length
+        requires scalar <= scalars.length && structural <= structurals.length
+        terminates by order.length - index {
+        let invalid: ArgumentPlan = ArgumentPlan { valid: false, .. };
+        transition {
+            index == order.length && scalar == scalars.length && structural == structurals.length -> plan,
+            index == order.length -> invalid,
+            order[index] == PARAM_KIND_SCALAR ->
+                match {
+                    scalar >= scalars.length || !scalar_matches_formal(scalars[scalar], formals[index]) -> invalid,
+                    _ -> walk(order, scalars, structurals, formals, index + 1, scalar + 1, structural, plan)
+                },
+            order[index] != PARAM_KIND_STRUCTURAL || structural >= structurals.length -> invalid,
+            !structural_matches_formal(structurals[structural], formals[index]) -> invalid,
+            _ -> {
+                let formal: FormalParameter = formals[index];
+                let path: bool8 = formal.kind == FORMAL_KIND_UNSIGNED_ARRAY && formal.count_or_minimum == 4096 && formal.bits == 8 && formal.access == ACCESS_SHARED_BORROW;
+                mutable next: ArgumentPlan = plan;
+                match {
+                    path && structural >= 64 -> invalid,
+                    plan.captured > structural -> invalid,
+                    _ -> {
+                        match path && structural < 64 {
+                            true -> {
+                                next.paths = plan.paths | (1u64 << structural);
                             },
-                        false ->
-                            match selection.descriptor_effect != DESCRIPTOR_EFFECT_IO && !signature_matches {
-                                true ->
-                                    LibcFilesystemCallState {
-                                        admit_status: LIBC_ADMIT_ERR_SIGNATURE,
-                                        call_kind: selection.call_kind,
-                                        descriptor_effect: selection.descriptor_effect,
-                                        descriptor_scalar_index: selection.descriptor_scalar_index,
-                                        allows_current_directory: selection.allows_current_directory,
-                                        namespace_admission_status: service_admission_status,
-                                        path_argument_mask: selection.path_argument_mask,
-                                        flags_without_mode_index: selection.flags_without_mode_index
-                                    },
-                                false ->
-                                    LibcFilesystemCallState {
-                                        admit_status: LIBC_ADMIT_OK,
-                                        call_kind: selection.call_kind,
-                                        descriptor_effect: selection.descriptor_effect,
-                                        descriptor_scalar_index: selection.descriptor_scalar_index,
-                                        allows_current_directory: selection.allows_current_directory,
-                                        namespace_admission_status: service_admission_status,
-                                        path_argument_mask: selection.path_argument_mask,
-                                        flags_without_mode_index: selection.flags_without_mode_index
-                                    }
-                            }
+                            false -> {}
+                        };
+                        match formal.kind == FORMAL_KIND_UNSIGNED_ARRAY || formal.kind == FORMAL_KIND_SIGNED_RECORD_ARRAY || formal.kind == FORMAL_KIND_INTEGER_REFERENCE {
+                            true -> {
+                                next.captured = plan.captured + 1;
+                            },
+                            false -> {}
+                        };
+                        walk(order, scalars, structurals, formals, index + 1, scalar, structural + 1, next)
                     }
+                }
             }
+        }
     }
 }
 
@@ -1238,7 +515,7 @@ public machine validate_libc_path(
 public machine is_libc_descriptor_io(
     call_state: LibcFilesystemCallState
 ) -> bool8 {
-    call_state.descriptor_effect == DESCRIPTOR_EFFECT_IO
+    call_state.route == PROCESS && call_state.admit_status == LIBC_ADMIT_OK && call_state.descriptor_effect == DESCRIPTOR_EFFECT_IO
 }
 
 // Mirrors `LibcFilesystemCall::modeled_stream`.
@@ -1247,7 +524,7 @@ public machine is_libc_modeled_stream(
     has_first_signed_argument: bool8,
     first_signed_argument: i64
 ) -> bool8 {
-    call_state.descriptor_effect == DESCRIPTOR_EFFECT_IO && has_first_signed_argument && first_signed_argument >= 0i64 && first_signed_argument <= 2i64
+    is_libc_descriptor_io(call_state) && has_first_signed_argument && first_signed_argument >= 0i64 && first_signed_argument <= 2i64
 }
 
 // Mirrors LibcFilesystemCall::arguments. Namespace and flag checks precede any lookup.
@@ -1265,7 +542,8 @@ public machine translate_libc_arguments(
         false -> 0u64
     };
     transition {
-        call_state.namespace_admission_status != NAMESPACE_STATUS_OK -> rejected_argument(LIBC_ARG_ERR_NAMESPACE, 0u64),
+        call_state.route != PROCESS || call_state.admit_status != LIBC_ADMIT_OK || call_state.namespace_admission_status != NAMESPACE_STATUS_OK ->
+            rejected_argument(LIBC_ARG_ERR_NAMESPACE, 0u64),
         flags_index != NO_FLAGS_WITHOUT_MODE && flags_index >= signed_arguments.length -> rejected_argument(LIBC_ARG_ERR_MISSING_FLAGS, 0u64),
         flags_index < signed_arguments.length && (signed_arguments[flags_index] & DARWIN_O_CREAT_FLAG) != 0i64 ->
             rejected_argument(LIBC_ARG_ERR_CREAT_WITHOUT_MODE, 0u64),
@@ -1364,7 +642,7 @@ public machine translate_libc_result(
         table_state: table_state
     };
     transition {
-        effect > DESCRIPTOR_EFFECT_IO || (result_is_unsigned && effect != DESCRIPTOR_EFFECT_NONE) -> {
+        call_state.route != PROCESS || call_state.admit_status != LIBC_ADMIT_OK || effect > DESCRIPTOR_EFFECT_IO || (result_is_unsigned && effect != DESCRIPTOR_EFFECT_NONE) -> {
             completion.status = LIBC_RESULT_ERR_BAD_RESULT_TYPE;
             completion
         },

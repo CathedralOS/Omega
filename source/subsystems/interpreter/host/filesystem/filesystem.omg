@@ -4,13 +4,12 @@
 // - `filesystem.omg` -- package entry point wiring the core model and platform adapters
 // - `model.omg`      -- shared filesystem context policies, handle tables, and path/permission rules
 // - `posix/`         -- Darwin mapped (`darwin_mapped.omg`), Linux syscalls (`linux.omg`),
-//                       and confined POSIX dispatch (`private_posix.omg`)
+//                       and shared POSIX admission (`imports.omg`)
 // - `windows/`       -- Windows host contracts (`windows_contracts.omg`) and handle mapping (`windows_mapped.omg`)
 
 use model.omg as fs_core;
 use posix/darwin_mapped.omg as fs_darwin;
 use posix/linux.omg as fs_linux;
-use posix/private_posix.omg as fs_priv;
 use windows/windows_contracts.omg as win_contracts;
 use windows/windows_mapped.omg as win_mapped;
 
@@ -40,14 +39,6 @@ public machine fs_resolve_linux_syscall(
     syscall_number: i64
 ) -> u8 {
     |fs_linux|::resolve_linux_filesystem_syscall(target_profile, syscall_number)
-}
-
-public machine fs_can_dispatch_confined_posix_op(
-    policy: |fs_core|::FilesystemContextPolicy,
-    host_profile: u8,
-    operation: u8
-) -> bool8 {
-    |fs_priv|::can_dispatch_confined_posix_op(policy, host_profile, operation)
 }
 
 public machine fs_matching_windows_host(
