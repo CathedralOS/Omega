@@ -513,13 +513,13 @@ machine check_instruction(
                     let divisor: |cverdict|::Interval = |scalar_facts|::interval(verdict, (inst.arg_b - 1u32) as u64, right.range);
                     let dominators: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
                     let nonzero: bool = divisor.known && divisor.minimum <= divisor.maximum && (is_signed || divisor.minimum >= 0) && (divisor.minimum > 0
-                        || (is_signed && divisor.maximum < 0) || (divisor.minimum != divisor.maximum && !|branch_bounds|::relative(
+                        || (is_signed && divisor.maximum < 0) || (divisor.minimum != divisor.maximum && (!|branch_bounds|::relative(
                         @workspace.branches[..],
                         @dominators.positive,
                         @dominators.negative,
                         right,
                         |branch_bounds|::zero()
-                    ).equal));
+                    ).equal || |guards|::proves_arithmetic_relation(block_idx, program, @workspace.history, machine_idx, inst, program.guard_count))));
                     let exact: bool = inst.imm_u64 == 0;
                     let trapping: bool = inst.imm_u64 == 3;
                     // Signed remainder has the same quotient precondition as division.
@@ -616,7 +616,7 @@ machine check_instruction(
                                     match {
                                         is_signed -> edge,
                                         sub_of_mod -> |branch_bounds|::Order { greater: true, .. },
-                                        |guards|::ordered_difference(block_idx, program, @workspace.history, machine_idx, inst, program.guard_count) ->
+                                        |guards|::proves_arithmetic_relation(block_idx, program, @workspace.history, machine_idx, inst, program.guard_count) ->
                                             |branch_bounds|::Order { equal: true, greater: true, .. },
                                         left.delta == 0i128 && right.delta == 0i128 -> {
                                             let a_unwrapped: u64 = |branch_bounds|::unique_immutable_init(program, inst.arg_a) as u64;

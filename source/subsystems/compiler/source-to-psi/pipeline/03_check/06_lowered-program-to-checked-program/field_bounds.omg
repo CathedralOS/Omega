@@ -416,7 +416,9 @@ machine param_field_bound_holds(
                                 endpoint: bound.endpoint,
                                 ..
                             };
-                            let via_preserved_param: bool = !r.known && (arg_local as u64) <= program.locals.length && program.locals[(arg_local as u64) -| 1u64].is_param
+                            // A branch may establish only one endpoint. Keep independent entry facts until a write invalidates them.
+                            let via_branch: bool = r.known && |lpir|::field_range_holds(fb, r.minimum, r.maximum);
+                            let via_preserved_param: bool = !via_branch && (arg_local as u64) <= program.locals.length && program.locals[(arg_local as u64) -| 1u64].is_param
                                 && |tside|::type_kind(@typed.pool, program.locals[(arg_local as u64) -| 1u64].type_id) == |tside|::TY_KIND_REFERENCE
                                 && program.param_field_bound_count <= program.param_field_bounds.length && |projection_bounds|::unchanged_with_types(
                                 program,
@@ -428,7 +430,7 @@ machine param_field_bound_holds(
                                 (bound.offsets[0] as u64) + 1u64,
                                 workspace.history.previous.length
                             ) && scan_caller_param_bounds(program, (caller_idx as u64) - 1u64, arg_local, bound, program.param_field_bound_count);
-                            (r.known && |lpir|::field_range_holds(fb, r.minimum, r.maximum)) || via_preserved_param
+                            via_branch || via_preserved_param
                         }
                     }
                 }
