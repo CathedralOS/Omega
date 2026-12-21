@@ -1,6 +1,6 @@
 // 2x / 4x interleaved loop-group emitter for `SelectedLoopOptimization`.
 //
-// Emits `interleave` independent vector streams (`128b` or `256b`) per backedge
+// Emits `interleave` independent vector streams (`128b`, `256b` or `512b`) per backedge
 // ahead of the original 128-bit loop (which remains intact as the exact
 // `0..(iterations_per_group - 1)` cleanup tail), fronted by an overflow-free
 // remaining-count guard. Each stream receives fresh virtual registers and an
@@ -33,7 +33,7 @@ fn u64_scalar_type() -> ScalarType {
     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"))
 }
 
-/// Emit a 2x or 4x interleaved steady-state loop group (`128b` or `256b`) ahead
+/// Emit a 2x or 4x interleaved steady-state loop group (`128b`, `256b` or `512b`) ahead
 /// of the original 128-bit loop, returning the new group-body `SelectedBlockId`
 /// on success. Fails closed (`None`) without mutating `function` if `shape` is
 /// unsupported or any arithmetic/offset overflows.
@@ -45,24 +45,18 @@ pub(crate) fn emit_interleaved_loop(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
 ) -> Option<SelectedBlockId> {
-    if !matches!(shape.interleave, 2 | 4) {
-        return None;
+    let zmm = shape.iterations_per_vector == 4;
+    match (shape.iterations_per_vector, shape.interleave, widening_plan) {
+        (1, 2 | 4, None) | (2, 2 | 4, Some(_)) | (4, 1, Some(_)) => (),
+        _ => return None,
     }
     if candidate.topology != LoopAccessTopology::Contiguous32 {
         return None;
     }
-    let wide = match shape.iterations_per_vector {
-        1 => false,
-        2 => {
-            widening_plan?;
-            true
-        }
-        _ => return None,
-    };
     let group_iterations = u64::from(shape.iterations_per_group());
     let group_step = candidate.step.checked_mul(group_iterations)?;
     let group_step_offset = i32::try_from(group_step).ok()?;
-    let bytes_per_vector: i32 = if wide { 32 } else { 16 };
+    let bytes_per_vector = i32::try_from(shape.vector_bits() / 8).ok()?;
 
     let preheader_index = block_index(function, candidate.preheader_block)?;
     let header_index = block_index(function, candidate.header_block)?;
@@ -104,27 +98,76 @@ pub(crate) fn emit_interleaved_loop(
         let mut vreg_map: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
 
         if let Some(plan) = widening_plan {
-            // 256-bit widened stream (`256 x interleave`).
+            let scalar_type = if zmm {
+                ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 512).expect("u512 integer type"),
+                )
+            } else {
+                packed_vec256_scalar_type()
+            };
             for &(position, spec) in &plan.body_specs {
                 let original = &original_body_instructions[position];
-                let constraint_row = environment.constraint(spec.constraint_key)?;
-                let kind = offset_indexed_kind(spec.kind_256, stream_byte_displacement)?;
+                let (kind, key, address_kind) = if zmm {
+                    super::widening::zmm_form(spec.kind_256, keys)?
+                } else {
+                    (
+                        offset_indexed_kind(spec.kind_256, stream_byte_displacement)?,
+                        spec.constraint_key,
+                        None,
+                    )
+                };
+                let constraint_row = environment.constraint(key)?;
+                let address = if let Some(address_kind) = address_kind {
+                    let [base, index, _] = original.operands.as_slice() else {
+                        return None;
+                    };
+                    let address = push_staged_vreg(
+                        &mut staged_vregs,
+                        base.class,
+                        u64_scalar_type(),
+                        SelectedInstructionId(next_instruction_id),
+                        2,
+                    );
+                    group_body_instructions.push(build_instruction(
+                        &mut next_instruction_id,
+                        address_kind,
+                        keys.add_i64,
+                        &[base.virtual_register, index.virtual_register, address],
+                        environment,
+                        original.provenance.clone(),
+                    )?);
+                    Some(address)
+                } else {
+                    None
+                };
+                // The base and index become a single address operand.
+                let source = &original.operands[usize::from(address.is_some())..];
+                if source.len() != constraint_row.operands.len() {
+                    return None;
+                }
                 let inst_id = SelectedInstructionId(next_instruction_id);
                 next_instruction_id += 1;
 
                 let mut operands = Vec::with_capacity(original.operands.len());
-                for (operand_position, (orig_operand, row_operand)) in original
-                    .operands
+                for (operand_position, (orig_operand, row_operand)) in source
                     .iter()
                     .zip(constraint_row.operands.iter())
                     .enumerate()
                 {
+                    if row_operand.access != orig_operand.access {
+                        return None;
+                    }
                     let vreg = match orig_operand.access {
+                        RegisterOperandAccess::Use
+                            if operand_position == 0 && address.is_some() =>
+                        {
+                            address?
+                        }
                         RegisterOperandAccess::Def => {
                             let fresh = push_staged_vreg(
                                 &mut staged_vregs,
                                 row_operand.class,
-                                packed_vec256_scalar_type(),
+                                scalar_type,
                                 inst_id,
                                 operand_position as u16,
                             );
@@ -137,7 +180,7 @@ pub(crate) fn emit_interleaved_loop(
                         }
                     };
                     operands.push(SelectedOperand {
-                        operand: orig_operand.operand,
+                        operand: operand_position as u16,
                         virtual_register: vreg,
                         access: row_operand.access,
                         class: row_operand.class,
@@ -160,7 +203,9 @@ pub(crate) fn emit_interleaved_loop(
                     group_memory_accesses.push(SelectedMemoryAccess {
                         instruction: inst_id,
                         byte_offset: existing_access.byte_offset.checked_add(extra_bytes)?,
-                        byte_count: existing_access.byte_count.saturating_mul(2),
+                        byte_count: existing_access
+                            .byte_count
+                            .checked_mul(shape.iterations_per_vector)?,
                         ..existing_access
                     });
                 }
@@ -168,7 +213,7 @@ pub(crate) fn emit_interleaved_loop(
                 group_body_instructions.push(SelectedInstruction {
                     id: inst_id,
                     kind,
-                    constraint: spec.constraint_key,
+                    constraint: key,
                     operands,
                     implicit_uses: Vec::new(),
                     implicit_defs: Vec::new(),

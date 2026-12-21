@@ -657,3 +657,76 @@ fn is_vector_use(
         WidenedOpRole::Arithmetic { .. } | WidenedOpRole::CopyOrZero => true,
     }
 }
+
+/// Only map forms whose semantics are identical in all four 128-bit lanes.
+/// Base-only ZMM memory forms also need the indicated address calculation.
+pub(super) fn zmm_form(
+    kind: SelectedInstructionKind,
+    keys: &SelectedConstraintKeys,
+) -> Option<(
+    SelectedInstructionKind,
+    RegisterConstraintKey,
+    Option<SelectedInstructionKind>,
+)> {
+    use selected_instructions::{
+        SelectedInstructionKind as Kind, instructions::IntegerBinary512 as Binary,
+    };
+    let address = |scale: u8| match scale {
+        1 => Some(Kind::WrappingAddI64),
+        2 | 4 | 8 => Some(Kind::AddShiftedLeftI64 {
+            shift: u8::try_from(scale.trailing_zeros()).ok()?,
+        }),
+        _ => None,
+    };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "Unmapped YMM instructions exclude the ZMM candidate"
+    )]
+    let operation = match kind {
+        Kind::PackedLoad256Indexed { byte_offset, scale } => {
+            return Some((
+                Kind::PackedLoad512 {
+                    byte_offset: u32::try_from(byte_offset).ok()?,
+                },
+                keys.packed_load_512?,
+                Some(address(scale)?),
+            ));
+        }
+        Kind::PackedStore256Indexed { byte_offset, scale } => {
+            return Some((
+                Kind::PackedStore512 {
+                    byte_offset: u32::try_from(byte_offset).ok()?,
+                },
+                keys.packed_store_512?,
+                Some(address(scale)?),
+            ));
+        }
+        Kind::PackedCopy256Reg => {
+            return Some((Kind::PackedCopy512Reg, keys.packed_copy_512_reg?, None));
+        }
+        Kind::PackedAddU8x32Reg => Binary::AddByte,
+        Kind::PackedSubU8x32Reg => Binary::SubByte,
+        Kind::PackedMinU8x32Reg => Binary::MinUnsignedByte,
+        Kind::PackedMaxU8x32Reg => Binary::MaxUnsignedByte,
+        Kind::PackedAndU8x32Reg => Binary::And,
+        Kind::PackedAndNotU8x32Reg => Binary::AndNot,
+        Kind::PackedOrU8x32Reg => Binary::Or,
+        Kind::PackedXorU8x32Reg => Binary::Xor,
+        Kind::PackedAddI16x16Reg => Binary::AddWord,
+        Kind::PackedSubI16x16Reg => Binary::SubWord,
+        Kind::PackedMulI16x16Reg => Binary::MulLowWord,
+        Kind::PackedMinI16x16Reg => Binary::MinSignedWord,
+        Kind::PackedMaxI16x16Reg => Binary::MaxSignedWord,
+        Kind::PackedAddI32x8Reg => Binary::AddDword,
+        Kind::PackedSubI32x8Reg => Binary::SubDword,
+        Kind::PackedMulI32x8Reg => Binary::MulLowDword,
+        Kind::PackedMinI32x8Reg => Binary::MinSignedDword,
+        Kind::PackedMaxI32x8Reg => Binary::MaxSignedDword,
+        _ => return None,
+    };
+    Some((
+        Kind::PackedIntegerBinary512 { operation },
+        keys.packed_add_f32x16?,
+        None,
+    ))
+}

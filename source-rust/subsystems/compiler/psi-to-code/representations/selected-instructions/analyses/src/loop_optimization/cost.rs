@@ -14,7 +14,7 @@ use crate::simd_cost::{OpCost, SimdProfile};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoopShape {
     /// Logical 128-bit iterations packed per physical vector (`1` for 128-bit
-    /// XMM/Q, `2` for 256-bit AVX2 YMM).
+    /// XMM/Q, `2` for AVX2 YMM, `4` for AVX-512 ZMM).
     pub iterations_per_vector: u32,
     /// Independent physical vector streams interleaved per backedge (`1`, `2`, `4`, or `8`).
     pub interleave: u32,
@@ -25,7 +25,35 @@ pub struct LoopShape {
     pub paired_transfers: bool,
 }
 
+/// Execution width is a tuning fact, independent of ISA availability.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ZmmExecution {
+    #[default]
+    Split256,
+    Native512,
+}
+
 impl LoopShape {
+    pub(crate) fn execution_parts(self, execution: ZmmExecution) -> u32 {
+        if self.iterations_per_vector == 4 && execution == ZmmExecution::Split256 {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub(crate) fn budget(
+        self,
+        profile: &SimdProfile,
+        wide: bool,
+    ) -> crate::simd_cost::RegisterBudget {
+        let mut budget = profile.loop_registers(wide || self.iterations_per_vector > 1);
+        if self.iterations_per_vector == 4 {
+            budget.vector = 32;
+        }
+        budget
+    }
+
     /// Construct a single-width unroll shape matching `auto_vectorize`'s
     /// group-unrolling model, where each interleaved stream owns its own
     /// reduction accumulator.
@@ -63,7 +91,7 @@ impl LoopShape {
         self.iterations_per_vector.saturating_mul(self.interleave)
     }
 
-    /// Physical vector width in bits (`128` or `256`).
+    /// Physical vector width in bits (`128`, `256` or `512`).
     pub const fn vector_bits(self) -> u32 {
         128u32.saturating_mul(self.iterations_per_vector)
     }
@@ -146,8 +174,17 @@ pub struct LoopDemand {
 impl LoopDemand {
     /// Evaluate register pressure, spill count, and quarter-cycle cost for `shape`.
     pub fn evaluate(self, shape: LoopShape) -> LoopCandidateEvaluation {
+        self.evaluate_with_execution(shape, ZmmExecution::Split256, 0)
+    }
+
+    pub(crate) fn evaluate_with_execution(
+        self,
+        shape: LoopShape,
+        execution: ZmmExecution,
+        address_ops: u32,
+    ) -> LoopCandidateEvaluation {
         let width = shape.interleave.max(1);
-        let effective_wide = self.wide || shape.iterations_per_vector > 1;
+        let parts = shape.execution_parts(execution);
         let full_loads = self
             .loads
             .saturating_sub(self.half_loads)
@@ -178,6 +215,7 @@ impl LoopDemand {
             transfers
         };
         let instructions = memory_instructions
+            .saturating_add(address_ops)
             .saturating_add(self.arithmetic.saturating_mul(width))
             .saturating_sub(saved_extensions)
             .saturating_add(addresses)
@@ -187,15 +225,23 @@ impl LoopDemand {
         );
         let pressure_q4 = self
             .profile
-            .loop_issue_q4(loads, total_stores, instructions)
-            .max(arithmetic_pressure_q4);
+            // Zen 4 issues two 256-bit halves but decodes one vector instruction.
+            .loop_issue_q4(
+                loads.saturating_mul(parts),
+                total_stores.saturating_mul(parts),
+                instructions,
+            )
+            .max(arithmetic_pressure_q4.saturating_mul(parts));
         // Only the Arm cover needs an address scratch. x86-64 encodes
         // the scaled index directly. Both may need a group-sized cutoff.
-        let gpr_pressure = self.live_gprs.saturating_add(if width > 1 {
-            u16::from(!self.x86) + u16::from(self.register_cutoff)
-        } else {
-            0
-        });
+        let gpr_pressure = self
+            .live_gprs
+            .saturating_add(u16::from(address_ops > 0))
+            .saturating_add(if width > 1 {
+                u16::from(!self.x86) + u16::from(self.register_cutoff)
+            } else {
+                0
+            });
         let reduction_accumulators = if self.reduction.is_some() {
             u16::try_from(shape.accumulators.max(1)).unwrap_or(u16::MAX)
         } else {
@@ -214,7 +260,7 @@ impl LoopDemand {
                 .saturating_mul(operation.latency)
                 .saturating_mul(4)
         });
-        let budget = self.profile.loop_registers(effective_wide);
+        let budget = shape.budget(self.profile, self.wide);
         let spill_count = u32::from(gpr_pressure.saturating_sub(budget.gpr))
             .saturating_add(u32::from(vector_pressure.saturating_sub(budget.vector)));
         let cycles_q4 =
@@ -284,7 +330,11 @@ impl LoopDemand {
         let mut best: Option<LoopCandidateEvaluation> = None;
         for &shape in candidates {
             let iterations = u64::from(shape.iterations_per_group());
-            if iterations == 0 || iterations > max_iterations {
+            // Only joint selection has the feature and register proof for ZMM.
+            if !matches!(shape.iterations_per_vector, 1 | 2)
+                || iterations == 0
+                || iterations > max_iterations
+            {
                 continue;
             }
             let evaluation = self.evaluate(shape);
