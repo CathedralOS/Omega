@@ -592,9 +592,9 @@ fn configure_library() {
     });
 }
 
-#[test]
-fn cold_dependency_open() {
-    use package_manager::project::{ProjectInput, open_products};
+fn cold_dependency_fixture(
+    children: usize,
+) -> platform_custody::temporary_directory::TemporaryDirectory {
     configure_library();
     let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "cold-dependency-open",
@@ -605,7 +605,7 @@ fn cold_dependency_open() {
     let mut script = String::from(
         "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"root\" };\n",
     );
-    for index in 0..100 {
+    for index in 0..children {
         let name = format!("child_{index}");
         let child = root.join(&name);
         std::fs::create_dir(&child).unwrap();
@@ -621,6 +621,67 @@ fn cold_dependency_open() {
     let entry = root.join("build.omg");
     std::fs::write(&entry, script).unwrap();
     std::fs::write(root.join("root.omg"), "machine root() {}\n").unwrap();
+    directory
+}
+
+#[test]
+fn cold_open_preserves_products_across_worker_counts() {
+    use package_manager::project::{ProjectInput, open_products};
+    let directory = cold_dependency_fixture(16);
+    let root = directory.path().canonicalize().unwrap();
+    let profile = TargetProfile::WindowsX64;
+    let open = |workers| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                open_products(
+                    ProjectInput::File(&root.join("build.omg")),
+                    &[profile],
+                    true,
+                    true,
+                    &root.join("out"),
+                    Default::default(),
+                )
+                .unwrap()
+                .into_single()
+                .unwrap()
+                .0
+            })
+    };
+    let first = open(1);
+    let second = open(16);
+    assert!(
+        first
+            .evaluated()
+            .same_product_and_observations(second.evaluated())
+    );
+    let inputs = first.package_inputs().unwrap();
+    assert_eq!(inputs.dependency_build_handoffs().count(), 16);
+    assert!(
+        inputs
+            .dependency_build_handoffs()
+            .eq(second.package_inputs().unwrap().dependency_build_handoffs())
+    );
+    assert_eq!(first.source().parsed.roots, second.source().parsed.roots);
+    assert_eq!(
+        first.source().parsed.imports,
+        second.source().parsed.imports
+    );
+    assert!(
+        first.source().parsed.files.selected_files().eq(second
+            .source()
+            .parsed
+            .files
+            .selected_files())
+    );
+}
+
+#[test]
+fn cold_dependency_open() {
+    use package_manager::project::{ProjectInput, open_products};
+    let directory = cold_dependency_fixture(100);
+    let root = directory.path().canonicalize().unwrap();
+    let entry = root.join("build.omg");
     let profile = TargetProfile::WindowsX64;
     let started = std::time::Instant::now();
     let products = open_products(

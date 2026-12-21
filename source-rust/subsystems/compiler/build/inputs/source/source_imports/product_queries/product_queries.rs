@@ -443,6 +443,7 @@ impl ProductQueryInputs {
                             .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
                     ]
                 })?;
+            storage.recheck_core_mount();
             storage.register_package_graph(graph);
             storage
                 .sources

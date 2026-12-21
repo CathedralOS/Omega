@@ -45,6 +45,8 @@ pub(crate) struct SourceStorage {
     #[record(skip)]
     core_identity: crate::source_assembly::CoreSnapshotIdentity,
     #[record(skip)]
+    pub(super) core_files: Option<std::sync::Arc<super::files::CoreFiles>>,
+    #[record(skip)]
     build_library_capture: crate::source_assembly::SharedInstalledCapture,
     #[record(skip)]
     logical_inventories: crate::source_assembly::SharedLogicalInventories,
@@ -267,6 +269,7 @@ impl SourceStorage {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
                 ]
             })?;
+        self.recheck_core_mount();
         self.core_capture = Some(capture.clone());
         Ok(())
     }
@@ -505,6 +508,10 @@ impl SourceStorage {
             None => {
                 let capture = project_core.capture(&core_root)?.clone();
                 storage.core_identity = std::sync::Arc::clone(&project_core.snapshot_identity);
+                storage.core_files = Some(super::files::CoreFiles::shared(
+                    &project_core.core_files,
+                    &capture,
+                ));
                 capture
             }
         };
@@ -512,6 +519,18 @@ impl SourceStorage {
         storage.logical_inventories = std::sync::Arc::clone(&project_core.logical_inventories);
         storage.admit_toolchain_capture(&core)?;
         Ok(storage)
+    }
+
+    // Exact installed mounts reject overlaps. A filesystem join can introduce
+    // nested captures, so retain the direct core index only after checking it.
+    pub(super) fn recheck_core_mount(&mut self) {
+        if self
+            .core_files
+            .as_ref()
+            .is_some_and(|files| !files.owns_mount(&self.filesystem))
+        {
+            self.core_files = None;
+        }
     }
 
     pub(crate) fn core_capture(&self) -> Option<&crate::CapturedLocalSource> {
@@ -587,6 +606,7 @@ impl SourceStorage {
             .bind_anonymous_owner(&self.default_package_root, inputs.root())
             .map_err(|reason| refuse(reason.to_owned()))?;
         self.filesystem = filesystem;
+        self.recheck_core_mount();
         self.default_package_identity = Some(inputs.root());
         self.register_package_graph(inputs);
         self.sources
@@ -1226,10 +1246,15 @@ pub(crate) fn validate_package_source_frontier(
     source_storage: &SourceStorage,
 ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
     let toolchain_root = super::bundled_core_root()?;
+    let core_files = source_storage.core_files.as_deref();
     let mut validated = Vec::with_capacity(frontier.len());
     let mut diagnostics = Vec::new();
 
     for (source, scope) in frontier {
+        if core_files.is_some_and(|files| files.is_direct_file(&source)) {
+            validated.push((source, scope));
+            continue;
+        }
         let canonical = match source_storage.filesystem.canonicalize(&source) {
             Ok(canonical) => canonical,
             Err(error) => {
