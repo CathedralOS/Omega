@@ -479,7 +479,7 @@ impl Scope<'_, '_> {
             self.diagnostic,
             probe,
             goal,
-            &self.facts.premises,
+            crate::prove::PropositionSlice::Contiguous(&self.facts.premises),
             &self.facts.equations,
             &[],
             self.activity,

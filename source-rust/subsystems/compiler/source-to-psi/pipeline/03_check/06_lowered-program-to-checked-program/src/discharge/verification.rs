@@ -24,14 +24,14 @@ use terminal_check_tables::{
 /// The knowledge available where an obligation sits, split as the kernel
 /// takes it: assumptions and semantic axioms, with their rows.
 #[derive(Clone)]
-pub(crate) struct Hypotheses {
+pub(crate) struct Hypotheses<Assumption = Proposition> {
     pub(crate) assumption_rows: Vec<KnowledgeId>, // Aligned 1:1 with assumptions; source KnowledgeIds for evidence/sealing.
     pub(crate) axiom_rows: Vec<KnowledgeId>, // Aligned 1:1 with axioms; source KnowledgeIds for evidence/sealing.
-    pub(crate) assumptions: Vec<Proposition>, // Ambient assumptions passed to prover/kernel.
+    pub(crate) assumptions: Vec<Assumption>, // Ambient assumptions passed to prover/kernel.
     pub(crate) axioms: Vec<Proposition>, // Graph semantic axioms (operation/defining-call equations); observation bounds append dynamically.
 }
 
-impl Hypotheses {
+impl<Assumption> Hypotheses<Assumption> {
     pub(crate) fn axioms_for(
         &self,
         formed_goal: &Proposition,
@@ -685,9 +685,9 @@ pub(super) fn compact_premise_rows<'a>(
 }
 
 /// Keep the premises cited by this proof evidence and renumber their references.
-pub(super) fn compact_premises(
+pub(super) fn compact_premises<Assumption>(
     proof_evidence: &mut ProofEvidenceEnvelope,
-    assumptions: &mut Vec<Proposition>,
+    assumptions: &mut Vec<Assumption>,
     axioms: &mut Vec<Proposition>,
 ) -> Option<(Vec<usize>, Vec<usize>)> {
     let old_ambient = assumptions.len();
@@ -708,8 +708,8 @@ pub(super) fn compact_premises(
     Some((kept_assumptions, kept_axioms))
 }
 
-fn compact_for_verification(
-    hypotheses: &mut Hypotheses,
+fn compact_for_verification<Assumption>(
+    hypotheses: &mut Hypotheses<Assumption>,
     proof_evidence: &mut ProofEvidenceEnvelope,
 ) {
     if let Some((assumptions, axioms)) = compact_premises(
@@ -793,16 +793,18 @@ pub(super) fn verify_compacted(
     id: MachineId,
     obligation: ObligationId,
     goal: Proposition,
-    mut hypotheses: Hypotheses,
+    mut hypotheses: Hypotheses<&Proposition>,
     mut proof_evidence: ProofEvidenceEnvelope,
 ) -> Checked<(Evidence, Vec<Proposition>, Vec<Proposition>)> {
     compact_for_verification(&mut hypotheses, &mut proof_evidence);
+    // Only premises cited by the remapped proof need to outlive the wave.
+    let assumptions: Vec<_> = hypotheses.assumptions.iter().copied().cloned().collect();
     let fact = verify_proof_evidence(
         context,
         id,
         obligation,
         &goal,
-        &hypotheses.assumptions,
+        &assumptions,
         &hypotheses.axioms_for(&goal),
         &proof_evidence,
     )?;
@@ -813,7 +815,7 @@ pub(super) fn verify_compacted(
         proof_evidence,
         fact,
     };
-    Ok((evidence, hypotheses.assumptions, hypotheses.axioms))
+    Ok((evidence, assumptions, hypotheses.axioms))
 }
 
 /// The kernel checks the exact goal and independent premises before this
@@ -1102,7 +1104,23 @@ mod tests {
             axioms: Vec::new(),
         };
 
+        let mut borrowed = Hypotheses {
+            assumption_rows: hypotheses.assumption_rows.clone(),
+            axiom_rows: Vec::new(),
+            assumptions: hypotheses.assumptions.iter().collect::<Vec<_>>(),
+            axioms: Vec::new(),
+        };
+        let mut borrowed_proof = proof_evidence.clone();
+        compact_for_verification(&mut borrowed, &mut borrowed_proof);
+        assert_eq!(borrowed.assumptions.len(), 1);
+        assert!(std::ptr::eq(
+            borrowed.assumptions[0],
+            &hypotheses.assumptions[1]
+        ));
+        let retained_rows = borrowed.assumption_rows;
         compact_for_verification(&mut hypotheses, &mut proof_evidence);
+        assert_eq!(retained_rows, hypotheses.assumption_rows);
+        assert_eq!(borrowed_proof.proof, proof_evidence.proof);
 
         assert_eq!(hypotheses.assumptions, vec![conj]);
         assert_eq!(

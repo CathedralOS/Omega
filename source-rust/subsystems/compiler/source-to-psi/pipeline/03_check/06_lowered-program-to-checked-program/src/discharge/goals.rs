@@ -58,7 +58,7 @@ pub(crate) struct ObligationTarget<'a> {
 
 /// Shared verified-arrival table slot and diagnostic policy for join-arrival discharge.
 pub(crate) struct ArrivalSlot<'a> {
-    pub(crate) verified_arrivals: &'a std::sync::Mutex<Vec<Option<VerifiedArrivalEvidence>>>,
+    pub(crate) verified_arrivals: &'a [std::sync::Mutex<Option<VerifiedArrivalEvidence>>],
     pub(crate) slot: usize,
     pub(crate) disposition: ArrivalDisposition,
     pub(crate) diagnose: bool,
@@ -543,9 +543,9 @@ pub(crate) enum ArrivalOutcome {
 
 const ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD: usize = 16;
 
-fn resolve_hypothesis_rows(
+fn resolve_hypothesis_rows<Available: std::borrow::Borrow<Proposition>>(
     needed_propositions: &[Proposition],
-    available_propositions: &[Proposition],
+    available_propositions: &[Available],
     available_rows: &[terminal_check_tables::KnowledgeId],
 ) -> Option<Vec<terminal_check_tables::KnowledgeId>> {
     use std::hash::BuildHasher;
@@ -555,7 +555,9 @@ fn resolve_hypothesis_rows(
         || needed_propositions.len() <= 2
     {
         for needed in needed_propositions {
-            let hypothesis_index = available_propositions.iter().position(|p| p == needed)?;
+            let hypothesis_index = available_propositions
+                .iter()
+                .position(|available| available.borrow() == needed)?;
             resolved.push(available_rows[hypothesis_index]);
         }
         return Some(resolved);
@@ -570,6 +572,7 @@ fn resolve_hypothesis_rows(
     let mut slots: Vec<u32> = vec![EMPTY_SLOT; capacity];
     let hasher = arena::BuildIndexHasher;
     for (hypothesis_index, proposition) in available_propositions.iter().enumerate() {
+        let proposition = proposition.borrow();
         let hypothesis_slot =
             u32::try_from(hypothesis_index).expect("hypothesis lookup exceeded u32 limit");
         assert!(
@@ -583,7 +586,7 @@ fn resolve_hypothesis_rows(
                 slots[slot_position] = hypothesis_slot;
                 break;
             }
-            if available_propositions[existing_slot as usize] == *proposition {
+            if available_propositions[existing_slot as usize].borrow() == proposition {
                 break;
             }
             slot_position = (slot_position + 1) & mask;
@@ -598,7 +601,7 @@ fn resolve_hypothesis_rows(
                 break;
             }
             let existing_index = existing_slot as usize;
-            if available_propositions[existing_index] == *needed {
+            if available_propositions[existing_index].borrow() == needed {
                 matched_index = Some(existing_index);
                 break;
             }
@@ -614,7 +617,7 @@ impl VerifiedArrivalEvidence {
     fn resolve_rows(
         &self,
         goal: &Proposition,
-        hypotheses: &Hypotheses,
+        hypotheses: &Hypotheses<impl std::borrow::Borrow<Proposition>>,
     ) -> Option<(
         Vec<terminal_check_tables::KnowledgeId>,
         Vec<terminal_check_tables::KnowledgeId>,
@@ -695,66 +698,67 @@ pub(crate) fn decide_indexed_with_arrivals(
         disposition,
         diagnose,
     } = arrival;
-    let lookup = |goal: &Proposition, hypotheses: &Hypotheses| -> Option<ArrivalOutcome> {
-        let mut guard = verified_arrivals.lock().expect("verified arrivals");
-        let cell = guard.get_mut(slot)?;
-        let (assumptions, axioms) = cell.as_ref()?.resolve_rows(goal, hypotheses)?;
-        if let ArrivalDisposition::VerifyOnly { cache } = disposition {
-            if !cache {
-                cell.take();
+    let lookup =
+        |goal: &Proposition, hypotheses: &Hypotheses<&Proposition>| -> Option<ArrivalOutcome> {
+            let mut cell = verified_arrivals
+                .get(slot)?
+                .lock()
+                .expect("verified arrival");
+            let (assumptions, axioms) = cell.as_ref()?.resolve_rows(goal, hypotheses)?;
+            if let ArrivalDisposition::VerifyOnly { cache } = disposition {
+                if !cache {
+                    cell.take();
+                }
+                return Some(ArrivalOutcome::Verified);
             }
-            return Some(ArrivalOutcome::Verified);
-        }
-        let ArrivalProof::Retained {
-            proof_evidence,
-            fact,
-        } = &cell.as_ref()?.proof
-        else {
-            return None;
+            let ArrivalProof::Retained {
+                proof_evidence,
+                fact,
+            } = &cell.as_ref()?.proof
+            else {
+                return None;
+            };
+            match disposition {
+                ArrivalDisposition::VerifyOnly { .. } => unreachable!(),
+                ArrivalDisposition::CacheOnly => Some(ArrivalOutcome::Cached {
+                    slot,
+                    assumptions,
+                    axioms,
+                }),
+                ArrivalDisposition::ReturnOnce => {
+                    let entry = cell.take()?;
+                    Some(ArrivalOutcome::Evidence(
+                        entry.into_evidence(assumptions, axioms)?,
+                    ))
+                }
+                ArrivalDisposition::ReturnAndCache => Some(ArrivalOutcome::Evidence(Evidence {
+                    goal: goal.clone(),
+                    assumptions,
+                    axioms,
+                    proof_evidence: proof_evidence.clone(),
+                    fact: fact.clone(),
+                })),
+            }
         };
-        match disposition {
-            ArrivalDisposition::VerifyOnly { .. } => unreachable!(),
-            ArrivalDisposition::CacheOnly => Some(ArrivalOutcome::Cached {
-                slot,
-                assumptions,
-                axioms,
-            }),
-            ArrivalDisposition::ReturnOnce => {
-                let entry = cell.take()?;
-                Some(ArrivalOutcome::Evidence(
-                    entry.into_evidence(assumptions, axioms)?,
-                ))
-            }
-            ArrivalDisposition::ReturnAndCache => Some(ArrivalOutcome::Evidence(Evidence {
-                goal: goal.clone(),
-                assumptions,
-                axioms,
-                proof_evidence: proof_evidence.clone(),
-                fact: fact.clone(),
-            })),
-        }
-    };
     let finish = |evidence: Evidence,
                   used_assumptions: Vec<Proposition>,
                   used_axioms: Vec<Proposition>|
      -> ArrivalOutcome {
         match disposition {
             ArrivalDisposition::VerifyOnly { cache } => {
-                if cache {
-                    let mut guard = verified_arrivals.lock().expect("verified arrivals");
-                    if let Some(cell) = guard.get_mut(slot) {
-                        *cell = Some(VerifiedArrivalEvidence {
-                            used_assumptions,
-                            used_axioms,
-                            proof: ArrivalProof::Verified(evidence.goal),
-                        });
-                    }
+                if cache && let Some(entry) = verified_arrivals.get(slot) {
+                    let mut cell = entry.lock().expect("verified arrival");
+                    *cell = Some(VerifiedArrivalEvidence {
+                        used_assumptions,
+                        used_axioms,
+                        proof: ArrivalProof::Verified(evidence.goal),
+                    });
                 }
                 ArrivalOutcome::Verified
             }
             ArrivalDisposition::CacheOnly => {
-                let mut guard = verified_arrivals.lock().expect("verified arrivals");
-                if let Some(cell) = guard.get_mut(slot) {
+                if let Some(entry) = verified_arrivals.get(slot) {
+                    let mut cell = entry.lock().expect("verified arrival");
                     let Evidence {
                         assumptions,
                         axioms,
@@ -779,8 +783,8 @@ pub(crate) fn decide_indexed_with_arrivals(
                 ArrivalOutcome::Evidence(evidence)
             }
             ArrivalDisposition::ReturnAndCache => {
-                let mut guard = verified_arrivals.lock().expect("verified arrivals");
-                if let Some(cell) = guard.get_mut(slot) {
+                if let Some(entry) = verified_arrivals.get(slot) {
+                    let mut cell = entry.lock().expect("verified arrival");
                     *cell = Some(VerifiedArrivalEvidence {
                         used_assumptions,
                         used_axioms,
@@ -808,7 +812,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 id,
                 obligation,
                 &goal,
-                &narrowed.assumptions,
+                prove::PropositionSlice::Borrowed(&narrowed.assumptions),
                 &narrowed.axioms_for(&goal),
                 unreached,
                 &mut narrowed_activity,
@@ -836,7 +840,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                     id,
                     obligation,
                     &Proposition::Falsehood,
-                    &disconnected.assumptions,
+                    prove::PropositionSlice::Borrowed(&disconnected.assumptions),
                     &disconnected.axioms,
                     unreached,
                     &mut disjoint_activity,
@@ -869,7 +873,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                     return Err(narrowed_result.expect_err("checked Ok above"));
                 }
             }
-            let full = knowledge.full(graph, tables, id, concerns, point)?;
+            let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
             if let Some(outcome) = lookup(&goal, &full) {
                 return Ok(outcome);
             }
@@ -879,7 +883,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 id,
                 obligation,
                 &goal,
-                &full.assumptions,
+                prove::PropositionSlice::Borrowed(&full.assumptions),
                 &full.axioms_for(&goal),
                 unreached,
                 activity,
@@ -900,7 +904,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 id,
                 obligation,
                 &goal,
-                &hypotheses.assumptions,
+                prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
                 &hypotheses.axioms_for(&goal),
                 unreached,
                 activity,
@@ -945,7 +949,7 @@ pub(crate) fn decide_indexed(
                 id,
                 obligation,
                 &goal,
-                &narrowed.assumptions,
+                prove::PropositionSlice::Contiguous(&narrowed.assumptions),
                 &narrowed.axioms_for(&goal),
                 unreached,
                 &mut narrowed_activity,
@@ -963,7 +967,7 @@ pub(crate) fn decide_indexed(
                 id,
                 obligation,
                 &goal,
-                &full.assumptions,
+                prove::PropositionSlice::Contiguous(&full.assumptions),
                 &full.axioms_for(&goal),
                 unreached,
                 call_witnesses,
@@ -980,7 +984,7 @@ pub(crate) fn decide_indexed(
                 id,
                 obligation,
                 &goal,
-                &hypotheses.assumptions,
+                prove::PropositionSlice::Contiguous(&hypotheses.assumptions),
                 &hypotheses.axioms_for(&goal),
                 unreached,
                 call_witnesses,

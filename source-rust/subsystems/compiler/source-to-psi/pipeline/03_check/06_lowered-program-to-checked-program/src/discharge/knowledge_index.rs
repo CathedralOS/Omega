@@ -11,6 +11,7 @@ use proof_admission::{
     PrimitiveJudgment, ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker,
     decide_primitive,
 };
+use prove::PropositionSlice;
 use semantic_vocabulary::{
     BlockId, EvidenceIdentity, MachineId, ObligationId, Proposition, PropositionContext,
     ScalarTerm, ValueId,
@@ -118,9 +119,9 @@ fn defined_value(
     }
 }
 
-pub(crate) enum NarrowedKnowledge {
-    Narrowed(Hypotheses),
-    All(Hypotheses),
+pub(crate) enum NarrowedKnowledge<Assumption = Proposition> {
+    Narrowed(Hypotheses<Assumption>),
+    All(Hypotheses<Assumption>),
 }
 
 #[derive(Clone, Copy)]
@@ -149,13 +150,8 @@ struct ValueRowRef {
     row_idx: u32,
 }
 
-/// Zero-clone view of dominating assumptions borrowed from [`SharedKnowledgeIndex`].
-/// Callers that actually emit a kernel-verified proof clone only on the proof path.
-pub(crate) struct BorrowedHypotheses<'a> {
-    pub(crate) assumption_rows: Vec<KnowledgeId>,
-    pub(crate) assumptions: Vec<&'a Proposition>,
-    pub(crate) axioms: Vec<Proposition>,
-}
+/// Assumptions point into the current wave's immutable knowledge index.
+pub(crate) type BorrowedHypotheses<'a> = Hypotheses<&'a Proposition>;
 
 /// Immutable per-machine knowledge index built once per wave or discharge pass
 /// and shared across parallel worker threads via [`KnowledgeIndexPool`].
@@ -832,11 +828,12 @@ impl SharedKnowledgeIndex {
         })
     }
 
-    fn materialize(
-        &self,
+    fn materialize<'a, Assumption>(
+        &'a self,
         propositions: &terminal_check_tables::MachinePropositions,
         rows: &[u32],
-    ) -> Hypotheses {
+        assumption: impl Fn(&'a Proposition) -> Assumption,
+    ) -> Hypotheses<Assumption> {
         let mut axiom_count = 0usize;
         for &row_idx in rows {
             if self.row_is_axiom[row_idx as usize] {
@@ -851,13 +848,13 @@ impl SharedKnowledgeIndex {
         for &row_idx in rows {
             let idx = row_idx as usize;
             let row = self.row_ids[idx];
-            let proposition = self.proposition_ref(propositions, idx).clone();
+            let proposition = self.proposition_ref(propositions, idx);
             if self.row_is_axiom[idx] {
                 axiom_rows.push(row);
-                axioms.push(proposition);
+                axioms.push(proposition.clone());
             } else {
                 assumption_rows.push(row);
-                assumptions.push(proposition);
+                assumptions.push(assumption(proposition));
             }
         }
         Hypotheses {
@@ -873,32 +870,7 @@ impl SharedKnowledgeIndex {
         propositions: &terminal_check_tables::MachinePropositions,
         rows: &[u32],
     ) -> BorrowedHypotheses<'_> {
-        let mut axiom_count = 0usize;
-        for &row_idx in rows {
-            if self.row_is_axiom[row_idx as usize] {
-                axiom_count += 1;
-            }
-        }
-        let assumption_count = rows.len() - axiom_count;
-        let mut assumption_rows = Vec::with_capacity(assumption_count);
-        let mut assumptions = Vec::with_capacity(assumption_count);
-        let mut axioms = Vec::with_capacity(axiom_count);
-        for &row_idx in rows {
-            let idx = row_idx as usize;
-            let row = self.row_ids[idx];
-            let proposition = self.proposition_ref(propositions, idx);
-            if self.row_is_axiom[idx] {
-                axioms.push(proposition.clone());
-            } else {
-                assumption_rows.push(row);
-                assumptions.push(proposition);
-            }
-        }
-        BorrowedHypotheses {
-            assumption_rows,
-            assumptions,
-            axioms,
-        }
+        self.materialize(propositions, rows, std::convert::identity)
     }
 }
 
@@ -1033,7 +1005,7 @@ impl KnowledgeIndex {
         self.collect_full_rows(graph, tables, id, concerns, point)?;
         Ok(self
             .shared
-            .materialize(&tables.propositions, &self.kept_rows))
+            .materialize(&tables.propositions, &self.kept_rows, Proposition::clone))
     }
 
     /// Dominating hypotheses at `ProgramPoint::BlockEntry(block)` narrowed to
@@ -1147,8 +1119,17 @@ impl KnowledgeIndex {
         concerns: Construct,
         point: ProgramPoint,
         goal: &Proposition,
-    ) -> Checked<NarrowedKnowledge> {
-        self.narrowed_with_adjacency(graph, tables, id, concerns, point, goal, false)
+    ) -> Checked<NarrowedKnowledge<&Proposition>> {
+        self.narrowed_with_adjacency(
+            graph,
+            tables,
+            id,
+            concerns,
+            point,
+            goal,
+            false,
+            std::convert::identity,
+        )
     }
 
     /// Dominating hypotheses in the backward cone of influence of `goal` (plus
@@ -1165,11 +1146,20 @@ impl KnowledgeIndex {
         point: ProgramPoint,
         goal: &Proposition,
     ) -> Checked<NarrowedKnowledge> {
-        self.narrowed_with_adjacency(graph, tables, id, concerns, point, goal, true)
+        self.narrowed_with_adjacency(
+            graph,
+            tables,
+            id,
+            concerns,
+            point,
+            goal,
+            true,
+            Proposition::clone,
+        )
     }
 
-    fn narrowed_with_adjacency(
-        &mut self,
+    fn narrowed_with_adjacency<'a, Assumption>(
+        &'a mut self,
         graph: &Graph,
         tables: &MachineTables,
         id: MachineId,
@@ -1177,7 +1167,8 @@ impl KnowledgeIndex {
         point: ProgramPoint,
         goal: &Proposition,
         use_cone: bool,
-    ) -> Checked<NarrowedKnowledge> {
+        assumption: impl Fn(&'a Proposition) -> Assumption,
+    ) -> Checked<NarrowedKnowledge<Assumption>> {
         self.shared
             .check_bad_rows(graph, tables, id, concerns, point)?;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
@@ -1186,9 +1177,12 @@ impl KnowledgeIndex {
         if !goal.visit_value_ids(|value| self.goal_vals.push(value))
             || proposition_has_symbolic_application(goal)
         {
-            return Ok(NarrowedKnowledge::All(
-                self.full(graph, tables, id, concerns, point)?,
-            ));
+            self.collect_full_rows(graph, tables, id, concerns, point)?;
+            return Ok(NarrowedKnowledge::All(self.shared.materialize(
+                &tables.propositions,
+                &self.kept_rows,
+                assumption,
+            )));
         }
         let val_stamp = self.next_val_stamp();
         let (visit_stamp, kept_stamp) = self.next_row_stamps();
@@ -1248,7 +1242,7 @@ impl KnowledgeIndex {
             self.kept_rows.sort_unstable();
         }
         let total = shared.count_dominating(graph, point, used_block, used_pos, used_dom)?;
-        let hypotheses = shared.materialize(&tables.propositions, &self.kept_rows);
+        let hypotheses = shared.materialize(&tables.propositions, &self.kept_rows, assumption);
         if self.kept_rows.len() < total {
             Ok(NarrowedKnowledge::Narrowed(hypotheses))
         } else {
@@ -1270,7 +1264,7 @@ impl KnowledgeIndex {
         graph: &Graph,
         tables: &MachineTables,
         point: ProgramPoint,
-    ) -> Checked<Option<Hypotheses>> {
+    ) -> Checked<Option<BorrowedHypotheses<'_>>> {
         let kept_stamp = self.last_kept_stamp;
         let shared = &*self.shared;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
@@ -1361,7 +1355,8 @@ impl KnowledgeIndex {
             disconnected.sort_unstable();
         }
         Ok(Some(
-            self.shared.materialize(&tables.propositions, &disconnected),
+            self.shared
+                .materialize_borrowed(&tables.propositions, &disconnected),
         ))
     }
 
@@ -1444,7 +1439,7 @@ impl KnowledgeIndex {
         self.collect_narrowed_for_values(graph, point, values)?;
         Ok(self
             .shared
-            .materialize(&tables.propositions, &self.kept_rows))
+            .materialize(&tables.propositions, &self.kept_rows, Proposition::clone))
     }
 }
 
@@ -1586,7 +1581,7 @@ pub(crate) fn search_proof_evidence(
     id: MachineId,
     obligation: ObligationId,
     goal: &Proposition,
-    assumptions: &[Proposition],
+    assumptions: PropositionSlice<'_>,
     axioms: &[Proposition],
     unreached: &[ValueId],
     activity: &mut ProofSearchActivity,
@@ -1615,7 +1610,7 @@ pub(crate) fn search_proof_evidence_with_witnesses(
     id: MachineId,
     obligation: ObligationId,
     goal: &Proposition,
-    assumptions: &[Proposition],
+    assumptions: PropositionSlice<'_>,
     axioms: &[Proposition],
     unreached: &[ValueId],
     call_witnesses: &[prove::CallResultWitness],
@@ -1628,7 +1623,7 @@ pub(crate) fn search_proof_evidence_with_witnesses(
         id.get(),
         obligation.get(),
         goal,
-        assumptions,
+        assumptions.to_cow(),
         axioms,
         unreached,
         diagnose,
@@ -1638,7 +1633,7 @@ pub(crate) fn search_proof_evidence_with_witnesses(
     let proof = if let Some(direct) = try_direct_proof(context, goal, assumptions, axioms, 0) {
         direct
     } else {
-        let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
+        let mut prover = prove::Prover::from_slice(context, assumptions, axioms, values, activity);
         if !diagnose {
             prover = prover.with_speculative_join_budget();
         }
@@ -1707,7 +1702,7 @@ pub(crate) fn search_proof_evidence_with_witnesses(
                 }
                 if prover.floor_only() {
                     let mut probe_activity = ProofSearchActivity::default();
-                    let mut probe_prover = prove::Prover::new(
+                    let mut probe_prover = prove::Prover::from_slice(
                         context,
                         assumptions,
                         axioms,
@@ -1718,7 +1713,7 @@ pub(crate) fn search_proof_evidence_with_witnesses(
                         && proof_admission::accept_proof_evidence(
                             context,
                             goal,
-                            assumptions,
+                            &assumptions.to_cow(),
                             axioms,
                             &default_proof,
                         )
@@ -1808,12 +1803,12 @@ pub(crate) fn formed_observation_axioms<'a>(
 fn try_direct_proof(
     context: &PropositionContext,
     goal: &Proposition,
-    assumptions: &[Proposition],
+    assumptions: PropositionSlice<'_>,
     axioms: &[Proposition],
     depth: u8,
 ) -> Option<ProofNode> {
     if let Some(proof) = find_direct_premise(goal, assumptions, true)
-        .or_else(|| find_direct_premise(goal, axioms, false))
+        .or_else(|| find_direct_premise(goal, PropositionSlice::Contiguous(axioms), false))
     {
         return Some(proof);
     }
@@ -1831,8 +1826,15 @@ fn try_direct_proof(
                     rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
                 });
             }
-            if let Some(equality) = find_symmetric_equality(left, right, assumptions, true)
-                .or_else(|| find_symmetric_equality(left, right, axioms, false))
+            if let Some(equality) =
+                find_symmetric_equality(left, right, assumptions, true).or_else(|| {
+                    find_symmetric_equality(
+                        left,
+                        right,
+                        PropositionSlice::Contiguous(axioms),
+                        false,
+                    )
+                })
             {
                 return Some(ProofNode {
                     conclusion: goal.clone(),
@@ -1897,7 +1899,7 @@ fn try_direct_proof(
 
 fn find_direct_premise(
     goal: &Proposition,
-    premises: &[Proposition],
+    premises: PropositionSlice<'_>,
     is_assumption: bool,
 ) -> Option<ProofNode> {
     for (index, premise) in premises.iter().enumerate() {
@@ -1977,7 +1979,7 @@ fn find_in_conjunction(
 fn find_symmetric_equality(
     left: &ScalarTerm,
     right: &ScalarTerm,
-    premises: &[Proposition],
+    premises: PropositionSlice<'_>,
     is_assumption: bool,
 ) -> Option<ProofNode> {
     for (index, premise) in premises.iter().enumerate() {
