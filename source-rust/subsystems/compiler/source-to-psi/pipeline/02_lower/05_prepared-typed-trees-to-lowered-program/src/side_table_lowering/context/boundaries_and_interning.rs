@@ -781,22 +781,30 @@ impl<'a> SideTableContext<'a> {
                 ));
             }
         };
-        for (existing_id, record) in self.records.iter() {
-            if record.shape
-                == (StorageShape::Reference {
-                    referent: referent_record_id,
-                    access,
-                })
-            {
-                return Ok(existing_id);
-            }
-        }
-        let multiplicity = match access {
-            StructuralAccess::SharedBorrow => StructuralMultiplicity::Unrestricted,
-            StructuralAccess::MutableBorrow
-            | StructuralAccess::WriteOnlyBorrow
-            | StructuralAccess::Owned => StructuralMultiplicity::Affine,
+        // Only this interner creates reference shapes. Keep each permission
+        // distinct even when two permissions have the same multiplicity.
+        let (permission, multiplicity) = match access {
+            StructuralAccess::SharedBorrow => (0, StructuralMultiplicity::Unrestricted),
+            StructuralAccess::MutableBorrow => (1, StructuralMultiplicity::Affine),
+            StructuralAccess::WriteOnlyBorrow => (2, StructuralMultiplicity::Affine),
+            StructuralAccess::Owned => (3, StructuralMultiplicity::Affine),
         };
+        let descriptors = &mut self.reference_records[permission];
+        while descriptors.get(referent_record_id).is_none()
+            && descriptors.len() < self.records.len()
+        {
+            descriptors.push(None);
+        }
+        let descriptor = descriptors.get_mut(referent_record_id).ok_or_else(|| {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("missing stored reference referent"),
+            )
+        })?;
+        if let Some(existing) = *descriptor {
+            return Ok(existing);
+        }
         let record_id = self.records.push(RecordType {
             declaration_identity: crate::body::RecordIdentity::Structural,
             multiplicity,
@@ -811,6 +819,7 @@ impl<'a> SideTableContext<'a> {
             has_erased_lifetimes: false,
             erased: Vec::new(),
         });
+        *descriptor = Some(record_id);
         self.record_metadata.push(LoweredRecordMetadata {
             owner: None,
             field_names: Vec::new(),
