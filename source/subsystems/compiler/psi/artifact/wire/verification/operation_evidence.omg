@@ -349,9 +349,15 @@ public data GoalLink [copy] {
     previous: u64;
 }
 
-// One bit per indexed seal. Two execution operands claiming the same
-// machine and obligation leave no unique owner for that seal. An operand
-// without a seal does not participate in this check.
+// Machine bodies arrive in increasing ID order. A different owner makes
+// the entire word vacant, without clearing the index between machines.
+data OperationWord [copy] {
+    owner: u64;
+    present: u64;
+    sealed: u64;
+}
+
+// Seal keys are module-wide. Operation identities are machine-local.
 // The caller consumes this summary only after a successful module decode.
 public data SiteMatches {
     owner: u64;
@@ -361,8 +367,9 @@ public data SiteMatches {
     uses_call_operands: bool;
     pending_operands: u64;
     seen: [u64; 128];
-    operations: [|prefix|::IdentitySlot; 4096];
-    sealed: [bool; 4096];
+    dense_operations: [OperationWord; 128];
+    sparse_operations: [|prefix|::IdentitySlot; 4096];
+    sparse_sealed: [u64; 64];
     ambiguous: bool;
     work: |loading|::LoadAccount;
     exhausted: bool;
@@ -591,33 +598,68 @@ machine operand_type(
     }
 }
 
-// Machine bodies arrive in strictly increasing ID order. An operation
-// bucket from any previous machine is vacant for this body. Remember even
-// unsealed operations since a later seal can name their ID in another block.
-// Block IDs have their own namespace and the decoder checks their order.
+// A seal needs one unique operation owner across all blocks of the machine.
+// Remember unsealed operations too, since the sealed occurrence may come last.
+// Small IDs need one word per 64 operations. Larger IDs
+// keep their full identity in the sparse table.
 public machine observe_operation(
     sites: @mutable SiteMatches,
     operation: u64,
     matched_before: u64
 ) {
+    let word: u64 = operation / 64;
+    let sealed: bool = sites.matched > matched_before;
     transition {
         sites.owner == 0 || sites.exhausted || sites.ambiguous -> {},
+        word >= sites.dense_operations.length -> observe_sparse_operation(sites, operation, sealed),
+        !charge(@mutable sites.work, 1) -> {
+            sites.exhausted = true;
+        },
         _ -> {
-            let owner: u64 = sites.owner;
-            let sealed: bool = sites.matched > matched_before;
-            let position: ProbeResult = bucket(@sites.operations[..], owner, operation, true, @mutable sites.work);
-            let i: u64 = position.index;
+            let bit: u64 = 1u64 << (operation % 64);
+            let previous: OperationWord = sites.dense_operations[word];
+            let seal: u64 = match sealed {
+                true -> bit,
+                false -> 0
+            };
             transition {
-                position.exhausted || i >= sites.operations.length || i >= sites.sealed.length -> {
-                    sites.exhausted = true;
+                previous.owner != sites.owner -> {
+                    sites.dense_operations[word] = OperationWord { owner: sites.owner, present: bit, sealed: seal };
                 },
-                sites.operations[i].start == owner -> {
-                    sites.ambiguous = sealed || sites.sealed[i];
+                (previous.present & bit) != 0 -> {
+                    sites.ambiguous = sealed || (previous.sealed & bit) != 0;
                 },
                 _ -> {
-                    sites.operations[i] = |prefix|::IdentitySlot { start: owner, end: operation };
-                    sites.sealed[i] = sealed;
+                    sites.dense_operations[word].present = previous.present | bit;
+                    sites.dense_operations[word].sealed = previous.sealed | seal;
                 }
+            }
+        }
+    }
+
+    machine observe_sparse_operation(
+        sites: @mutable SiteMatches,
+        operation: u64,
+        sealed: bool
+    ) {
+        let owner: u64 = sites.owner;
+        let position: ProbeResult = bucket(@sites.sparse_operations[..], owner, operation, true, @mutable sites.work);
+        let slot: u64 = position.index;
+        let word: u64 = slot / 64;
+        let bit: u64 = 1u64 << (slot % 64);
+        transition {
+            position.exhausted || slot >= sites.sparse_operations.length || word >= sites.sparse_sealed.length -> {
+                sites.exhausted = true;
+            },
+            sites.sparse_operations[slot].start == owner -> {
+                sites.ambiguous = sealed || (sites.sparse_sealed[word] & bit) != 0;
+            },
+            _ -> {
+                sites.sparse_operations[slot] = |prefix|::IdentitySlot { start: owner, end: operation };
+                sites.sparse_sealed[word] = match sealed {
+                    true -> sites.sparse_sealed[word] | bit,
+                    false -> sites.sparse_sealed[word] & ~bit
+                };
             }
         }
     }
