@@ -585,7 +585,10 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     // Walk all AST statements & expressions of a reachable machine so monomorphic
     // machines (whose PreparedSideTable specs have `body_expression_count == 0`)
     // and alternate-target provider defaults still contribute their full layout demand.
-    let visit_machine_ast =
+    // Each walk drains these stacks, so retain their capacity across declarations.
+    let mut stmt_stack: Vec<StatementHandle> = Vec::new();
+    let mut expr_stack: Vec<ExpressionHandle> = Vec::new();
+    let mut visit_machine_ast =
         |machine: &Machine,
          visited_syms: &mut LayoutVisits,
          sym_queue: &mut Vec<usize>,
@@ -595,8 +598,6 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
          type_worklist: &mut Vec<TypeId>,
          demanded: &mut Vec<DemandedLayoutStorage>| {
             let mut machine_stack: Vec<&Machine> = vec![machine];
-            let mut stmt_stack: Vec<StatementHandle> = Vec::new();
-            let mut expr_stack: Vec<ExpressionHandle> = Vec::new();
 
             while let Some(cur_machine) = machine_stack.pop() {
                 for &state_handle in typed.ast.items.state_handles(cur_machine.states) {

@@ -46,6 +46,44 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
     if retained.is_empty() {
         return Ok(Vec::new());
     }
+    // Index exact declaration occurrences once. Equal keys must remain
+    // separate so a duplicate declaration still fails the uniqueness check.
+    use symbols::SymbolKind;
+    use syntax_trees::item::Item;
+    let occurrence = |&handle: &syntax_trees::item::ItemHandle| {
+        let (span, kind) = match syntax.root_item(handle) {
+            Item::Trait(definition) if definition.is_boundary => {
+                (definition.name.source_span(), SymbolKind::Trait)
+            }
+            Item::Machine(machine) => (machine.name.source_span(), SymbolKind::Machine),
+            Item::Conformance(record) => (
+                record.alias.as_ref()?.source_span(),
+                SymbolKind::Conformance,
+            ),
+            Item::Const(constant) => (constant.declaration.name.source_span(), SymbolKind::Const),
+            Item::Data(data) => (data.name.source_span(), SymbolKind::Data),
+            Item::Trait(_)
+            | Item::Use(_)
+            | Item::TypeAlias(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Domain(_)
+            | Item::Capability(_) => return None,
+        };
+        Some((
+            (span.source_id.0, span.span.start, span.span.end),
+            kind,
+            resolved.item_symbol(dense_index, handle)?,
+        ))
+    };
+    let roots = syntax.root_item_handles();
+    let mut occurrences: Vec<_> = if roots.len() > 4096 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        roots.par_iter().filter_map(occurrence).collect()
+    } else {
+        roots.iter().filter_map(occurrence).collect()
+    };
+    occurrences.sort_unstable_by_key(|row| row.0);
     let mut rejoined = Vec::with_capacity(if defaults { 0 } else { retained.len() });
     for entry in retained {
         // Dependency defaults are optional until their subject enters this scope,
@@ -107,56 +145,27 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
             let source =
                 retained_application::receiving_file(sources, declaration.source(), scope)?
                     .source_id;
-            let mut matches = syntax
-                .root_item_handles()
+            if !sources.source_is_selected(source) || sources.get(source)?.dependency_scope != scope
+            {
+                return None;
+            }
+            let span = declaration.span();
+            let key = (source.0, span.start, span.end);
+            let first = occurrences.partition_point(|row| row.0 < key);
+            let mut matches = occurrences[first..]
                 .iter()
-                .copied()
-                .filter_map(|handle| {
-                    let symbol = resolved.item_symbol(dense_index, handle)?;
-                    let span = match syntax.root_item(handle) {
-                        syntax_trees::item::Item::Trait(definition)
-                            if definition.is_boundary
-                                && declaration.kind() == symbols::SymbolKind::Trait =>
-                        {
-                            definition.name.source_span()
-                        }
-                        syntax_trees::item::Item::Machine(machine)
-                            if declaration.kind() == symbols::SymbolKind::Machine =>
-                        {
-                            machine.name.source_span()
-                        }
-                        syntax_trees::item::Item::Conformance(record)
-                            if declaration.kind() == symbols::SymbolKind::Conformance =>
-                        {
-                            record.alias.as_ref()?.source_span()
-                        }
-                        syntax_trees::item::Item::Const(constant)
-                            if declaration.kind() == symbols::SymbolKind::Const =>
-                        {
-                            constant.declaration.name.source_span()
-                        }
-                        syntax_trees::item::Item::Data(data)
-                            if declaration.kind() == symbols::SymbolKind::Data =>
-                        {
-                            data.name.source_span()
-                        }
-                        _ => return None,
-                    };
-                    (span.source_id == source
-                        && span.span == declaration.span()
-                        && sources.source_is_selected(source)
-                        && sources.get(source)?.dependency_scope == scope)
-                        .then_some(symbol)
-                });
+                .take_while(|row| row.0 == key)
+                .filter(|row| row.1 == declaration.kind())
+                .map(|row| row.2);
             // Require a unique match in this scope; ambiguous spans fail closed.
             let symbol = matches.next()?;
             matches
                 .next()
                 .is_none()
                 .then(|| super::record::SideTableProviderSelectionIdentity {
-                    symbol,
                     path: path.to_owned(),
-                    application: application.clone(),
+                    symbol,
+                    application,
                     application_graph,
                 })
         };
