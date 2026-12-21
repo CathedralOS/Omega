@@ -133,6 +133,7 @@ machine check_block(
                             machine_idx,
                             block_id,
                             blk,
+                            workspace,
                             verdict
                         )) {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_POSTCONDITION, machine_idx, block_id, 0, 0),
