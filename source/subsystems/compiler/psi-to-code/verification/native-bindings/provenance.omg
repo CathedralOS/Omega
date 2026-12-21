@@ -700,12 +700,8 @@ public machine wrapper_closure_only_views_input_extent_graph(
                                         }
                                     },
                                     3u8 ->
-                                        match operation.has_structural_result && ((operation.result_type_id as u64) >= type_count || structural_type_contains_in_graph(
-                                                type_count,
-                                                type_edges,
-                                                operation.result_type_id,
-                                                extent_carrier_type_id
-                                            )) {
+                                        match operation.has_structural_result && ((operation.result_type_id as u64) >= type_count || operation.result_type_id == carrier_type_id
+                                                || structural_type_contains_in_graph(type_count, type_edges, operation.result_type_id, extent_carrier_type_id)) {
                                             true -> false,
                                             _ ->
                                                 verify_reachable_operations(
@@ -1791,7 +1787,7 @@ machine verify_wrapper_ops_csr_step(
                                                 invoked_view_boundary
                                             ),
                                         true ->
-                                            match (op.result_type_id as u64) < type_count {
+                                            match (op.result_type_id as u64) < type_count && op.result_type_id != carrier_type_id {
                                                 false -> false,
                                                 true -> {
                                                     let use_gen: u32 = match cur_gen == 4294967295u32 {

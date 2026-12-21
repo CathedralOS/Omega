@@ -75,7 +75,7 @@ public machine resolve_function_field_candidate(
                                         match f.is_repeated {
                                             true -> FunctionFieldResult { status: FF_REPEATED_STORAGE, byte_offset: 0u32 },
                                             _ ->
-                                                match f.byte_length != ptr_bytes {
+                                                match ptr_bytes == 0u64 || f.byte_length != ptr_bytes {
                                                     true -> FunctionFieldResult { status: FF_POINTER_WIDTH_MISMATCH, byte_offset: 0u32 },
                                                     _ ->
                                                         match f.byte_offset <= U32_MAX_AS_U64 {
@@ -101,6 +101,7 @@ public const SEL_ERR_REQ_MISMATCH: u8 = 1u8;
 public const SEL_ERR_OUT_OF_RANGE: u8 = 2u8;
 public const SEL_ERR_NOT_STRUCTURAL: u8 = 3u8;
 public const SEL_ERR_NOT_READABLE_BORROW: u8 = 4u8;
+public const SEL_ERR_INVALID_PARAM_KIND: u8 = 5u8;
 
 public const DISPATCH_OK: u8 = 0u8;
 public const DISPATCH_ERR_OMITS_OTHER_FORMAL: u8 = 1u8;
@@ -180,27 +181,54 @@ public machine select_table_formal(
                                 structural_lane: 0u64,
                                 structural_type: 0u32
                             },
-                        _ -> {
-                            let lane: u64 = count_structural(parameter_order, declaration_position, 0u64, 0u64);
-                            match lane < structural_params.length && (structural_params[lane].position as u64) == lane && structural_params[lane].is_readable_borrow {
-                                false ->
-                                    TableFormalSelection {
-                                        status: SEL_ERR_NOT_READABLE_BORROW,
+                        _ ->
+                            match all_parameter_kinds_valid(parameter_order, 0u64) {
+                                false -> TableFormalSelection {
+                                        status: SEL_ERR_INVALID_PARAM_KIND,
                                         formal: 0u32,
                                         structural_lane: 0u64,
                                         structural_type: 0u32
                                     },
-                                _ ->
-                                    TableFormalSelection {
-                                        status: SEL_OK,
-                                        formal: declaration_position as u32,
-                                        structural_lane: lane,
-                                        structural_type: structural_params[lane].structural_type
+                                _ -> {
+                                    let lane: u64 = count_structural(parameter_order, declaration_position, 0u64, 0u64);
+                                    match lane < structural_params.length && (structural_params[lane].position as u64) == lane && structural_params[lane].is_readable_borrow {
+                                        false ->
+                                            TableFormalSelection {
+                                                status: SEL_ERR_NOT_READABLE_BORROW,
+                                                formal: 0u32,
+                                                structural_lane: 0u64,
+                                                structural_type: 0u32
+                                            },
+                                        _ ->
+                                            TableFormalSelection {
+                                                status: SEL_OK,
+                                                formal: declaration_position as u32,
+                                                structural_lane: lane,
+                                                structural_type: structural_params[lane].structural_type
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
             }
+    }
+
+    machine all_parameter_kinds_valid(
+        order: @[u8],
+        i: u64
+    ) -> bool8
+        requires i <= order.length
+        terminates by order.length - i {
+        transition i < order.length {
+            true -> {
+                let kind: u8 = order[i];
+                match kind == PARAM_KIND_SCALAR || kind == PARAM_KIND_STRUCTURAL {
+                    true -> all_parameter_kinds_valid(order, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
     }
 
     machine count_structural(

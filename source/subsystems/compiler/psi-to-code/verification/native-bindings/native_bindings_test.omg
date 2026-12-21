@@ -192,6 +192,16 @@ public machine test_bindings_digest_and_admission()
     };
     require_true(|bd|::validate_binding_contract(bad_spec) == |bd|::ADMIT_SPECIALIZATION_INVALID);
 
+    mutable spec_ok: |bd|::BindingContractCheck = good;
+    spec_ok.is_specialized = true;
+    spec_ok.method_arg_count = 1;
+    spec_ok.signature_matches = false;
+    require_true(|bd|::validate_binding_contract(spec_ok) == |bd|::ADMIT_OK);
+
+    mutable spec_missing_result_type: |bd|::BindingContractCheck = spec_ok;
+    spec_missing_result_type.method_result_type_valid = false;
+    require_true(|bd|::validate_binding_contract(spec_missing_result_type) == |bd|::ADMIT_RESULT_TYPE_INVALID);
+
     // Structural result erasure
     require_true(|bd|::validate_erased_structural_result(true, false));
     require_true(|bd|::validate_erased_structural_result(false, true));
@@ -247,6 +257,10 @@ public machine test_function_field_resolution()
 
     let bad_owner: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(false, 100, 8, true, @fields[..]);
     require_true(bad_owner.status == |ff|::FF_OWNER_MISMATCH);
+
+    let zero_len_field: [|ff|::FunctionFieldCandidate; 1] = [|ff|::FunctionFieldCandidate { member_hash: 400, is_address: true, is_erased: false, is_repeated: false, readable: true, byte_offset: 0, byte_length: 0 }];
+    let zero_ptr: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 400, 0, true, @zero_len_field[..]);
+    require_true(zero_ptr.status == |ff|::FF_POINTER_WIDTH_MISMATCH);
 }
 
 public machine test_native_calling_realization_and_opaque_roster()
@@ -366,6 +380,22 @@ public machine test_function_field_dispatch_and_issuer_provenance()
     require_true(sel_ok.status == |ff|::SEL_OK && sel_ok.formal == 3u32 && sel_ok.structural_lane == 1u64 && sel_ok.structural_type == 20u32);
     require_true(|ff|::select_table_formal(true, 2u64, @order[..], @sparams[..]).status == |ff|::SEL_ERR_NOT_STRUCTURAL);
     require_true(|ff|::select_table_formal(true, 1u64, @order[..], @sparams[..]).status == |ff|::SEL_ERR_NOT_READABLE_BORROW);
+
+    let corrupt_order_before: [u8; 4] = [
+        2u8,
+        |ff|::PARAM_KIND_STRUCTURAL,
+        |ff|::PARAM_KIND_SCALAR,
+        |ff|::PARAM_KIND_STRUCTURAL
+    ];
+    let corrupt_order_after: [u8; 4] = [
+        |ff|::PARAM_KIND_SCALAR,
+        |ff|::PARAM_KIND_STRUCTURAL,
+        |ff|::PARAM_KIND_STRUCTURAL,
+        9u8
+    ];
+    require_true(|ff|::select_table_formal(true, 3u64, @corrupt_order_before[..], @sparams[..]).status == |ff|::SEL_ERR_INVALID_PARAM_KIND);
+    require_true(|ff|::select_table_formal(true, 2u64, @corrupt_order_after[..], @sparams[..]).status == |ff|::SEL_ERR_INVALID_PARAM_KIND);
+    require_true(|ff|::select_table_formal(true, 0u64, @corrupt_order_before[..], @sparams[..]).status == |ff|::SEL_ERR_NOT_STRUCTURAL);
 
     // 2. Dispatch calculation refuses omitting a different formal.
     let d_ok: |ff|::FunctionFieldDispatchResult = |ff|::compute_function_field_dispatch(3u32, 16u32, 2u32, true, 3u32);
@@ -501,6 +531,29 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         0u32,
         @call_edges[..],
         @bad_establish_ops[..],
+        5u64,
+        @type_edges[..],
+        3u32,
+        4u32,
+        @allowed_views[..]
+    ));
+
+    // Reject if a reachable machine locally constructs the target-laid carrier record itself (type 3).
+    let bad_establish_carrier_ops: [|prov|::WrapperMachineOperation; 2] = [
+        safe_closure_ops[0u64],
+        |prov|::WrapperMachineOperation {
+            owner_machine_id: 0u32,
+            operation_kind: |prov|::WRAPPER_OP_ESTABLISH_STRUCTURAL,
+            boundary_id: 0u32,
+            result_type_id: 3u32,
+            has_structural_result: true
+        }
+    ];
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+        3u64,
+        0u32,
+        @call_edges[..],
+        @bad_establish_carrier_ops[..],
         5u64,
         @type_edges[..],
         3u32,
@@ -852,6 +905,10 @@ public machine test_access_view_field_dense_set_and_domain_supply()
     require_true(|ffp|::resolve_access_view_function_field(102u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_NOT_READABLE);
     require_true(|ffp|::resolve_access_view_function_field(103u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_WIDTH_MISMATCH);
     require_true(|ffp|::resolve_access_view_function_field(104u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_OFFSET_MISSING_OR_OVERFLOW);
+
+    let zero_vf: [|ffp|::AccessViewFieldRow; 1] = [|ffp|::AccessViewFieldRow { schema_field: 60u64, has_read_accessor: true, access_slot_found: true, slot_allows_read: true, has_descriptor_offset: true, descriptor_offset: 0u64, has_region_offset: false, region_offset: 0u64, has_region_length: true, region_length: 0u64, has_descriptor_length: false, descriptor_length: 0u64 }];
+    let zero_plan: [|ffp|::AccessViewPlanRow; 1] = [|ffp|::AccessViewPlanRow { carrier_id: 106u64, schema_found: true, schema_owner_matches: true, schema_is_record: true, unique_live_address_field: true, field_identity: 60u64, view_fields_start: 0u64, view_fields_len: 1u64 }];
+    require_true(|ffp|::resolve_access_view_function_field(106u64, 0u64, @zero_plan[..], @zero_vf[..]).status == |ffp|::AV_ERR_WIDTH_MISMATCH);
 
     // 2. DenseMachineSet inline bitset + sorted overflow insertion & dedup.
     mutable words: [u64; 2] = [0u64, 0u64];
@@ -1293,6 +1350,31 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
         @mutable type_worklist[..]
     ));
     ops[1u64].boundary_id = 900u32;
+
+    // 3b. Negative twin 1b: locally constructing carrier_type_id (78u32) fails closed in CSR path too.
+    ops[0u64].result_type_id = 78u32;
+    require_true(!|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+        80u64,
+        0u32,
+        @call_edges[..],
+        @ops[..],
+        80u64,
+        @type_edges[..],
+        78u32,
+        79u32,
+        @allowed[..],
+        @mutable call_offsets[..],
+        @mutable call_cursors[..],
+        @mutable call_targets[..],
+        @mutable reachable_machines[..],
+        @mutable machine_worklist[..],
+        @mutable type_offsets[..],
+        @mutable type_cursors[..],
+        @mutable type_targets[..],
+        @mutable type_visit_gen[..],
+        @mutable type_worklist[..]
+    ));
+    ops[0u64].result_type_id = 0u32;
 
     // 4. Negative twin 2: linking type 78 -> extent 79 causes single-pass pair check to fail closed.
     type_edges[78u64] = |prov|::StructuralTypeEdge { parent_type_id: 78u32, child_type_id: 79u32 };

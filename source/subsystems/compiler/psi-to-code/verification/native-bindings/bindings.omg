@@ -18,6 +18,7 @@ public const ADMIT_EFFECT_BEHAVIOR_MISMATCH: u8 = 6;
 public const ADMIT_PARAM_ROSTER_MISMATCH: u8 = 7;
 public const ADMIT_OMITTED_RESULT_NOT_UNIT: u8 = 8;
 public const ADMIT_SIGNATURE_MISSING: u8 = 9;
+public const ADMIT_RESULT_TYPE_INVALID: u8 = 10;
 
 public data RetainedBindingDigestRow [copy] {
     boundary_id: u64;
@@ -420,9 +421,13 @@ public machine validate_binding_contract(
                                                             match !c.method_has_result && (!c.result_is_unit || c.method_result_type_valid) {
                                                                 true -> ADMIT_OMITTED_RESULT_NOT_UNIT,
                                                                 _ ->
-                                                                    match !c.signature_nonzero || (!c.is_specialized && !c.signature_matches) {
-                                                                        true -> ADMIT_SIGNATURE_MISSING,
-                                                                        _ -> ADMIT_OK
+                                                                    match c.is_specialized && c.method_has_result && !c.method_result_type_valid {
+                                                                        true -> ADMIT_RESULT_TYPE_INVALID,
+                                                                        _ ->
+                                                                            match !c.signature_nonzero || (!c.is_specialized && !c.signature_matches) {
+                                                                                true -> ADMIT_SIGNATURE_MISSING,
+                                                                                _ -> ADMIT_OK
+                                                                            }
                                                                     }
                                                             }
                                                     }
