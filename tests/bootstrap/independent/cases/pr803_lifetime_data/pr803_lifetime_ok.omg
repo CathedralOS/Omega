@@ -1,0 +1,7 @@
+public data View<'library> [copy] { bytes: @'library [u8]; count: u64; }
+public data Access<'library> [copy] { case Local; case Application(registered: bool8, view: View<'library>); }
+public data Entries<'stage> [copy] { case Empty; case Captured(bytes: @'stage [u8], primary: u64); }
+public data Origin<'stage, 'library> [copy] { case Build; case Bound(entries: Entries<'stage>, access: Access<'library>); }
+public data Slabs<'pages> { buf: @'pages mutable [u8]; }
+public data Loan<'pages> { case Idle; case Active(slabs: Slabs<'pages>); }
+machine main() -> u8 { 42 }

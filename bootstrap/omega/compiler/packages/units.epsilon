@@ -107,6 +107,7 @@ data OmegaConstructionDirectory {
     types: [OmegaConstructionDeclaration; 16384];
     data_empty: [i32; 16384];
     data_lifetime_counts: [i32; 16384];
+    data_lifetime_only: [i32; 16384];
     services: [OmegaConstructionDeclaration; 4096];
     traits: [OmegaConstructionDeclaration; 4096];
     domains: [OmegaConstructionDeclaration; 4096];
@@ -508,6 +509,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         self.construction.types[global].is_public = row.is_public;
         self.construction.data_empty[global] = self.empty_record(row);
         self.construction.data_lifetime_counts[global] = row.lifetime_count;
+        self.construction.data_lifetime_only[global] = self.lifetime_only_row(row);
         transition true { true -> data_item(unit, index + 1) }
     }
     // Retain the signature in its declaring file. Check lifetimes before
@@ -1112,7 +1114,7 @@ machine OmegaScalarCompiler::construction_field_array(@mutable self, source: @[u
 
 // A signature or field that outlives its file retains the resolved element and extent.
 machine OmegaScalarCompiler::retain_array_shape(@mutable self, source: @[u8], slot: i32, array: i32) -> i32 {
-    self.construction.arrays[slot].element = self.array_element_kind(source, array);
+    self.construction.arrays[slot].element = self.scoped_array_element_kind(source, array);
     self.construction.arrays[slot].count = self.array_count(source, array);
     return 16384 + slot;
 }
@@ -1151,8 +1153,10 @@ machine OmegaScalarCompiler::construction_element_supported(@mutable self, sourc
 machine OmegaScalarCompiler::construction_value_type(@mutable self, source: @[u8], index: i32) -> i32 {
     transition self.parser.type_references[index].kind {
         OmegaTypeReferenceKind::Named -> 1
+        OmegaTypeReferenceKind::NamedWithLifetimes -> 1
         OmegaTypeReferenceKind::Applied -> 1
         OmegaTypeReferenceKind::AppliedValue -> 1
+        OmegaTypeReferenceKind::Reference -> 1
         OmegaTypeReferenceKind::Constrained -> qualified(self.parser.type_references[index])
         _ -> self.primitive_type(source, index) > 0
     }

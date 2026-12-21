@@ -216,6 +216,9 @@ data OmegaDataLayoutStatus {
     case Unbound;
     // Field offsets for an existing linear referent. Never a by-value size.
     case BorrowOnly;
+    // Verified lifetime-only data<'a> layout. Lifetimes are erased for size
+    // and offset checks only; callers must not treat Scoped as Known by-value.
+    case Scoped;
 }
 
 data OmegaResultFieldBound {
@@ -6646,6 +6649,20 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine scoped_demanded_row(index: i32, row: OmegaDataSyntax) {
+        transition (row.lifetime_count > 0) &&
+            (row.static_parameter_count == row.lifetime_count) &&
+            (row.is_opaque == 0) {
+            true -> scoped_lifetime_multiplicity(index, row)
+            _ -> scoped_demanded_non_lifetime(index, row)
+        }
+    }
+    machine scoped_lifetime_multiplicity(index: i32, row: OmegaDataSyntax) {
+        transition row.multiplicity {
+            OmegaDataMultiplicity::Linear -> incomplete(4, row.start)
+            _ -> check_scoped_demanded_data(index + 1)
+        }
+    }
+    machine scoped_demanded_non_lifetime(index: i32, row: OmegaDataSyntax) {
         transition row.static_parameter_count > 0 {
             true -> template(index, row)
             _ -> field_scope(index, row)
@@ -9575,6 +9592,180 @@ machine OmegaScalarCompiler::has_known_layout(@mutable self, index: i32) -> i32 
     }
 }
 
+machine OmegaScalarCompiler::has_scoped_layout(@mutable self, index: i32) -> i32 {
+    transition self.data_layouts[index] {
+        OmegaDataLayoutStatus::Scoped -> 1
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::lifetime_only_row(@mutable self, row: OmegaDataSyntax) -> i32 {
+    transition (row.lifetime_count > 0) && (row.static_parameter_count == row.lifetime_count) && (row.is_opaque == 0) {
+        true -> multiplicity()
+        _ -> 0
+    }
+    machine multiplicity() {
+        transition row.multiplicity {
+            OmegaDataMultiplicity::Linear -> 0
+            _ -> 1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::data_is_lifetime_only(@mutable self, index: i32) -> i32 {
+    transition (index >= 0) && (index < self.parser.data_count) {
+        true -> lookup()
+        _ -> 0
+    }
+    machine lookup() {
+        transition self.construction.active {
+            1 -> self.construction.data_lifetime_only[index]
+            _ -> self.lifetime_only_row(self.parser.data_items[index])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::scoped_reference_valid(@mutable self, kind: i32) -> i32 {
+    return (kind >= 4000000) && (kind < 7000000) &&
+        ((omega_slice_element(kind) > 0) || (self.reference_target(kind) > 0));
+}
+
+machine OmegaScalarCompiler::field_type_size_for(@mutable self, source: @[u8], owner: i32, kind: i32) -> i32 {
+    transition self.data_is_lifetime_only(owner) {
+        1 -> self.scoped_field_type_size(source, kind)
+        _ -> self.field_type_size(source, kind)
+    }
+}
+
+machine OmegaScalarCompiler::scoped_array_element_kind(@mutable self, source: @[u8], array: i32) -> i32 {
+    transition self.uses_stored_array_shape(array) {
+        true -> self.construction.arrays[array - 16384].element
+        _ -> element(self.parser.type_references[self.array_syntax(array)].payload0)
+    }
+    machine element(index: i32) {
+        transition self.parser.type_references[index].kind {
+            OmegaTypeReferenceKind::NamedWithLifetimes -> self.stored_field_type(source, index)
+            _ -> self.array_element_kind(source, array)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::scoped_field_type_size(@mutable self, source: @[u8], kind: i32) -> i32 {
+    transition true { true -> visit(kind, self.layout_depth) }
+    machine visit(element: i32, depth: i32) {
+        transition depth < 64 {
+            true -> inspect(element, depth + 1)
+            _ -> 0
+        }
+    }
+    machine inspect(element: i32, depth: i32) {
+        transition (element >= 1000000) && (element - 1000000 < self.parser.data_count + self.application_count) {
+            true -> form(element - 1000000, depth, self.layout_depth)
+            _ -> array(self.fixed_array_row(element), depth)
+        }
+    }
+    machine array(row: i32, depth: i32) {
+        transition row >= 0 {
+            true -> child(self.scoped_array_element_kind(source, row), self.array_count(source, row), depth)
+            _ -> self.type_size(source, kind)
+        }
+    }
+    machine child(element: i32, count: i32, depth: i32) {
+        transition (count >= 0) && (element != 8) && (element != 2) {
+            true -> visit_array(element, count, depth)
+            _ -> scoped_array_size(count, element)
+        }
+    }
+    machine visit_array(element: i32, count: i32, depth: i32) {
+        transition (count >= 0) && (element > 0) && (self.visit_array_element(source, element, depth, self.layout_depth) > 0) {
+            true -> omega_array_storage_size(count, self.scoped_element_stride(source, element))
+            _ -> 0
+        }
+    }
+    machine scoped_array_size(count: i32, element: i32) {
+        transition (count >= 0) && (element == 8) {
+            true -> omega_array_storage_size(count, 1)
+            _ -> 0
+        }
+    }
+    machine form(index: i32, depth: i32, outer_depth: i32) {
+        self.layout_depth = depth;
+        let ready: i32 = self.layout_data(source, index);
+        self.layout_depth = outer_depth;
+        transition ready {
+            1 -> nominal_size(index)
+            _ -> 0
+        }
+    }
+    machine nominal_size(index: i32) {
+        transition (self.has_known_layout(index) == 1) || (self.has_scoped_layout(index) == 1) {
+            true -> self.data_sizes[index]
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::visit_array_element(@mutable self, source: @[u8], element: i32, depth: i32, outer_depth: i32) -> i32 {
+    self.layout_depth = depth;
+    let size: i32 = self.scoped_field_type_size(source, element);
+    self.layout_depth = outer_depth;
+    return size;
+}
+
+machine OmegaScalarCompiler::scoped_element_stride(@mutable self, source: @[u8], element: i32) -> i32 {
+    transition (element >= 1000000) && (element - 1000000 < self.parser.data_count + self.application_count) {
+        true -> self.scoped_nominal_stride(element - 1000000)
+        _ -> self.array_element_stride(source, element)
+    }
+}
+
+machine OmegaScalarCompiler::scoped_nominal_stride(@mutable self, index: i32) -> i32 {
+    transition (self.has_known_layout(index) == 1) || (self.has_scoped_layout(index) == 1) {
+        true -> self.data_sizes[index]
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::scoped_type_copy(@mutable self, source: @[u8], kind: i32) -> i32 {
+    transition (kind >= 4000000) && (kind < 5000000) && (self.scoped_reference_valid(kind) == 1) {
+        true -> 1
+        _ -> non_shared_ref()
+    }
+    machine non_shared_ref() {
+        transition kind >= 5000000 {
+            true -> 0
+            _ -> nominal_or_array()
+        }
+    }
+    machine nominal_or_array() {
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> self.data_copy[kind - 1000000]
+            _ -> array_or_scalar()
+        }
+    }
+    machine array_or_scalar() {
+        let row: i32 = self.fixed_array_row(kind);
+        transition row >= 0 {
+            true -> self.scoped_type_copy(source, self.scoped_array_element_kind(source, row))
+            _ -> self.type_copy(source, kind)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::scoped_nominal_ok(@mutable self, source: @[u8], kind: i32) -> i32 {
+    transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
+        true -> self.has_scoped_layout(kind - 1000000)
+        _ -> array_or_zero()
+    }
+    machine array_or_zero() {
+        let row: i32 = self.fixed_array_row(kind);
+        transition row >= 0 {
+            true -> self.scoped_nominal_ok(source, self.scoped_array_element_kind(source, row))
+            _ -> 0
+        }
+    }
+}
+
 // Only completed layout evidence identifies an uninhabited type. The name
 // (including the spelling Never) and an unresolved or failed layout cannot.
 machine OmegaScalarCompiler::uninhabited_type(@mutable self, kind: i32) -> i32 {
@@ -9828,13 +10019,31 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
     machine kind(slot: i32, limit: i32, size: i32, kind: i32) {
         transition (kind > 0) && (kind != 2) && (kind < 4000000) {
             true -> extent(slot, limit, size, kind, self.field_type_size(source, kind))
+            _ -> scoped_kind(slot, limit, size, kind)
+        }
+    }
+    machine scoped_kind(slot: i32, limit: i32, size: i32, kind: i32) {
+        transition (self.data_is_lifetime_only(owner) == 1) && (self.scoped_reference_valid(kind) == 1) {
+            true -> extent(slot, limit, size, kind, self.type_size(source, kind))
             _ -> unsupported(slot)
         }
     }
     machine extent(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
         transition (extent > 0) && (extent <= omega_layout_limit() - size) {
             true -> multiplicity(slot, limit, size, kind, extent)
+            _ -> scoped_extent(slot, limit, size, kind)
+        }
+    }
+    machine scoped_extent(slot: i32, limit: i32, size: i32, kind: i32) {
+        transition self.data_is_lifetime_only(owner) == 1 {
+            true -> scoped_measure(slot, limit, size, kind, self.scoped_field_type_size(source, kind))
             _ -> loan_candidate(slot, limit, size, kind)
+        }
+    }
+    machine scoped_measure(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition (extent > 0) && (extent <= omega_layout_limit() - size) {
+            true -> multiplicity(slot, limit, size, kind, extent)
+            _ -> unsupported(slot)
         }
     }
     // A payload with a loan layout has no owned size. Only its checked
@@ -9859,6 +10068,18 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
     // As in a record, a copyable container must have copyable fields.
     // An affine sum may own a completed record or sum in its active case.
     machine multiplicity(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition self.data_is_lifetime_only(owner) == 1 {
+            true -> scoped_copy(slot, limit, size, kind, extent)
+            _ -> plain_copy(slot, limit, size, kind, extent)
+        }
+    }
+    machine scoped_copy(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition self.scoped_type_copy(source, kind) {
+            1 -> retain(slot, limit, size, kind, extent)
+            _ -> owned(slot, limit, size, kind, extent)
+        }
+    }
+    machine plain_copy(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
         transition self.type_copy(source, kind) {
             1 -> retain(slot, limit, size, kind, extent)
             _ -> owned(slot, limit, size, kind, extent)
@@ -9871,7 +10092,9 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         }
     }
     machine nominal(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
-        transition (self.affine_record(kind) == 1) || (self.inhabited_sum(kind) == 1) {
+        transition (self.affine_record(kind) == 1) || (self.inhabited_sum(kind) == 1) ||
+            ((self.data_is_lifetime_only(owner) == 1) &&
+                ((self.scoped_nominal_ok(source, kind) == 1) || (kind >= 5000000))) {
             true -> retain(slot, limit, size, kind, extent)
             _ -> unsupported(slot)
         }
@@ -9947,6 +10170,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine status_check() {
         transition self.data_layouts[index] {
             OmegaDataLayoutStatus::Known -> 1
+            OmegaDataLayoutStatus::Scoped -> 1
             OmegaDataLayoutStatus::BorrowOnly -> 1
             OmegaDataLayoutStatus::Unbound -> 1
             OmegaDataLayoutStatus::Visiting -> unsupported()
@@ -10080,6 +10304,16 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     }
     machine complete_sum(copyable: i32) {
         self.data_copy[index] = copyable;
+        transition self.data_is_lifetime_only(index) {
+            1 -> scoped_done()
+            _ -> known_done()
+        }
+    }
+    machine scoped_done() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Scoped;
+        return 1;
+    }
+    machine known_done() {
         self.data_layouts[index] = OmegaDataLayoutStatus::Known;
         return 1;
     }
@@ -10123,7 +10357,13 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         self.field_upper_bounds[slot] = -1;
         self.extent_peers[slot] = -1;
         transition (kind > 0) && (kind != 2) && (kind < 4000000) {
-            true -> field_size(offset, size, slot, self.field_type_size(source, kind))
+            true -> field_size(offset, size, slot, self.field_type_size_for(source, index, kind))
+            _ -> scoped_field_kind(offset, size, slot, kind)
+        }
+    }
+    machine scoped_field_kind(offset: i32, size: i32, slot: i32, kind: i32) {
+        transition (self.data_is_lifetime_only(index) == 1) && (self.scoped_reference_valid(kind) == 1) {
+            true -> field_size(offset, size, slot, self.type_size(source, kind))
             _ -> unsupported()
         }
     }
@@ -10192,6 +10432,18 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine copy_field(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition self.data_is_lifetime_only(index) == 1 {
+            true -> scoped_copy_field(offset, size, slot, extent)
+            _ -> plain_copy_field(offset, size, slot, extent)
+        }
+    }
+    machine scoped_copy_field(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition self.scoped_type_copy(source, self.field_types[slot]) {
+            1 -> field(offset + 1, size + extent)
+            _ -> unsupported()
+        }
+    }
+    machine plain_copy_field(offset: i32, size: i32, slot: i32, extent: i32) {
         transition self.type_copy(source, self.field_types[slot]) {
             1 -> field(offset + 1, size + extent)
             _ -> unsupported()
@@ -10328,6 +10580,16 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine borrow_only() { self.data_layouts[index] = OmegaDataLayoutStatus::BorrowOnly; return 1; }
     machine known(copyable: i32) {
         self.data_copy[index] = copyable;
+        transition self.data_is_lifetime_only(index) {
+            1 -> scoped_record()
+            _ -> known_record()
+        }
+    }
+    machine scoped_record() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Scoped;
+        return 1;
+    }
+    machine known_record() {
         self.data_layouts[index] = OmegaDataLayoutStatus::Known;
         return 1;
     }

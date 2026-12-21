@@ -795,6 +795,17 @@ machine OmegaScalarCompiler::stored_field_type(@mutable self, source: @[u8], ind
     machine field(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Constrained -> qualification(row, self.qualified_loan_domain(source, row))
+            OmegaTypeReferenceKind::NamedWithLifetimes -> lifetime_data(row)
+            OmegaTypeReferenceKind::Reference -> self.reference_carrier(source, row)
+            _ -> 0
+        }
+    }
+    machine lifetime_data(row: OmegaTypeReferenceSyntax) {
+        let target: i32 = self.resolve_data(source, row.payload0, row.payload1);
+        transition (target >= 0) && (row.payload3 > 0) &&
+            (row.payload3 == self.data_lifetime_count(target)) &&
+            (self.data_is_lifetime_only(target) == 1) {
+            true -> 1000000 + target
             _ -> 0
         }
     }
@@ -858,6 +869,7 @@ machine OmegaScalarCompiler::intern_record_application(@mutable self, owner: i32
         self.parser.data_items[slot] = self.parser.data_items[owner];
         self.construction.types[slot] = self.construction.types[owner];
         self.construction.data_lifetime_counts[slot] = 0;
+        self.construction.data_lifetime_only[slot] = 0;
         self.construction.data_empty[slot] = 0;
         self.demand.types[slot] = 1;
         self.record_templates[slot] = OmegaRecordTemplate::None;

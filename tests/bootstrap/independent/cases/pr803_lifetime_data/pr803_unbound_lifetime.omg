@@ -1,0 +1,2 @@
+data Bad<'a> { bytes: @'missing [u8]; }
+machine main() -> u8 { 42 }

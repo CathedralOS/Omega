@@ -893,8 +893,8 @@ machine populate_all(
         "indexed-scoped-payload",
         "use part1.omg;data Result<'a>{case Selected(value: |part1|::View<'a>);}machine main()->u8{42}",
         later,
-        false,
-        2i32
+        true,
+        42i32
     );
     let s03: |run|::StoreAndEncoderOutcome = add_later_file_case(indexed_signatures(move scoped));
     let s04: |run|::StoreAndEncoderOutcome = step_single_exit(move s03, "named-const-sum-bound", sum_bound_ok);
