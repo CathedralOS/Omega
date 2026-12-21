@@ -905,6 +905,8 @@ public machine compute_sha256_hex(
     }
 }
 
+// Match support_sum_region in Delta's emission/support.gamma. The
+// support table stores the low 64 bits of the base-257 accumulation.
 public machine member_sum(
     bytes: @[u8]
 ) -> u64
@@ -922,7 +924,7 @@ public machine member_sum(
         transition index < bytes.length {
             false -> accumulator,
             true -> {
-                let next_val: u64 = (accumulator *| 257u64) +| (bytes[index] as u64);
+                let next_val: u64 = (accumulator *% 257u64) +% (bytes[index] as u64);
                 step(bytes, index + 1u64, next_val)
             }
         }
