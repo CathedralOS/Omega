@@ -1,11 +1,5 @@
-// 1:1 port of `02_allocate/03_selected-instructions-to-bound-framed-machine`
-// post-allocation declared-form optimization (`post_allocation/optimization.rs`):
-// 1. `extra_units`: bitmask difference of optimizer form defs/clobbers vs baseline.
-// 2. `compute_block_and_suffix_effects`: single backward pass per block respecting
-//    `may_preserve_clobbers` (`FrameAddress` / `Load*Frame` / `Store*Frame`).
-// 3. `compute_unit_liveness_worklist`: O(B + E) reverse-CFG worklist propagation
-//    from `Reads` blocks through `Transparent` predecessors.
-// 4. `is_live_after`: O(1) suffix-effect + successor `live_in` query.
+// Backward suffix effects and reverse-CFG liveness over block offsets and
+// successor targets. Invalid graphs conservatively keep all units live.
 
 public const EFFECT_TRANSPARENT: u8 = 0u8;
 public const EFFECT_KILLS: u8 = 1u8;
@@ -16,11 +10,6 @@ public data InstUnitDesc [copy] {
     unit_defs_mask: u64;
     unit_clobbers_mask: u64;
     may_preserve_clobbers: bool8;
-}
-
-public data CfgEdge [copy] {
-    src: u32;
-    dst: u32;
 }
 
 public machine extra_units_mask(
@@ -48,138 +37,6 @@ public machine inst_rewrites_every(
     units_mask != 0u64 && (kill_mask & units_mask) == units_mask
 }
 
-machine suffix_effects_loop(
-    insts: @[InstUnitDesc],
-    units_mask: u64,
-    remaining: u64,
-    running: u8,
-    suffix_out: @mutable [u8]
-) -> u8
-    requires remaining <= insts.length && insts.length <= suffix_out.length
-    terminates by remaining {
-    transition remaining > 0u64 {
-        true -> {
-            let idx: u64 = remaining - 1u64;
-            suffix_out[idx] = running;
-            let inst: InstUnitDesc = insts[idx];
-            let next_running: u8 = match inst_reads_any(inst, units_mask) {
-                true -> EFFECT_READS,
-                _ -> {
-                    match inst_rewrites_every(inst, units_mask) {
-                        true -> EFFECT_KILLS,
-                        _ -> running
-                    }
-                }
-            };
-            suffix_effects_loop(insts, units_mask, idx, next_running, suffix_out)
-        },
-        _ -> running
-    }
-}
-
-public machine compute_block_and_suffix_effects(
-    insts: @[InstUnitDesc],
-    units_mask: u64,
-    suffix_out: @mutable [u8]
-) -> u8
-    requires insts.length <= suffix_out.length {
-    suffix_effects_loop(insts, units_mask, insts.length, EFFECT_TRANSPARENT, suffix_out)
-}
-
-// =========================================================================
-// O(B + E) reverse-CFG worklist for UnitLivenessTable::compute
-// =========================================================================
-
-machine seed_reads_loop(
-    block_effects: @[u8],
-    idx: u64,
-    live_in: @mutable [bool8],
-    worklist: @mutable [u32],
-    wl_len: u64
-) -> u64
-    requires idx <= block_effects.length && block_effects.length <= live_in.length && wl_len <= worklist.length
-    ensures result <= worklist.length
-    terminates by block_effects.length - idx {
-    transition idx < block_effects.length {
-        true -> {
-            match block_effects[idx] == EFFECT_READS {
-                true -> {
-                    live_in[idx] = true;
-                    match wl_len < worklist.length && idx <= 4294967294u64 {
-                        true -> {
-                            worklist[wl_len] = idx as u32;
-                            seed_reads_loop(block_effects, idx + 1u64, live_in, worklist, wl_len + 1u64)
-                        },
-                        _ -> seed_reads_loop(block_effects, idx + 1u64, live_in, worklist, wl_len)
-                    }
-                },
-                _ -> {
-                    live_in[idx] = false;
-                    seed_reads_loop(block_effects, idx + 1u64, live_in, worklist, wl_len)
-                }
-            }
-        },
-        _ -> wl_len
-    }
-}
-
-machine propagate_preds_loop(
-    block_effects: @[u8],
-    edges: @[CfgEdge],
-    succ_node: u32,
-    edge_idx: u64,
-    live_in: @mutable [bool8],
-    worklist: @mutable [u32],
-    wl_len: u64
-) -> u64
-    requires edge_idx <= edges.length && block_effects.length <= live_in.length && wl_len <= worklist.length
-    ensures result <= worklist.length
-    terminates by edges.length - edge_idx {
-    transition edge_idx < edges.length {
-        true -> {
-            let e: CfgEdge = edges[edge_idx];
-            let pred: u64 = e.src as u64;
-            match e.dst == succ_node && pred < block_effects.length {
-                true -> {
-                    match block_effects[pred] == EFFECT_TRANSPARENT && !live_in[pred] && wl_len < worklist.length {
-                        true -> {
-                            live_in[pred] = true;
-                            worklist[wl_len] = e.src;
-                            propagate_preds_loop(block_effects, edges, succ_node, edge_idx + 1u64, live_in, worklist, wl_len + 1u64)
-                        },
-                        _ -> propagate_preds_loop(block_effects, edges, succ_node, edge_idx + 1u64, live_in, worklist, wl_len)
-                    }
-                },
-                _ -> propagate_preds_loop(block_effects, edges, succ_node, edge_idx + 1u64, live_in, worklist, wl_len)
-            }
-        },
-        _ -> wl_len
-    }
-}
-
-machine worklist_loop(
-    block_effects: @[u8],
-    edges: @[CfgEdge],
-    live_in: @mutable [bool8],
-    worklist: @mutable [u32],
-    q_head: u64,
-    q_tail: u64
-)
-    requires block_effects.length <= live_in.length && q_head <= q_tail && q_tail <= worklist.length
-    terminates by worklist.length - q_head {
-    transition q_head < q_tail {
-        true -> {
-            let node: u32 = worklist[q_head];
-            let next_tail: u64 = propagate_preds_loop(block_effects, edges, node, 0u64, live_in, worklist, q_tail);
-            match q_head + 1u64 <= next_tail && next_tail <= worklist.length {
-                true -> worklist_loop(block_effects, edges, live_in, worklist, q_head + 1u64, next_tail),
-                false -> {}
-            }
-        },
-        _ -> {}
-    }
-}
-
 machine block_effects_valid_loop(
     block_effects: @[u8],
     idx: u64
@@ -193,25 +50,6 @@ machine block_effects_valid_loop(
                 true -> block_effects_valid_loop(block_effects, idx + 1u64),
                 false -> false
             }
-    }
-}
-
-machine cfg_edges_valid_loop(
-    block_count: u64,
-    edges: @[CfgEdge],
-    idx: u64
-) -> bool8
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    transition idx < edges.length {
-        false -> true,
-        true -> {
-            let e: CfgEdge = edges[idx];
-            match (e.src as u64) < block_count && (e.dst as u64) < block_count {
-                true -> cfg_edges_valid_loop(block_count, edges, idx + 1u64),
-                false -> false
-            }
-        }
     }
 }
 
@@ -230,95 +68,6 @@ machine fill_all_live_loop(
         }
     }
 }
-
-public machine compute_unit_liveness_worklist(
-    block_effects: @[u8],
-    edges: @[CfgEdge],
-    live_in_out: @mutable [bool8]
-)
-    requires block_effects.length <= 16u64 && block_effects.length <= live_in_out.length {
-    match !block_effects_valid_loop(block_effects, 0u64) || !cfg_edges_valid_loop(block_effects.length, edges, 0u64) {
-        true -> {
-            fill_all_live_loop(live_in_out, block_effects.length, 0u64);
-        },
-        false -> {
-            mutable worklist: [u32; 16] = [
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32
-            ];
-            let wl_len: u64 = seed_reads_loop(block_effects, 0u64, live_in_out, @mutable worklist[..], 0u64);
-            match wl_len > 0u64 && edges.length > 0u64 {
-                true -> {
-                    worklist_loop(block_effects, edges, live_in_out, @mutable worklist[..], 0u64, wl_len);
-                },
-                false -> {}
-            };
-        }
-    };
-}
-
-machine any_succ_live_loop(
-    block_id: u32,
-    edges: @[CfgEdge],
-    live_in: @[bool8],
-    idx: u64
-) -> bool8
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    transition idx < edges.length {
-        true -> {
-            let e: CfgEdge = edges[idx];
-            let dst64: u64 = e.dst as u64;
-            let succ_live: bool8 = match dst64 < live_in.length {
-                true -> live_in[dst64],
-                false -> true
-            };
-            match e.src == block_id && succ_live {
-                true -> true,
-                _ -> any_succ_live_loop(block_id, edges, live_in, idx + 1u64)
-            }
-        },
-        _ -> false
-    }
-}
-
-public machine is_live_after_instruction(
-    block_id: u32,
-    suffix_effect: u8,
-    edges: @[CfgEdge],
-    live_in: @[bool8]
-) -> bool8 {
-    match suffix_effect == EFFECT_READS {
-        true -> true,
-        _ ->
-            match suffix_effect == EFFECT_KILLS {
-                true -> false,
-                _ ->
-                    match suffix_effect == EFFECT_TRANSPARENT {
-                        true -> any_succ_live_loop(block_id, edges, live_in, 0u64),
-                        _ -> true
-                    }
-            }
-    }
-}
-
-// =========================================================================
-// Unbounded flat-CSR UnitLivenessTable (1:1 mirror of Rust optimization.rs)
-// =========================================================================
 
 machine suffix_effects_range_loop(
     insts: @[InstUnitDesc],
@@ -441,6 +190,13 @@ machine seed_csr_worklist_loop(
     }
 }
 
+public machine valid_successors(
+    block_count: u64,
+    targets: @[u32]
+) -> bool8 {
+    validate_succ_targets_range_loop(block_count, targets, 0u64, targets.length)
+}
+
 machine validate_succ_targets_range_loop(
     block_count: u64,
     succ_targets: @[u32],
@@ -475,7 +231,7 @@ machine validate_succ_csr_loop(
             transition start <= end && end <= succ_targets.length {
                 false -> false,
                 true ->
-                    match validate_succ_targets_range_loop(block_count, succ_targets, start, end) {
+                    match valid_successors(block_count, @succ_targets[start..end]) {
                         false -> false,
                         true -> validate_succ_csr_loop(block_count, succ_offsets, succ_targets, block_idx + 1u64)
                     }
