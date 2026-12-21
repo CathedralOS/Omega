@@ -1,7 +1,7 @@
 use filesystem/platforms/posix/filesystem_host.omg as raw_fs;
 use window/platforms/windows/gui_host.omg as gui;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
@@ -32,7 +32,7 @@ public boundary trait WindowsGuiIo {
         instance: u64,
         creation_data: u64
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
 
     machine foreground_window(
     ) -> u64
@@ -46,7 +46,7 @@ public boundary trait WindowsGuiIo {
     machine destroy_window(
         window: u64
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
 
     machine peek_message(
         message: @mutable |gui|::WindowsMessage,
@@ -55,7 +55,7 @@ public boundary trait WindowsGuiIo {
         maximum: u32,
         remove: u32
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
 
     machine translate_message(
         message: @|gui|::WindowsMessage
@@ -65,7 +65,7 @@ public boundary trait WindowsGuiIo {
     machine dispatch_message(
         message: @|gui|::WindowsMessage
     ) -> i64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
 
     machine key_state(
         virtual_key: u32
@@ -83,13 +83,13 @@ public boundary trait WindowsGuiIo {
     machine get_dc(
         window: u64
     ) -> u64
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+        reaches |presentation|::SurfacePresentation;
 
     machine release_dc(
         window: u64,
         device: u64
     ) -> i32
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+        reaches |presentation|::SurfacePresentation;
 
     machine client_rectangle(
         window: u64,
@@ -112,7 +112,7 @@ public boundary trait WindowsGuiIo {
         usage: u32,
         raster_operation: u32
     ) -> i32
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+        reaches |presentation|::SurfacePresentation;
 
     machine stretch_dibits_4096(
         device: u64,
@@ -129,7 +129,7 @@ public boundary trait WindowsGuiIo {
         usage: u32,
         raster_operation: u32
     ) -> i32
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+        reaches |presentation|::SurfacePresentation;
 }
 
 machine windows_gui_native_key_state(
@@ -154,7 +154,7 @@ machine windows_gui_native_window_create(
     width: i32,
     height: i32
 ) -> u64
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     transition class_name.length > 0 && title.length > 0 {
         true -> terminated(class_name, title, style, x, y, width, height),
         _ -> (0)
@@ -210,7 +210,7 @@ machine windows_gui_native_is_window(
 machine windows_gui_native_window_destroy(
     window: u64
 ) -> bool
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let answer: i32 = WindowsGuiIo::destroy_window(window);
     answer != 0
 }
@@ -218,7 +218,7 @@ machine windows_gui_native_window_destroy(
 machine windows_gui_native_pump_message(
     message: @mutable |gui|::WindowsMessage
 ) -> bool
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let answer: i32 = WindowsGuiIo::peek_message(message, 0, 0, 0, 1);
     transition answer != 0 {
         true -> dispatch(message),
@@ -239,7 +239,7 @@ machine windows_gui_native_pump_message(
 machine windows_gui_native_get_dc(
     window: u64
 ) -> u64
-    reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
+    reaches |presentation|::SurfacePresentation {
     WindowsGuiIo::get_dc(window)
 }
 
@@ -247,7 +247,7 @@ machine windows_gui_native_release_dc(
     window: u64,
     device: u64
 ) -> i32
-    reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
+    reaches |presentation|::SurfacePresentation {
     WindowsGuiIo::release_dc(window, device)
 }
 
@@ -274,7 +274,7 @@ machine windows_gui_native_stretch_dibits(
     usage: u32,
     raster_operation: u32
 ) -> i32
-    reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
+    reaches |presentation|::SurfacePresentation {
     WindowsGuiIo::stretch_dibits(
         device,
         destination_x,
@@ -301,7 +301,7 @@ machine windows_gui_native_window_create_client(
     width: i32,
     height: i32
 ) -> u64
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     mutable rectangle: |gui|::WindowsRectangle = |gui|::WindowsRectangle { left: 0, top: 0, right: width, bottom: height };
     let adjusted: i32 = WindowsGuiIo::adjust_rectangle(@mutable rectangle, style, 0, 0);
     let outer_width: i64 = (rectangle.right as i64) - (rectangle.left as i64);
@@ -336,7 +336,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
         width: i32,
         height: i32
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
         windows_gui_native_window_create(class_name, title, style, x, y, width, height)
     }
 
@@ -356,21 +356,21 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     machine window_destroy(
         window: u64
     ) -> bool
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
         windows_gui_native_window_destroy(window)
     }
 
     machine pump_message(
         message: @mutable |gui|::WindowsMessage
     ) -> bool
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
         windows_gui_native_pump_message(message)
     }
 
     machine get_dc(
         window: u64
     ) -> u64
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
+        reaches |presentation|::SurfacePresentation {
         windows_gui_native_get_dc(window)
     }
 
@@ -378,7 +378,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
         window: u64,
         device: u64
     ) -> i32
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
+        reaches |presentation|::SurfacePresentation {
         windows_gui_native_release_dc(window, device)
     }
 
@@ -405,7 +405,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
         usage: u32,
         raster_operation: u32
     ) -> i32
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
+        reaches |presentation|::SurfacePresentation {
         windows_gui_native_stretch_dibits(
             device,
             destination_x,
@@ -438,7 +438,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
         usage: u32,
         raster_operation: u32
     ) -> i32
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
+        reaches |presentation|::SurfacePresentation {
         WindowsGuiIo::stretch_dibits_4096(
             device,
             destination_x,
@@ -465,7 +465,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
         width: i32,
         height: i32
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
         windows_gui_native_window_create_client(class_name, title, style, x, y, width, height)
     }
 

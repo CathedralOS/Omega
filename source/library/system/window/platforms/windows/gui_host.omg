@@ -98,13 +98,13 @@ public boundary trait WindowsGuiHost {
     machine get_dc(
         window: u64
     ) -> u64
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+        reaches |presentation|::SurfacePresentation;
 
     machine release_dc(
         window: u64,
         device: u64
     ) -> i32
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+        reaches |presentation|::SurfacePresentation;
 
     machine client_rectangle(
         window: u64,
@@ -128,7 +128,7 @@ public boundary trait WindowsGuiHost {
         usage: u32,
         raster_operation: u32
     ) -> i32
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+        reaches |presentation|::SurfacePresentation;
 
     machine stretch_dibits_4096(
         device: u64,
@@ -145,7 +145,7 @@ public boundary trait WindowsGuiHost {
         usage: u32,
         raster_operation: u32
     ) -> i32
-        reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+        reaches |presentation|::SurfacePresentation;
 
     // Asynchronous virtual-key state. One means the key was down at call time;
     // the raw pressed-since-last-call latch of GetAsyncKeyState is discarded.
