@@ -28,6 +28,7 @@ public data End [copy] {
     case InvalidPsi;
     case NoNativeHost;
     case RequiredNativeUnavailable;
+    case RequiresBuild;
     case Unsupported;
     case SpawnFailed;
     case EmissionFailed;
@@ -119,6 +120,18 @@ public machine write(
     ensures result <= output.length {
     // Report the participating engine first, including a successful run.
     transition {
+        psi.termination in End::Disabled && native.termination in End::Disabled ->
+            |text|::append_bytes(
+                output,
+                0,
+                "has no runnable engine (Psi interpreter: explicitly disabled by the Build group; native: explicitly disabled by the Build group); the test run is incomplete"
+            ),
+        psi.termination in End::Disabled && native.termination in End::NoNativeHost ->
+            |text|::append_bytes(
+                output,
+                0,
+                "has no runnable engine (Psi interpreter: explicitly disabled by the Build group; native: its target does not execute on this host); the test run is incomplete"
+            ),
         psi.termination in End::Disabled -> write_single(output, native, "native", psi, "Psi interpreter"),
         native.termination in End::Disabled -> write_single(output, psi, "Psi interpreter", native, "native"),
         _ -> write_pair(output, psi, native)
@@ -156,6 +169,11 @@ machine write_pair(
     }
 }
 
+public machine requires_build(
+) -> @[u8] {
+    "has an incomplete result on the native engine: required by the Build group but unavailable: use `omega build --tests` for required native test execution"
+}
+
 public machine required_native_unavailable(
 ) -> @[u8] {
     "has an incomplete result on the native engine: required by the Build group but unavailable: its target does not execute on this host"
@@ -186,6 +204,7 @@ machine append_failure(
         },
         report.termination in End::InvalidPsi ->
             |text|::append_bytes(output, separator(output, start), "invalid Psi execution state while running a registered test"),
+        report.termination in End::RequiresBuild -> |text|::append_bytes(output, separator(output, start), requires_build()),
         report.termination in End::RequiredNativeUnavailable -> |text|::append_bytes(output, separator(output, start), required_native_unavailable()),
         report.termination in End::NoNativeHost ->
             |text|::append_bytes(output, separator(output, start), "not run on native: its target does not execute on this host"),

@@ -1,12 +1,12 @@
-// run --tests receives the checked Build, Product and original typed-page
-// borrow. Return the group totals and fill the command-owned report.
+// The command has admitted, discovered and reported the test plan.
+// Own only the captures and the lifetime of their storage here.
+use {application_test_groups}/roster.omg;
 use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_sources.omg;
 use {application_test_groups}/entries.omg as test_entries;
 use {application_test_groups}/results.omg as outcomes;
 use {build_planning}/observations.omg as limits;
-use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
@@ -23,12 +23,9 @@ data PsiStreams {
 
 public machine execute(
     report: @mutable |outcomes|::Report,
-    selected: @[bool],
-    inputs: @|build_sources|::Workspace,
-    build_workspace: @|frontend|::Stage06Workspace,
+    roster: @|roster|::Plan,
     pages: @|build_sources|::Workspace,
     product: @|bound|::Workspace,
-    typed_pages: @[|typing|::TypedPage],
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -53,12 +50,9 @@ public machine execute(
                     let result: |test_entries|::GroupRunResult = execute_with_streams(
                         report,
                         slots,
-                        selected,
-                        inputs,
-                        build_workspace,
+                        roster,
                         pages,
                         product,
-                        typed_pages,
                         target,
                         publication,
                         artifact,
@@ -74,16 +68,13 @@ public machine execute(
     }
 }
 
-// Project both slabs only after receiving their original borrows.
+// Validate the page range before passing a source view to the interpreter.
 machine execute_with_streams(
     report: @mutable |outcomes|::Report,
     slots: @mutable [PsiStreams],
-    selected: @[bool],
-    inputs: @|build_sources|::Workspace,
-    build_workspace: @|frontend|::Stage06Workspace,
+    roster: @|roster|::Plan,
     pages: @|build_sources|::Workspace,
     product: @|bound|::Workspace,
-    typed_pages: @[|typing|::TypedPage],
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -92,23 +83,18 @@ machine execute_with_streams(
 ) -> |test_entries|::GroupRunResult
     terminates?
     crashes? Trap {
+    let start: u64 = pages.files[0].source.start;
+    let len: u64 = pages.files[0].source.len;
     transition {
-        slots.length == 0 || typed_pages.length == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        slots.length == 0 || start > pages.pool.length || len > pages.pool.length - start -> |test_entries|::GroupRunResult::DiscoveryFailed,
         _ ->
-            |test_entries|::execute_page_groups(
+            |test_entries|::execute_plan(
                 report,
                 @execution.dependencies,
-                selected,
-                @inputs.pool[..],
-                @inputs.files[0],
-                @build_workspace.parsed.roots,
-                @build_workspace.resolved,
-                @build_workspace.typed,
-                @pages.pool[..],
-                @pages.files[0],
+                roster,
+                @pages.pool[start..start + len],
                 @product.checked,
                 @pages.entry_binding,
-                @typed_pages[0],
                 target,
                 publication,
                 artifact,

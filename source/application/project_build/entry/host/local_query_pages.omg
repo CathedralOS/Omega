@@ -37,6 +37,38 @@ machine local(
     }
 }
 
+// Only a named local Build has this identity. Check the original capture
+// before assigning it to a copy. The caller keeps the input page intact.
+public data Issuer [copy] {
+    case Refused;
+    case Local(file: |custody|::SourceFile);
+}
+
+public machine issuer(
+    canonical_root: @[u8],
+    name: @[u8],
+    author: |custody|::SourceFile,
+    build_pool: @[u8]
+) -> Issuer {
+    transition {
+        !|paths|::canonical_host_root(canonical_root) || !|declarations|::project_name_is_valid(name) -> Issuer::Refused,
+        _ -> {
+            let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity {
+                digest: |identity|::package_key_identity_local_project(name, canonical_root)
+            };
+            transition {
+                !|provenance|::package_key_is_valid(owner) || !local(author, build_pool, |provenance|::DEP_SCOPE_BUILD, owner) -> Issuer::Refused,
+                _ -> {
+                    mutable file: |custody|::SourceFile = author;
+                    file.has_package_identity = true;
+                    file.package_identity = owner;
+                    Issuer::Local { file: file }
+                }
+            }
+        }
+    }
+}
+
 // The root comes from local acquisition, never from a guest path. The
 // caller must supply both captures from that same inventory. Recheck the
 // selected import before writing any of the Product pool's unused suffix.
@@ -51,21 +83,18 @@ public machine join(
     used: u64
 ) -> Pages {
     transition {
-        !|paths|::canonical_host_root(canonical_root) || !|declarations|::project_name_is_valid(name) -> Pages::Refused,
         selected.local_count != 1 || selected.used > selected.paths.length || used > product_pool.length -> Pages::Refused,
         !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], page.path, @product_pool[..used]) -> Pages::Refused,
-        _ -> {
-            let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity {
-                digest: |identity|::package_key_identity_local_project(name, canonical_root)
-            };
-            transition {
-                !|provenance|::package_key_is_valid(owner) -> Pages::Refused,
-                !local(author, build_pool, |provenance|::DEP_SCOPE_BUILD, owner) -> Pages::Refused,
-                !local(page, @product_pool[..used], |provenance|::DEP_SCOPE_PRODUCT, owner) -> Pages::Refused,
-                |custody|::text_span_eq(author.path, build_pool, page.path, @product_pool[..used]) -> Pages::Refused,
-                _ -> append(author, build_pool, page, owner, product_pool, used)
+        _ ->
+            match issuer(canonical_root, name, author, build_pool) {
+                Issuer::Refused -> Pages::Refused,
+                Issuer::Local { file } ->
+                    match {
+                        !local(page, @product_pool[..used], |provenance|::DEP_SCOPE_PRODUCT, file.package_identity) -> Pages::Refused,
+                        |custody|::text_span_eq(file.path, build_pool, page.path, @product_pool[..used]) -> Pages::Refused,
+                        _ -> append(file, build_pool, page, product_pool, used)
+                    }
             }
-        }
     }
 }
 
@@ -73,7 +102,6 @@ machine append(
     author: |custody|::SourceFile,
     inputs: @[u8],
     page: |custody|::SourceFile,
-    owner: |provenance|::PackageKeyIdentity,
     pool: @mutable [u8],
     used: u64
 ) -> Pages {
@@ -96,10 +124,8 @@ machine append(
                     build.source.start = start;
                     build.package_root = |custody|::TextSpan { .. };
                     member.package_root = build.package_root;
-                    build.has_package_identity = true;
-                    build.package_identity = owner;
                     member.has_package_identity = true;
-                    member.package_identity = owner;
+                    member.package_identity = author.package_identity;
                     match written.ok {
                         true -> Pages::Joined { build: build, member: member, used: written.next_pos },
                         false -> Pages::Refused

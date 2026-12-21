@@ -1,5 +1,5 @@
-// Resolve one registration for build --tests. Both preflight and execution
-// use the same target-specific plan, including engines disabled by Build.
+// The roster holds the target-specific schedule for one registration.
+// Both reporting and execution consume that same decision.
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/group_engines.omg as engines;
@@ -8,11 +8,25 @@ use {build_registered_tests_observations}/plan_and_wasm.omg as planner;
 
 public data Plan [copy] {
     psi: bool;
+    psi_required: bool;
     native: bool;
     // Only the Build can require an engine explicitly. Comparison has
     // its own coverage rule even when the Build permits either engine.
     native_required: bool;
     native_disabled: bool;
+}
+
+public machine for_psi(
+    registration: @|returned|::Registration,
+    target: u8
+) -> Plan {
+    let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
+    Plan {
+        psi: choice.psi != |settings|::ENGINE_POLICY_DISABLED,
+        psi_required: choice.psi == |settings|::ENGINE_POLICY_REQUIRED,
+        native_required: choice.native == |settings|::ENGINE_POLICY_REQUIRED,
+        ..
+    }
 }
 
 public machine for_build(
@@ -40,6 +54,7 @@ public machine for_build(
     // execute a desktop image for its own operating system and architecture.
     Plan {
         psi: schedule.psi_scheduled,
+        psi_required: compare || choice.psi == |settings|::ENGINE_POLICY_REQUIRED,
         native: schedule.native_scheduled && supported && target == host,
         native_required: choice.native == |settings|::ENGINE_POLICY_REQUIRED,
         native_disabled: choice.native == |settings|::ENGINE_POLICY_DISABLED
@@ -56,5 +71,31 @@ machine planner_policy(
         setting == |settings|::ENGINE_POLICY_REQUIRED -> |planner|::ENGINE_POLICY_REQUIRED,
         setting == |settings|::ENGINE_POLICY_DISABLED -> |planner|::ENGINE_POLICY_DISABLED,
         _ -> 255u8
+    }
+}
+
+// Render only the choice recorded during preflight. The native requirement
+// can come from either the Build or the comparison request.
+public machine psi_status(
+    plan: Plan
+) -> @[u8] {
+    match {
+        !plan.psi -> "explicitly disabled",
+        plan.psi_required -> "scheduled (required)",
+        _ -> "scheduled (if available)"
+    }
+}
+
+public machine native_status(
+    plan: Plan,
+    compare: bool
+) -> @[u8] {
+    let required: bool = compare || plan.native_required;
+    match {
+        plan.native_disabled -> "explicitly disabled",
+        plan.native && required -> "scheduled (required)",
+        plan.native -> "scheduled (if available)",
+        required -> "unavailable (required, its target does not execute on this host)",
+        _ -> "unavailable (if available, its target does not execute on this host)"
     }
 }

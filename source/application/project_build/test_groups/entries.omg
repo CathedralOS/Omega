@@ -1,6 +1,6 @@
-// Both commands start at admit_and_discover. Build uses its own engine
-// plan after that point. execute_page_groups is the Psi-only route,
-// returning ordered results and totals for one checked Product page.
+// admit_and_discover produces the ordered plan used by both runners.
+// execute_plan consumes a prepared plan on the Psi interpreter. Only the
+// command layer owns console output and host capture storage.
 use results.omg as outcomes;
 use stream_expectations.omg;
 use comparison_diagnostic.omg as diagnostic;
@@ -27,9 +27,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public data GroupRunResult [copy] {
-    case AdmissionRefused(status: u8);
     case DiscoveryFailed;
-    case Incomplete(group: u64, reason: |preflight|::Reason);
     case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |diagnostic|::Failure);
 }
 
@@ -38,6 +36,21 @@ public data DiscoveryOutcome [copy] {
     case DiscoveryFailed;
     case Incomplete(group: u64, reason: |preflight|::Reason);
     case Ready;
+}
+
+public machine admission_message(
+    status: u8
+) -> @[u8] {
+    match {
+        status == |policy|::DECL_OPERAND_INVALID -> "registered test group does not resolve to a checked Product declaration",
+        status == |policy|::DECL_FORMATION_MISSING -> "registered test group has no matching Build declaration",
+        status == |policy|::DECL_ACTIVATION_MISSING -> "registered test group has no returned Build activation",
+        status == |policy|::DECL_AUTHOR_INVALID -> "registered test group has an invalid Build author",
+        status == |policy|::DECL_OCCURRENCE_MISSING -> "registered test group has no matching Build occurrence",
+        status == |policy|::DECL_DUPLICATE_TEST_GROUP -> "duplicate registered test group",
+        status == |policy|::DECL_CAPACITY_EXCEEDED -> "registered test group capacity exceeded",
+        _ -> "registered test group admission refused"
+    }
 }
 
 // Admit all executed registrations on a checked single-page Product and
@@ -123,23 +136,14 @@ public machine admit_and_discover(
     }
 }
 
-// Admit all executed registrations on a checked single-page Product, discover
-// every concrete direct test satisfying each enabled group requirement, and
-// execute each test in the Psi interpreter in registration order.
-public machine execute_page_groups(
+// Always start at the first planned test, with a fresh report.
+public machine execute_plan(
     report: @mutable |outcomes|::Report,
     session: @|installed|::Session,
-    selected: @[bool],
-    build_pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    product_pool: @[u8],
-    file: @|custody|::SourceFile,
+    roster: @|roster|::Plan,
+    source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
-    page: @|typing|::TypedPage,
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8],
@@ -155,56 +159,26 @@ public machine execute_page_groups(
     terminates?
     crashes? Trap {
     report.count = 0;
-    mutable roster: |roster|::Plan;
-    transition admit_and_discover(
-            selected,
-            target,
-            |preflight|::Route::Psi,
-            session,
-            build_pool,
-            build,
-            roots,
-            resolved,
-            typed,
-            product_pool,
-            file,
-            product,
-            binding,
-            page,
-            @mutable roster
-        ) {
-        DiscoveryOutcome::AdmissionRefused { status } -> GroupRunResult::AdmissionRefused { status: status },
-        DiscoveryOutcome::DiscoveryFailed -> GroupRunResult::DiscoveryFailed,
-        DiscoveryOutcome::Incomplete { group, reason } -> GroupRunResult::Incomplete { group: group, reason: reason },
-        DiscoveryOutcome::Ready -> {
-            let start: u64 = file.source.start;
-            let len: u64 = file.source.len;
-            transition start > product_pool.length || len > product_pool.length - start {
-                true -> GroupRunResult::DiscoveryFailed,
-                false ->
-                    run_roster(
-                        report,
-                        session,
-                        @roster,
-                        @product_pool[start..start + len],
-                        product,
-                        binding,
-                        target,
-                        publication,
-                        output,
-                        work_budget,
-                        identities,
-                        declarations,
-                        metadata,
-                        tables,
-                        stdout,
-                        stderr,
-                        vm,
-                        |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
-                    )
-            }
-        }
-    }
+    run_roster(
+        report,
+        session,
+        roster,
+        source,
+        product,
+        binding,
+        target,
+        publication,
+        output,
+        work_budget,
+        identities,
+        declarations,
+        metadata,
+        tables,
+        stdout,
+        stderr,
+        vm,
+        |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
+    )
 }
 
 machine run_roster(
@@ -237,39 +211,44 @@ machine run_roster(
                 totals: totals,
                 last_failure: last_failure
             },
-        |roster|::Step::Test { requirement, symbol, after,.. } -> {
-            let artifact: |frontend|::ApplicationPublication = |frontend|::publish_checked_test(
-                source,
-                binding,
-                requirement,
-                symbol,
-                target,
-                product,
-                publication,
-                output
-            );
-            let failure: |diagnostic|::Failure = match !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 {
-                true -> |diagnostic|::Failure::PsiFailed,
-                false -> {
-                    vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
-                    let captured: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
-                        @output[..artifact.written],
-                        artifact.fingerprint,
-                        artifact.entry_machine_id,
-                        |targets|::profile_target_name(target),
-                        work_budget,
-                        identities,
-                        declarations,
-                        metadata,
-                        tables,
-                        vm,
-                        stdout,
-                        stderr
+        |roster|::Step::Test { requirement, symbol, engines, after } -> {
+            let failure: |diagnostic|::Failure = match engines.psi {
+                false -> |diagnostic|::Failure::Disabled,
+                true -> {
+                    let artifact: |frontend|::ApplicationPublication = |frontend|::publish_checked_test(
+                        source,
+                        binding,
+                        requirement,
+                        symbol,
+                        target,
+                        product,
+                        publication,
+                        output
                     );
-                    |stream_expectations|::psi(@session.groups.streams, after.registration, captured, stdout, stderr)
+                    match !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 {
+                        true -> |diagnostic|::Failure::PsiFailed,
+                        false -> {
+                            vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+                            let captured: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
+                                @output[..artifact.written],
+                                artifact.fingerprint,
+                                artifact.entry_machine_id,
+                                |targets|::profile_target_name(target),
+                                work_budget,
+                                identities,
+                                declarations,
+                                metadata,
+                                tables,
+                                vm,
+                                stdout,
+                                stderr
+                            );
+                            |stream_expectations|::psi(@session.groups.streams, after.registration, captured, stdout, stderr)
+                        }
+                    }
                 }
             };
-            let verdict: |outcomes|::Verdict = |outcomes|::for_psi(failure);
+            let verdict: |outcomes|::Verdict = |outcomes|::for_psi(failure, engines.native_required);
             transition |outcomes|::append(report, after.registration, symbol, verdict) {
                 false -> GroupRunResult::DiscoveryFailed,
                 true ->
@@ -291,7 +270,7 @@ machine run_roster(
                         stdout,
                         stderr,
                         vm,
-                        |roster|::record(after, symbol, failure)
+                        |roster|::record(after, symbol, |outcomes|::failure(verdict))
                     )
             }
         }

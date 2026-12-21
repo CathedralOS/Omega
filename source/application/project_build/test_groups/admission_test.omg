@@ -1,3 +1,5 @@
+use preflight.omg;
+use roster.omg;
 use results.omg as outcomes;
 use stream_difference.omg as observations;
 use native_admission.omg;
@@ -307,10 +309,12 @@ machine check_selection(
     mutable stderr: [u8; 32];
     mutable report: |outcomes|::Report;
     report.count = 1;
-    let summary: |entries|::GroupRunResult = |entries|::execute_page_groups(
-        @mutable report,
-        session,
+    mutable plan: |roster|::Plan;
+    let discovery: |entries|::DiscoveryOutcome = |entries|::admit_and_discover(
         selected,
+        2,
+        |preflight|::Route::Psi,
+        session,
         pool,
         @build.file,
         @build.workspace.parsed.roots,
@@ -321,6 +325,19 @@ machine check_selection(
         @product.workspace,
         @product.binding,
         @product.page[0],
+        @mutable plan
+    );
+    check(discovery in |entries|::DiscoveryOutcome::Ready);
+    let start: u64 = product.file.source.start;
+    let length: u64 = product.file.source.len;
+    check(start <= pool.length && length <= pool.length - start);
+    let summary: |entries|::GroupRunResult = |entries|::execute_plan(
+        @mutable report,
+        session,
+        @plan,
+        @pool[start..start + length],
+        @product.workspace,
+        @product.binding,
         2,
         workspace,
         @mutable bytes[..],

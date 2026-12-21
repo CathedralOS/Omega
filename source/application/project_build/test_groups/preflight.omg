@@ -1,11 +1,8 @@
-// Check the actual execution path once after discovery, before either
-// runner starts a test. Only selected groups with concrete entries require
-// an engine. An empty group still belongs in the zero-match report.
+// Validate direct inputs before starting any engine. Missing engines are
+// per-test outcomes. They never discard another registration's roster.
 use engine_plan.omg;
 use roster.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
-use {build_evaluation_host_results}/group_engines.omg as engines;
-use {build_evaluation_host_test_groups}/test_groups.omg as settings;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as tests;
 
@@ -18,10 +15,6 @@ public data Reason [copy] {
     case EntryContract;
     case Adapter;
     case PrivateFilesystem;
-    case PsiDisabled;
-    case NativeRequired;
-    case NativeUnavailable;
-    case NoEngine;
 }
 
 public data Result [copy] {
@@ -36,11 +29,7 @@ public machine message(
     match reason {
         Reason::EntryContract -> "registered test cannot run directly with the supplied inputs and grants",
         Reason::Adapter -> "registered test group requires an unsupported fixture adapter",
-        Reason::PrivateFilesystem -> "registered test group requires an unsupported private filesystem",
-        Reason::PsiDisabled -> "test execution incomplete because the Build group explicitly disabled Psi",
-        Reason::NativeRequired -> "test execution incomplete because the Build group requires native execution on a Psi-only path",
-        Reason::NativeUnavailable -> "test execution incomplete because native execution is required by the Build group but unavailable",
-        Reason::NoEngine -> "test execution incomplete because the Build group has no runnable engine"
+        Reason::PrivateFilesystem -> "registered test group requires an unsupported private filesystem"
     }
 }
 
@@ -127,10 +116,12 @@ machine for_group(
                             Result::Ready
                         },
                         _ -> {
-                            mutable engines: |engine_plan|::Plan;
-                            let decision: Result = evaluate(registration, target, route, index, @mutable engines);
+                            let engines: |engine_plan|::Plan = match route {
+                                Route::Psi -> |engine_plan|::for_psi(registration, target),
+                                Route::Build { host, compare } -> |engine_plan|::for_build(registration, target, host, compare)
+                            };
                             plan.groups[index] = |roster|::Group { engines: engines, end: plan.count, .. };
-                            decision
+                            Result::Ready
                         }
                     }
                 }
@@ -180,36 +171,5 @@ public machine direct_input(
         row.adapter_symbol_id != 0 || row.closed_requirement_symbol_id != 0 -> Result::Incomplete { group: index, reason: Reason::Adapter },
         registration.private_filesystem -> Result::Incomplete { group: index, reason: Reason::PrivateFilesystem },
         _ -> Result::Ready
-    }
-}
-
-public machine evaluate(
-    registration: @|returned|::Registration,
-    target: u8,
-    route: Route,
-    index: u64,
-    scheduled: @mutable |engine_plan|::Plan
-) -> Result {
-    transition route {
-        Route::Build { host, compare } -> {
-            let plan: |engine_plan|::Plan = |engine_plan|::for_build(registration, target, host, compare);
-            $scheduled = plan;
-            // Schedule every permitted engine. Each test reports missing
-            // comparison coverage alongside the observation it obtained.
-            transition {
-                !plan.psi && !plan.native && plan.native_required -> Result::Incomplete { group: index, reason: Reason::NativeUnavailable },
-                !plan.psi && !plan.native -> Result::Incomplete { group: index, reason: Reason::NoEngine },
-                _ -> Result::Ready
-            }
-        },
-        Route::Psi -> {
-            $scheduled = |engine_plan|::Plan { psi: true, .. };
-            let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
-            transition {
-                choice.psi == |settings|::ENGINE_POLICY_DISABLED -> Result::Incomplete { group: index, reason: Reason::PsiDisabled },
-                choice.native == |settings|::ENGINE_POLICY_REQUIRED -> Result::Incomplete { group: index, reason: Reason::NativeRequired },
-                _ -> Result::Ready
-            }
-        }
     }
 }

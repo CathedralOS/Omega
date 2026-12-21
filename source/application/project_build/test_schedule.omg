@@ -1,0 +1,121 @@
+// The shared handoff between Product checking and the two test runners.
+// A ready plan is complete and reported before any engine acquires streams.
+use {source_admission}/custody.omg;
+use {system}/console/stderr.omg as err;
+use project_build/activation.omg;
+use project_build/bound_product.omg as bound;
+use project_build/build_sources.omg;
+use project_build/source_diagnostics.omg as diagnostics;
+use project_build/test_notes.omg;
+use {application_test_groups}/entries.omg as test_entries;
+use {application_test_groups}/preflight.omg;
+use {application_test_groups}/roster.omg;
+use {backend_target}/target_profile.omg as targets;
+use {build_entry}/activation/returned_groups.omg as registrations;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+public machine prepare(
+    plan: @mutable |roster|::Plan,
+    route: |preflight|::Route,
+    target: u8,
+    selected: @[bool],
+    execution: @|activation|::InterpreterWorkspace,
+    inputs: @|build_sources|::Workspace,
+    author: |custody|::SourceFile,
+    build_workspace: @|frontend|::Stage06Workspace,
+    pages: @|build_sources|::Workspace,
+    product: @|bound|::Workspace,
+    typed_pages: @[|typing|::TypedPage]
+) -> |test_entries|::DiscoveryOutcome
+    reaches |process|::StandardError
+    crashes? Trap {
+    let discovery: |test_entries|::DiscoveryOutcome = match typed_pages.length == 0 {
+        true -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
+        false ->
+            |test_entries|::admit_and_discover(
+                selected,
+                target,
+                route,
+                @execution.dependencies,
+                @inputs.pool[..],
+                @author,
+                @build_workspace.parsed.roots,
+                @build_workspace.resolved,
+                @build_workspace.typed,
+                @pages.pool[..],
+                @pages.files[0],
+                @product.checked,
+                @pages.entry_binding,
+                @typed_pages[0],
+                plan
+            )
+    };
+    transition {
+        !(discovery in |test_entries|::DiscoveryOutcome::Ready) -> discovery,
+        plan.count > plan.tests.length || plan.group_count > plan.groups.length -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
+        _ -> {
+            mutable unmatched: [bool; 512];
+            let groups: @|registrations|::Executed = @execution.dependencies.groups;
+            let name: @[u8] = |targets|::profile_target_name(target);
+            transition write_groups(plan, @mutable unmatched[..], groups, @product.checked, route, name, 0, 0) {
+                false -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
+                true -> {
+                    let compare: bool = match route {
+                        |preflight|::Route::Psi -> false,
+                        |preflight|::Route::Build { compare as enabled,.. } -> enabled
+                    };
+                    match compare && plan.count == 0 {
+                        true -> {
+                            |err|::ErrorConsole::write("test plan: ");
+                            |test_notes|::write_empty_comparison(target);
+                        },
+                        false -> {}
+                    };
+                    |test_notes|::write(groups, @unmatched[..], name, "test plan: ");
+                    |test_entries|::DiscoveryOutcome::Ready
+                }
+            }
+        }
+    }
+}
+
+machine write_groups(
+    plan: @|roster|::Plan,
+    unmatched: @mutable [bool],
+    groups: @|registrations|::Executed,
+    product: @|frontend|::Stage06Workspace,
+    route: |preflight|::Route,
+    target: @[u8],
+    ordinal: u64,
+    position: u64
+) -> bool
+    reaches |process|::StandardError
+    requires ordinal <= plan.groups.length && position <= plan.tests.length
+    terminates by (plan.groups.length - ordinal, plan.tests.length - position) {
+    transition {
+        ordinal == plan.group_count -> position == plan.count,
+        ordinal >= unmatched.length || ordinal >= plan.groups.length -> false,
+        _ -> {
+            let row: |roster|::Group = plan.groups[ordinal];
+            transition {
+                row.end < position || row.end > plan.count -> false,
+                position == row.end -> {
+                    let start: u64 = match ordinal == 0 {
+                        true -> 0,
+                        false -> plan.groups[ordinal - 1].end
+                    };
+                    unmatched[ordinal] = !row.skipped && start == position;
+                    write_groups(plan, unmatched, groups, product, route, target, ordinal + 1, position)
+                },
+                row.skipped || position >= plan.count || position >= plan.tests.length -> false,
+                _ -> {
+                    let name: @[u8] = |diagnostics|::symbol_name(product, plan.tests[position].symbol);
+                    |test_notes|::write_planned(groups, ordinal, name, target, row.engines, route);
+                    write_groups(plan, unmatched, groups, product, route, target, ordinal, position + 1)
+                }
+            }
+        }
+    }
+}

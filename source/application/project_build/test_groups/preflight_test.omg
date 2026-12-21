@@ -1,3 +1,4 @@
+use {omega_source_text}/source_text.omg as text;
 use roster.omg;
 use preflight.omg as policy;
 use engine_plan.omg;
@@ -33,11 +34,7 @@ machine incomplete(
             group == 1 && match expected {
                 |policy|::Reason::EntryContract -> reason in |policy|::Reason::EntryContract,
                 |policy|::Reason::Adapter -> reason in |policy|::Reason::Adapter,
-                |policy|::Reason::PrivateFilesystem -> reason in |policy|::Reason::PrivateFilesystem,
-                |policy|::Reason::PsiDisabled -> reason in |policy|::Reason::PsiDisabled,
-                |policy|::Reason::NativeRequired -> reason in |policy|::Reason::NativeRequired,
-                |policy|::Reason::NativeUnavailable -> reason in |policy|::Reason::NativeUnavailable,
-                |policy|::Reason::NoEngine -> reason in |policy|::Reason::NoEngine
+                |policy|::Reason::PrivateFilesystem -> reason in |policy|::Reason::PrivateFilesystem
             },
         _ -> false
     }
@@ -68,7 +65,7 @@ public machine test_every_selected_satisfier_needs_a_supported_contract()
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
 }
 
-public machine test_only_matching_selected_registrations_need_an_engine()
+public machine test_psi_keeps_selected_entries_even_when_one_engine_is_disabled()
     satisfies EnginePolicyTests::run
     crashes? Trap {
     mutable roster: |roster|::Plan;
@@ -88,7 +85,8 @@ public machine test_only_matching_selected_registrations_need_an_engine()
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
     entries[1].symbol = 2;
     entries[1].direct = true;
-    check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::PsiDisabled));
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
+    check(roster.count == 2 && roster.groups[0].engines.psi && !roster.groups[1].engines.psi);
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 1, psi) in |policy|::Result::Ready);
     selected[1] = false;
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
@@ -114,7 +112,8 @@ public machine test_comparison_schedules_permitted_engines_and_psi_cannot_satisf
     let psi: |policy|::Route = |policy|::Route::Psi;
     let compare: |policy|::Route = |policy|::Route::Build { host: 2, compare: true };
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 1));
-    check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::NativeRequired));
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
+    check(roster.groups[1].engines.psi && roster.groups[1].engines.native_required);
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Ready);
     check(roster.groups[1].engines.psi && roster.groups[1].engines.native && roster.groups[1].engines.native_required);
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 2));
@@ -131,23 +130,20 @@ public machine test_comparison_schedules_permitted_engines_and_psi_cannot_satisf
 public machine test_build_schedules_each_permitted_host_engine()
     satisfies EnginePolicyTests::run
     crashes? Trap {
-    mutable scheduled: |engine_plan|::Plan;
     mutable group: |returned|::Registration;
     let host: u8 = |targets|::PROFILE_LINUX_X64;
-    let route: |policy|::Route = |policy|::Route::Build { host: host, compare: false };
     let both: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
     check(both.psi && both.native && !both.native_required && !both.native_disabled);
     // Linux x86-64 has product code 1 and target profile 2.
     check(|engines|::configure(@mutable group.engines, 1, 0, 2));
     let native_only: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
     check(!native_only.psi && native_only.native);
-    check(|policy|::evaluate(@group, host, route, 1, @mutable scheduled) in |policy|::Result::Ready);
     check(|engines|::configure(@mutable group.engines, 1, 1, 2));
-    check(incomplete(|policy|::evaluate(@group, host, route, 1, @mutable scheduled), |policy|::Reason::NoEngine));
+    let neither: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
+    check(!neither.psi && !neither.native && neither.native_disabled);
     check(|engines|::configure(@mutable group.engines, 1, 0, 1));
     let psi_only: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
     check(psi_only.psi && !psi_only.native && psi_only.native_disabled && !psi_only.native_required);
-    check(|policy|::evaluate(@group, host, route, 1, @mutable scheduled) in |policy|::Result::Ready);
     let wasm: u8 = |targets|::PROFILE_WASM32_WASI;
     let module: |engine_plan|::Plan = |engine_plan|::for_build(@group, wasm, host, false);
     check(module.psi && !module.native && !module.native_disabled);
@@ -176,10 +172,8 @@ public machine test_cross_target_keeps_psi_and_records_missing_required_native()
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
     check(roster.count == 1 && roster.groups[1].engines.psi && !roster.groups[1].engines.native && roster.groups[1].engines.native_required);
     check(|engines|::configure(@mutable groups[1].engines, 1, 0, 2));
-    check(incomplete(
-        |policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route),
-        |policy|::Reason::NativeUnavailable
-    ));
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
+    check(roster.count == 1 && !roster.groups[1].engines.psi && !roster.groups[1].engines.native && roster.groups[1].engines.native_required);
     check(|engines|::configure(@mutable groups[1].engines, 1, 0, 0));
     selected[1] = false;
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
@@ -191,7 +185,8 @@ public machine test_cross_target_keeps_psi_and_records_missing_required_native()
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, compare) in |policy|::Result::Ready);
     check(roster.count == 1 && roster.groups[1].engines.psi && !roster.groups[1].engines.native && !roster.groups[1].engines.native_required);
     check(|engines|::configure(@mutable groups[1].engines, 1, 0, 2));
-    check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route), |policy|::Reason::NoEngine));
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
+    check(roster.count == 1 && !roster.groups[1].engines.psi && !roster.groups[1].engines.native && !roster.groups[1].engines.native_required);
 }
 
 public machine test_later_unsupported_inputs_stop_both_runners_before_execution()
@@ -238,4 +233,36 @@ public machine test_later_unsupported_inputs_stop_both_runners_before_execution(
     rows[1].requirement_symbol_id = 11;
     rows[1].event_ordinal = 0;
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Invalid);
+}
+
+machine same(
+    actual: @[u8],
+    expected: @[u8]
+) -> bool {
+    |text|::source_bytes_eq(
+        actual,
+        |text|::SourceByteRange { start: 0, end: actual.length },
+        expected,
+        |text|::SourceByteRange { start: 0, end: expected.length }
+    )
+}
+
+public machine test_plan_describes_the_scheduled_engines()
+    satisfies EnginePolicyTests::run
+    crashes? Trap {
+    mutable group: |returned|::Registration;
+    let host: u8 = |targets|::PROFILE_LINUX_X64;
+    let other: u8 = |targets|::PROFILE_LINUX_ARM64;
+    let both: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
+    check(same(|engine_plan|::psi_status(both), "scheduled (if available)"));
+    check(same(|engine_plan|::native_status(both, false), "scheduled (if available)"));
+    let cross: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, other, true);
+    check(same(|engine_plan|::psi_status(cross), "scheduled (required)"));
+    check(same(|engine_plan|::native_status(cross, true), "unavailable (required, its target does not execute on this host)"));
+    check(|engines|::configure(@mutable group.engines, 1, 0, 1));
+    check(|engines|::configure(@mutable group.engines, 1, 1, 2));
+    let selected: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
+    check(same(|engine_plan|::native_status(selected, false), "explicitly disabled"));
+    let psi: |engine_plan|::Plan = |engine_plan|::for_psi(@group, host);
+    check(same(|engine_plan|::psi_status(psi), "scheduled (required)"));
 }

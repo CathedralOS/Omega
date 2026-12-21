@@ -70,21 +70,31 @@ After the Build returns for a target, [plan](project_build/test_selection.omg)
 joins that request with the [registered names and tags](project_build/entry/activation/group_catalog.omg).
 [Selection](../subsystems/compiler/foundation/test-selection/selection.omg)
 validates every operand before writing one decision per registration.
-[Project preparation](project_build/project_build.omg) checks the Product and
-passes the selection and typed pages to one of two runners. Follow `execute`
-in [psi_tests.omg](project_build/psi_tests.omg) for `run --tests` or
-[build_tests.omg](project_build/build_tests.omg) for `build --tests` and
-`build --compare-tests`. Each runner owns its capture buffers and returns
-group totals or a refusal alongside the command's report.
+For a named local Build, [project preparation](project_build/project_build.omg)
+uses the canonical root and returned project name to
+[identify the issuing file](project_build/entry/host/local_query_pages.omg).
+Its selected local Product inherits that identity before resolution. The
+original Build page stays unchanged.
+[The scheduler](project_build/test_schedule.omg) receives that Product, the
+typed pages and the selected registrations. It calls
+[admission and discovery](project_build/test_groups/entries.omg), then
+[preflight](project_build/test_groups/preflight.omg) freezes one
+[roster](project_build/test_groups/roster.omg) in registration and source
+order. Each registration stores the end of its range and the engines to run.
+A refusal clears the plan. Empty groups keep a zero-length range.
 
-[Preflight](project_build/test_groups/preflight.omg) builds one
-[roster](project_build/test_groups/roster.omg) before any test starts.
-Each registration retains its engine choice and the end of its range in
-the ordered test list. Skipped groups keep their original ordinals and
-empty groups have a zero-length range. A refusal clears the entire plan.
-The [interpreter](project_build/test_groups/entries.omg) and the
-[Build runner](project_build/build_tests.omg) call `next` on this roster
-and pass each verdict to `record` before requesting another test.
+[Plan reporting](project_build/test_notes.omg) writes the scheduled engines
+before either runner allocates streams. At this point the hosted runner
+has no retained runtime binding receipt. It publishes each artifact just
+before execution.
+
+Follow `execute` in [psi_tests.omg](project_build/psi_tests.omg) for
+`run --tests` or [build_tests.omg](project_build/build_tests.omg) for
+`build --tests` and `build --compare-tests`. Each runner owns its capture
+buffers, asks the roster for the next test and records the verdict.
+An unavailable engine leaves its test in the roster. When no engine can
+run, the runner records an incomplete result without publishing an artifact
+and continues to the next test. A failed test blocks build publication.
 The [report](project_build/test_groups/results.omg) retains one row per test,
 including its group ordinal, symbol and engine verdict. The command resolves
 names and writes those rows before reusing the checked Product workspace.

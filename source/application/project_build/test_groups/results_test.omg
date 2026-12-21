@@ -24,8 +24,8 @@ public machine test_report_preserves_both_failures_and_the_intervening_pass()
     satisfies ReportTests::run
     crashes? Trap {
     mutable report: |results|::Report;
-    let first: |results|::Verdict = |results|::for_psi(|diagnostic|::Failure::PsiInvalid);
-    let second: |results|::Verdict = |results|::for_psi(|diagnostic|::Failure::None);
+    let first: |results|::Verdict = |results|::for_psi(|diagnostic|::Failure::PsiInvalid, false);
+    let second: |results|::Verdict = |results|::for_psi(|diagnostic|::Failure::None, false);
     let third: |results|::Verdict = |results|::for_build(
         |diagnostic|::Failure::NativeIncomplete,
         |engine_plan|::Plan { psi: true, native: true, .. },
@@ -65,4 +65,22 @@ public machine an_excluded_engine_cannot_contribute_a_comparison_pass()
     let reason: |diagnostic|::Failure = |diagnostic|::partial(|diagnostic|::Failure::None, |diagnostic|::Failure::Disabled, true);
     let verdict: |results|::Verdict = |results|::for_build(reason, plan, true, |engines|::Native::Disabled);
     check(verdict in |results|::Verdict::Failed);
+}
+
+public machine test_missing_engines_fail_only_their_own_roster_entries()
+    satisfies ReportTests::run
+    crashes? Trap {
+    mutable report: |results|::Report;
+    let none: |engine_plan|::Plan = |engine_plan|::Plan { .. };
+    let first: |results|::Verdict = |results|::unavailable(none, false);
+    let second: |results|::Verdict = |results|::for_psi(|diagnostic|::Failure::None, true);
+    let third: |results|::Verdict = |results|::for_psi(|diagnostic|::Failure::None, false);
+    check(|results|::append(@mutable report, 0, 1, first));
+    check(|results|::append(@mutable report, 1, 2, second));
+    check(|results|::append(@mutable report, 2, 3, third));
+    check(report.count == 3);
+    check(report.rows[0].verdict in |results|::Verdict::Failed);
+    check(report.rows[1].verdict in |results|::Verdict::Failed);
+    check(report.rows[2].verdict in |results|::Verdict::Passed);
+    check(|results|::for_psi(|diagnostic|::Failure::Disabled, false) in |results|::Verdict::Failed);
 }
