@@ -1232,7 +1232,6 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
     mutable pend_scratch: [u64; 8];
     mutable vis_scratch: [bool; 4];
     mutable con_scratch: [bool; 8];
-    mutable plc_work: [|ordering|::Placement; 16];
     mutable ord_work: [u32; 16];
     mutable findings_out: [|model|::Finding; 4];
     mutable pad_fields_out: [|model|::Field; 16];
@@ -1262,7 +1261,6 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
         @mutable pend_scratch[..],
         @mutable vis_scratch[..],
         @mutable con_scratch[..],
-        @mutable plc_work[..],
         @mutable ord_work[..],
         @mutable dp_scratch[..],
         @mutable findings_out[..],
@@ -1308,7 +1306,6 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
         @mutable pend_scratch[..],
         @mutable vis_scratch[..],
         @mutable con_scratch[..],
-        @mutable plc_work[..],
         @mutable ord_work[..],
         @mutable dp_scratch[..],
         @mutable findings_out[..],
@@ -1342,7 +1339,6 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
         @mutable pend_scratch[..],
         @mutable vis_scratch[..],
         @mutable con_scratch[..],
-        @mutable plc_work[..],
         @mutable ord_work[..],
         @mutable dp_scratch[..],
         @mutable findings_out[..],
@@ -3443,7 +3439,6 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
     mutable pend_scratch: [u64; 4];
     mutable vis_scratch: [bool; 4];
     mutable con_scratch: [bool; 8];
-    mutable plc_work: [|ordering|::Placement; 8];
     mutable ord_work: [u32; 8];
     mutable dp_work: [|ordering|::SubsetBest; 32];
     mutable findings_out: [|model|::Finding; 4];
@@ -3474,7 +3469,6 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
         @mutable pend_scratch[0u64..0u64],
         @mutable vis_scratch[..],
         @mutable con_scratch[..],
-        @mutable plc_work[..],
         @mutable ord_work[..],
         @mutable dp_work[..],
         @mutable findings_out[..],
@@ -3508,7 +3502,6 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
         @mutable pend_scratch[..],
         @mutable vis_scratch[..],
         @mutable con_scratch[..],
-        @mutable plc_work[..],
         @mutable ord_work[..],
         @mutable dp_work[..],
         @mutable findings_out[..],
@@ -3550,7 +3543,6 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
         @all_false[..],
         3u64,
         cfg,
-        @mutable plc_work[..],
         @mutable ord_work[..],
         @mutable dp_work[..],
         @mutable findings_out[..],
@@ -3572,7 +3564,6 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
         @all_false[0u64..2u64],
         4u64,
         cfg,
-        @mutable plc_work[..],
         @mutable ord_work[..],
         @mutable dp_work[..],
         @mutable findings_out[..],
@@ -3586,16 +3577,23 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
     require_true(oob_slice.finding_count == 0u32);
 
     // Positive twin: declaration_identity 3 < constrained_count 4 with constrained[3] == false emits 1 finding.
+    // The measured record occupies the second half of the shared placement table.
+    // Leave the first half empty so a read from the wrong span cannot pass.
+    mutable shared_placements: [|ordering|::Placement; 8];
+    shared_placements[4] = plc_scratch[0];
+    shared_placements[5] = plc_scratch[1];
+    shared_placements[6] = plc_scratch[2];
+    shared_placements[7] = plc_scratch[3];
+    rec_scratch[0].placements_start = 4;
     let in_bounds_pad: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
         @decls[..],
         @field_specs[..],
         @rec_scratch[..],
         1u64,
-        @plc_scratch[0u64..4u64],
+        @shared_placements[..],
         @all_false[..],
         4u64,
         cfg,
-        @mutable plc_work[..],
         @mutable ord_work[..],
         @mutable dp_work[..],
         @mutable findings_out[..],
@@ -3606,7 +3604,8 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
         0u32,
         0u64
     );
-    require_true(in_bounds_pad.finding_count == 1u32);
+    require_true(in_bounds_pad.finding_count == 1 && in_bounds_pad.padding_fields_used == 4);
+    require_true(pad_fields_out[1].offset == 8 && pad_fields_out[3].offset == 24);
 
     // 4. `collect_allocation_findings` skips malformed LIFETIME_CALL callee claim when text_pool cannot fit formatted via string.
     let alloc_sites: [|allocation|::AllocationSiteOp; 1] = [|allocation|::AllocationSiteOp { block_id: 2u64, block_index: 0u64, operation_id: 5u64, site_kind: |allocation|::ALLOC_SITE_MODULE_CALL, claim_bound: 0u64, committed_value_id: 0u64, established_case_id: 0u64, has_structural_result: false, callee_machine_id: 77u64, declared_path: |model|::empty_text_slice(), scalar_arguments: |call_arguments|::ScalarArguments { .. }, structural_args_count: 0u64, lifetime_op: |lifetime|::LifetimeOp { operation_id: 0u64, kind: |lifetime|::LIFE_OP_OTHER, has_result_place: false, result_place_id: 0u64, source_place_id: 0u64, source_path_empty: false, source_is_owned: false, destination_place_id: 0u64 }, has_location: false, location: |model|::empty_location() }];

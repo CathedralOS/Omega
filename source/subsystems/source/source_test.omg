@@ -57,7 +57,6 @@ public data SourceTestWorkspace {
     pending_scratch: [u64; 8];
     visited_scratch: [bool; 4];
     constrained_scratch: [bool; 8];
-    placement_work: [|an_order|::Placement; 8];
     order_work: [u32; 8];
     dp_work: [|an_order|::SubsetBest; 64];
     lex_stream: |lex|::TokenStream;
@@ -348,7 +347,6 @@ public machine test_canonical_analysis_wire_and_rules_twins(
         @mutable workspace.pending_scratch[..],
         @mutable workspace.visited_scratch[..],
         @mutable workspace.constrained_scratch[..],
-        @mutable workspace.placement_work[..],
         @mutable workspace.order_work[..],
         @mutable workspace.dp_work[..],
         @mutable workspace.findings[..],
@@ -452,7 +450,6 @@ public machine test_canonical_analysis_wire_and_rules_twins(
         @mutable workspace.pending_scratch[..],
         @mutable workspace.visited_scratch[..],
         @mutable workspace.constrained_scratch[..],
-        @mutable workspace.placement_work[..],
         @mutable workspace.order_work[..],
         @mutable workspace.dp_work[..],
         @mutable workspace.findings[..],
@@ -485,7 +482,6 @@ public machine test_canonical_analysis_wire_and_rules_twins(
         @mutable workspace.pending_scratch[..],
         @mutable workspace.visited_scratch[..],
         @mutable workspace.constrained_scratch[..],
-        @mutable workspace.placement_work[..],
         @mutable workspace.order_work[..],
         @mutable workspace.dp_work[..],
         @mutable workspace.findings[..],
