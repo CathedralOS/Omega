@@ -494,7 +494,7 @@ machine match_source_calls_loop(
 }
 
 // Mirrors `executed_sites` over a caller-owned scratch slice for filtered private callbacks.
-public machine match_executed_sites_with_scratch(
+public machine match_executed_sites(
     emitted: @[EmittedCallRow],
     source_calls: @[SourceCallRow],
     filtered_scratch: @mutable [EmittedCallRow],
@@ -547,22 +547,6 @@ public machine match_executed_sites_with_scratch(
                     }
                 }
             }
-    }
-}
-
-// Mirrors `executed_sites` using a 64-entry stack wrapper over `match_executed_sites_with_scratch`.
-public machine match_executed_sites(
-    emitted: @[EmittedCallRow],
-    source_calls: @[SourceCallRow],
-    out_sites: @mutable [MatchedSiteRow]
-) -> MatchSitesOutcome
-    ensures result.site_count <= out_sites.length {
-    match emitted.length > 64u64 {
-        true -> MatchSitesOutcome { error: CALLBACK_ERR_CAPACITY, site_count: 0u64 },
-        false -> {
-            mutable filtered: [EmittedCallRow; 64];
-            match_executed_sites_with_scratch(emitted, source_calls, @mutable filtered[..], out_sites)
-        }
     }
 }
 
@@ -992,7 +976,7 @@ machine collect_one_slot_chunk_loop(
 }
 
 // Mirrors `close` over a caller-owned scratch slice for receipt sorting.
-public machine group_and_close_receipts_with_scratch(
+public machine group_and_close_receipts(
     receipts: @[ReceiptRow],
     expected_layout: u64,
     expected_semantic: u64,
@@ -1016,28 +1000,6 @@ public machine group_and_close_receipts_with_scratch(
                     close_chunk_loop(@sorted_scratch[..], receipts.length, 0u64, expected_layout, expected_semantic, out_groups, 0u64, out_plans, 0u64)
                 }
             }
-    }
-}
-
-// Mirrors `close` using a 64-entry stack wrapper over `group_and_close_receipts_with_scratch`.
-public machine group_and_close_receipts(
-    receipts: @[ReceiptRow],
-    expected_layout: u64,
-    expected_semantic: u64,
-    out_groups: @mutable [ClosedSlotGroup],
-    out_plans: @mutable [FieldLayoutPlan]
-) -> CloseReceiptsOutcome
-    ensures result.group_count <= out_groups.length && result.plan_count <= out_plans.length {
-    match receipts.length > 64u64 {
-        true -> CloseReceiptsOutcome {
-                error: CALLBACK_ERR_CAPACITY,
-                group_count: 0u64,
-                plan_count: 0u64
-            },
-        false -> {
-            mutable sorted: [ReceiptRow; 64];
-            group_and_close_receipts_with_scratch(receipts, expected_layout, expected_semantic, @mutable sorted[..], out_groups, out_plans)
-        }
     }
 }
 
