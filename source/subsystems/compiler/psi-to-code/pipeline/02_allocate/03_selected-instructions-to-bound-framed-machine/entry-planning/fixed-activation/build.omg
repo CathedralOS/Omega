@@ -6,5 +6,10 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "entry_planning_fixed_activation" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/machine-code/stack-demand" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/target-operations/target-vocabulary" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/bound-framed-machine/physical-recipes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
     _ = builder.tests.group::<|test|::FixedActivationTests::run, |test|::run_fixed_activation_test>();
 }
