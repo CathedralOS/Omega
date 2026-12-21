@@ -192,6 +192,10 @@ machine check_po_discovery(
     let empty_disc_rows: [|s2_po_core|::SelectedRow; 0] = [];
     let empty_disc_edges: [|s2_po_disc|::EdgeUse; 0] = [];
     mutable empty_disc_sites: [|s2_po_disc|::ReductionSite; 0] = [];
+    mutable uses: [u32; 0];
+    mutable prod_block: [u32; 0];
+    mutable prod_pos: [u32; 0];
+    mutable chains: [|s2_po_disc|::DiscoveryChain; 0];
     let disc: |s2_po_disc|::DiscoveryOutcome = |s2_po_disc|::scan_function_reductions(
         @empty_disc_blocks[..],
         0u64,
@@ -201,10 +205,14 @@ machine check_po_discovery(
         0u64,
         discovery_extent_budget,
         |s2_po_disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
         @mutable empty_disc_sites[..],
         0u64
     );
-    !disc.hit_extent_limit && !disc.hit_site_limit && disc.site_count == 0u64
+    disc.status in |s2_po_disc|::DiscoveryStatus::Complete && disc.site_count == 0u64
 }
 
 machine check_po_feedback_single_block_rejected(

@@ -6,9 +6,6 @@ use reduction/reduction_model.omg as po;
 
 public const DISCOVERY_EXTENT_LIMIT: u64 = 262144u64;
 public const DISCOVERY_SITE_LIMIT: u64 = 256u64;
-public const MAX_DISCOVERY_BLOCKS: u64 = 32u64;
-public const MAX_DISCOVERY_REGS: u64 = 64u64;
-public const MAX_DISCOVERY_ROWS: u64 = 64u64;
 public const NO_BLOCK: u32 = 4294967295u32;
 public const NO_ROW_POS: u32 = 4294967295u32;
 
@@ -41,30 +38,51 @@ public data DiscoveryChain [copy] {
     extended: bool8;
 }
 
+public data DiscoveryStatus [copy] {
+    case Complete;
+    case ExtentLimit;
+    case SiteLimit;
+    case InvalidBlock;
+    case InsufficientStorage;
+}
+
 public data DiscoveryOutcome [copy] {
     site_count: u64;
     remaining_extent: u64;
     remaining_sites: u64;
-    hit_extent_limit: bool8;
-    hit_site_limit: bool8;
+    status: DiscoveryStatus;
 }
 
-machine sum_block_rows_loop(
+data RowExtent [copy] {
+    status: DiscoveryStatus;
+    rows: u64;
+}
+
+// Charge all blocks before touching register scratch or appending any sites.
+// Chains are reused, so only the largest individual block must fit.
+machine measure_blocks(
     blocks: @[DiscoveryBlockSpan],
-    idx: u64,
+    row_capacity: u64,
+    chain_capacity: u64,
+    index: u64,
     count: u64,
-    acc: u64
-) -> u64
-    requires count <=
-    blocks.length && idx <= count && acc <= 1048576u64
-    terminates by count - idx {
-    match idx >= count {
-        true -> acc,
+    budget: u64,
+    used: u64
+) -> RowExtent
+    requires index <= count && count <=
+    blocks.length && used <= budget
+    ensures result.rows <= budget
+    terminates by count - index {
+    match index == count {
+        true -> RowExtent { status: DiscoveryStatus::Complete, rows: used },
         false -> {
-            let add: u64 = blocks[idx].row_count;
-            match add <= 1048576u64 - acc {
-                true -> sum_block_rows_loop(blocks, idx + 1u64, count, acc + add),
-                false -> 1048576u64
+            let block: DiscoveryBlockSpan = blocks[index];
+            transition {
+                block.row_start > row_capacity || block.row_count > row_capacity - block.row_start || block.row_count > 4294967295u64 ->
+                    RowExtent { status: DiscoveryStatus::InvalidBlock, rows: 0u64 },
+                block.row_count > budget - used -> RowExtent { status: DiscoveryStatus::ExtentLimit, rows: 0u64 },
+                block.row_count > chain_capacity -> RowExtent { status: DiscoveryStatus::InsufficientStorage, rows: 0u64 },
+                _ -> measure_blocks(blocks, row_capacity, chain_capacity, index + 1u64, count, budget, used + block.row_count)
             }
         }
     }
@@ -79,7 +97,8 @@ machine inc_use(
     let r: u64 = reg as u64;
     match reg != |po|::NO_REGISTER && r < reg_count {
         true -> {
-            match uses[r] < 1048576u32 {
+            // Reduction discovery distinguishes unused, private and shared registers.
+            match uses[r] < 2u32 {
                 true -> {
                     uses[r] = uses[r] + 1u32;
                 },
@@ -219,7 +238,7 @@ machine observe_input_chain(
                                 constrained: inp.constrained,
                                 extended: true
                             };
-                            let cand_depth: u32 = match inp.depth < 1048576u32 {
+                            let cand_depth: u32 = match inp.depth < 4294967295u32 {
                                 true -> inp.depth + 1u32,
                                 false -> inp.depth
                             };
@@ -322,7 +341,7 @@ machine scan_block_rows_loop(
 data EmitResult [copy] {
     site_count: u64;
     remaining_sites: u64;
-    hit_site_limit: bool8;
+    status: DiscoveryStatus;
 }
 
 machine emit_block_sites_loop(
@@ -344,7 +363,7 @@ machine emit_block_sites_loop(
         true -> EmitResult {
                 site_count: site_count,
                 remaining_sites: remaining_sites,
-                hit_site_limit: false
+                status: DiscoveryStatus::Complete
             },
         false -> {
             let ch: DiscoveryChain = chains[pos];
@@ -352,10 +371,14 @@ machine emit_block_sites_loop(
                 true -> emit_block_sites_loop(block_id, rows, row_start, row_count, chains, pos + 1u64, out_sites, site_count, remaining_sites),
                 false ->
                     match remaining_sites == 0u64 || site_count >= out_sites.length {
-                        true -> EmitResult {
+                        true ->
+                            EmitResult {
                                 site_count: site_count,
                                 remaining_sites: remaining_sites,
-                                hit_site_limit: true
+                                status: match remaining_sites == 0u64 {
+                                    true -> DiscoveryStatus::SiteLimit,
+                                    false -> DiscoveryStatus::InsufficientStorage
+                                }
                             },
                         false -> {
                             let row: |po|::SelectedRow = rows[row_start + pos];
@@ -409,26 +432,16 @@ machine scan_blocks_loop(
         true -> EmitResult {
                 site_count: site_count,
                 remaining_sites: remaining_sites,
-                hit_site_limit: false
+                status: DiscoveryStatus::Complete
             },
         false -> {
             let blk: DiscoveryBlockSpan = blocks[blk_idx];
             match blk.row_start <= rows.length && blk.row_count <= rows.length - blk.row_start && blk.row_count <= chains.length {
-                false ->
-                    scan_blocks_loop(
-                        blocks,
-                        block_count,
-                        blk_idx + 1u64,
-                        rows,
-                        uses,
-                        reg_count,
-                        prod_block,
-                        prod_pos,
-                        chains,
-                        out_sites,
-                        site_count,
-                        remaining_sites
-                    ),
+                false -> EmitResult {
+                        site_count: site_count,
+                        remaining_sites: remaining_sites,
+                        status: DiscoveryStatus::InvalidBlock
+                    },
                 true -> {
                     scan_block_rows_loop(blk.block_id, rows, blk.row_start, blk.row_count, 0u64, uses, reg_count, prod_block, prod_pos, chains);
                     let emitted: EmitResult = emit_block_sites_loop(
@@ -442,7 +455,7 @@ machine scan_blocks_loop(
                         site_count,
                         remaining_sites
                     );
-                    match emitted.hit_site_limit {
+                    match !(emitted.status in DiscoveryStatus::Complete) {
                         true -> emitted,
                         false ->
                             scan_blocks_loop(
@@ -466,9 +479,9 @@ machine scan_blocks_loop(
     }
 }
 
-// Unbounded caller-slice census of block-local associative reduction chains in one
-// function using compact `u32` register/producer scratch tables (`discovery.rs`).
-public machine scan_function_reductions_slices(
+// Census of block-local associative reduction chains. Producer positions and
+// register identities are u32. Work is bounded by the caller's remaining budget.
+public machine scan_function_reductions(
     blocks: @[DiscoveryBlockSpan],
     block_count: u64,
     rows: @[|po|::SelectedRow],
@@ -485,44 +498,47 @@ public machine scan_function_reductions_slices(
     initial_site_count: u64
 ) -> DiscoveryOutcome
     requires block_count <=
-    blocks.length && block_count <= 1048576u64
+    blocks.length && block_count <= 4294967295u64
     requires edge_count <= edges.length
-    requires register_count <= uses.length && register_count <= prod_block.length && register_count <= prod_pos.length
-    requires register_count <= 1048576u64
+    requires register_count <= 4294967295u64
     requires initial_site_count <= out_sites.length
     ensures result.site_count <= out_sites.length {
     let header_cost: u64 = 1u64 + register_count + block_count;
-    match remaining_extent < header_cost {
-        true ->
+    transition {
+        remaining_extent < header_cost ->
             DiscoveryOutcome {
                 site_count: initial_site_count,
                 remaining_extent: remaining_extent,
                 remaining_sites: remaining_sites,
-                hit_extent_limit: true,
-                hit_site_limit: false
+                status: DiscoveryStatus::ExtentLimit
             },
-        false -> {
+        register_count > uses.length || register_count > prod_block.length || register_count > prod_pos.length ->
+            DiscoveryOutcome {
+                site_count: initial_site_count,
+                remaining_extent: remaining_extent,
+                remaining_sites: remaining_sites,
+                status: DiscoveryStatus::InsufficientStorage
+            },
+        _ -> {
             let after_header: u64 = remaining_extent - header_cost;
-            let total_rows: u64 = sum_block_rows_loop(blocks, 0u64, block_count, 0u64);
-            match after_header < total_rows {
-                true ->
+            let extent: RowExtent = measure_blocks(blocks, rows.length, chains.length, 0u64, block_count, after_header, 0u64);
+            match extent.status in DiscoveryStatus::Complete {
+                false ->
                     DiscoveryOutcome {
                         site_count: initial_site_count,
                         remaining_extent: after_header,
                         remaining_sites: remaining_sites,
-                        hit_extent_limit: true,
-                        hit_site_limit: false
+                        status: extent.status
                     },
-                false -> {
-                    let next_extent: u64 = after_header - total_rows;
-                    match total_rows < 2u64 {
+                true -> {
+                    let next_extent: u64 = after_header - extent.rows;
+                    match extent.rows < 2u64 {
                         true ->
                             DiscoveryOutcome {
                                 site_count: initial_site_count,
                                 remaining_extent: next_extent,
                                 remaining_sites: remaining_sites,
-                                hit_extent_limit: false,
-                                hit_site_limit: false
+                                status: DiscoveryStatus::Complete
                             },
                         false -> {
                             init_scratch_loop(uses, prod_block, prod_pos, 0u64, register_count);
@@ -546,8 +562,7 @@ public machine scan_function_reductions_slices(
                                 site_count: emitted.site_count,
                                 remaining_extent: next_extent,
                                 remaining_sites: emitted.remaining_sites,
-                                hit_extent_limit: false,
-                                hit_site_limit: emitted.hit_site_limit
+                                status: emitted.status
                             }
                         }
                     }
@@ -555,46 +570,4 @@ public machine scan_function_reductions_slices(
             }
         }
     }
-}
-
-// Read-only census of block-local associative reduction chains in one function,
-// carrying remaining extent and site budgets across functions (`discovery.rs`).
-public machine scan_function_reductions(
-    blocks: @[DiscoveryBlockSpan],
-    block_count: u64,
-    rows: @[|po|::SelectedRow],
-    edges: @[EdgeUse],
-    edge_count: u64,
-    register_count: u64,
-    remaining_extent: u64,
-    remaining_sites: u64,
-    out_sites: @mutable [ReductionSite],
-    initial_site_count: u64
-) -> DiscoveryOutcome
-    requires block_count <=
-    blocks.length && block_count <= MAX_DISCOVERY_BLOCKS
-    requires edge_count <= edges.length
-    requires register_count <= MAX_DISCOVERY_REGS
-    requires initial_site_count <= out_sites.length
-    ensures result.site_count <= out_sites.length {
-    mutable uses: [u32; 64];
-    mutable prod_block: [u32; 64];
-    mutable prod_pos: [u32; 64];
-    mutable chains: [DiscoveryChain; 64];
-    scan_function_reductions_slices(
-        blocks,
-        block_count,
-        rows,
-        edges,
-        edge_count,
-        register_count,
-        remaining_extent,
-        remaining_sites,
-        @mutable uses[..],
-        @mutable prod_block[..],
-        @mutable prod_pos[..],
-        @mutable chains[..],
-        out_sites,
-        initial_site_count
-    )
 }
