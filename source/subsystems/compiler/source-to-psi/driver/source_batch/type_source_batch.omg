@@ -1,5 +1,6 @@
 // Shared Stage 03 declaration and body passes for one resolved module.
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
+use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/packed_syntax.omg as packed;
 use driver/source_batch/byte_domains.omg;
@@ -210,6 +211,7 @@ machine seed_constants_fixpoint(
     bindings: @[|resolve_batch|::ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
+    restored: @mutable |syntax|::ParsedText,
     remaining: u64
 )
     terminates by remaining {
@@ -218,9 +220,9 @@ machine seed_constants_fixpoint(
         true -> {
             load_binding(entry_binding, resolved);
             let entry_changed: bool8 = seed_alias_constants(roots, resolved, @entry_binding.root_syms[..], roots.count, typed, false);
-            let rest_changed: bool8 = walk_seed(additional, bindings, resolved, typed, 0, entry_changed);
+            let rest_changed: bool8 = walk_seed(additional, bindings, resolved, typed, restored, 0, entry_changed);
             transition rest_changed {
-                true -> seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, remaining - 1),
+                true -> seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, restored, remaining - 1),
                 false -> {}
             }
         }
@@ -231,6 +233,7 @@ machine seed_constants_fixpoint(
         bindings: @[|resolve_batch|::ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
+        restored: @mutable |syntax|::ParsedText,
         index: u64,
         accumulated: bool8
     ) -> bool8
@@ -239,16 +242,15 @@ machine seed_constants_fixpoint(
         transition index < bindings.length {
             false -> accumulated,
             true -> {
-                mutable restored: |batch|::ParsedSource;
-                let loaded: bool8 = |packed|::read(additional, index, @mutable restored.parsed);
+                let loaded: bool8 = |packed|::read(additional, index, restored);
                 let step_changed: bool8 = match loaded {
                     true -> {
                         load_binding(@bindings[index], resolved);
-                        seed_alias_constants(@restored.parsed.roots, resolved, @bindings[index].root_syms[..], restored.parsed.roots.count, typed, accumulated)
+                        seed_alias_constants(@restored.roots, resolved, @bindings[index].root_syms[..], restored.roots.count, typed, accumulated)
                     },
                     false -> accumulated
                 };
-                walk_seed(additional, bindings, resolved, typed, index + 1, step_changed)
+                walk_seed(additional, bindings, resolved, typed, restored, index + 1, step_changed)
             }
         }
     }
@@ -1374,7 +1376,10 @@ machine type_imports(
         _ -> {
             |type_declarations|::init_typed_side_table(resolved, typed);
             let saved: ActiveBinding = current_binding(resolved);
-            seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, bindings.length +| 1);
+            // A read restores one file's live syntax. Only the bindings and
+            // typed pages survive the next file or constant propagation round.
+            mutable scratch: |syntax|::ParsedText;
+            seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, @mutable scratch, bindings.length +| 1);
             let phases: [Pass; 5] = [
                 Pass::Aliases,
                 Pass::Members,
@@ -1382,7 +1387,7 @@ machine type_imports(
                 Pass::Mathematics,
                 Pass::Bodies { headers_only: headers_only }
             ];
-            let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases[..], 0);
+            let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @mutable scratch, @phases[..], 0);
             restore_binding(@saved, resolved);
             let empty: TypedPage = TypedPage { .. };
             load_page(@empty, typed);
@@ -1400,6 +1405,7 @@ machine type_imports(
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         output: @mutable [TypedPage],
+        restored: @mutable |syntax|::ParsedText,
         phases: @[Pass],
         phase: u64
     ) -> ModuleResult
@@ -1418,10 +1424,10 @@ machine type_imports(
                 transition first in ModuleResult::Complete {
                     false -> first,
                     true -> {
-                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, phases[phase], 0, 0);
+                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, phases[phase], 0, 0);
                         transition rest in ModuleResult::Complete {
                             false -> rest,
-                            true -> run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, phases, phase + 1)
+                            true -> run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, restored, phases, phase + 1)
                         }
                     }
                 }
@@ -1436,6 +1442,7 @@ machine type_imports(
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         output: @mutable [TypedPage],
+        restored: @mutable |syntax|::ParsedText,
         phase: Pass,
         index: u64,
         offset: u64
@@ -1447,9 +1454,8 @@ machine type_imports(
             true -> {
                 let id: u64 = |packed|::source_file(additional, index).source_id.index;
                 let prior: PageIdentity = identity(@output[..], index);
-                mutable restored: |batch|::ParsedSource;
-                let loaded: bool8 = |packed|::read(additional, index, @mutable restored.parsed);
-                let count: u64 = restored.parsed.roots.tables.expressions.count;
+                let loaded: bool8 = |packed|::read(additional, index, restored);
+                let count: u64 = restored.roots.tables.expressions.count;
                 let start: u64 = |packed|::source_file(additional, index).source.start;
                 let len: u64 = |packed|::source_file(additional, index).source.len;
                 transition loaded && bindings[index].member_owner == 0 && bindings[index].headers_only == output[0].headers_only && start <= bytes.length
@@ -1504,7 +1510,7 @@ machine type_imports(
                                 };
                                 let result: ModuleResult = visit_packed(
                                     @tail[..len],
-                                    @restored.parsed.roots,
+                                    @restored.roots,
                                     @bindings[index],
                                     phase,
                                     resolved,
@@ -1514,7 +1520,7 @@ machine type_imports(
                                     offset
                                 );
                                 transition result in ModuleResult::Complete {
-                                    true -> walk(bytes, additional, bindings, resolved, typed, output, phase, index + 1, offset + count),
+                                    true -> walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, offset + count),
                                     false -> result
                                 }
                             }
