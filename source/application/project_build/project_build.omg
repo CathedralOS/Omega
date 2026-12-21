@@ -126,9 +126,6 @@ public data Project {
     execution: |activation|::InterpreterWorkspace;
     build_inputs: |build_sources|::Workspace;
     source_check: SourceCheck;
-    // Policy projection is reused across targets. The separately allocated
-    // emission workspace retains only source inventory and image scratch.
-    installed_policy: |entry_candidates|::InstalledProjection;
     portable: |executable|::SharedPsi;
     roots: |planner|::EntryDeclarations;
 }
@@ -5731,15 +5728,51 @@ machine emit_source(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition portable {
+    transition |page_slabs|::allocate_installed_policy() {
+        |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
+        |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
+            mutable policy_storage: |run|::Run<|entry_candidates|::InstalledProjection in |page_slabs|::InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection> in |run|::Run::Live<|entry_candidates|::InstalledProjection in |page_slabs|::InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection> = move owned_policy;
+            let ok: bool = blocks? emit_source_with_policy(
+                project,
+                workspace,
+                emission,
+                |run|::Run::as_mut_slice::<|entry_candidates|::InstalledProjection in |page_slabs|::InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection>(@mutable policy_storage),
+                directory,
+                slot,
+                portable
+            );
+            |page_slabs|::release_installed_policy(move policy_storage);
+            ok
+        }
+    }
+}
+
+machine emit_source_with_policy(
+    project: @mutable Project,
+    workspace: @|frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
+    policies: @mutable [|entry_candidates|::InstalledProjection],
+    directory: @|output|::Directory,
+    slot: |targets|::EntrySlotInfo,
+    portable: bool
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition policies.length > 0 {
+        false -> failure("omega: could not allocate installed policy storage"),
         true -> {
-            mutable unused: [u8; 1];
-            let product: |executable|::Outcome = emit_application(project, workspace, emission, slot, true, @mutable unused[..0]);
-            blocks? publish_product(product, project, emission, directory, false, false, "")
-        },
-        false -> {
-            mutable none: [|semantic|::IdentitySlot; 1];
-            blocks? emit_native(project, workspace, emission, directory, slot, "", @mutable none[..0], false, false, 65536)
+            let installed_policy: @mutable |entry_candidates|::InstalledProjection = @mutable policies[0];
+            transition portable {
+                true -> {
+                    mutable unused: [u8; 1];
+                    let product: |executable|::Outcome = emit_application(project, workspace, emission, installed_policy, slot, true, @mutable unused[..0]);
+                    blocks? publish_product(product, project, emission, directory, false, false, "")
+                },
+                false -> blocks? emit_native_source(project, workspace, emission, installed_policy, directory, slot, 65536)
+            }
         }
     }
 }
@@ -5748,6 +5781,7 @@ machine emit_application(
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
+    installed_policy: @mutable |entry_candidates|::InstalledProjection,
     slot: |targets|::EntrySlotInfo,
     portable: bool,
     image: @mutable [u8]
@@ -5761,11 +5795,11 @@ machine emit_application(
                 |bound|::name(@project.bound),
                 project.bound.machine_id,
                 portable,
-                @mutable project.installed_policy,
+                installed_policy,
                 emission,
                 image
             ),
-        false -> |executable|::emit_default_application(workspace, slot, portable, @mutable project.installed_policy, emission, image)
+        false -> |executable|::emit_default_application(workspace, slot, portable, installed_policy, emission, image)
     }
 }
 
@@ -5788,39 +5822,7 @@ public machine compile_saved(
     transition {
         !|facade|::admit_saved_psi_target(directory.target, true) -> failure("omega: target entry mismatch"),
         artifact.length == 0 -> failure("error: missing trusted Psi artifact"),
-        _ ->
-            blocks? emit_native(
-                project,
-                workspace,
-                emission,
-                directory,
-                |targets|::profile_program_entry_slot(directory.target),
-                artifact,
-                ids,
-                true,
-                batch,
-                65536
-            )
-    }
-}
-
-machine emit_attempt(
-    project: @mutable Project,
-    workspace: @|frontend|::Stage06Workspace,
-    emission: @mutable |executable|::Workspace,
-    directory: @|output|::Directory,
-    slot: |targets|::EntrySlotInfo,
-    artifact: @[u8],
-    ids: @mutable [|semantic|::IdentitySlot],
-    from_saved: bool,
-    image: @mutable [u8]
-) -> |executable|::Outcome
-    terminates?
-    crashes? Trap {
-    transition {
-        !from_saved -> emit_application(project, workspace, emission, slot, false, image),
-        artifact.length > 0 -> |executable|::emit_saved_with_slots(artifact, project.portable.manifest, directory.target, ids, emission, image),
-        _ -> |executable|::Outcome::PublicationFailed
+        _ -> blocks? emit_native_saved(project, emission, directory, artifact, ids, batch, 65536)
     }
 }
 
@@ -5834,18 +5836,79 @@ machine next_image_size(
     }
 }
 
-// Retry only a short image buffer. The checked source or saved Psi remains
-// immutable across attempts. Nothing reaches the directory until emission,
-// identity checks and the exact written prefix all agree.
-machine emit_native(
+machine emit_native_source(
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
+    installed_policy: @mutable |entry_candidates|::InstalledProjection,
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
+    size: u64
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |input|::allocate(size) {
+        |input|::Allocation::Failed -> failure("omega: could not allocate native output storage"),
+        |input|::Allocation::Ready { buffer as owned } -> {
+            mutable buffer: |input|::Buffer = move owned;
+            let product: |executable|::Outcome = emit_application(
+                project,
+                workspace,
+                emission,
+                installed_policy,
+                slot,
+                false,
+                |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable buffer.storage)
+            );
+            let next_size: u64 = next_image_size(product, size);
+            transition next_size != 0 {
+                true -> {
+                    |input|::release(move buffer);
+                    blocks? emit_native_source(project, workspace, emission, installed_policy, directory, slot, next_size)
+                },
+                false -> {
+                    let ok: bool = blocks? publish_product(
+                        product,
+                        project,
+                        emission,
+                        directory,
+                        false,
+                        false,
+                        |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage)
+                    );
+                    |input|::release(move buffer);
+                    ok
+                }
+            }
+        }
+    }
+}
+
+machine emit_saved_attempt(
+    project: @mutable Project,
+    emission: @mutable |executable|::Workspace,
+    directory: @|output|::Directory,
     artifact: @[u8],
     ids: @mutable [|semantic|::IdentitySlot],
-    from_saved: bool,
+    image: @mutable [u8]
+) -> |executable|::Outcome
+    terminates?
+    crashes? Trap {
+    transition artifact.length > 0 {
+        true -> |executable|::emit_saved_with_slots(artifact, project.portable.manifest, directory.target, ids, emission, image),
+        false -> |executable|::Outcome::PublicationFailed
+    }
+}
+
+machine emit_native_saved(
+    project: @mutable Project,
+    emission: @mutable |executable|::Workspace,
+    directory: @|output|::Directory,
+    artifact: @[u8],
+    ids: @mutable [|semantic|::IdentitySlot],
     batch: bool,
     size: u64
 ) -> bool
@@ -5858,22 +5921,19 @@ machine emit_native(
         |input|::Allocation::Failed -> failure("omega: could not allocate native output storage"),
         |input|::Allocation::Ready { buffer as owned } -> {
             mutable buffer: |input|::Buffer = move owned;
-            let product: |executable|::Outcome = emit_attempt(
+            let product: |executable|::Outcome = emit_saved_attempt(
                 project,
-                workspace,
                 emission,
                 directory,
-                slot,
                 artifact,
                 ids,
-                from_saved,
                 |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable buffer.storage)
             );
             let next_size: u64 = next_image_size(product, size);
             transition next_size != 0 {
                 true -> {
                     |input|::release(move buffer);
-                    blocks? emit_native(project, workspace, emission, directory, slot, artifact, ids, from_saved, batch, next_size)
+                    blocks? emit_native_saved(project, emission, directory, artifact, ids, batch, next_size)
                 },
                 false -> {
                     let ok: bool = blocks? publish_product(
@@ -5881,7 +5941,7 @@ machine emit_native(
                         project,
                         emission,
                         directory,
-                        from_saved,
+                        true,
                         batch,
                         |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage)
                     );
