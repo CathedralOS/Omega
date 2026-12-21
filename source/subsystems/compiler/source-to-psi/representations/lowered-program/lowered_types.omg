@@ -521,16 +521,22 @@ public machine reference_access_forms(
     parent <= REF_ACCESS_WRITE_ONLY && lent <= REF_ACCESS_WRITE_ONLY && |semantics|::ref_access_forms(parent as u8, lent as u8)
 }
 
+public machine runtime_types_equal(
+    facts: @LoweredTypes,
+    expected: u32,
+    actual: u32
+) -> bool {
+    let carrier: u32 = runtime_carrier(facts, expected);
+    carrier != TYPE_NONE && (actual == expected || actual == carrier)
+}
+
 public machine runtime_types_compatible(
     facts: @LoweredTypes,
     expected: u32,
     actual: u32
 ) -> bool {
     transition type_kind(@facts.pool, expected) == TY_KIND_POLICY_INTEGER {
-        true -> {
-            let carrier: u32 = runtime_carrier(facts, expected);
-            carrier != TYPE_NONE && (actual == expected || actual == carrier)
-        },
+        true -> runtime_types_equal(facts, expected, actual),
         false -> types_compatible(@facts.pool, expected, actual)
     }
 }

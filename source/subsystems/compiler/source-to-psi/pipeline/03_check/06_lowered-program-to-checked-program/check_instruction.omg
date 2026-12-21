@@ -1405,7 +1405,7 @@ machine check_instruction(
                         true -> |lowered_types|::type_data_a(@facts.pool, ty),
                         false -> |lowered_types|::TYPE_NONE
                     };
-                    match is_collection && |lowered_types|::runtime_types_compatible(facts, elem_ty, inst.type_id) {
+                    match is_collection && |lowered_types|::runtime_types_equal(facts, elem_ty, inst.type_id) {
                         true -> {
                             |borrow_checks|::record_projection(program, facts, inst, inst_slot, base - 1, workspace);
                             match bit_width > 0u32 && bit_width <= 64u32 {
