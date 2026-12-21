@@ -1494,8 +1494,8 @@ public machine test_nested_array_default_preserves_the_element_declaration()
     require_ok(program.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL && program.insts[0].type_id == grid);
     require_ok(program.insts[1].op == |lpir|::OP_STRUCT_INIT && program.args[0] == 1);
 
-    // Positive twin: omitted fields defined in another file carry that file's
-    // nonzero generation and still zero-initialize cleanly.
+    // Positive twin: a record already proven zero-defaultable on its defining
+    // page lowers `{ .. }` defaults without reading the caller's field AST.
     tables.data_members[0] = |declarations|::DataMember::Field {
         value: |declarations|::DataField {
             type_reference: |rel|::PageHandle { arena_index: 3u32, generation: 2u32 },
@@ -1504,18 +1504,17 @@ public machine test_nested_array_default_preserves_the_element_declaration()
     };
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, "");
+    let record_id: u64 = record as u64;
+    require_ok(record_id > 0 && record_id <= |lpir|::MAX_RECORD_SYMBOLS && record_id <= program.records.length && record_id <= program.zeroable_records.length);
+    program.records[record_id - 1] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.field_count = 1;
+    program.zeroable_records[record_id - 1] = true;
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.inst_count == 2 && program.arg_count == 1);
     require_ok(program.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL && program.insts[0].type_id == grid);
     require_ok(program.insts[1].op == |lpir|::OP_STRUCT_INIT && program.args[0] == 1);
 
-    // Negative twin: a zero-generation field handle fails closed.
-    tables.data_members[0] = |declarations|::DataMember::Field {
-        value: |declarations|::DataField {
-            type_reference: |rel|::PageHandle { arena_index: 3u32, generation: 0u32 },
-            ..
-        }
-    };
+    // Negative twin: an unverified record with a foreign-generation handle fails closed.
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, "");
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);

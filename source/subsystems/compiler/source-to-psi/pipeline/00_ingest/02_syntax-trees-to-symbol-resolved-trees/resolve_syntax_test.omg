@@ -2435,6 +2435,13 @@ public machine test_select_membership_resolves_file_qualified_variants()
 
     // Positive twin: file-qualified sum variant resolves to its variant symbol.
     require_ok(|declarations|::select_membership(source, @tables, make_span(0, 2), @mutable resolved) == variant_sym);
+    // Positive twin: contiguous source-backed `|product|::Admission::MissingBinding`
+    // also resolves (parser omits owned text when there is no trivia).
+    let contiguous_source: @[u8] = "|product|::Admission::MissingBinding";
+    tables.expressions.path_members[5] = make_ident(0, 20);
+    tables.expressions.path_members[6] = make_ident(22, 36);
+    tables.expressions.path_count = 7;
+    require_ok(|declarations|::select_membership(contiguous_source, @tables, make_span(5, 2), @mutable resolved) == variant_sym);
     // Negative twins: unknown variant and non-variant machine fail closed.
     require_ok(|declarations|::select_membership(source, @tables, make_span(2, 2), @mutable resolved) == |rside|::SYMBOL_NONE);
     require_ok(|declarations|::select_membership(source, @tables, make_span(4, 1), @mutable resolved) == |rside|::SYMBOL_NONE);
