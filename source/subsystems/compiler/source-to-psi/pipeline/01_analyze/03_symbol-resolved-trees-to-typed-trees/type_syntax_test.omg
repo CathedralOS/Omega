@@ -5023,3 +5023,72 @@ public machine test_policy_binary_supplied_domain_twins()
         }
     }
 }
+
+public trait PolicyUntypedExprOperandTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_policy_untyped_expr_operand_twins()
+    satisfies PolicyUntypedExprOperandTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let dom_name: u32 = |rside|::intern_name(@mutable resolved.names, "Saturating");
+    let dom_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, dom_name, true, 0, 0, 10);
+    require_ok(dom_sym != 0);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let policy_i32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I32, dom_sym, 0);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.expressions.count = 4;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(0), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Subtract,
+            left: make_handle(0),
+            right: make_handle(1),
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2147483648), .. };
+    typed.expr_types[0] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[2] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[3] = |tside|::TYPE_UNTYPED_INT;
+
+    // Positive twin: `(0 - 1)` lands at destination `i32` for `as + Saturating`.
+    require_ok(|domains|::policy_operand(@tables, make_handle(2), |tside|::TYPE_UNTYPED_INT, policy_i32, @mutable typed) == |tside|::TYPE_I32);
+    require_ok(typed.expr_types[0] == |tside|::TYPE_I32 && typed.expr_types[1] == |tside|::TYPE_I32 && typed.expr_types[2] == |tside|::TYPE_I32);
+
+    // Negative twin 1: out-of-range leaf `(0 - 2147483648)` must not land any node.
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Subtract,
+            left: make_handle(0),
+            right: make_handle(3),
+            ..
+        }
+    };
+    typed.expr_types[0] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[2] = |tside|::TYPE_UNTYPED_INT;
+    require_ok(|domains|::policy_operand(@tables, make_handle(2), |tside|::TYPE_UNTYPED_INT, policy_i32, @mutable typed) == |tside|::TYPE_UNTYPED_INT);
+    require_ok(typed.expr_types[0] == |tside|::TYPE_UNTYPED_INT && typed.expr_types[2] == |tside|::TYPE_UNTYPED_INT);
+
+    // Negative twin 2: non-arithmetic binary operator must not land.
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Equal,
+            left: make_handle(0),
+            right: make_handle(1),
+            ..
+        }
+    };
+    typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
+    require_ok(|domains|::policy_operand(@tables, make_handle(2), |tside|::TYPE_UNTYPED_INT, policy_i32, @mutable typed) == |tside|::TYPE_UNTYPED_INT);
+}
