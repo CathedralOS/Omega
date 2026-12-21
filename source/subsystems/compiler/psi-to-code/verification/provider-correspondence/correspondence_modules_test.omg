@@ -911,4 +911,189 @@ public machine test_external_execution_rejects_invalid_ids_and_stale_retained(
     let empty_providers: [|ep|::ExternalProviderRecord; 0] = [];
     let sel_no_match: |ep|::ExecutionOutcome = |bd|::selected_external_execution(@empty_providers[..], 1u32, plan, row, false, 777u32, false, 0u32);
     require_true(sel_no_match.status == |ep|::EXT_OK && !sel_no_match.has_execution && sel_no_match.execution_id == |ep|::EXEC_NONE);
+
+    // 4. canonical_external_execution refuses invalid records and signatureless numeric intrinsics.
+    let invalid_decl: |ep|::ExternalProviderRecord = |ep|::ExternalProviderRecord {
+        requirement_decl_id: 1u32,
+        requirement_identity_id: 10u32,
+        has_requirement_package: false,
+        requirement_package_id: 0u32,
+        has_requirement_schema: true,
+        schema_identity_id: 10u32,
+        schema_method_id: 30u32,
+        schema_owner_id: 40u32,
+        realization_machine_id: 2u32,
+        realization_callable_id: 50u32,
+        has_realization_package: false,
+        realization_package_id: 0u32,
+        has_target: true,
+        target_id: 1u32,
+        binding_kind: |ep|::BINDING_COMPILER_INTRINSIC,
+        has_provider: false,
+        provider_identity_id: 0u32,
+        has_provider_package: false,
+        provider_package_id: 0u32,
+        has_numeric_intrinsic: true,
+        numeric_intrinsic_id: 5u32,
+        numeric_has_signature: true,
+        sealed_intrinsic: |ep|::SEALED_NONE,
+        valid: false
+    };
+    let canon_invalid: |ep|::ExecutionOutcome = |ep|::canonical_external_execution(invalid_decl, 1u32, |ep|::TARGET_KIND_HOSTED);
+    require_true(canon_invalid.status == |ep|::EXT_ERR_INVALID_RECORD && !canon_invalid.has_execution);
+
+    let nosig_decl: |ep|::ExternalProviderRecord = |ep|::ExternalProviderRecord {
+        requirement_decl_id: 1u32,
+        requirement_identity_id: 10u32,
+        has_requirement_package: false,
+        requirement_package_id: 0u32,
+        has_requirement_schema: true,
+        schema_identity_id: 10u32,
+        schema_method_id: 30u32,
+        schema_owner_id: 40u32,
+        realization_machine_id: 2u32,
+        realization_callable_id: 50u32,
+        has_realization_package: false,
+        realization_package_id: 0u32,
+        has_target: true,
+        target_id: 1u32,
+        binding_kind: |ep|::BINDING_COMPILER_INTRINSIC,
+        has_provider: false,
+        provider_identity_id: 0u32,
+        has_provider_package: false,
+        provider_package_id: 0u32,
+        has_numeric_intrinsic: true,
+        numeric_intrinsic_id: 5u32,
+        numeric_has_signature: false,
+        sealed_intrinsic: |ep|::SEALED_NONE,
+        valid: true
+    };
+    let canon_nosig: |ep|::ExecutionOutcome = |ep|::canonical_external_execution(nosig_decl, 1u32, |ep|::TARGET_KIND_HOSTED);
+    require_true(canon_nosig.status == |ep|::EXT_ERR_NUMERIC_MEANING_DISAGREES && !canon_nosig.has_execution);
+
+    let nosig_providers: [|ep|::ExternalProviderRecord; 1] = [nosig_decl];
+    let sel_nosig: |ep|::ExecutionOutcome = |bd|::selected_external_execution(@nosig_providers[..], 1u32, plan, row, false, 0u32, false, 0u32);
+    require_true(sel_nosig.status == |ep|::EXT_ERR_NUMERIC_MEANING_DISAGREES && !sel_nosig.has_execution);
+
+    // 5. select_terminal_checked_body rejects zero body_machine_id and zero requirement_id.
+    let zero_body_cands: [|bd|::BoundaryApplicationCandidate; 1] = [|bd|::BoundaryApplicationCandidate { requirement_id: 10u32, application_id: 0u32, selection_identity_id: 50u32, has_selection_package: false, selection_package_id: 0u32, has_target: true, target_id: 1u32, body_machine_id: 0u32, body_state_id: 1u32, body_contract_digest: 55u64, has_specialization: false, specialization_template_id: 0u32, specialization_commitment: 0u64 }];
+    let adapter_row: |ep|::PlanRowSummary = |ep|::PlanRowSummary {
+        row_index: 0u32,
+        requirement_identity_id: 10u32,
+        binding_kind: |ep|::BINDING_CHECKED_ADAPTER,
+        machine_or_adapter_id: 50u32,
+        has_adapter_package: false,
+        adapter_package_id: 0u32
+    };
+    let body_zero_m: |bd|::CheckedBodySelectionOutcome = |bd|::select_terminal_checked_body(@zero_body_cands[..], 10u32, 0u32, plan, adapter_row);
+    require_true(body_zero_m.status == |bd|::BODY_ERR_NO_UNIQUE_CANDIDATE);
+
+    // 6. select_boundary_applications rejects provenance spans that cover a row belonging to another plan or omit flat rows.
+    let two_plans: [|ep|::PlanSummary; 2] = [plan, plan];
+    let swapped_rows: [|bnd|::FlatSelectedRow; 2] = [
+        |bnd|::FlatSelectedRow {
+            plan_index: 1u64,
+            row: row,
+            has_retained_execution: false,
+            retained_execution_id: 0u32,
+            has_external_realization: false,
+            external_realization_id: 0u32
+        },
+        |bnd|::FlatSelectedRow {
+            plan_index: 0u64,
+            row: row,
+            has_retained_execution: false,
+            retained_execution_id: 0u32,
+            has_external_realization: false,
+            external_realization_id: 0u32
+        }
+    ];
+    let two_prov: [|bnd|::PlanProvenanceEntry; 2] = [
+        |bnd|::PlanProvenanceEntry {
+            plan_digest: 999u64,
+            rows_start: 0u64,
+            rows_len: 1u64,
+            row_executions_len: 1u64,
+            row_realizations_len: 1u64
+        },
+        |bnd|::PlanProvenanceEntry {
+            plan_digest: 999u64,
+            rows_start: 1u64,
+            rows_len: 1u64,
+            row_executions_len: 1u64,
+            row_realizations_len: 1u64
+        }
+    ];
+    let empty_demands: [|bnd|::BoundaryApplicationDemand; 0] = [];
+    let swapped_res: |bnd|::SelectBoundaryOutcome = |bnd|::select_boundary_applications(
+        @two_plans[..],
+        @two_prov[..],
+        @swapped_rows[..],
+        @ok_num_providers[..],
+        @zero_body_cands[..],
+        @empty_demands[..],
+        @mutable bufs.out_realizations[..]
+    );
+    require_true(swapped_res.status == |bnd|::BND_ERR_MISALIGNED_PROVENANCE);
+
+    let incomplete_prov: [|bnd|::PlanProvenanceEntry; 2] = [
+        |bnd|::PlanProvenanceEntry {
+            plan_digest: 999u64,
+            rows_start: 0u64,
+            rows_len: 1u64,
+            row_executions_len: 1u64,
+            row_realizations_len: 1u64
+        },
+        |bnd|::PlanProvenanceEntry {
+            plan_digest: 999u64,
+            rows_start: 1u64,
+            rows_len: 0u64,
+            row_executions_len: 0u64,
+            row_realizations_len: 0u64
+        }
+    ];
+    let aligned_rows: [|bnd|::FlatSelectedRow; 2] = [
+        |bnd|::FlatSelectedRow {
+            plan_index: 0u64,
+            row: row,
+            has_retained_execution: false,
+            retained_execution_id: 0u32,
+            has_external_realization: false,
+            external_realization_id: 0u32
+        },
+        |bnd|::FlatSelectedRow {
+            plan_index: 1u64,
+            row: row,
+            has_retained_execution: false,
+            retained_execution_id: 0u32,
+            has_external_realization: false,
+            external_realization_id: 0u32
+        }
+    ];
+    let incomplete_res: |bnd|::SelectBoundaryOutcome = |bnd|::select_boundary_applications(
+        @two_plans[..],
+        @incomplete_prov[..],
+        @aligned_rows[..],
+        @ok_num_providers[..],
+        @zero_body_cands[..],
+        @empty_demands[..],
+        @mutable bufs.out_realizations[..]
+    );
+    require_true(incomplete_res.status == |bnd|::BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS);
+
+    // 7. callbacks reject zero caller_identity / zero artifact_identity.
+    let cb_id: |cb|::CallbackBodyIdentity = |cb|::CallbackBodyIdentity {
+        callable_id: 10u32,
+        contract_digest: 101u64,
+        package_id: 1u32,
+        specialization_digest: 0u64
+    };
+    let cb_apps: [|cb|::CallbackApplicationRecord; 1] = [|cb|::CallbackApplicationRecord { registrar_machine_id: 1u32, registrar_operation_id: 2u32, static_machine_ordinal: 1u32, body_identity: cb_id }];
+    let cb_machines: [|cb|::CallbackMachineRecord; 1] = [|cb|::CallbackMachineRecord { machine_id: 1u32, has_declaration: true, declaration: cb_id, ops_start: 0u64, ops_len: 1u64 }];
+    let cb_ops: [|cb|::CallbackOperationRecord; 1] = [|cb|::CallbackOperationRecord { operation_id: 2u32, is_boundary_call: true }];
+    let cb_zero_occ: [|cb|::TerminalCallbackOccurrenceProposal; 1] = [|cb|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 2u32, callback_thunk_identity: |cb|::expected_callback_thunk_identity(0u64, 0u64), thunk_artifact: |cb|::TerminalCallbackThunkArtifact { artifact_identity: 0u64, entry_machine_id: 1u32 } }];
+    let cb_res_zero: |cb|::ThunkResolveOutcome = |cb|::resolve_callback_thunk_for_application(0u64, @cb_apps[..], @cb_machines[..], 0u32);
+    require_true(cb_res_zero.status == |cb|::CALLBACK_ERR_DIFFERENT_PROGRAM);
+    let cb_join_zero: u32 = |cb|::validate_callback_thunk_joins(0u64, @cb_apps[..], @cb_machines[..], @cb_ops[..], @cb_zero_occ[..]);
+    require_true(cb_join_zero == |cb|::CALLBACK_ERR_DIFFERENT_PROGRAM);
 }

@@ -80,25 +80,57 @@ machine opt_u32_eq(
     }
 }
 
+machine verify_span_plan_index_iter(
+    flat_rows: @[FlatSelectedRow],
+    start: u64,
+    len: u64,
+    expected_plan_index: u64,
+    off: u64
+) -> bool8
+    requires start <= flat_rows.length && len <= flat_rows.length - start && off <= len
+    terminates by len - off {
+    transition (off >= len) {
+        true -> true,
+        false -> {
+            transition (flat_rows[start + off].plan_index != expected_plan_index) {
+                true -> false,
+                false -> verify_span_plan_index_iter(flat_rows, start, len, expected_plan_index, off + 1u64)
+            }
+        }
+    }
+}
+
 machine verify_provenance_iter(
     plans: @[|ep|::PlanSummary],
     provenance: @[PlanProvenanceEntry],
-    flat_rows_len: u64,
-    idx: u64
+    flat_rows: @[FlatSelectedRow],
+    idx: u64,
+    covered_rows: u64
 ) -> u32
-    requires idx <= plans.length && plans.length == provenance.length
+    requires idx <= plans.length && plans.length == provenance.length && covered_rows <= flat_rows.length
     terminates by plans.length - idx {
     transition (idx >= plans.length) {
-        true -> BND_OK,
+        true -> {
+            transition (covered_rows == flat_rows.length) {
+                true -> BND_OK,
+                false -> BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS
+            }
+        },
         false -> {
             let p: |ep|::PlanSummary = plans[idx];
             let prov: PlanProvenanceEntry = provenance[idx];
-            let span_bad: bool8 = prov.rows_start > flat_rows_len || prov.rows_len > flat_rows_len - prov.rows_start;
+            let span_bad: bool8 = prov.rows_start > flat_rows.length || prov.rows_len > flat_rows.length - prov.rows_start || prov.rows_len > flat_rows.length - covered_rows;
             let invalid: bool8 = p.plan_digest != prov.plan_digest || prov.rows_len != prov.row_executions_len || prov.rows_len != prov.row_realizations_len
                 || span_bad;
             transition (invalid) {
                 true -> BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS,
-                false -> verify_provenance_iter(plans, provenance, flat_rows_len, idx + 1u64)
+                false -> {
+                    let span_matches_plan: bool8 = verify_span_plan_index_iter(flat_rows, prov.rows_start, prov.rows_len, idx, 0u64);
+                    transition (!span_matches_plan) {
+                        true -> BND_ERR_MISALIGNED_PROVENANCE,
+                        false -> verify_provenance_iter(plans, provenance, flat_rows, idx + 1u64, covered_rows + prov.rows_len)
+                    }
+                }
             }
         }
     }
@@ -207,7 +239,7 @@ machine select_demands_iter(
                                     transition (exec_out.status != |ep|::EXT_OK) {
                                         true -> SelectBoundaryOutcome { status: BND_ERR_EXTERNAL_FAILED, written: idx },
                                         false -> {
-                                            transition (!exec_out.has_execution) {
+                                            transition (!exec_out.has_execution || exec_out.execution_id == |ep|::EXEC_NONE) {
                                                 true -> SelectBoundaryOutcome { status: BND_ERR_MISSING_EXECUTION_IDENTITY, written: idx },
                                                 false -> {
                                                     out_realizations[idx] = BoundaryApplicationRealization {
@@ -300,7 +332,7 @@ public machine select_boundary_applications(
     transition (plans.length != provenance.length) {
         true -> SelectBoundaryOutcome { status: BND_ERR_MISALIGNED_PROVENANCE, written: 0u64 },
         false -> {
-            let v_st: u32 = verify_provenance_iter(plans, provenance, flat_rows.length, 0u64);
+            let v_st: u32 = verify_provenance_iter(plans, provenance, flat_rows, 0u64, 0u64);
             transition (v_st != BND_OK) {
                 true -> SelectBoundaryOutcome { status: v_st, written: 0u64 },
                 false -> {
