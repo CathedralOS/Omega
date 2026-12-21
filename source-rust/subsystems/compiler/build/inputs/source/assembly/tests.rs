@@ -404,12 +404,12 @@ fn successor_selects_only_the_requested_build_from_its_frozen_package() {
             &mut Default::default(),
         )
     };
-    let checkpoint = prepare(&next, Some(&capture)).unwrap();
+    let mut checkpoint = prepare(&next, Some(&capture)).unwrap();
     assert_eq!(
         checkpoint.product_roots.as_deref().unwrap(),
         std::slice::from_ref(&main)
     );
-    let storage = &checkpoint.source_storage;
+    let storage = &mut checkpoint.source_storage;
     assert!(
         storage
             .sources
@@ -595,7 +595,7 @@ fn product_subject_sources_excludes_unregistered_nested_packages() {
     std::fs::write(&nested_inner, "machine part() {}").unwrap();
 
     let capture = crate::capture_anonymous_compilation_source(&build).unwrap();
-    let checkpoint = ImmutableSourceParseCheckpoint::prepare(
+    let mut checkpoint = ImmutableSourceParseCheckpoint::prepare(
         super::CapturedBuildEntry::Initial(&build),
         None,
         Some(&capture),
@@ -659,7 +659,7 @@ fn alternate_build_entry_excludes_sibling_root_build_entry_from_product_scope() 
 
         let mut timings = CompileTimings::default();
         let mut catalogue = source_compiler::CompilationSources::default();
-        let checkpoint = ImmutableSourceParseCheckpoint::prepare(
+        let mut checkpoint = ImmutableSourceParseCheckpoint::prepare(
             super::CapturedBuildEntry::Initial(&harness),
             None,
             Some(&capture),

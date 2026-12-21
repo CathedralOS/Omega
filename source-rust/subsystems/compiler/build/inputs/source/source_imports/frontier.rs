@@ -327,11 +327,7 @@ impl SourceStorage {
         &self.default_package_root
     }
 
-    fn nested_package_roots(
-        &self,
-        root: &Path,
-        catalogue: &mut source_compiler::CompilationSources,
-    ) -> Vec<PathBuf> {
+    fn nested_package_roots(&self, root: &Path) -> Vec<PathBuf> {
         let root_bytes = root.as_os_str().as_encoded_bytes();
         let root_clean = is_clean_posix_path(root_bytes);
         let parent = self
@@ -346,8 +342,7 @@ impl SourceStorage {
                 }
             })
             .and_then(|owner| owner.local_lineage.as_ref());
-        let mut nested: Vec<PathBuf> = self
-            .package_roots
+        self.package_roots
             .iter()
             .filter_map(|owner| {
                 let owner_bytes = owner.root.as_os_str().as_encoded_bytes();
@@ -377,57 +372,7 @@ impl SourceStorage {
                     .ok()?;
                 (!relative.as_os_str().is_empty()).then(|| root.join(relative))
             })
-            .collect();
-        if let Ok(paths) = self.filesystem.captured_files(root) {
-            for path in paths {
-                if path
-                    .file_name()
-                    .is_some_and(|name| name == crate::build_declarations::BUILD_FILE_NAME)
-                    && let Some(package_dir) = path.parent()
-                    && package_dir != root
-                    && !nested.iter().any(|existing| existing == package_dir)
-                    && self.is_build_entry(&path, catalogue)
-                {
-                    nested.push(package_dir.to_path_buf());
-                }
-            }
-        }
-        nested
-    }
-
-    fn is_build_entry(
-        &self,
-        path: &Path,
-        catalogue: &mut source_compiler::CompilationSources,
-    ) -> bool {
-        let Ok(source) = self.filesystem.read_to_string(path) else {
-            return false;
-        };
-        let unit = source_admission::LoadedSource {
-            path: path.to_path_buf(),
-            source,
-            scope: source_provenance::DependencyScope::Build,
-            ..Default::default()
-        };
-        catalogue
-            .parsed_units(
-                &[unit],
-                &mut artifacts::compile_timings::CompileTimings::default(),
-            )
-            .is_ok_and(|units| units[0].free_machines("build").next().is_some())
-    }
-
-    fn is_sibling_root_build_entry(
-        &self,
-        root: &Path,
-        path: &Path,
-        catalogue: &mut source_compiler::CompilationSources,
-    ) -> bool {
-        path.parent() == Some(root)
-            && path
-                .file_name()
-                .is_some_and(|name| name == crate::build_declarations::BUILD_FILE_NAME)
-            && self.is_build_entry(path, catalogue)
+            .collect()
     }
 
     /// A named Product checks every declaration owned by its subject, including
@@ -435,48 +380,29 @@ impl SourceStorage {
     /// and an unselected sibling root `build.omg` Build entry enter Product scope
     /// only through its normal entry and import requests.
     pub(crate) fn product_subject_sources(
-        &self,
+        &mut self,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
         let root = &self.default_package_root;
-        let nested_packages = self.nested_package_roots(root, catalogue);
-        let mut build_units: Vec<&Path> = self
-            .sources
-            .selected_files()
-            .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
-            .map(|file| file.path.as_path())
-            .chain(
-                self.package_roots
-                    .iter()
-                    .filter(|owner| owner.root == *root)
-                    .flat_map(|owner| owner.build_files.iter().map(PathBuf::as_path)),
-            )
-            .collect();
-        if build_units.len() > 1 {
-            if !build_units.is_sorted() {
-                build_units.sort_unstable();
-            }
-            build_units.dedup();
-        }
-        let mut paths = self.filesystem.captured_files(root).map_err(|reason| {
-            vec![
-                Diagnostic::error(format!(
-                    "cannot enumerate Product subject {}: {reason}",
-                    root.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]
-        })?;
-        paths.retain(|path| {
-            path.extension().is_some_and(|extension| extension == "omg")
-                && lookup_sorted_by(&build_units, |existing| (*existing).cmp(path.as_path()))
-                    .is_none()
-                && !nested_packages
-                    .iter()
-                    .any(|package| path.starts_with(package))
-                && !self.is_sibling_root_build_entry(root, path, catalogue)
-        });
-        Ok(paths)
+        let mut excluded = self.nested_package_roots(root);
+        excluded.extend(
+            self.sources
+                .selected_files()
+                .filter(|file| {
+                    file.dependency_scope == source_provenance::DependencyScope::Build
+                        && file.path.starts_with(root)
+                })
+                .map(|file| file.path.clone()),
+        );
+        let inventory = super::logical::owner_inventory(
+            &mut self.package_roots,
+            root,
+            &self.filesystem,
+            &excluded,
+            Some(&self.logical_inventories),
+            catalogue,
+        )?;
+        Ok(inventory.subject_paths().collect())
     }
 
     /// Operator families belong to the owning package. An ordinary declaration
@@ -506,7 +432,7 @@ impl SourceStorage {
             }) {
                 Ok(index) => index,
                 Err(index) => {
-                    let computed = self.nested_package_roots(&root, catalogue);
+                    let computed = self.nested_package_roots(&root);
                     nested_by_root.insert(index, (root.clone(), computed));
                     index
                 }
