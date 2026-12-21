@@ -257,23 +257,13 @@ machine prepare_roots(
                                 prepared
                             )
                     },
-                |parser|::Root::Trait { declaration } ->
-                    match declaration.is_boundary {
-                        true -> {
-                            let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
-                            match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
-                                true -> prepare_requirements(roots, resolved, typed, declaration.machines, owner, true, phase, 0u32, prepared),
-                                false -> {}
-                            };
-                        },
-                        false -> {
-                            let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
-                            match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
-                                true -> prepare_requirements(roots, resolved, typed, declaration.machines, owner, false, phase, 0u32, prepared),
-                                false -> {}
-                            }
-                        }
-                    },
+                |parser|::Root::Trait { declaration } -> {
+                    let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
+                    match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
+                        true -> prepare_requirements(roots, resolved, typed, declaration.machines, owner, declaration.is_boundary, phase, 0u32, prepared),
+                        false -> {}
+                    }
+                },
                 _ -> {}
             };
             prepare_roots(roots, resolved, typed, symbols, phase, index + 1, prepared)
@@ -321,6 +311,10 @@ machine prepare_roots(
                 let requirement: |machine_decl|::Machine = roots.signatures.items[slot];
                 match {
                     id == 0 || id > typed.boundary_owner.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    // A requirement has predicates even when there is no
+                    // default implementation to specialize or schedule.
+                    !boundary && requirement.bodyless && phase in Pass::Bodies && requirement.clauses.count > 0 ->
+                        |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
                     !boundary && (requirement.bodyless || |rside|::body_deferred(resolved, symbol)) -> {},
                     !boundary && declares(phase) -> {
                         let parent: u64 = owner as u64;

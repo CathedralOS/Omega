@@ -864,10 +864,10 @@ machine type_bodies(
                 let id: u64 = symbol as u64;
                 let member: |machine_decl|::Machine = roots.signatures.items[slot];
                 // A default is a machine body in the trait's own scope.
-                // Bodyless boundary slots can still have contract expressions.
+                // Bodyless requirements still own their contract expressions.
                 match {
                     id == 0 || id > typed.boundary_owner.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, symbol),
-                    !member.bodyless || (typed.boundary_owner[id - 1] == owner && member.clauses.count > 0u32) ->
+                    !member.bodyless || member.clauses.count > 0u32 ->
                         |stage03_type|::type_machine_body(@roots.tables, resolved, @roots.parameters, @roots.clauses, member, symbol, typed),
                     _ -> {}
                 };
