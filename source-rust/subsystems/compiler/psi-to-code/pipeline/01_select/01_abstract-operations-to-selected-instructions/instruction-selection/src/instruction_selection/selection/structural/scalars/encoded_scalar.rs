@@ -49,7 +49,7 @@ pub(crate) fn read(
         definition.scalar_type,
         semantic_vocabulary::ClosedScalarType::Callable(_)
             | semantic_vocabulary::ClosedScalarType::Integer(_)
-            | semantic_vocabulary::ClosedScalarType::Boolean
+            | semantic_vocabulary::ClosedScalarType::BooleanBits(_)
             | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
     ) {
         return Err(invalid());
@@ -91,7 +91,7 @@ pub(crate) fn write(
             scalar,
             semantic_vocabulary::ClosedScalarType::Callable(_)
                 | semantic_vocabulary::ClosedScalarType::Integer(_)
-                | semantic_vocabulary::ClosedScalarType::Boolean
+                | semantic_vocabulary::ClosedScalarType::BooleanBits(_)
                 | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
         )
     {

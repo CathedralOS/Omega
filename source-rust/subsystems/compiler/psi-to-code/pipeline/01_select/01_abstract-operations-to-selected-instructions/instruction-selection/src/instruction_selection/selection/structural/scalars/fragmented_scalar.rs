@@ -391,12 +391,18 @@ pub(crate) fn read(
     let definition = row.result.ok_or_else(invalid)?;
     if !matches!(
         definition.scalar_type,
-        semantic_vocabulary::ClosedScalarType::Boolean
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
             | semantic_vocabulary::ClosedScalarType::Integer(_)
     ) {
         return Err(invalid());
     }
     let value = read_register(builder, row, target, envelope_offset, fragments)?;
+    if matches!(
+        definition.scalar_type,
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+    ) {
+        return builder.emit_nonzero_boolean(value, definition, provenance(row));
+    }
     let output = builder.register(
         definition.value,
         definition.definition_site,
@@ -470,7 +476,7 @@ pub(crate) fn write(
     let (_, value_register, _, scalar) = builder.resolve(value).ok_or_else(invalid)?;
     if !matches!(
         scalar,
-        semantic_vocabulary::ClosedScalarType::Boolean
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
             | semantic_vocabulary::ClosedScalarType::Integer(_)
     ) {
         return Err(invalid());

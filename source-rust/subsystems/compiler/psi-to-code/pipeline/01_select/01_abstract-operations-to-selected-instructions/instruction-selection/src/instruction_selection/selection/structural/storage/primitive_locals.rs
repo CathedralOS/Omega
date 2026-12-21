@@ -549,17 +549,27 @@ pub(crate) fn normalize_storage_load(
     if !needs_storage_load_normalization(scalar) {
         return Ok(output);
     }
-    if matches!(
-        scalar,
-        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-    ) {
-        return builder.emit_nonzero_boolean(
-            output,
-            definition,
+    if let semantic_vocabulary::ClosedScalarType::BooleanBits(width) = scalar {
+        let provenance =
             crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
                 definition.value,
-            ),
-        );
+            );
+        // Shift padding out of the register. The nonzero test needs only
+        // the value bits, so there is no need to shift them back.
+        let payload = if !width.bits().is_multiple_of(8) {
+            let shift = 64u16.checked_sub(width.bits()).ok_or_else(invalid)?;
+            let shifted = builder.register(definition.value, definition.definition_site, scalar)?;
+            builder.emit(
+                super::super::SelectedInstructionKind::ShiftLeftI64Immediate { shift: shift as u8 },
+                builder.constraints.keys.extend_integer_word,
+                &[output, shifted],
+                provenance.clone(),
+            )?;
+            shifted
+        } else {
+            output
+        };
+        return builder.emit_nonzero_boolean(payload, definition, provenance);
     }
     let normalized = builder.register(
         definition.value,
@@ -817,6 +827,36 @@ mod tests {
     use legalized_operations::LegalizedValueDefinition;
     use operation_evidence::provenance::ValueDefinitionSite;
     use semantic_vocabulary::{ClosedScalarType, ValueId};
+
+    #[test]
+    fn boolean_storage_loads_ignore_padding_without_changing_the_source() {
+        for target in targets() {
+            with_builder(target, |builder, _| {
+                let definition = LegalizedValueDefinition {
+                    value: ValueId::new(1).unwrap(),
+                    definition_site: ValueDefinitionSite::FunctionParameter(0),
+                    scalar_type: ClosedScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::new(9).unwrap(),
+                    ),
+                };
+                let raw = builder
+                    .register(
+                        definition.value,
+                        definition.definition_site,
+                        definition.scalar_type,
+                    )
+                    .unwrap();
+                let truth = super::normalize_storage_load(builder, definition, raw).unwrap();
+                let mut registers = vec![0; builder.registers.len() + 1];
+                for bits in [0u64, 0x100, 0xfe00, 0xfe01, 0xffff] {
+                    registers[raw.0 as usize] = bits;
+                    execute(&builder.instructions, &mut registers, &mut []);
+                    assert_eq!(registers[truth.0 as usize], u64::from(bits & 0x1ff != 0));
+                    assert_eq!(registers[raw.0 as usize], bits);
+                }
+            });
+        }
+    }
 
     #[test]
     fn boolean_storage_loads_preserve_the_byte_and_materialize_truth() {
