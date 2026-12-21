@@ -66,6 +66,15 @@ pub(super) fn examine_with_retention(
         Ok(elaboration) => elaboration,
         Err(refused) => return Err(fall_back_or_defect(refused)),
     };
+    // Include the portable requests in the module before checking and
+    // computing optimization commitments. Attribution stays source-local.
+    if !elaboration.calling_policy_requests.is_empty() {
+        elaboration.module.interfaces.calling_policy_requests = elaboration
+            .calling_policy_requests
+            .iter()
+            .map(|row| row.request.clone())
+            .collect();
+    }
     let opaque_storage = elaboration
         .module
         .take_opaque_storage_shapes()

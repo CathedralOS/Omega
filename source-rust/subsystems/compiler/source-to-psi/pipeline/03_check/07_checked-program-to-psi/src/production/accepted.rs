@@ -317,6 +317,8 @@ fn extract_build_companions(
                             operation,
                             operands,
                             selecting_machine: author,
+                            native_author,
+                            readiness_service,
                             locator,
                         } => {
                             let request =
@@ -470,74 +472,83 @@ fn extract_build_companions(
                                     ));
                                 }
                             }
+                            if *operation == BuildOperation::NativeBinding
+                                && method == Selection::BindNative
+                            {
+                                let metadata = native_author.as_ref().ok_or_else(|| {
+                                    refuse("native formation lost its checked Build author".into())
+                                })?;
+                                let formation =
+                                    crate::declaration_selection::NativeBindingFormation {
+                                        request: Arc::clone(&request),
+                                        author: *author,
+                                        author_package: metadata.author_package,
+                                        root_scope: metadata.root_scope,
+                                        callable_identity: metadata.callable_identity.clone(),
+                                        declaration_path: metadata.declaration_path.clone(),
+                                        source_occurrence_digest: metadata.source_occurrence_digest,
+                                        resolution_stratum: metadata.resolution_stratum,
+                                    };
+                                if let Some(previous) = companions
+                                    .native_formations
+                                    .iter()
+                                    .find(|row| row.request == request)
+                                {
+                                    if previous != &formation {
+                                        return Err(refuse(
+                                            "conflicting native formation authors".into(),
+                                        ));
+                                    }
+                                } else {
+                                    companions.native_formations.push(formation);
+                                }
+                            }
                             if *operation == BuildOperation::ProviderReadiness {
-                                let [requirement_operand, backing_operand] =
-                                    request.operands.as_ref()
-                                else {
+                                let [_, backing_operand] = request.operands.as_ref() else {
                                     return Err(refuse(
                                         "Build provider readiness requires a requirement and a backing"
                                             .into(),
                                     ));
                                 };
-                                let trait_name = requirement_operand
-                                    .path
-                                    .rsplit("::")
-                                    .next()
-                                    .unwrap_or(&requirement_operand.path);
-                                let mut boundaries = Vec::new();
-                                for candidate in &elaboration.module.interfaces.boundary_machines {
-                                    if candidate.role
-                                        != terminal_psi::BoundaryDeclarationRole::Callable
-                                        || candidate.kind
-                                            != semantic_vocabulary::BoundaryRequirementKind::Trait
-                                        || !candidate.declaration.as_ref().is_some_and(|callable| {
-                                            callable.execution
-                                                == terminal_psi::CheckedBoundaryExecution::Provider
-                                        })
-                                    {
-                                        continue;
-                                    }
-                                    let Some(identity_text) =
-                                        elaboration.module.identities.text(candidate.identity)
-                                    else {
-                                        continue;
-                                    };
-                                    if identity_text.rsplit_once("::").is_some_and(
-                                        |(owner_part, _)| {
-                                            owner_part == trait_name
-                                                || owner_part.ends_with(&format!("::{trait_name}"))
-                                        },
-                                    ) {
-                                        boundaries.push(candidate.id);
-                                    }
-                                }
-                                boundaries.sort_unstable();
-                                boundaries.dedup();
-                                let (declaration, application) = elaboration
-                                    .module
-                                    .interfaces
+                                let service_id = readiness_service.ok_or_else(|| {
+                                    refuse("provider readiness lost its resolved service".into())
+                                })?;
+                                let interfaces = &elaboration.module.interfaces;
+                                let service = interfaces
+                                    .services
+                                    .iter()
+                                    .find(|service| service.id == service_id)
+                                    .ok_or_else(|| {
+                                        refuse(
+                                            "provider readiness lost its service declaration"
+                                                .into(),
+                                        )
+                                    })?;
+                                let mut schemas = interfaces
                                     .service_schemas
                                     .iter()
-                                    .find(|schema| {
-                                        schema.surface.identities.text(schema.surface.trait_name)
-                                            == trait_name
-                                    })
-                                    .map(|schema| {
-                                        (
-                                            terminal_psi::NominalDeclarationIdentity::new(
-                                                schema.declaration,
-                                            ),
-                                            schema.application,
-                                        )
-                                    })
-                                    .unwrap_or_else(|| {
-                                        (
-                                            terminal_psi::NominalDeclarationIdentity::new(
-                                                terminal_psi::TerminalIdentityIndex(0),
-                                            ),
-                                            terminal_psi::TerminalIdentityIndex(0),
-                                        )
-                                    });
+                                    .filter(|schema| schema.application == service.identity);
+                                let (Some(schema), None) = (schemas.next(), schemas.next()) else {
+                                    return Err(refuse(
+                                        "provider readiness requires one exact service schema"
+                                            .into(),
+                                    ));
+                                };
+                                let declaration = terminal_psi::NominalDeclarationIdentity::new(
+                                    schema.declaration,
+                                );
+                                let application = schema.application;
+                                let mut boundaries: Vec<_> = interfaces.boundary_machines.iter()
+                                    .filter(|candidate| candidate.owning_service == Some(service_id)
+                                        && candidate.role == terminal_psi::BoundaryDeclarationRole::Callable
+                                        && candidate.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
+                                        && candidate.declaration.as_ref().is_some_and(|callable| {
+                                            callable.execution == terminal_psi::CheckedBoundaryExecution::Provider
+                                        }))
+                                    .map(|candidate| candidate.id)
+                                    .collect();
+                                boundaries.sort_unstable();
+                                boundaries.dedup();
                                 BuildSelectionRequest::ProviderReadiness(
                                     crate::declaration_selection::ProviderReadinessRequest {
                                         source_span: *source_span,
@@ -856,107 +867,22 @@ impl PreparedTerminalPublication {
             companions,
             selections: None,
             provenance,
-            calling_locations: Vec::new(),
-        })
-    }
-
-    /// Seal native formation metadata to the checked call before its Build
-    /// activation runs. Source numbers are invocation-local, so use the
-    /// package-relative author and the precise occurrence for its digest.
-    pub fn with_calling_locations(
-        mut self,
-        calling_locations: Vec<(terminal_psi::TerminalIdentityIndex, String, u32, u32)>,
-    ) -> Self {
-        self.calling_locations = calling_locations
-            .into_iter()
-            .map(|(declaration, path, line, column)| {
-                (
-                    declaration,
-                    psi_publication_records::CallingRelationshipLocation { path, line, column },
-                )
-            })
-            .collect();
-        self
-    }
-
-    pub fn with_build_sources(
-        mut self,
-        files: &crate::source_inputs::SourceMap,
-        entry: source_text::SourceSpan,
-    ) -> Result<Self, Vec<Diagnostic>> {
-        use crate::declaration_selection::{
-            BuildOperation, BuildSelectionRequest, NativeBindingFormation,
-        };
-        let refused = || {
-            vec![
-                Diagnostic::error("native formation lost its checked Build author")
-                    .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused),
-            ]
-        };
-        for call in &self.companions.bindings {
-            if call.action != crate::TerminalBuildBindingOperation::BindNative {
-                continue;
-            }
-            let BuildSelectionRequest::Declaration(request) = &call.request else {
-                return Err(refused());
-            };
-            let author = call.selecting_machine.ok_or_else(refused)?;
-            let occurrence = request.source_span;
-            let source = files.file_at(author).ok_or_else(refused)?;
-            if request.operation != BuildOperation::NativeBinding
-                || author.source_id != occurrence.source_id
-                || !files.source_is_selected(author.source_id)
-                || !files.same_package(author, entry)
-                || source.dependency_scope != source_provenance::DependencyScope::Build
-                || source
-                    .source
-                    .get(occurrence.span.start..occurrence.span.end)
-                    .is_none()
-            {
-                return Err(refused());
-            }
-            let name = source
-                .source
-                .get(author.span.start..author.span.end)
-                .ok_or_else(refused)?;
-            let declaration_path = format!(
-                "{}::{name}",
-                source.logical_filename().map_err(|_| refused())?
-            );
-            let callable_identity = format!("{declaration_path}@{}", author.span.start);
-            // Hash the file's content digest, occurrence byte range, and
-            // package-relative callable identity instead of `SourceId`, which
-            // is an invocation-local capture number.
-            let digest = files.content_digest(author.source_id).ok_or_else(refused)?;
-            let mut bytes = Vec::from(b"omega-native-binding-occurrence-v1");
-            bytes.extend_from_slice(&digest);
-            bytes.extend_from_slice(&(occurrence.span.start as u64).to_le_bytes());
-            bytes.extend_from_slice(&(occurrence.span.end as u64).to_le_bytes());
-            bytes.extend_from_slice(callable_identity.as_bytes());
-            let formation = NativeBindingFormation {
-                request: request.clone(),
-                author,
-                author_package: source.package_identity,
-                root_scope: files.same_package(author, entry),
-                callable_identity,
-                declaration_path,
-                source_occurrence_digest: source_provenance::source_content_digest(&bytes),
-                resolution_stratum: source.resolution_stratum,
-            };
-            if let Some(previous) = self
-                .companions
-                .native_formations
+            calling_locations: elaboration
+                .calling_policy_requests
                 .iter()
-                .find(|row| row.request == *request)
-            {
-                if previous != &formation {
-                    return Err(refused());
-                }
-            } else {
-                self.companions.native_formations.push(formation);
-            }
-        }
-        Ok(self)
+                .filter_map(|row| {
+                    let origin = row.origin.as_ref()?;
+                    Some((
+                        *row.request.declaration.as_ref().ok()?,
+                        psi_publication_records::CallingRelationshipLocation {
+                            path: origin.path.clone(),
+                            line: origin.line,
+                            column: origin.column,
+                        },
+                    ))
+                })
+                .collect(),
+        })
     }
 
     pub fn uses_build_filesystem(&self) -> bool {
@@ -1474,7 +1400,6 @@ fn summary_unsafe_services(
 pub struct AcceptedTerminalSummary {
     closure: Arc<CheckedProgram>,
     publication: terminal_codec::TerminalPublication,
-    source_map: Option<Arc<crate::source_inputs::SourceMap>>,
     symbol_spans: Vec<(symbols::SymbolHandle, source_text::SourceSpan)>,
     dependency_calls: Vec<lowered_source_publication::SourceDependencyCallSummary>,
     unsafe_service_identities: Vec<(String, language_core::core_vocabulary::UnsafeAtom)>,
@@ -1490,18 +1415,12 @@ impl AcceptedTerminalSummary {
         Self {
             closure,
             publication,
-            source_map: None,
             symbol_spans: Vec::new(),
             dependency_calls: Vec::new(),
             unsafe_service_identities: Vec::new(),
             build_backings: Vec::new(),
             source_selections: None,
         }
-    }
-
-    pub fn with_source_map(mut self, source_map: Arc<crate::source_inputs::SourceMap>) -> Self {
-        self.source_map = Some(source_map);
-        self
     }
 
     pub fn with_symbol_spans(
@@ -1589,10 +1508,6 @@ impl AcceptedTerminalSummary {
         self.symbol_spans
             .iter()
             .find_map(|(candidate, span)| (*candidate == symbol).then_some(*span))
-    }
-
-    pub fn source_map(&self) -> Option<&Arc<crate::source_inputs::SourceMap>> {
-        self.source_map.as_ref()
     }
 
     pub fn machine_sources(

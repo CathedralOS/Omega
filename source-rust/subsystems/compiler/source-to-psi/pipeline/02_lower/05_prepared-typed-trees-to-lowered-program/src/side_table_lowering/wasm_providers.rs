@@ -59,7 +59,7 @@ pub(super) fn lower_members(
                 .lowered_requirements
                 .iter()
                 .find(|row| row.requirement == method.requirement)
-                .copied()
+                .map(|row| row.boundary)
             else {
                 continue;
             };
@@ -145,7 +145,7 @@ pub(super) fn lower_members(
                 boundary
             };
             rows.push(Member {
-                requirement: required.boundary,
+                requirement: required,
                 implementation,
                 operation,
                 symbol,

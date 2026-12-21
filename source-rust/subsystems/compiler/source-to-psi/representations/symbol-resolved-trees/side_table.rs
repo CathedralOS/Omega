@@ -807,6 +807,9 @@ pub struct ResolvedSideTable {
     pub external_binding_sources: Vec<SourceId>,
     /// Authenticated core LayoutStorage declarations, including imported aliases' targets.
     pub layout_storage_symbols: Vec<SymbolId>,
+    /// Calling parent declaration and the resolved formal policy contract.
+    /// A malformed declaration must never select the default convention.
+    pub calling_contracts: Vec<(SymbolId, Option<SymbolId>)>,
     /// Stage 02 alone allocates method symbols. Keep them for exact call and
     /// Build joins, including two identical headers from different packages.
     pub boundary_members: Vec<(StateSignatureHandle, SymbolId)>,
@@ -896,6 +899,7 @@ impl PartialEq for ResolvedSideTable {
             && self.prelude_sources == other.prelude_sources
             && self.external_binding_sources == other.external_binding_sources
             && self.layout_storage_symbols == other.layout_storage_symbols
+            && self.calling_contracts == other.calling_contracts
             && self.boundary_members == other.boundary_members
             && self.trait_members == other.trait_members
             && self.selected_machines == other.selected_machines
@@ -951,6 +955,7 @@ impl ResolvedSideTable {
             prelude_sources: Vec::new(),
             external_binding_sources: Vec::new(),
             layout_storage_symbols: Vec::new(),
+            calling_contracts: Vec::new(),
             boundary_members: Vec::new(),
             trait_members: Vec::new(),
             selected_machines: Vec::new(),

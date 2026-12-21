@@ -23,7 +23,6 @@ declaration-scope = { path = "../../../../foundation/declaration-scope" }
 lowered-source-publication = { path = "../../../representations/lowered-source-publication", default-features = false }
 checked-program = { path = "../../../representations/checked-program" }
 source-declarations = { path = "../../../representations/symbol-resolved-trees/declarations" }
-source-symbol-table = { path = "../../../representations/symbol-resolved-trees/symbol-table" }
 source-provenance = { path = "../../../../foundation/source-provenance" }
 source-admission = { path = "../../../representations/source-files/custody" }
 source-text = { path = "../../../../../../foundation/source-text" }
@@ -42,7 +41,6 @@ terminal-psi = { path = "../../../../psi" }
 terminal-semantics = { path = "../../../../psi/semantics" }
 
 [dev-dependencies]
-bundled-declarations = { path = "../../../representations/source-files/bundled-declarations" }
 syntax-trees-to-symbol-resolved-trees = { path = "../../00_ingest/02_syntax-trees-to-symbol-resolved-trees", features = ["test-support"] }
 symbol-resolved-trees-to-typed-trees = { path = "../../01_analyze/03_symbol-resolved-trees-to-typed-trees", features = ["test-support"] }
 typed-trees-to-prepared-typed-trees = { path = "../../01_analyze/04_typed-trees-to-prepared-typed-trees" }

@@ -187,9 +187,3 @@ pub fn emit_section6_interface_bundle_from_checked_program(
 ) -> Result<Section6InterfaceBundle, terminal_codec::InterfaceSummaryError> {
     Section6InterfaceBundle::from_terminal_module(&program.elaboration().module)
 }
-
-#[derive(Clone, Copy, Default)]
-pub struct TerminalProductionCustody<'a> {
-    /// Captured anonymous Build source may be used only in this invocation.
-    pub invocation_sources: Option<&'a dyn crate::source_inputs::InvocationSourceConsent>,
-}

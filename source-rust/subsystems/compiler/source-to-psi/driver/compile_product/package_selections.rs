@@ -2456,73 +2456,104 @@ pub(crate) fn validate_native_access_provider_arguments(
     let s_authored = authored_operand_text(arg_handles[2]);
     let t_symbol = resolve_operand_symbol(t_op.structural_type);
 
-    // 1. Validate S: must be LayoutStorage<T, L> or CLayout<T>, storing the same semantic type T.
-    let storage_stored: Option<(Option<symbol_resolved_trees::side_table::SymbolId>, String)> =
-        if let Some(expanded) = unwrap_operand_to_alias_ref(s_op.structural_type) {
-            match syntax.type_references.type_reference(expanded) {
-                TypeReferenceNode::Generic {
-                    base_name: name,
-                    arguments,
-                    ..
-                } if matches!(
-                    name.as_str(syntax)
+    // A storage alias may forward a parameter other than the first. Follow
+    // its resolved constructor and project the stored parameter back through
+    // each application. Cycles and missing declarations have no projection.
+    let storage_parameter = |mut constructor, mut arity| {
+        let mut projections = Vec::new();
+        while !resolved.layout_storage_symbols.contains(&constructor) {
+            if projections.len() >= syntax.root_item_handles().len() {
+                return None;
+            }
+            let Item::TypeAlias(alias) = syntax.root_item(find_item_by_symbol(constructor)?) else {
+                return None;
+            };
+            let parameters = syntax.items.type_parameters(alias.type_parameters);
+            if parameters.len() != arity {
+                return None;
+            }
+            let expansion = if alias.expansion.is_valid() {
+                alias.expansion
+            } else {
+                alias.authored_expansion
+            };
+            let TypeReferenceNode::Generic { arguments, .. } =
+                syntax.type_references.type_reference(expansion)
+            else {
+                return None;
+            };
+            let arguments = syntax.type_references.type_reference_handles(*arguments);
+            projections.push((parameters, arguments));
+            constructor = resolve_type_ref_symbol(expansion)?;
+            arity = arguments.len();
+        }
+        if arity != 2 {
+            return None;
+        }
+        let mut ordinal = 0usize;
+        for (parameters, arguments) in projections.into_iter().rev() {
+            let TypeReferenceNode::Named(name) = syntax
+                .type_references
+                .type_reference(*arguments.get(ordinal)?)
+            else {
+                return None;
+            };
+            ordinal = parameters
+                .iter()
+                .position(|parameter| parameter.name.as_str(syntax) == name.as_str(syntax))?;
+        }
+        Some(ordinal)
+    };
+    let storage_stored = if let Some(expanded) = unwrap_operand_to_alias_ref(s_op.structural_type) {
+        match syntax.type_references.type_reference(expanded) {
+            TypeReferenceNode::Generic { arguments, .. } => {
+                let args = syntax.type_references.type_reference_handles(*arguments);
+                let first = resolve_type_ref_symbol(expanded)
+                    .and_then(|symbol| storage_parameter(symbol, args.len()))
+                    .and_then(|ordinal| args.get(ordinal))
+                    .copied()
+                    .map(unwrap_alias_type_ref);
+                first.map(|arg_ref| {
+                    let sym = resolve_type_ref_symbol(arg_ref);
+                    let label = match syntax.type_references.type_reference(arg_ref) {
+                        TypeReferenceNode::Named(ident)
+                        | TypeReferenceNode::Generic {
+                            base_name: ident, ..
+                        } => ident.as_str(syntax).to_owned(),
+                        _ => "<unknown>".to_owned(),
+                    };
+                    (sym, label)
+                })
+            }
+            _ => None,
+        }
+    } else if let Some(ProductOperandType::Generic { arguments, .. }) =
+        graph.types.try_get(s_op.structural_type)
+        && let Some(constructor) = resolve_operand_symbol(s_op.structural_type)
+        && let Some(arg_list) = graph.type_arguments.span(*arguments)
+        && let Some(ordinal) = storage_parameter(constructor, arg_list.len())
+        && let Some(&first_arg) = arg_list.get(ordinal)
+    {
+        let sym = resolve_operand_symbol(first_arg);
+        let label = match graph.types.try_get(first_arg) {
+            Some(ProductOperandType::Named(nh))
+            | Some(ProductOperandType::Generic { name: nh, .. }) => graph
+                .names
+                .try_get(*nh)
+                .map(|e| {
+                    e.text
                         .rsplit("::")
                         .next()
-                        .unwrap_or(name.as_str(syntax)),
-                    "LayoutStorage" | "CLayout"
-                ) =>
-                {
-                    let args = syntax.type_references.type_reference_handles(*arguments);
-                    let first = args.first().copied().map(unwrap_alias_type_ref);
-                    first.map(|arg_ref| {
-                        let sym = resolve_type_ref_symbol(arg_ref);
-                        let label = match syntax.type_references.type_reference(arg_ref) {
-                            TypeReferenceNode::Named(ident)
-                            | TypeReferenceNode::Generic {
-                                base_name: ident, ..
-                            } => ident.as_str(syntax).to_owned(),
-                            _ => "<unknown>".to_owned(),
-                        };
-                        (sym, label)
-                    })
-                }
-                _ => None,
-            }
-        } else if let Some(ProductOperandType::Generic {
-            name, arguments, ..
-        }) = graph.types.try_get(s_op.structural_type)
-            && let Some(entry) = graph.names.try_get(*name)
-            && matches!(
-                entry
-                    .text
-                    .rsplit("::")
-                    .next()
-                    .unwrap_or(entry.text.as_str()),
-                "LayoutStorage" | "CLayout"
-            )
-            && let Some(arg_list) = graph.type_arguments.span(*arguments)
-            && let Some(&first_arg) = arg_list.first()
-        {
-            let sym = resolve_operand_symbol(first_arg);
-            let label = match graph.types.try_get(first_arg) {
-                Some(ProductOperandType::Named(nh))
-                | Some(ProductOperandType::Generic { name: nh, .. }) => graph
-                    .names
-                    .try_get(*nh)
-                    .map(|e| {
-                        e.text
-                            .rsplit("::")
-                            .next()
-                            .unwrap_or(e.text.as_str())
-                            .to_owned()
-                    })
-                    .unwrap_or_else(|| "<unknown>".to_owned()),
-                _ => "<unknown>".to_owned(),
-            };
-            Some((sym, label))
-        } else {
-            None
+                        .unwrap_or(e.text.as_str())
+                        .to_owned()
+                })
+                .unwrap_or_else(|| "<unknown>".to_owned()),
+            _ => "<unknown>".to_owned(),
         };
+        Some((sym, label))
+    } else {
+        None
+    };
 
     let Some((stored_sym, stored_label)) = storage_stored else {
         return Err(Diagnostic::error(format!(

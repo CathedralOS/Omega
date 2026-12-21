@@ -733,6 +733,7 @@ fn designated_selection(
     operation: BuildOperation,
     span: source_text::SourceSpan,
     operands: Vec<LoweredBuildOperand>,
+    readiness_service: Option<semantic_vocabulary::ServiceId>,
     locator: Option<LoweredNativeLocator>,
 ) -> Checked<DesignatedOperands> {
     let machine = lowerer.machine_id;
@@ -748,6 +749,61 @@ fn designated_selection(
         })?
         .name
         .source_span();
+    let native_author = if operation == BuildOperation::NativeBinding {
+        let refused = || {
+            refuse(
+                machine,
+                Construct::Machine,
+                Unserved::Call("native formation lost its checked Build author"),
+            )
+        };
+        let author = selecting_machine;
+        let occurrence = span;
+        let files = lowerer.context.sources.ok_or_else(refused)?;
+        let entry = lowerer.context.build_entry_span.ok_or_else(refused)?;
+        let source = files.file_at(author).ok_or_else(refused)?;
+        if author.source_id != occurrence.source_id
+            || !files.source_is_selected(author.source_id)
+            || !files.same_package(author, entry)
+            || source.dependency_scope != source_provenance::DependencyScope::Build
+            || source
+                .source
+                .get(occurrence.span.start..occurrence.span.end)
+                .is_none()
+        {
+            return Err(refused());
+        }
+        let name = source
+            .source
+            .get(author.span.start..author.span.end)
+            .ok_or_else(refused)?;
+        let declaration_path = format!(
+            "{}::{name}",
+            source.logical_filename().map_err(|_| refused())?
+        );
+        let callable_identity = format!("{declaration_path}@{}", author.span.start);
+        // Hash the file's content digest, occurrence byte range, and
+        // package-relative callable identity instead of `SourceId`, which
+        // is an invocation-local capture number.
+        let digest = files.content_digest(author.source_id).ok_or_else(refused)?;
+        let mut bytes = Vec::from(b"omega-native-binding-occurrence-v1");
+        bytes.extend_from_slice(&digest);
+        bytes.extend_from_slice(&(occurrence.span.start as u64).to_le_bytes());
+        bytes.extend_from_slice(&(occurrence.span.end as u64).to_le_bytes());
+        bytes.extend_from_slice(callable_identity.as_bytes());
+        Some(Box::new(
+            terminal_check_tables::program::LoweredNativeAuthor {
+                author_package: source.package_identity,
+                root_scope: files.same_package(author, entry),
+                callable_identity,
+                declaration_path,
+                source_occurrence_digest: source_provenance::source_content_digest(&bytes),
+                resolution_stratum: source.resolution_stratum,
+            },
+        ))
+    } else {
+        None
+    };
     let index = u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
         refuse(
             machine,
@@ -762,6 +818,8 @@ fn designated_selection(
             source_span: span,
             operation,
             operands: operands.into(),
+            readiness_service,
+            native_author,
             selecting_machine,
             locator,
         });
@@ -1807,8 +1865,35 @@ fn lower_targeted_selection(
     };
     let prepare = binding_boundary(lowerer.context, preparation)
         .ok_or_else(|| invalid("missing Build binding preparation"))?;
+    let readiness_service = if operation == BuildOperation::ProviderReadiness {
+        let [subject, _] = &call.machine_arguments[..] else {
+            return Err(invalid(
+                "provider readiness requires a service and a backing",
+            ));
+        };
+        let context = &mut lowerer.context;
+        let symbol = context
+            .resolved
+            .static_argument_symbol(context.dense_index, subject)
+            .ok_or_else(|| invalid("provider readiness requires a resolved service"))?;
+        let item = context
+            .item_for_symbol(symbol.raw())
+            .ok_or_else(|| invalid("provider readiness lost its service declaration"))?;
+        if !matches!(context.syntax.items.item(item), syntax_trees::item::Item::Trait(definition) if definition.is_boundary)
+        {
+            return Err(invalid("provider readiness requires a boundary trait"));
+        }
+        Some(context.intern_service_key(super::context::ServiceKey::Declaration(symbol)))
+    } else {
+        None
+    };
     let designated = Some(designated_selection(
-        lowerer, operation, span, operands, locator,
+        lowerer,
+        operation,
+        span,
+        operands,
+        readiness_service,
+        locator,
     )?);
     let signature = &lowerer
         .context

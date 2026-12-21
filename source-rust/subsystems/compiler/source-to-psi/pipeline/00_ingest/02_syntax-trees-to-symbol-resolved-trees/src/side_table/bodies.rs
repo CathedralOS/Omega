@@ -535,6 +535,30 @@ fn resolve_item_body_inner(
                 source_id,
                 trait_def.type_parameters,
             );
+            if trait_def.name.as_str(ast) == "Calling"
+                && let Some(calling) = sink.item_symbol(item_handle)
+            {
+                let contract = (|| {
+                    let [parameter] = ast.items.type_parameters(trait_def.type_parameters) else {
+                        return None;
+                    };
+                    let TypeParameterKind::Const { type_reference } = parameter.kind else {
+                        return None;
+                    };
+                    if !type_reference.is_valid() {
+                        return None;
+                    }
+                    let policy = sink.type_symbol(type_reference)?;
+                    let declaration = symbols.record(policy)?;
+                    let Item::Trait(definition) = ast.root_item(declaration.item_handle?) else {
+                        return None;
+                    };
+                    (declaration.source_id == source_id
+                        && definition.name.as_str(ast) == "CallingPolicy")
+                        .then_some(policy)
+                })();
+                sink.side_table.calling_contracts.push((calling, contract));
+            }
             resolve_conformance_bounds(
                 ast,
                 sink,
@@ -4129,7 +4153,10 @@ fn resolve_call_expression(
         // resolved against the Product stage after Build runs, not Build-stage values.
         if designated_build_operation.is_some_and(|operation| {
             operation == BuildOperation::TestGroupRegistration
-                || operation.product_operand_role(position).is_some()
+                // Readiness names a service in this Build invocation. Only
+                // its supplied backing belongs to the separate library.
+                || (operation.product_operand_role(position).is_some()
+                    && !(operation == BuildOperation::ProviderReadiness && position == 0))
         }) {
             continue;
         }

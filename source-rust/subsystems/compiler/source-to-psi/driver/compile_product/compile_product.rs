@@ -65,8 +65,8 @@ impl ProductNames<'_> {
 }
 
 mod bindings;
-mod calling_locations;
 mod declaration_scope_checks;
+mod dependency_calls;
 mod dependency_reach;
 mod entries;
 mod execution;
@@ -97,7 +97,7 @@ pub use bindings::native_export_data::{
     partition_root_and_callback_bindings_from_side_tables,
     validate_exported_data_const_from_side_tables,
 };
-pub(crate) use calling_locations::build_side_table_dependency_calls;
+pub(crate) use dependency_calls::build_side_table_dependency_calls;
 pub use entries::entry_contracts::{
     SideTableEntryContractSchema, select_program_entry_contract_from_side_tables,
 };
@@ -202,7 +202,7 @@ struct LoweredExport {
 
 /// End-to-end zero-`TypedTrees` Product compilation result combining
 /// Product preparation (`prepare_product_from_side_tables`) with Stage 05/06/07
-/// checking, a source-free [`checked_program_to_psi::AcceptedTerminalSummary`],
+/// checking, a source-free [`crate::publication::AcceptedTerminalSummary`],
 /// checked runtime permission declarations, published
 /// behavior exclusions, and a sealed portable [`crate::PublishedPsi`].
 pub struct SideTableCompiledProduct {
@@ -216,7 +216,7 @@ pub struct SideTableCompiledProduct {
     pub runtime_declarations: crate::RuntimePermissionDeclarations,
     pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     pub unsafe_services: semantic_vocabulary::dependency_reach::UnsafeServices,
-    pub summary: checked_program_to_psi::AcceptedTerminalSummary,
+    pub summary: crate::publication::AcceptedTerminalSummary,
     pub psi: crate::PublishedPsi,
     pub advisories: Vec<Diagnostic>,
     pub stats: crate::driver::frontend_stats::FrontendStageStats,
@@ -230,7 +230,7 @@ pub struct ReviewedProduct {
     other_target_declarations: Vec<semantic_vocabulary::BoundaryMachineId>,
     pub prepared: SideTablePreparedProduct,
     pub psi: crate::PublishedPsi,
-    pub summary: Arc<checked_program_to_psi::AcceptedTerminalSummary>,
+    pub summary: Arc<crate::publication::AcceptedTerminalSummary>,
     completed: CompletedProductSource,
     subject: semantic_vocabulary::PackageKeyIdentity,
 }
@@ -305,7 +305,7 @@ impl ReviewedProduct {
 
 /// Compile a settled [`crate::StageSource`] end-to-end through
 /// `prepare_product_from_side_tables` -> Stage 03/04 side-tables -> Stage 05
-/// lowering -> Stage 06 checking -> Stage 07 [`checked_program_to_psi::AcceptedTerminalSummary`]
+/// lowering -> Stage 06 checking -> Stage 07 [`crate::publication::AcceptedTerminalSummary`]
 /// and sealed portable [`crate::PublishedPsi`], with zero `TypedTrees`.
 pub fn compile_product_via_side_tables(
     source: &crate::StageSource<'_>,
@@ -459,7 +459,7 @@ pub(crate) struct CompletedProductSource {
     pub(crate) requires_dependency_check: bool,
     pub(crate) side_table_explicit_providers: Vec<SideTableProviderSelection>,
     exports: Vec<LoweredExport>,
-    pub(crate) summary: Arc<checked_program_to_psi::AcceptedTerminalSummary>,
+    pub(crate) summary: Arc<crate::publication::AcceptedTerminalSummary>,
 }
 
 /// Selects the entry point for checking a Product.

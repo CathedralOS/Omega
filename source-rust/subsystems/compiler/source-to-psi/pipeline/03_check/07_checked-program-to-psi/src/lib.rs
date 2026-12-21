@@ -74,14 +74,9 @@ mod production;
 mod provider_supply;
 mod source;
 use source_declarations::declaration_selection;
-use source_symbol_table::source_inputs;
 
 pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries, build_requests};
-pub use build::receiver::{
-    BuildReceiverParameterFact, BuildReceiverRecordSummary, BuildReceiverSourceContext,
-    CheckedBuildReceiver, SideTableBuildReceiverContext, SourceFreeBuildReceiverContext,
-    StaticBuildReceiverContext,
-};
+pub use build::receiver::CheckedBuildReceiver;
 pub use production::accepted::{
     AcceptedTerminalSummary, BoundaryRequirementSourceContext, BoundaryRequirementSourceSummary,
     BuildBackingSummary, DeclaredBoundaryRequirement, DeclaredRequirementApplication,
@@ -115,14 +110,13 @@ pub use build_requests::{
     BuildCallSite, TerminalBuildRequestCall, TerminalBuildRequestOperation, TerminalBuildRequests,
 };
 pub use production::custody::{
-    ProducedTerminalProgram, Section6InterfaceBundle, TerminalProductionCustody,
+    ProducedTerminalProgram, Section6InterfaceBundle,
     emit_section6_interface_bundle_from_checked_program,
 };
 pub use provider_supply::{
-    PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SideTableMachineProvenance,
-    SideTableTargetSupplyContext, SourceFreeTargetSupplyContext, SourceProviderDemand,
-    SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest,
-    TargetSupplySourceContext, UnchosenSupply, choose_supply,
+    PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SourceProviderDemand,
+    SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest, UnchosenSupply,
+    choose_supply,
 };
 
 #[cfg(test)]

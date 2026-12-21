@@ -1507,6 +1507,8 @@ pub(super) fn register_specialized_generic_boundary_methods(
                 context
                     .lowered_requirements
                     .push(super::super::LoweredRequirement {
+                        constants: Vec::new(),
+                        callbacks: Vec::new(),
                         service,
                         requirement,
                         boundary: id,
@@ -1646,6 +1648,8 @@ fn ensure_native_callback_inbound_boundaries(
         context
             .lowered_requirements
             .push(super::super::LoweredRequirement {
+                constants: Vec::new(),
+                callbacks: Vec::new(),
                 service,
                 requirement: super::super::BoundaryRequirement {
                     owner: owner_symbol,

@@ -2,6 +2,14 @@
 
 Casts and width queries consume typed references and applied call arguments. Domain diagnostics receive the integer width separately from its display label.
 
+The [Build lowering pass](src/side_table_lowering/build_ops.rs) carries the
+resolved readiness service and the authenticated native binding author on the
+selection. A readiness call alone can require a service declaration, even in
+an untaken arm. [Native services](src/side_table_lowering/native_services.rs)
+retain calling-parent spans and resolved symbols on lowered policy requests.
+Layout storage uses the declaration of its schema and the schema's field order.
+The checker receives these facts with the lowered program.
+
 ## Entry and result
 
 Start at [`lower_from_side_tables`](src/side_table_lowering/side_table_lowering.rs),

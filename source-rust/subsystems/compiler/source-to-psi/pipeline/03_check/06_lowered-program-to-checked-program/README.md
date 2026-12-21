@@ -1,5 +1,10 @@
 # 06 - Lowered program to checked program
 
+[Examination](src/verdict/examination.rs) includes lowered calling requests in
+the portable module before verification and optimization. Their source
+locations stay in the checked program for publication. Counterexample
+diagnostics use the structured refusal cause to select the witness renderer.
+
 [View checks](src/storage/places/views/byte_views.rs) authenticate the preceding length operation, descriptor coordinate and u64 result before proving window bounds or fixed-array extent equality.
 
 A packed instruction can fault when any required CPU extension is absent. The checker refuses disabled requirements and proves coverage for runtime requirements against the machine’s Trap routes. A positive query result establishes support for that feature and its catalog prerequisites. Entry requirements supply the same facts, and callers must prove those requirements at the call site.

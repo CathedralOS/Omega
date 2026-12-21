@@ -22,44 +22,17 @@ use application_identity::type_identity::{
     package_declaration_identity,
     vocabulary::{Label, NameForm, OwnerForm, TypeForm},
 };
-use language_core::bundled_files::BundledFile;
 use member_types::{Qualification, member_type};
-use source_admission::{SourceFile, SourceOrigin};
+use prepared_typed_trees_to_lowered_program::side_table_lowering::declaration_identities::{
+    declaration_identity, source_path,
+};
+use source_admission::SourceOrigin;
 use source_text::SourceSpan;
 use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
 use syntax_trees::item::{
     DataDefinition, DataField, DataVariant, StateParameterNode, StateSignature, TraitDefinition,
 };
 use syntax_trees::types::TypeReferenceNode;
-
-fn source_path<'map>(
-    files: &'map SourceMap,
-    declared_at: SourceSpan,
-    local: &str,
-) -> Result<(&'map SourceFile, String), String> {
-    let source = files
-        .file_at(declared_at)
-        .filter(|source| files.source_is_selected(source.source_id))
-        .ok_or("member identity lost its selected declaration file")?;
-    let path = match source_symbol_table::source_symbols::recognize_bundled_core_file(source) {
-        Some(BundledFile::CoreX86_64) => format!("x86_64::{local}"),
-        Some(BundledFile::CoreAarch64) => format!("aarch64::{local}"),
-        _ if matches!(
-            source.origin,
-            SourceOrigin::Toolchain | SourceOrigin::ToolchainContract
-        ) =>
-        {
-            local.to_owned()
-        }
-        _ => {
-            let name = files
-                .logical_filename(source.source_id)
-                .ok_or("member identity lost its logical filename")??;
-            format!("{name}::{local}")
-        }
-    };
-    Ok((source, path))
-}
 
 fn nominal_name(
     files: &SourceMap,
@@ -81,19 +54,6 @@ fn nominal_name(
         NameForm::Nominal,
         [owner, atom(Label::Path, &path)],
     ))
-}
-
-fn declaration_identity(source: &SourceFile, path: &str) -> Result<String, String> {
-    if let Some(package) = source.package_identity {
-        return Ok(package_declaration_identity(package, path));
-    }
-    let prefix = match source.origin {
-        SourceOrigin::Toolchain => "toolchain",
-        SourceOrigin::ToolchainContract => "toolchain-contract",
-        SourceOrigin::ToolchainLibrary => "toolchain-library",
-        SourceOrigin::User => return Err("selected declaration has no package identity".into()),
-    };
-    Ok(format!("{prefix}::{path}"))
 }
 
 pub(super) struct ParameterIdentities {

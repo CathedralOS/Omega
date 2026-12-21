@@ -102,7 +102,7 @@ pub(in crate::driver) fn collect_user_providers(
             package,
             custody,
             selected: false,
-            trait_is_toolchain: false,
+            physical_entry: None,
             exported: false,
             methods,
             member_overrides: Vec::new(),

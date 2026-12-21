@@ -20,7 +20,7 @@
 //
 // Submodules:
 // - `validation`: explicit Build requirement roots, unplanned demand checks,
-//   numeric support validation, and `SideTableTargetSupplyContext`.
+//   numeric support validation.
 // - `demand`: seals `SourceProviderDemand` onto a published
 //   `CanonicalTerminalArtifact` after verifying canonical module identity.
 
@@ -34,14 +34,16 @@ mod validation;
 
 use crate::DeclaredBoundaryRequirement as ReachedBoundaryRequirement;
 use diagnostics::Diagnostic;
-use provider_choice_inputs::{NativeBuildSupply, ProviderSelection, TargetProviderDefaults};
+use provider_choice_inputs::{
+    NativeBuildSupply, ProviderSelection, ResolvedNativeSupply, TargetProviderDefaults,
+};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 mod demand;
 
 pub use source_provider_publication::{PublishedTargetProviders, SourceProviderDemand};
 use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
 use terminal_psi::TerminalModule;
-pub use validation::{SideTableMachineProvenance, SideTableTargetSupplyContext};
+
 use validation::{
     explicit_build_requirements, names_requirement, refuse, require_numeric_support,
     unplanned_boundary, unplanned_demands,
@@ -130,63 +132,8 @@ pub enum SupplyPurpose {
     CompilerInvocation,
 }
 
-/// Narrow source-lookup seam used by `TargetSupplyRequest` so provider supply
-/// resolution does not depend directly on cloned `TypedTrees` AST tables.
-pub trait TargetSupplySourceContext {
-    fn locate_checked_float_machine(
-        &self,
-        expected: language_core::float_operations::CheckedFloatMachine,
-    ) -> Result<symbols::SymbolHandle, &'static str>;
-
-    fn native_requirement_identity(
-        &self,
-        selection: &provider_choice_inputs::NativeBindingSelection,
-        requirement: symbols::SymbolHandle,
-    ) -> Result<Option<String>, String>;
-}
-
-impl<T: TargetSupplySourceContext + ?Sized> TargetSupplySourceContext for std::sync::Arc<T> {
-    fn locate_checked_float_machine(
-        &self,
-        expected: language_core::float_operations::CheckedFloatMachine,
-    ) -> Result<symbols::SymbolHandle, &'static str> {
-        (**self).locate_checked_float_machine(expected)
-    }
-
-    fn native_requirement_identity(
-        &self,
-        selection: &provider_choice_inputs::NativeBindingSelection,
-        requirement: symbols::SymbolHandle,
-    ) -> Result<Option<String>, String> {
-        (**self).native_requirement_identity(selection, requirement)
-    }
-}
-
-/// Source-free provider supply context for compilations without `TypedTrees`.
-/// Fails closed if a checked float realization or native binding lookup is demanded.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SourceFreeTargetSupplyContext;
-
-impl TargetSupplySourceContext for SourceFreeTargetSupplyContext {
-    fn locate_checked_float_machine(
-        &self,
-        _expected: language_core::float_operations::CheckedFloatMachine,
-    ) -> Result<symbols::SymbolHandle, &'static str> {
-        Err("checked float realization lookup requires source declaration metadata")
-    }
-
-    fn native_requirement_identity(
-        &self,
-        _selection: &provider_choice_inputs::NativeBindingSelection,
-        _requirement: symbols::SymbolHandle,
-    ) -> Result<Option<String>, String> {
-        Err("native binding requirement lookup requires source declaration metadata".into())
-    }
-}
-
 pub struct TargetSupplyRequest<'a> {
     pub purpose: SupplyPurpose,
-    pub source: &'a dyn TargetSupplySourceContext,
     /// Accepted module and its declared boundary requirements
     /// (`AcceptedTerminalSource::{module, boundary_requirements_declared}`).
     pub module: &'a TerminalModule,
@@ -200,7 +147,7 @@ pub struct TargetSupplyRequest<'a> {
     /// Provider selections from the evaluated Build.
     pub build: &'a [ProviderSelection],
     /// Native requirements and their evaluated target-specific bindings.
-    pub native_bindings: &'a [NativeBuildSupply],
+    pub native_bindings: &'a [ResolvedNativeSupply],
     /// Default providers declared by target packages.
     pub defaults: &'a [TargetProviderDefaults],
     /// Selected deployment target, or `None` for targetless checking.
@@ -300,7 +247,6 @@ impl PreparedTargetSupply {
     ) -> Result<Self, Vec<Diagnostic>> {
         let TargetSupplyRequest {
             purpose,
-            source,
             module,
             declared,
             boundary_symbols,
@@ -388,17 +334,19 @@ impl PreparedTargetSupply {
                     .collect::<Vec<_>>();
                 let native = native_bindings
                     .iter()
-                    .filter(|supply| supply.selection.target.canonical_name() == target_name)
+                    .filter(|supply| {
+                        supply.supply().selection.target.canonical_name() == target_name
+                    })
                     .collect::<Vec<_>>();
                 (checked, native)
             }
             None => (Vec::new(), Vec::new()),
         };
         if applicable_native_bindings.len() > 1 {
-            let slot_key = |supply: &&NativeBuildSupply| {
+            let slot_key = |supply: &&ResolvedNativeSupply| {
                 (
-                    supply.selection.subject.arena_index(),
-                    supply.selection.subject.generation(),
+                    supply.supply().selection.subject.arena_index(),
+                    supply.supply().selection.subject.generation(),
                 )
             };
             if !applicable_native_bindings.is_sorted_by_key(slot_key) {
@@ -492,48 +440,23 @@ impl PreparedTargetSupply {
                         {
                             Ok(language_core::float_operations::NumericOperationSupport::CatalogIntrinsic) => {}
                             Ok(language_core::float_operations::NumericOperationSupport::CheckedMachine(expected)) => {
-                                match source.locate_checked_float_machine(expected) {
-                                    Ok(machine_symbol) => {
-                                        let Some(requirement_symbol) = boundary_symbols
-                                            .and_then(|table| table.get(boundary).copied())
-                                        else {
-                                            refusals.push(refuse(
-                                                target,
-                                                "a checked float operation without its source declaration",
-                                            ));
-                                            continue;
-                                        };
-                                        let realization = find_judged_machine(
-                                            machine_symbol,
-                                            requirement_symbol,
-                                            boundary,
-                                            Some(expected.machine),
-                                        );
-                                        if let Some(machine) = realization {
-                                            resolved.push((boundary, machine));
-                                        }
-                                        numeric_machines.push(DemandedNumericMachine {
-                                            boundary,
-                                            requirement: requirement_symbol,
-                                            machine: machine_symbol,
-                                            realization,
-                                        });
-                                    }
-                                    Err(reason) => {
-                                        let operation = module
-                                            .identities
-                                            .text(declaration.identity)
-                                            .unwrap_or("<unnamed>");
-                                        refusals.push(
-                                            Diagnostic::error(format!(
-                                                "canonical float operation `{operation}` on target `{target}`: {reason}"
-                                            ))
-                                            .with_refusal_kind(
-                                                diagnostics::PublicationRefusalKind::UnsupportedTargetNumericOperation,
-                                            ),
-                                        );
-                                    }
-                                }
+                                let Some(requirement) = boundary_symbols.and_then(|table| table.get(boundary).copied()) else {
+                                    refusals.push(refuse(target, "a checked float operation without its source declaration"));
+                                    continue;
+                                };
+                                let mut candidates = judged.iter().filter(|row| row.requirement == requirement
+                                    && row.numeric == Some(expected)
+                                    && matches_application(boundary, row.machine, expected.machine));
+                                let (Some(row), None) = (candidates.next(), candidates.next()) else {
+                                    refusals.push(Diagnostic::error(format!(
+                                        "canonical float operation on target `{target}` requires a unique checked realization"
+                                    )).with_refusal_kind(diagnostics::PublicationRefusalKind::UnsupportedTargetNumericOperation));
+                                    continue;
+                                };
+                                resolved.push((boundary, row.machine));
+                                numeric_machines.push(DemandedNumericMachine {
+                                    boundary, requirement, machine: row.provider, realization: Some(row.machine),
+                                });
                             }
                             Ok(language_core::float_operations::NumericOperationSupport::Unsupported(_)) => {
                                 unreachable!("require_numeric_support rejects unsupported operations")
@@ -583,23 +506,19 @@ impl PreparedTargetSupply {
                 );
                 let native_start = applicable_native_bindings.partition_point(|supply| {
                     (
-                        supply.selection.subject.arena_index(),
-                        supply.selection.subject.generation(),
+                        supply.supply().selection.subject.arena_index(),
+                        supply.supply().selection.subject.generation(),
                     ) < slot_key
                 });
                 for &supply in applicable_native_bindings[native_start..]
                     .iter()
-                    .take_while(|supply| supply.selection.subject == requirement.slot)
+                    .take_while(|supply| supply.supply().selection.subject == requirement.slot)
                 {
-                    match source
-                        .native_requirement_identity(&supply.selection, requirement.requirement)
-                    {
-                        Ok(Some(_)) => supplies.push(ProviderSupply {
+                    if supply.requirement() == requirement.requirement {
+                        supplies.push(ProviderSupply {
                             authority: SupplyAuthority::NativeBinding,
-                            selection: SupplySelection::Native(supply.clone()),
-                        }),
-                        Ok(None) => {}
-                        Err(reason) => refusals.push(refuse(target, &reason)),
+                            selection: SupplySelection::Native(supply.supply().clone()),
+                        });
                     }
                 }
                 if let Err(demand) = unplanned_boundary(module, requirement) {

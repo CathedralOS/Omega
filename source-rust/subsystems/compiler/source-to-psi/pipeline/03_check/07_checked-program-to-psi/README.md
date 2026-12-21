@@ -1,5 +1,11 @@
 # 07 - Checked program to Psi
 
+[Publication](src/production/accepted.rs) takes readiness service IDs,
+native author records and calling relationship locations from the checked
+program. The service ID selects the exact schema application and the callable
+boundaries owned by that service. A missing or ambiguous schema is a refusal.
+The driver retains source files for later inspection outside this stage.
+
 Public contract: [Terminal Psi product](../../../../../../../wiki/spec/terminal-psi/product.md).
 
 The [source driver](../../../driver/judge_lowered_source.rs) lowers the frozen

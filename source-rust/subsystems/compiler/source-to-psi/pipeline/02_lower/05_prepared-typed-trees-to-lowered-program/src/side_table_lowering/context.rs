@@ -853,6 +853,7 @@ pub(crate) struct SideTableContext<'a> {
     /// Recorded Build `StatementNode::RootBinding` entries.
     pub root_bindings: Vec<SideTableRootBinding>,
     /// Lowered Build selection payloads indexed by `DesignatedOperands::selection_index`.
+    pub build_entry_span: Option<source_text::SourceSpan>,
     pub build_selections: Vec<terminal_check_tables::program::LoweredBuildSelection>,
     /// Installed declaration queries are inaccessible to spelling-based lookup.
     pub(super) description_boundaries: Vec<(
@@ -1073,6 +1074,7 @@ impl<'a> SideTableContext<'a> {
             build_requests: Vec::new(),
             build_protocols: Vec::new(),
             root_bindings: Vec::new(),
+            build_entry_span: None,
             build_selections: Vec::new(),
             description_boundaries: Vec::new(),
             callables: CallableNamespace::default(),
