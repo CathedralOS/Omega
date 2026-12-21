@@ -186,6 +186,55 @@ public machine test_import_aliases_keep_the_importer_and_registration_order()
     require_ok(|declarations|::imported_scope(@resolved, 7, 2, 0).scope == 6);
 }
 
+public machine test_imported_constant_value_pattern()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    let source: @[u8] = "|api|::READY";
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let alias: u32 = |rside|::intern_name(@mutable resolved.names, "api");
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "READY");
+    let root: u32 = |resolver|::ROOT_SYMBOL;
+    let module: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, 0, 0, false, 0, 0, 0);
+    let local: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, root, name, true, 0, 0, 0);
+    let exported: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, module, name, true, 0, 0, 0);
+    require_ok(local != 0 && exported != 0 && local != exported);
+    resolved.has_file_selection = true;
+    resolved.file_alias_count = 1;
+    resolved.file_aliases[0] = |rside|::FileAlias { importer: 0, name: alias, scope: module, .. };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(0, source.length), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Match {
+        value: |exprs|::TableMatchExpression { arms: make_span(0, 1), .. }
+    };
+    tables.expressions.count = 2;
+    tables.expressions.arms[0] = |exprs|::TableMatchArm { patterns: make_span(0, 1), .. };
+    tables.expressions.arm_count = 1;
+    tables.expressions.patterns[0] = |exprs|::MatchPattern::Value { value: make_handle(0) };
+    tables.expressions.pattern_count = 1;
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), root, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && resolved.expr_syms[0] == exported);
+
+    // A constant cannot serve as a destructuring constructor.
+    tables.expressions.patterns[0] = |exprs|::MatchPattern::Destructure {
+        pattern: |exprs|::TableDestructurePattern { head: make_handle(0), .. }
+    };
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), root, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+
+    // A missing import must not pick the local constant.
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    tables.expressions.patterns[0] = |exprs|::MatchPattern::Value { value: make_handle(0) };
+    resolved.file_alias_count = 0;
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), root, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
+
 public machine test_qualified_types_and_applied_cases_use_the_importers_file()
     satisfies ResolveSyntaxTests::run
     crashes? Trap {

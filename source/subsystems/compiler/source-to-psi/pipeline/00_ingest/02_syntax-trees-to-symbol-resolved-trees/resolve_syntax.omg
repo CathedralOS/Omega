@@ -99,6 +99,7 @@ const WORK_SHARED_REFEREE: u8 = 11u8;
 const WORK_CALLEE: u8 = 12u8;
 const WORK_CONST_ARG: u8 = 13u8;
 const WORK_WITNESS_SLOT: u8 = 14u8;
+const WORK_VALUE_PATTERN: u8 = 15u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -4024,7 +4025,7 @@ machine enqueue_match_pattern(
     match entry_pattern {
         |exprs|::MatchPattern::Wildcard -> {},
         |exprs|::MatchPattern::Value { value } -> {
-            push_work(stack, WORK_PATTERN_HEAD, value, arm_scope, resolved);
+            push_work(stack, WORK_VALUE_PATTERN, value, arm_scope, resolved);
         },
         |exprs|::MatchPattern::Destructure { pattern } -> {
             bind_pattern_subject(source, @tables.expressions, pattern.subject_binding, arm_scope, resolved);
@@ -4676,7 +4677,7 @@ machine drain_worklist(
                             item.kind == WORK_STATIC_TYPE -> {
                                 _ = resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
                             },
-                            item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD || item.kind == WORK_CALLEE -> {
+                            item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD || item.kind == WORK_VALUE_PATTERN || item.kind == WORK_CALLEE -> {
                                 // Scalar lowering eligibility is independent of name resolution.
                                 match stack.postcondition_owner != 0 && !stack.deferred_guarantee && !scalar_contract_node(
                                         source,
@@ -5008,12 +5009,11 @@ machine drain_worklist(
                                 push_work(stack, WORK_TYPE, type_reference, scope_symbol, resolved);
                             },
                             |exprs|::ExpressionNode::Name { name, members, application } -> {
-                                // Rust assign_pattern_head_symbol retains the selected declaration.
-                                // Both compact source-backed names and normalized path spellings
-                                // start at the opening | in the authored source. Resolve their full
-                                // spelling through the same visible owner as a constructor.
+                                // An imported value pattern can name a constant or a case.
+                                // Destructuring always requires a constructor.
                                 let start: u64 = name.source_span.span.start;
-                                let imported: bool = role == WORK_PATTERN_HEAD && start < name.source_span.span.end && start < source.length && source[start] == 124u8;
+                                let imported: bool = (role == WORK_PATTERN_HEAD || role == WORK_VALUE_PATTERN) && start < name.source_span.span.end
+                                    && start < source.length && source[start] == 124u8;
                                 let owner: u32 = stack.postcondition_owner;
                                 let subject: bool = match owner != 0 && !imported {
                                     false -> false,
@@ -5050,7 +5050,10 @@ machine drain_worklist(
                                             scope_symbol,
                                             id,
                                             name.source_span.source_id,
-                                            |declarations|::PathRole::Constructor
+                                            match role == WORK_VALUE_PATTERN {
+                                                true -> |declarations|::PathRole::ValuePattern,
+                                                false -> |declarations|::PathRole::Constructor
+                                            }
                                         );
                                         match selected == SYMBOL_NONE {
                                             true ->
