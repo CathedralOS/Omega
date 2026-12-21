@@ -60,8 +60,11 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
     };
     let mut registers = vec![owner.clone()];
     let rewrite = |instruction: &mut SelectedInstruction, registers: &mut Vec<VirtualRegister>| {
-        let mut next_register = 1;
-        let mut next_instruction = 2;
+        let mut copies = FixedCopies {
+            next_register: 1,
+            next_instruction: 2,
+            ..Default::default()
+        };
         let copy_rows = CopyRows {
             i64_row: row,
             float64: None,
@@ -75,8 +78,7 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
             &occurrences,
             &occurrences.instructions[0],
             copy_rows,
-            &mut next_register,
-            &mut next_instruction,
+            &mut copies,
         )
     };
     let original = call.clone();

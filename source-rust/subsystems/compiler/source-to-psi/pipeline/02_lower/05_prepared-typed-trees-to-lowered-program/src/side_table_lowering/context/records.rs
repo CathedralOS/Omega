@@ -541,7 +541,14 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let has_erased_lifetimes = !matches!(shape, StorageShape::BorrowingOpaque { .. })
-            && self.data_has_erased_lifetimes(definition);
+            && (self.data_has_erased_lifetimes(definition)
+                || (owner_intrinsic
+                    == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Run)
+                    && self.run_retains_borrowed_storage(
+                        machine_id,
+                        type_args,
+                        spec_type_args,
+                    )?));
         let record_id = self.records.push(RecordType {
             multiplicity,
             cleanup: None,
@@ -1417,6 +1424,87 @@ impl<'a> SideTableContext<'a> {
             }
             _ => {}
         }
+    }
+
+    // A run owns its elements outside its inline storage and count fields.
+    // Keep their lenders in the run's erased lifetime slot so the ordinary
+    // boundary lifetime relation transfers them on initialization and move-out.
+    fn run_retains_borrowed_storage(
+        &mut self,
+        machine_id: MachineId,
+        type_args: &[u32],
+        spec_type_args: &[u32],
+    ) -> Checked<bool> {
+        let missing = || {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("run has no resolved element type"),
+            )
+        };
+        let [_, element] = type_args else {
+            return Err(missing());
+        };
+        let element = self
+            .lower_type(
+                machine_id,
+                TypeId::new(*element).ok_or_else(missing)?,
+                spec_type_args,
+            )?
+            .ok_or_else(missing)?;
+        let mut pending = vec![element];
+        let mut visited = arena::IdSet::new();
+        while let Some(value) = pending.pop() {
+            let record = match value {
+                ValueType::Scalar(..) => continue,
+                ValueType::Rigid(_) => return Ok(true),
+                ValueType::Record(record, ..) => record,
+            };
+            if !visited.insert(record) {
+                continue;
+            }
+            let declaration = self.records.get(record).ok_or_else(missing)?;
+            if declaration.has_erased_lifetimes {
+                return Ok(true);
+            }
+            match &declaration.shape {
+                StorageShape::Reference { .. }
+                | StorageShape::ElementView { .. }
+                | StorageShape::TypeParameter(_)
+                | StorageShape::BorrowingOpaque { .. } => return Ok(true),
+                StorageShape::ByteSequence(carrier) => {
+                    if carrier.is_borrowed() {
+                        return Ok(true);
+                    }
+                }
+                StorageShape::Record(fields) => {
+                    pending.extend(fields.iter().map(|field| field.value_type))
+                }
+                StorageShape::Sum(cases) => pending.extend(
+                    cases
+                        .iter()
+                        .flat_map(|case| &case.fields)
+                        .map(|field| field.value_type),
+                ),
+                StorageShape::FixedArray {
+                    element,
+                    qualification,
+                    length,
+                } => {
+                    if length.literal() != Some(0) {
+                        pending.push(ValueType::Record(
+                            *element,
+                            *qualification,
+                            crate::body::Regions::NONE,
+                        ));
+                    }
+                }
+                StorageShape::Opaque
+                | StorageShape::PrimitiveScalar { .. }
+                | StorageShape::AtomicCell(..) => {}
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn data_has_erased_lifetimes(&self, definition: &DataDefinition) -> bool {

@@ -311,15 +311,27 @@ fn bounded_settlements(function: &SelectedFunction) -> Result<(), FixedOccurrenc
     Ok(())
 }
 
+#[derive(Default)]
+struct FixedCopies {
+    next_register: u32,
+    next_instruction: u32,
+    // A fixed argument copy replaces the selected register producer only
+    // for this call. Other uses still refer to the original definition.
+    foreign_inputs: Vec<(u32, SelectedInstructionId, SelectedInstructionId)>,
+}
+
 fn rewrite_function(
     function: &SelectedFunction,
     copy_rows: CopyRows<'_>,
     constrained_operand_bound: usize,
 ) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
-    let mut next_register = super::runtime_spill::next_register_id(function)
-        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-    let mut next_instruction = super::runtime_spill::next_instruction_id(function)
-        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+    let mut copies = FixedCopies {
+        next_register: super::runtime_spill::next_register_id(function)
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?,
+        next_instruction: super::runtime_spill::next_instruction_id(function)
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?,
+        foreign_inputs: Vec::new(),
+    };
     if constrained_operand_bound == 0 {
         for instruction in function.instructions().chain(
             function
@@ -416,8 +428,7 @@ fn rewrite_function(
                     .next()
                     .ok_or(FixedOccurrencesError::SourceMismatch)?,
                 copy_rows,
-                &mut next_register,
-                &mut next_instruction,
+                &mut copies,
             )?;
             if !before.is_empty()
                 || !after.is_empty()
@@ -450,8 +461,7 @@ fn rewrite_function(
                 .next()
                 .ok_or(FixedOccurrencesError::SourceMismatch)?,
             copy_rows,
-            &mut next_register,
-            &mut next_instruction,
+            &mut copies,
         )?;
         if !after.is_empty() {
             return Err(FixedOccurrencesError::ConstraintMismatch);
@@ -499,6 +509,18 @@ fn rewrite_function(
     }
     if !block_updates.is_empty() || !settlement_updates.is_empty() {
         let mut updated = function.clone();
+        for (ordinal, producer, copy) in copies.foreign_inputs {
+            use selected_instructions::calls::normalized_foreign::ScalarArgumentTransport;
+            let call = updated
+                .normalized_foreign_calls
+                .get_mut(ordinal as usize)
+                .ok_or(FixedOccurrencesError::SourceMismatch)?;
+            for argument in &mut call.transport.scalar_arguments {
+                if *argument == ScalarArgumentTransport::Register(producer) {
+                    *argument = ScalarArgumentTransport::Register(copy);
+                }
+            }
+        }
         if let Some(regs) = registers {
             updated.virtual_registers = regs;
         }
@@ -521,8 +543,7 @@ fn materialize(
     occurrences: &OccurrencePlan,
     prepared: &PreparedInstruction,
     copy_rows: CopyRows<'_>,
-    next_register: &mut u32,
-    next_instruction: &mut u32,
+    copies: &mut FixedCopies,
 ) -> Result<(Vec<SelectedInstruction>, Vec<SelectedInstruction>), FixedOccurrencesError> {
     let prepared_operands = occurrences.instruction_operands(prepared);
     if instruction.id != prepared.id || instruction.operands.len() != prepared_operands.len() {
@@ -577,7 +598,7 @@ fn materialize(
             continue;
         };
         admit_copy_kind(copy_kind, copy_row, &original)?;
-        let fresh = VirtualRegisterId(take_identity(next_register)?);
+        let fresh = VirtualRegisterId(take_identity(&mut copies.next_register)?);
         let mut temporary = original.clone();
         temporary.id = fresh;
         temporary.entry_fixed_view = None;
@@ -590,7 +611,15 @@ fn materialize(
             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
         );
         if reads {
-            let id = SelectedInstructionId(take_identity(next_instruction)?);
+            let id = SelectedInstructionId(take_identity(&mut copies.next_instruction)?);
+            if let SelectedInstructionKind::NormalizedForeignCall { ordinal, .. } = instruction.kind
+                && let VirtualRegisterOrigin::InstructionResult {
+                    instruction: producer,
+                    ..
+                } = original.origin
+            {
+                copies.foreign_inputs.push((ordinal, producer, id));
+            }
             before.push(copy(
                 copy_kind,
                 copy_row,
@@ -605,7 +634,7 @@ fn materialize(
             temporary.origin = origin_at(original.origin, instruction_id)?;
         }
         if writes {
-            let id = SelectedInstructionId(take_identity(next_instruction)?);
+            let id = SelectedInstructionId(take_identity(&mut copies.next_instruction)?);
             after.push(copy(
                 copy_kind,
                 copy_row,
