@@ -735,7 +735,7 @@ public machine test_hosted_settlement_and_completion(
     require_ok(|ie_hbs|::validate_hosted_exit_process_settlement(bad_exit_check) != |ie_hbs|::STATUS_OK);
     require_ok(|ie_rsc|::settlement_carries_only_runtime_scalars(scalar_settlement));
     require_ok(!|ie_rsc|::settlement_carries_only_runtime_scalars(bad_scalar_settlement));
-    require_ok(|ie_hp|::mode_matches_backing(|ie_hp|::MODE_LOADER_STACK, |ie_hp|::BACKING_LOADER));
+    require_ok(|ie_hp|::unit_entry_surface(|target_profile|::PROFILE_LINUX_X64).ok);
 }
 
 public machine test_internal_call_extent_and_ownership(
