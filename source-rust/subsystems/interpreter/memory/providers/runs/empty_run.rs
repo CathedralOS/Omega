@@ -22,11 +22,14 @@ impl TerminalExecution<'_> {
         boundary: &BoundaryMachineDeclaration,
     ) -> Result<(), TerminalInterpretError> {
         operation_kind!(operation => BoundaryCall {
-            structural_arguments, completion_receipts, ..
+            arguments, structural_arguments, completion_receipts, ..
         });
         let [source] = structural_arguments.as_slice() else {
             return Err(malformed());
         };
+        if !arguments.is_empty() {
+            return Err(malformed());
+        }
         let program = std::sync::Arc::clone(&self.program);
         let contract = terminal_semantics::empty_run_release_contract(
             &program.catalogs.types.structural_types,
@@ -197,23 +200,30 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         };
         let backing_place = StructuralRuntimePlace::from(backing);
-        let read_u64 = |home: &StructuralRuntimePlace, field: StructuralFieldId| {
-            let value = self
-                .scalar_field_contents(&StructuralScalarRuntimeField::member(home.clone(), field))?
-                .ok_or(malformed())?;
-            let TerminalScalarValue::Integer { scalar_type, value } = value else {
-                return Err(malformed());
-            };
-            let bits = match value {
-                IntegerValue::Unsigned(v) => u64::try_from(v).map_err(|_| malformed())?,
-                IntegerValue::Signed(v) => u64::try_from(v).map_err(|_| malformed())?,
-            };
-            Ok((scalar_type, bits))
-        };
-        let count = read_u64(&owner_place, fields.count)?;
-        let base = read_u64(&backing_place, fields.base)?;
-        let length = read_u64(&backing_place, fields.length)?;
+        let count = self.read_unsigned_u64_field(&owner_place, fields.count)?;
+        let base = self.read_unsigned_u64_field(&backing_place, fields.base)?;
+        let length = self.read_unsigned_u64_field(&backing_place, fields.length)?;
         Ok((backing_place, base, length, count))
+    }
+
+    fn read_unsigned_u64_field(
+        &self,
+        home: &StructuralRuntimePlace,
+        field: StructuralFieldId,
+    ) -> Result<(semantic_vocabulary::IntegerType, u64), TerminalInterpretError> {
+        let value = self
+            .scalar_field_contents(&StructuralScalarRuntimeField::member(home.clone(), field))?
+            .ok_or(malformed())?;
+        let TerminalScalarValue::Integer {
+            scalar_type,
+            value: IntegerValue::Unsigned(raw),
+        } = value
+        else {
+            return Err(malformed());
+        };
+        let bits = u64::try_from(raw).map_err(|_| malformed())?;
+        let _ = checked_unsigned_scalar(scalar_type, bits)?;
+        Ok((scalar_type, bits))
     }
 
     fn stage_run_descriptor_fields(
@@ -235,30 +245,21 @@ impl TerminalExecution<'_> {
                 backing_home.clone(),
                 fields.base,
             )),
-            TerminalScalarValue::Integer {
-                scalar_type: base.0,
-                value: IntegerValue::Unsigned(u128::from(base.1)),
-            },
+            checked_unsigned_scalar(base.0, base.1)?,
         )?;
         storage.stage_scalar_endpoint(
             &PrimitiveStorageEndpoint::ScalarField(StructuralScalarRuntimeField::member(
                 backing_home.clone(),
                 fields.length,
             )),
-            TerminalScalarValue::Integer {
-                scalar_type: length.0,
-                value: IntegerValue::Unsigned(u128::from(length.1)),
-            },
+            checked_unsigned_scalar(length.0, length.1)?,
         )?;
         storage.stage_scalar_endpoint(
             &PrimitiveStorageEndpoint::ScalarField(StructuralScalarRuntimeField::member(
                 run_home.clone(),
                 fields.count,
             )),
-            TerminalScalarValue::Integer {
-                scalar_type: count.0,
-                value: IntegerValue::Unsigned(u128::from(count.1)),
-            },
+            checked_unsigned_scalar(count.0, count.1)?,
         )?;
         if let Some(binding) = binding {
             storage.stage_provider_descriptor(backing_home, binding)?;
@@ -684,11 +685,14 @@ impl TerminalExecution<'_> {
         boundary: &BoundaryMachineDeclaration,
     ) -> Result<(), TerminalInterpretError> {
         operation_kind!(operation => BoundaryCall {
-            structural_arguments, completion_receipts, ..
+            arguments, structural_arguments, completion_receipts, ..
         });
         let [left_source, right_source] = structural_arguments.as_slice() else {
             return Err(malformed());
         };
+        if !arguments.is_empty() {
+            return Err(malformed());
+        }
         let program = std::sync::Arc::clone(&self.program);
         let contract = terminal_semantics::run_merge_contract(
             &program.catalogs.types.structural_types,
@@ -702,25 +706,14 @@ impl TerminalExecution<'_> {
             self.read_run_descriptor_values(left_source, contract.run)?;
         let (right_backing, right_base, right_len, right_count) =
             self.read_run_descriptor_values(right_source, contract.run)?;
-        let total_count = left_count.1.checked_add(right_count.1).ok_or(
-            TerminalInterpretError::ContentTransformationMismatch("run merge cell count overflow"),
+        let (merged_base, total_len, total_count) = validate_merge_run_geometry(
+            left_base.1,
+            left_len.1,
+            left_count.1,
+            right_base.1,
+            right_len.1,
+            right_count.1,
         )?;
-        let total_len = left_len.1.checked_add(right_len.1).ok_or(
-            TerminalInterpretError::ContentTransformationMismatch("run merge byte length overflow"),
-        )?;
-        if left_len.1 != 0
-            && right_len.1 != 0
-            && left_base.1.checked_add(left_len.1) != Some(right_base.1)
-        {
-            return Err(TerminalInterpretError::ContentTransformationMismatch(
-                "run merge requires adjacent backing ranges",
-            ));
-        }
-        let merged_base = if left_len.1 == 0 {
-            right_base.1
-        } else {
-            left_base.1
-        };
         let left_desc = self
             .provider_storage
             .descriptors
@@ -785,6 +778,13 @@ impl TerminalExecution<'_> {
                 }
                 self.provider_storage.require_complete_resident(lb)?;
                 self.provider_storage.require_complete_resident(rb)?;
+                if (left_count.1 == 0 && lb.resident != arena::Handle::default())
+                    || (right_count.1 == 0 && rb.resident != arena::Handle::default())
+                {
+                    return Err(TerminalInterpretError::ContentTransformationMismatch(
+                        "empty run cannot retain resident custody",
+                    ));
+                }
                 if left_count.1 == 0 && right_count.1 == 0 {
                     Some(if left_len.1 == 0 { rb } else { lb })
                 } else if left_count.1 == 0 {
@@ -813,6 +813,10 @@ impl TerminalExecution<'_> {
                         if lb.resident == rb.resident {
                             return Err(malformed());
                         }
+                        let left_expected =
+                            usize::try_from(left_count.1).map_err(|_| malformed())?;
+                        let right_expected =
+                            usize::try_from(right_count.1).map_err(|_| malformed())?;
                         match (
                             self.provider_storage.residents.get(lb.resident),
                             self.provider_storage.residents.get(rb.resident),
@@ -820,13 +824,24 @@ impl TerminalExecution<'_> {
                             (
                                 super::ResidentStorageSlot::Live {
                                     initialized_by: left_init,
+                                    cells: left_cells,
                                     ..
                                 },
                                 super::ResidentStorageSlot::Live {
                                     initialized_by: right_init,
+                                    cells: right_cells,
                                     ..
                                 },
                             ) => {
+                                if left_cells.len() != left_expected
+                                    || right_cells.len() != right_expected
+                                {
+                                    return Err(
+                                        TerminalInterpretError::ContentTransformationMismatch(
+                                            "run merge cell custody count does not match run count",
+                                        ),
+                                    );
+                                }
                                 if left_init != right_init {
                                     let plans = self.program.access_lifecycle_plans();
                                     let (Some(left_plan), Some(right_plan)) = (
@@ -861,6 +876,21 @@ impl TerminalExecution<'_> {
                                     ..
                                 },
                             ) => {
+                                if left_elements.len() != left_expected
+                                    || right_elements.len() != right_expected
+                                    || left_elements
+                                        .first()
+                                        .zip(right_elements.first())
+                                        .is_some_and(|(left, right)| {
+                                            left.structural_type != right.structural_type
+                                        })
+                                {
+                                    return Err(
+                                        TerminalInterpretError::ContentTransformationMismatch(
+                                            "run merge element backing does not match run count and element type",
+                                        ),
+                                    );
+                                }
                                 let _ = left_elements
                                     .len()
                                     .checked_add(right_elements.len())
@@ -1095,21 +1125,15 @@ impl TerminalExecution<'_> {
         backing_path.push(StructuralPathSegment::Field(contract.run.storage));
         let backing = self.resolve_live_projection(source.place, &backing_path, access)?;
         let backing_place = StructuralRuntimePlace::from(&backing);
-        let read_u64 = |home: &StructuralRuntimePlace, field: StructuralFieldId| {
-            let value = self
-                .scalar_field_contents(&StructuralScalarRuntimeField::member(home.clone(), field))?
-                .ok_or(malformed())?;
-            let TerminalScalarValue::Integer { value, .. } = value else {
-                return Err(malformed());
-            };
-            match value {
-                IntegerValue::Unsigned(v) => u64::try_from(v).map_err(|_| malformed()),
-                IntegerValue::Signed(v) => u64::try_from(v).map_err(|_| malformed()),
-            }
-        };
-        let count = read_u64(&owner_place, contract.run.count)?;
-        let _base = read_u64(&backing_place, contract.run.base)?;
-        let length = read_u64(&backing_place, contract.run.length)?;
+        let (_, count) = self.read_unsigned_u64_field(&owner_place, contract.run.count)?;
+        let (_, _base) = self.read_unsigned_u64_field(&backing_place, contract.run.base)?;
+        let (_, length) = self.read_unsigned_u64_field(&backing_place, contract.run.length)?;
+        let loan_completions = self.loan_completions_for_operation(operation.id)?;
+        if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
+            && !loan_completions.is_empty()
+        {
+            return Err(malformed());
+        }
 
         let result_decl = self.structural_declaration(result.structural_type)?.clone();
         let is_byte_view = result_decl.shape.is_borrowed_byte_view();
@@ -1175,12 +1199,6 @@ impl TerminalExecution<'_> {
                 self.structural_values
                     .insert(result.place, descriptor_value)?;
                 self.track_affine_result(result);
-                let loan_completions = self.loan_completions_for_operation(operation.id)?;
-                if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
-                    && !loan_completions.is_empty()
-                {
-                    return Err(malformed());
-                }
                 self.complete_loan_custody(&loan_completions)?;
                 return Ok(());
             }
@@ -1191,6 +1209,16 @@ impl TerminalExecution<'_> {
                 )
                 .is_none()
             {
+                if let Some(&binding) = self.provider_storage.descriptors.get(&backing_place) {
+                    if !self.provider_storage.binding_is_live(binding) || binding.length != length {
+                        return Err(TerminalInterpretError::ContentTransformationMismatch(
+                            "run slice lost its live provider backing",
+                        ));
+                    }
+                    if binding.resident != arena::Handle::default() {
+                        self.provider_storage.require_complete_resident(binding)?;
+                    }
+                }
                 let _ = super::value_image::geometry::ImageGeometry::for_execution(self)
                     .layout(element)?;
                 let mut identity_cursor = self.local_structural_identities.cursor();
@@ -1210,12 +1238,6 @@ impl TerminalExecution<'_> {
                 self.structural_values
                     .insert(result.place, descriptor_value)?;
                 self.track_affine_result(result);
-                let loan_completions = self.loan_completions_for_operation(operation.id)?;
-                if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
-                    && !loan_completions.is_empty()
-                {
-                    return Err(malformed());
-                }
                 self.complete_loan_custody(&loan_completions)?;
                 return Ok(());
             }
@@ -1327,12 +1349,6 @@ impl TerminalExecution<'_> {
             self.structural_values
                 .insert(result.place, descriptor_value)?;
             self.track_affine_result(result);
-            let loan_completions = self.loan_completions_for_operation(operation.id)?;
-            if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
-                && !loan_completions.is_empty()
-            {
-                return Err(malformed());
-            }
             self.complete_loan_custody(&loan_completions)?;
             Ok(())
         } else if count == 0 {
@@ -1360,12 +1376,6 @@ impl TerminalExecution<'_> {
             self.structural_values
                 .insert(result.place, descriptor_value)?;
             self.track_affine_result(result);
-            let loan_completions = self.loan_completions_for_operation(operation.id)?;
-            if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
-                && !loan_completions.is_empty()
-            {
-                return Err(malformed());
-            }
             self.complete_loan_custody(&loan_completions)?;
             Ok(())
         } else {
@@ -1445,24 +1455,8 @@ impl TerminalExecution<'_> {
             }
         }
         let backing_place = StructuralRuntimePlace::from(&owner);
-        let read_u64 = |field: StructuralFieldId| {
-            let value = self
-                .scalar_field_contents(&StructuralScalarRuntimeField::member(
-                    backing_place.clone(),
-                    field,
-                ))?
-                .ok_or(malformed())?;
-            let TerminalScalarValue::Integer { scalar_type, value } = value else {
-                return Err(malformed());
-            };
-            let bits = match value {
-                IntegerValue::Unsigned(v) => u64::try_from(v).map_err(|_| malformed())?,
-                IntegerValue::Signed(v) => u64::try_from(v).map_err(|_| malformed())?,
-            };
-            Ok((scalar_type, bits))
-        };
-        let base = read_u64(contract.run.base)?;
-        let length = read_u64(contract.run.length)?;
+        let base = self.read_unsigned_u64_field(&backing_place, contract.run.base)?;
+        let length = self.read_unsigned_u64_field(&backing_place, contract.run.length)?;
 
         let mut identity_cursor = self.local_structural_identities.cursor();
         let parameter = &boundary.structural_parameters[0];
@@ -1709,24 +1703,8 @@ impl TerminalExecution<'_> {
             }
         }
         let backing_place = StructuralRuntimePlace::from(&owner);
-        let read_u64 = |field: StructuralFieldId| {
-            let value = self
-                .scalar_field_contents(&StructuralScalarRuntimeField::member(
-                    backing_place.clone(),
-                    field,
-                ))?
-                .ok_or(malformed())?;
-            let TerminalScalarValue::Integer { scalar_type, value } = value else {
-                return Err(malformed());
-            };
-            let bits = match value {
-                IntegerValue::Unsigned(v) => u64::try_from(v).map_err(|_| malformed())?,
-                IntegerValue::Signed(v) => u64::try_from(v).map_err(|_| malformed())?,
-            };
-            Ok((scalar_type, bits))
-        };
-        let base = read_u64(contract.run.base)?;
-        let length = read_u64(contract.run.length)?;
+        let base = self.read_unsigned_u64_field(&backing_place, contract.run.base)?;
+        let length = self.read_unsigned_u64_field(&backing_place, contract.run.length)?;
 
         let mut identity_cursor = self.local_structural_identities.cursor();
         let parameter = &boundary.structural_parameters[0];
@@ -1988,6 +1966,64 @@ impl TerminalExecution<'_> {
     }
 }
 
+fn checked_unsigned_scalar(
+    scalar_type: semantic_vocabulary::IntegerType,
+    value: u64,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    if scalar_type.sign() != IntegerSign::Unsigned {
+        return Err(malformed());
+    }
+    if let Some(bits) = scalar_type.bits()
+        && (bits == 0 || (bits < 64 && value >= (1_u64 << bits)))
+    {
+        return Err(malformed());
+    }
+    Ok(TerminalScalarValue::Integer {
+        scalar_type,
+        value: IntegerValue::Unsigned(u128::from(value)),
+    })
+}
+
+fn validate_merge_run_geometry(
+    left_base: u64,
+    left_len: u64,
+    left_count: u64,
+    right_base: u64,
+    right_len: u64,
+    right_count: u64,
+) -> Result<(u64, u64, u64), TerminalInterpretError> {
+    if (left_count == 0 && left_len != 0) || (right_count == 0 && right_len != 0) {
+        return Err(TerminalInterpretError::ContentTransformationMismatch(
+            "empty run has nonzero byte length",
+        ));
+    }
+    if (left_count != 0 && !left_len.is_multiple_of(left_count))
+        || (right_count != 0 && !right_len.is_multiple_of(right_count))
+    {
+        return Err(TerminalInterpretError::ContentTransformationMismatch(
+            "run byte length is not divisible by its cell count",
+        ));
+    }
+    if left_count != 0 && right_count != 0 && (left_len / left_count) != (right_len / right_count) {
+        return Err(TerminalInterpretError::ContentTransformationMismatch(
+            "run merge requires matching cell strides",
+        ));
+    }
+    let total_count = left_count.checked_add(right_count).ok_or(
+        TerminalInterpretError::ContentTransformationMismatch("run merge cell count overflow"),
+    )?;
+    let total_len = left_len.checked_add(right_len).ok_or(
+        TerminalInterpretError::ContentTransformationMismatch("run merge byte length overflow"),
+    )?;
+    if left_len != 0 && right_len != 0 && left_base.checked_add(left_len) != Some(right_base) {
+        return Err(TerminalInterpretError::ContentTransformationMismatch(
+            "run merge requires adjacent backing ranges",
+        ));
+    }
+    let merged_base = if left_len == 0 { right_base } else { left_base };
+    Ok((merged_base, total_len, total_count))
+}
+
 fn checked_provider_slice_range(
     offset: u64,
     length: u64,
@@ -2000,12 +2036,16 @@ fn checked_provider_slice_range(
 
 fn base_fits_element(base: u64, length: u64, element_size: u64, element_alignment: u64) -> bool {
     let align = element_alignment.max(1);
-    length >= element_size && base.is_multiple_of(align)
+    length >= element_size && base.is_multiple_of(align) && base.checked_add(element_size).is_some()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{base_fits_element, checked_provider_slice_range};
+    use super::{
+        base_fits_element, checked_provider_slice_range, checked_unsigned_scalar,
+        validate_merge_run_geometry,
+    };
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 
     #[test]
     fn provider_slice_range_and_alignment_reject_overflow_and_misalignment() {
@@ -2015,5 +2055,40 @@ mod tests {
         assert!(!base_fits_element(25, 12, 12, 6));
         assert!(base_fits_element(7, 4, 4, 0));
         assert!(!base_fits_element(8, 3, 4, 4));
+        assert!(!base_fits_element(u64::MAX - 2, 4, 4, 1));
+    }
+
+    #[test]
+    fn checked_unsigned_scalar_enforces_sign_and_bit_width() {
+        let addr32 = IntegerType::address(32).unwrap();
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+        assert!(matches!(
+            checked_unsigned_scalar(addr32, u64::from(u32::MAX)),
+            Ok(crate::boundary::values::TerminalScalarValue::Integer {
+                value: IntegerValue::Unsigned(v),
+                ..
+            }) if v == u128::from(u32::MAX)
+        ));
+        assert!(checked_unsigned_scalar(addr32, u64::from(u32::MAX) + 1).is_err());
+        assert!(checked_unsigned_scalar(u64_ty, u64::MAX).is_ok());
+        assert!(checked_unsigned_scalar(i64_ty, 0).is_err());
+    }
+
+    #[test]
+    fn merge_run_geometry_rejects_nonzero_empty_and_mismatched_strides() {
+        assert_eq!(
+            validate_merge_run_geometry(100, 16, 2, 116, 24, 3).unwrap(),
+            (100, 40, 5)
+        );
+        assert_eq!(
+            validate_merge_run_geometry(100, 0, 0, 200, 16, 2).unwrap(),
+            (200, 16, 2)
+        );
+        assert!(validate_merge_run_geometry(100, 8, 0, 108, 8, 1).is_err());
+        assert!(validate_merge_run_geometry(100, 8, 1, 108, 8, 0).is_err());
+        assert!(validate_merge_run_geometry(100, 10, 3, 110, 10, 3).is_err());
+        assert!(validate_merge_run_geometry(100, 8, 1, 108, 8, 2).is_err());
+        assert!(validate_merge_run_geometry(100, 8, 1, 112, 8, 1).is_err());
     }
 }
