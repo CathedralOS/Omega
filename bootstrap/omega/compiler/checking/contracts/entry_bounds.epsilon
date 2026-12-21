@@ -162,7 +162,9 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         transition self.parser.expressions[row.left].kind {
             OmegaExpressionKind::Binary -> right_slice_eq_binary(row, rslice,
                 self.parser.binary_expressions[self.parser.expressions[row.left].payload0])
-            _ -> pair(row.left, row.right, OmegaEntryBoundKind::EqualOrder)
+            // A fixed array length is a constant even through a record field.
+            // Normalize it like a constant expression before pairing places.
+            _ -> right_slice_eq_const(row)
         }
     }
     machine right_slice_eq_binary(row: OmegaBinaryExpressionSyntax, rslice: i32, op: OmegaBinaryExpressionSyntax) {

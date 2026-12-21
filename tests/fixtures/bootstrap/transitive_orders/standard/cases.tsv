@@ -2134,3 +2134,6 @@ widened-call-peer	refuse	2	0	init(start as u64, 0u64, extra as u64, slot)
 widened-call-strict	refuse	2	0	init(start as u64, 0u64, length as u64, slot)
 widened-call-narrow	refuse	2	0	length as u8
 widened-call-local	refuse	2	0	init(start as u64, 0u64, fresh as u64, slot)
+slice-size-left	exit	42
+slice-size-short	refuse	2	0	check_size(@roots, @mutable short[..])
+slice-size-shadow	refuse	2	0	check_size(7, @mutable output[..])
