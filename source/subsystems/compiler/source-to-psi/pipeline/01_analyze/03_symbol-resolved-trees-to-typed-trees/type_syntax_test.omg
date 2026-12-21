@@ -5510,3 +5510,59 @@ public machine test_cross_page_plain_scalar_field_comparison_twins()
     require_ok(|builtin_ops|::comparison(@tables, @resolved, @params[..], |tside|::TYPE_U64, |tside|::TYPE_U32, cmp_expr, false, false, 0, 0, @mutable typed) == |tside|::TYPE_NONE);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
+
+public machine test_wrapping_binary_comparison_operand_twins()
+    satisfies PolicyBoundaryTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let mod_name: u32 = |rside|::intern_name(@mutable resolved.names, "scalar_facts");
+    let const_name: u32 = |rside|::intern_name(@mutable resolved.names, "LIMIT");
+    let mod_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, mod_name, true, 0, 0, 12);
+    let const_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, mod_sym, const_name, true, 0, 0, 5);
+    require_ok(mod_sym != 0 && const_sym != 0);
+    resolved.active_module = mod_sym;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+
+    tables.expressions.count = 2;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: make_handle(0),
+            operator: |exprs|::BinaryOperator::ShiftRight,
+            policy: |numeric|::ARITH_WRAPPING,
+            ..
+        }
+    };
+    resolved.expr_syms[0] = const_sym;
+    resolved.expr_syms[1] = |rside|::SYMBOL_NONE;
+    typed.call_targets[1] = 0;
+
+    let cmp_expr: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        left: make_handle(0),
+        right: make_handle(1),
+        operator: |exprs|::BinaryOperator::LessOrEqual,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    let params: [|machines|::StateParameterNode; 0] = [];
+    // Positive: built-in wrapping shift with no selected operator or symbol compares with i64.
+    require_ok(|builtin_ops|::comparison(@tables, @resolved, @params[..], |tside|::TYPE_I64, |tside|::TYPE_U64, cmp_expr, false, false, 0, 0, @mutable typed) == |tside|::TYPE_BOOL);
+
+    // Negative twin 1: non-exact binary with a selected call target fails closed.
+    typed.call_targets[1] = const_sym;
+    require_ok(|builtin_ops|::comparison(@tables, @resolved, @params[..], |tside|::TYPE_I64, |tside|::TYPE_U64, cmp_expr, false, false, 0, 0, @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // Negative twin 2: non-exact binary with a resolved operator symbol fails closed.
+    typed.refusal.kind = |tside|::TYPE_REFUSAL_NONE;
+    typed.call_targets[1] = 0;
+    resolved.expr_syms[1] = const_sym;
+    require_ok(|builtin_ops|::comparison(@tables, @resolved, @params[..], |tside|::TYPE_I64, |tside|::TYPE_U64, cmp_expr, false, false, 0, 0, @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}

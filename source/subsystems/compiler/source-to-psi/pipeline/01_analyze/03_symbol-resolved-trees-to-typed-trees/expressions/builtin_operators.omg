@@ -42,7 +42,11 @@ machine plain_integer_operand(
                         typed,
                         address_operation
                     ),
-                |exprs|::ExpressionNode::Binary { expression } -> expression.policy == |numeric|::ARITH_EXACT,
+                // Built-in wrapping and saturating binaries also yield plain integer
+                // carriers when no scoped/policy operator was selected.
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    expression.policy == |numeric|::ARITH_EXACT || (!address_operation && resolved.expr_syms[index - 1] == |rside|::SYMBOL_NONE
+                        && index <= typed.call_targets.length && typed.call_targets[index - 1] == 0),
                 |exprs|::ExpressionNode::Member { .. } ->
                     (index <= typed.member_fields.length && index <= typed.expr_types.length && typed.member_fields[index - 1] == 0 && typed.expr_types[index - 1] == |tside|::TYPE_U64)
                         || plain_field(tables, resolved, operand, typed),
