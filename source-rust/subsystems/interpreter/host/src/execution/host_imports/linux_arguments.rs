@@ -6,6 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 use terminal_interpreter::TerminalEffectRejection;
 
 const FIRST_LINUX_CMDLINE_FD: i32 = 1000;
+const MAXIMUM_LINUX_CMDLINE_OPEN_FILES: usize = 1024;
 const CLOSED_CURSOR: u64 = u64::MAX;
 
 #[derive(Default)]
@@ -32,6 +33,9 @@ impl LinuxArgumentFiles {
                 .iter()
                 .position(|&offset| offset == CLOSED_CURSOR)
                 .unwrap_or(offsets.len());
+            if slot >= MAXIMUM_LINUX_CMDLINE_OPEN_FILES {
+                return Ok(-24); // -EMFILE: modeled command-line descriptor table is full.
+            }
             let Some(descriptor) = i32::try_from(slot)
                 .ok()
                 .and_then(|index| FIRST_LINUX_CMDLINE_FD.checked_add(index))
@@ -46,8 +50,10 @@ impl LinuxArgumentFiles {
                 if spare.capacity() <= offsets.len() {
                     // Grow outside the lock. Recheck for a close or a competing
                     // grow before using the replacement. Each retry requires
-                    // a strictly larger full table, bounded by the i32 fd range.
-                    let capacity = (offsets.len() + 1).next_power_of_two().max(4);
+                    // a strictly larger full table, bounded by MAXIMUM_LINUX_CMDLINE_OPEN_FILES.
+                    let capacity = (offsets.len() + 1)
+                        .next_power_of_two()
+                        .clamp(4, MAXIMUM_LINUX_CMDLINE_OPEN_FILES);
                     drop(offsets);
                     spare = Vec::with_capacity(capacity);
                     continue;
@@ -186,5 +192,20 @@ mod tests {
         assert!(files.open().is_err());
         assert!(files.reserve_read(1000, 1, 1).is_err());
         assert!(files.close(1000).is_err());
+    }
+
+    #[test]
+    fn open_refuses_with_emfile_at_table_limit_and_recovers_after_close() {
+        let files = LinuxArgumentFiles::default();
+        let mut opened = Vec::with_capacity(MAXIMUM_LINUX_CMDLINE_OPEN_FILES);
+        for _ in 0..MAXIMUM_LINUX_CMDLINE_OPEN_FILES {
+            let descriptor = files.open().unwrap();
+            assert!(descriptor >= FIRST_LINUX_CMDLINE_FD);
+            opened.push(descriptor);
+        }
+        assert_eq!(files.open().unwrap(), -24);
+        assert_eq!(files.close(i128::from(opened[0])).unwrap(), 0);
+        assert_eq!(files.open().unwrap(), opened[0]);
+        assert_eq!(files.open().unwrap(), -24);
     }
 }
