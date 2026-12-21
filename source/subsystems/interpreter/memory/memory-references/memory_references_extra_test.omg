@@ -29,182 +29,170 @@ machine assert_condition(
     }
 }
 
+machine captured_by_rows(
+    path: @[|capture|::PathSegmentEntry],
+    segments: @[|capture|::PathSegmentEntry],
+    frontier: @[|capture|::FrontierEntryRecord],
+    claims: @[|capture|::LiveClaimRecord]
+) -> bool8 {
+    |capture|::storage_carrier_access(
+        9,
+        50,
+        path,
+        segments,
+        false,
+        0,
+        |capture|::MULTIPLICITY_AFFINE,
+        |origin_backings|::ACCESS_OWNED,
+        false,
+        0,
+        false,
+        0,
+        |capture|::MULTIPLICITY_AFFINE,
+        frontier,
+        claims,
+        false
+    ).ok
+}
+
+public machine test_capture_compares_entire_typed_paths()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap {
+    let root: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_REFERENT, value: 0, detail: 0 };
+    let field: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIELD, value: 8, detail: 0 };
+    let interval: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_FIXED_RANGE,
+        value: 8,
+        detail: 30
+    };
+    mutable segments: [|capture|::PathSegmentEntry; 12] = [
+        root,
+        field,
+        field,
+        field,
+        field,
+        interval,
+        root,
+        field,
+        field,
+        field,
+        field,
+        interval
+    ];
+    let row: |capture|::PathQualificationRow = |capture|::PathQualificationRow { domain_id: 7, path: |capture|::PathSpan { start: 0, end: 6 } };
+    let rows: [|capture|::PathQualificationRow; 1] = [row];
+    mutable probe: |capture|::PathQualificationRow = row;
+    probe.path = |capture|::PathSpan { start: 6, end: 12 };
+    assert_condition(|capture|::contains_sorted_qualification(@segments[..], @rows[..], probe));
+    segments[11].detail = 31;
+    assert_condition(!|capture|::contains_sorted_qualification(@segments[..], @rows[..], probe));
+    segments[11] = interval;
+    segments[10].kind = |capture|::PATH_SEGMENT_FIXED_INDEX;
+    assert_condition(!|capture|::contains_sorted_qualification(@segments[..], @rows[..], probe));
+    segments[10] = field;
+    segments[5].kind = 255;
+    segments[11].kind = 255;
+    assert_condition(!|capture|::contains_sorted_qualification(@segments[..], @rows[..], probe));
+    segments[5] = interval;
+    segments[11] = interval;
+    probe.path.end = 13;
+    assert_condition(!|capture|::contains_sorted_qualification(@segments[..], @rows[..], probe));
+    probe.path.end = 5;
+    assert_condition(!|capture|::contains_sorted_qualification(@segments[..], @rows[..], probe));
+
+    segments[10].kind = |capture|::PATH_SEGMENT_FIXED_INDEX;
+    let local: [|capture|::PathSegmentEntry; 7] = [field, field, field, field, interval, root, field];
+    let span: |capture|::PathSpan = |capture|::PathSpan { start: 7, end: 12 };
+    let frontier: [|capture|::FrontierEntryRecord; 1] = [|capture|::FrontierEntryRecord { place_id: 9, structural_type: 50, path: span }];
+    mutable claims: [|capture|::LiveClaimRecord; 1] = [|capture|::LiveClaimRecord { place_id: 9, path: span, has_place: true, multiplicity: |capture|::MULTIPLICITY_LINEAR }];
+    assert_condition(!captured_by_rows(@local[..], @segments[..], @frontier[..], @claims[..]));
+    segments[10] = field;
+    assert_condition(captured_by_rows(@local[..], @segments[..], @frontier[..], @claims[..0]));
+    assert_condition(captured_by_rows(@local[..], @segments[..], @frontier[..0], @claims[..]));
+    segments[11].detail = 32;
+    assert_condition(!captured_by_rows(@local[..], @segments[..], @frontier[..], @claims[..]));
+    claims[0].path = |capture|::PathSpan { start: 0, end: 6 };
+    assert_condition(!captured_by_rows(@local[..], @local[..], @frontier[..0], @claims[..]));
+    claims[0].path = |capture|::PathSpan { start: 10, end: 15 };
+    assert_condition(!captured_by_rows(@local[..], @segments[..], @frontier[..0], @claims[..]));
+}
+
 public machine test_capture_lookups_carrier_access_and_contracts()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap {
-    let empty_row: |capture|::PathQualificationRow = |capture|::empty_qualification_row();
-    let row_first: |capture|::PathQualificationRow = |capture|::PathQualificationRow {
-        domain_id: 2u64,
-        segment_count: 1u64,
-        segment_0: 10u64,
-        segment_1: 0u64,
-        segment_2: 0u64,
-        segment_3: 0u64,
-        first_is_referent: true
-    };
-    let row_middle: |capture|::PathQualificationRow = |capture|::PathQualificationRow {
-        domain_id: 5u64,
-        segment_count: 2u64,
-        segment_0: 10u64,
-        segment_1: 20u64,
-        segment_2: 0u64,
-        segment_3: 0u64,
-        first_is_referent: true
-    };
-    let row_last: |capture|::PathQualificationRow = |capture|::PathQualificationRow {
-        domain_id: 7u64,
-        segment_count: 1u64,
-        segment_0: 30u64,
-        segment_1: 0u64,
-        segment_2: 0u64,
-        segment_3: 0u64,
-        first_is_referent: true
-    };
-    let row_missing: |capture|::PathQualificationRow = |capture|::PathQualificationRow {
-        domain_id: 6u64,
-        segment_count: 2u64,
-        segment_0: 10u64,
-        segment_1: 21u64,
-        segment_2: 0u64,
-        segment_3: 0u64,
-        first_is_referent: true
-    };
-    let sorted_rows: [|capture|::PathQualificationRow; 8] = [
-        row_first,
-        row_middle,
-        row_last,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row
+    let root: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_REFERENT, value: 0, detail: 0 };
+    let steps: [|capture|::PathSegmentEntry; 7] = [
+        root,
+        |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIELD, value: 20, detail: 0 },
+        root,
+        |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIELD, value: 21, detail: 0 },
+        root,
+        |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIELD, value: 30, detail: 0 },
+        root
     ];
-    assert_condition(!|capture|::contains_sorted_qualification(@sorted_rows, 0u64, @row_first));
-    assert_condition(|capture|::contains_sorted_qualification(@sorted_rows, 1u64, @row_first));
-    assert_condition(!|capture|::contains_sorted_qualification(@sorted_rows, 1u64, @row_middle));
-    assert_condition(!|capture|::contains_sorted_qualification(@sorted_rows, 2u64, @row_last));
-    assert_condition(|capture|::contains_sorted_qualification(@sorted_rows, 3u64, @row_first));
-    assert_condition(|capture|::contains_sorted_qualification(@sorted_rows, 3u64, @row_middle));
-    assert_condition(|capture|::contains_sorted_qualification(@sorted_rows, 3u64, @row_last));
-    assert_condition(!|capture|::contains_sorted_qualification(@sorted_rows, 3u64, @row_missing));
+    let row_first: |capture|::PathQualificationRow = |capture|::PathQualificationRow { domain_id: 2, path: |capture|::PathSpan { start: 6, end: 7 } };
+    let row_middle: |capture|::PathQualificationRow = |capture|::PathQualificationRow { domain_id: 5, path: |capture|::PathSpan { start: 0, end: 2 } };
+    let row_last: |capture|::PathQualificationRow = |capture|::PathQualificationRow { domain_id: 7, path: |capture|::PathSpan { start: 4, end: 6 } };
+    let row_missing: |capture|::PathQualificationRow = |capture|::PathQualificationRow { domain_id: 6, path: |capture|::PathSpan { start: 2, end: 4 } };
+    let sorted_rows: [|capture|::PathQualificationRow; 3] = [row_first, row_middle, row_last];
+    assert_condition(!|capture|::contains_sorted_qualification(@steps[..], @sorted_rows[..0], row_first));
+    assert_condition(|capture|::contains_sorted_qualification(@steps[..], @sorted_rows[..1], row_first));
+    assert_condition(!|capture|::contains_sorted_qualification(@steps[..], @sorted_rows[..1], row_middle));
+    assert_condition(!|capture|::contains_sorted_qualification(@steps[..], @sorted_rows[..2], row_last));
+    assert_condition(|capture|::contains_sorted_qualification(@steps[..], @sorted_rows[..3], row_first));
+    assert_condition(|capture|::contains_sorted_qualification(@steps[..], @sorted_rows[..3], row_middle));
+    assert_condition(|capture|::contains_sorted_qualification(@steps[..], @sorted_rows[..3], row_last));
+    assert_condition(!|capture|::contains_sorted_qualification(@steps[..], @sorted_rows[..3], row_missing));
 
-    let empty_domain: |capture|::StructuralDomainRecord = |capture|::empty_domain_record();
-    let domain_1: |capture|::StructuralDomainRecord = |capture|::StructuralDomainRecord {
-        domain_id: 1u64,
-        carrier_type: 100u64,
-        has_content_projection: false,
-        has_establishment_routes: false,
-        has_required_memberships: false,
-        has_predicate: true,
-        predicate_is_closed: true,
-        is_byte_predicate_carrier: false,
-        has_byte_qualification_predicates: false,
-        is_pure_predicate: true
-    };
-    let domain_2: |capture|::StructuralDomainRecord = |capture|::StructuralDomainRecord {
-        domain_id: 2u64,
-        carrier_type: 101u64,
-        has_content_projection: false,
-        has_establishment_routes: false,
-        has_required_memberships: false,
-        has_predicate: false,
-        predicate_is_closed: false,
-        is_byte_predicate_carrier: true,
-        has_byte_qualification_predicates: true,
-        is_pure_predicate: true
-    };
-    let domain_5: |capture|::StructuralDomainRecord = |capture|::StructuralDomainRecord {
-        domain_id: 5u64,
-        carrier_type: 102u64,
-        has_content_projection: true,
-        has_establishment_routes: false,
-        has_required_memberships: false,
-        has_predicate: true,
-        predicate_is_closed: true,
-        is_byte_predicate_carrier: false,
-        has_byte_qualification_predicates: false,
-        is_pure_predicate: false
-    };
-    let domain_7: |capture|::StructuralDomainRecord = |capture|::StructuralDomainRecord {
-        domain_id: 7u64,
-        carrier_type: 103u64,
-        has_content_projection: false,
-        has_establishment_routes: false,
-        has_required_memberships: false,
-        has_predicate: true,
-        predicate_is_closed: true,
-        is_byte_predicate_carrier: false,
-        has_byte_qualification_predicates: false,
-        is_pure_predicate: true
-    };
-    let domains: [|capture|::StructuralDomainRecord; 8] = [
-        domain_1,
-        domain_2,
-        domain_5,
-        domain_7,
-        empty_domain,
-        empty_domain,
-        empty_domain,
-        empty_domain
-    ];
-    let dense_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(@domains, 4u64, 2u64);
-    let sparse_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(@domains, 4u64, 5u64);
-    let missing_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(@domains, 4u64, 6u64);
+    mutable domain_1: |capture|::StructuralDomainRecord = zero_value::<|capture|::StructuralDomainRecord>();
+    domain_1.id = 1;
+    domain_1.carrier = 100;
+    domain_1.complete_predicate_theory = true;
+    domain_1.has_required_memberships = true;
+    domain_1.has_predicate = true;
+    domain_1.predicate_is_closed = true;
+    mutable domain_2: |capture|::StructuralDomainRecord = domain_1;
+    domain_2.id = 2;
+    domain_2.carrier = 101;
+    domain_2.has_predicate = false;
+    domain_2.is_byte_predicate_carrier = true;
+    domain_2.has_byte_qualification_predicates = true;
+    mutable domain_5: |capture|::StructuralDomainRecord = domain_1;
+    domain_5.id = 5;
+    domain_5.carrier = 102;
+    domain_5.has_content_projection = true;
+    mutable domain_7: |capture|::StructuralDomainRecord = domain_1;
+    domain_7.id = 7;
+    domain_7.carrier = 103;
+    mutable domains: [|capture|::StructuralDomainRecord; 4] = [domain_1, domain_2, domain_5, domain_7];
+    let dense_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(@domains[..], 2u64);
+    let sparse_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(@domains[..], 5u64);
+    let missing_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(@domains[..], 6u64);
     assert_condition(dense_hit.found && dense_hit.index == 1u64);
     assert_condition(sparse_hit.found && sparse_hit.index == 2u64);
     assert_condition(!missing_hit.found);
-    assert_condition(|capture|::domain_is_observable_for_shared_borrow(@domains, 4u64, 1u64));
-    assert_condition(|capture|::domain_is_observable_for_shared_borrow(@domains, 4u64, 2u64));
-    assert_condition(!|capture|::domain_is_observable_for_shared_borrow(@domains, 4u64, 5u64));
+    assert_condition(|capture|::domain_is_observable_for_shared_borrow(@domains[..], 1u64));
+    assert_condition(|capture|::domain_is_observable_for_shared_borrow(@domains[..], 2u64));
+    assert_condition(!|capture|::domain_is_observable_for_shared_borrow(@domains[..], 5u64));
 
-    let empty_seg: |capture|::PathSegmentEntry = |capture|::empty_path_segment();
     let field_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_FIELD,
         value: 4u64,
-        range_end: 0u64
+        detail: 0u64
     };
     let referent_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_REFERENT,
         value: 0u64,
-        range_end: 0u64
+        detail: 0u64
     };
-    let carrier_path: [|capture|::PathSegmentEntry; 4] = [field_seg, referent_seg, empty_seg, empty_seg];
-    let empty_frontier: |capture|::FrontierEntryRecord = |capture|::empty_frontier_entry();
-    let live_frontier_entry: |capture|::FrontierEntryRecord = |capture|::FrontierEntryRecord {
-        place_id: 9u64,
-        structural_type: 50u64,
-        path_length: 1u64,
-        segment_0: 4u64,
-        segment_1: 0u64,
-        segment_2: 0u64,
-        segment_3: 0u64
-    };
-    let frontier_table: [|capture|::FrontierEntryRecord; 8] = [
-        live_frontier_entry,
-        empty_frontier,
-        empty_frontier,
-        empty_frontier,
-        empty_frontier,
-        empty_frontier,
-        empty_frontier,
-        empty_frontier
-    ];
-    let empty_claim: |capture|::LiveClaimRecord = |capture|::empty_live_claim();
-    let claim_table: [|capture|::LiveClaimRecord; 8] = [
-        empty_claim,
-        empty_claim,
-        empty_claim,
-        empty_claim,
-        empty_claim,
-        empty_claim,
-        empty_claim,
-        empty_claim
-    ];
+    let carrier_path: [|capture|::PathSegmentEntry; 2] = [field_seg, referent_seg];
+    let frontier_table: [|capture|::FrontierEntryRecord; 1] = [|capture|::FrontierEntryRecord { place_id: 9, structural_type: 50, path: |capture|::PathSpan { start: 0, end: 1 } }];
+    let claim_table: [|capture|::LiveClaimRecord; 0] = [];
     let storage_ok: |capture|::CarrierAccessResult = |capture|::storage_carrier_access(
         9u64,
         50u64,
-        @carrier_path,
-        2u64,
+        @carrier_path[..2],
+        @carrier_path[..],
         false,
         0u64,
         |capture|::MULTIPLICITY_AFFINE,
@@ -214,10 +202,8 @@ public machine test_capture_lookups_carrier_access_and_contracts()
         false,
         0u64,
         |capture|::MULTIPLICITY_AFFINE,
-        @frontier_table,
-        1u64,
-        @claim_table,
-        0u64,
+        @frontier_table[..1],
+        @claim_table[..],
         false
     );
     assert_condition(storage_ok.ok && storage_ok.access == |origin_backings|::ACCESS_OWNED);
@@ -225,12 +211,12 @@ public machine test_capture_lookups_carrier_access_and_contracts()
     assert_condition(ref_ok.ok);
 
     // A frontier entry after the first referent cannot cover the carrier.
-    let crossed: [|capture|::PathSegmentEntry; 4] = [referent_seg, field_seg, empty_seg, empty_seg];
+    let crossed: [|capture|::PathSegmentEntry; 2] = [referent_seg, field_seg];
     let uncovered: |capture|::CarrierAccessResult = |capture|::storage_carrier_access(
         9u64,
         50u64,
-        @crossed,
-        2u64,
+        @crossed[..2],
+        @carrier_path[..],
         true,
         50u64,
         |capture|::MULTIPLICITY_AFFINE,
@@ -240,18 +226,16 @@ public machine test_capture_lookups_carrier_access_and_contracts()
         false,
         0u64,
         |capture|::MULTIPLICITY_AFFINE,
-        @frontier_table,
-        1u64,
-        @claim_table,
-        0u64,
+        @frontier_table[..1],
+        @claim_table[..],
         false
     );
     assert_condition(!uncovered.ok && uncovered.error_code == |capture|::CAPTURE_ERR_MALFORMED);
     let borrowed: |capture|::CarrierAccessResult = |capture|::storage_carrier_access(
         9u64,
         50u64,
-        @carrier_path,
-        2u64,
+        @carrier_path[..2],
+        @carrier_path[..],
         true,
         50u64,
         |capture|::MULTIPLICITY_AFFINE,
@@ -261,10 +245,8 @@ public machine test_capture_lookups_carrier_access_and_contracts()
         false,
         0u64,
         |capture|::MULTIPLICITY_AFFINE,
-        @frontier_table,
-        1u64,
-        @claim_table,
-        0u64,
+        @frontier_table[..1],
+        @claim_table[..],
         false
     );
     assert_condition(borrowed.ok && borrowed.access == |origin_backings|::ACCESS_MUTABLE_BORROW);
@@ -272,8 +254,8 @@ public machine test_capture_lookups_carrier_access_and_contracts()
     let write_only_storage: |capture|::CarrierAccessResult = |capture|::storage_carrier_access(
         9u64,
         50u64,
-        @carrier_path,
-        2u64,
+        @carrier_path[..2],
+        @carrier_path[..],
         true,
         50u64,
         |capture|::MULTIPLICITY_UNRESTRICTED,
@@ -283,10 +265,8 @@ public machine test_capture_lookups_carrier_access_and_contracts()
         false,
         0u64,
         |capture|::MULTIPLICITY_UNRESTRICTED,
-        @frontier_table,
-        0u64,
-        @claim_table,
-        0u64,
+        @frontier_table[..0],
+        @claim_table[..],
         false
     );
     assert_condition(write_only_storage.ok && write_only_storage.access == |origin_backings|::ACCESS_WRITE_ONLY_BORROW);
@@ -353,57 +333,66 @@ public machine test_capture_lookups_carrier_access_and_contracts()
     );
     assert_condition(agg_view_ok.ok && agg_view_ok.effective_byte_offset == 20u64);
 
-    let required_only: [|capture|::PathQualificationRow; 8] = [
-        row_first,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row
-    ];
-    let observed_pure_extra: [|capture|::PathQualificationRow; 8] = [
-        row_first,
-        row_last,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row
-    ];
-    let carrier_matches: [bool8; 8] = [true, true, false, false, false, false, false, false];
+    let required_only: [|capture|::PathQualificationRow; 1] = [row_first];
+    let observed_pure_extra: [|capture|::PathQualificationRow; 2] = [row_first, row_last];
+    mutable carriers: [u64; 2] = [101, 103];
     let mut_contract_ok: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
         |origin_backings|::ACCESS_MUTABLE_BORROW,
         |origin_backings|::ACCESS_MUTABLE_BORROW,
-        @required_only,
-        1u64,
-        @required_only,
-        1u64,
-        @observed_pure_extra,
-        @carrier_matches,
-        2u64,
-        @domains,
-        4u64,
+        @steps[..],
+        @required_only[..],
+        @required_only[..],
+        @observed_pure_extra[..],
+        @carriers[..],
+        @domains[..],
         false,
         false,
         true
     );
     assert_condition(mut_contract_ok.ok);
+    carriers[1] = 101;
+    assert_condition(!|capture|::validate_captured_reference_contract(
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        @steps[..],
+        @required_only[..],
+        @required_only[..],
+        @observed_pure_extra[..],
+        @carriers[..],
+        @domains[..],
+        false,
+        false,
+        true
+    ).ok);
+    carriers[1] = 103;
+    domains[3].access_policy_has_issuance = true;
+    assert_condition(!|capture|::validate_captured_reference_contract(
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        @steps[..],
+        @required_only[..],
+        @required_only[..],
+        @observed_pure_extra[..],
+        @carriers[..],
+        @domains[..],
+        false,
+        false,
+        true
+    ).ok);
+    domains[3].access_policy_has_issuance = false;
+    domains[3].has_required_memberships = false;
+    assert_condition(!|capture|::domain_is_observable_for_shared_borrow(@domains[..], 7));
+    domains[3].has_required_memberships = true;
     // The required second row is outside the populated prefix of observed rows.
     let missing: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
         |origin_backings|::ACCESS_MUTABLE_BORROW,
         |origin_backings|::ACCESS_SHARED_BORROW,
-        @observed_pure_extra,
-        2u64,
-        @observed_pure_extra,
-        2u64,
-        @observed_pure_extra,
-        @carrier_matches,
-        1u64,
-        @domains,
-        4u64,
+        @steps[..],
+        @observed_pure_extra[..],
+        @observed_pure_extra[..],
+        @observed_pure_extra[..1],
+        @carriers[..1],
+        @domains[..],
         false,
         false,
         true
@@ -411,28 +400,17 @@ public machine test_capture_lookups_carrier_access_and_contracts()
     assert_condition(!missing.ok && missing.error_code == |capture|::CAPTURE_ERR_REFERENCE_FORMATION);
 
     // Extra non-pure domain_5 is allowed on shared borrow but rejected on mutable borrow.
-    let observed_impure: [|capture|::PathQualificationRow; 8] = [
-        row_first,
-        row_middle,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row
-    ];
+    let observed_impure: [|capture|::PathQualificationRow; 2] = [row_first, row_middle];
+    let impure_carriers: [u64; 2] = [101, 102];
     let shared_impure_ok: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
         |origin_backings|::ACCESS_MUTABLE_BORROW,
         |origin_backings|::ACCESS_SHARED_BORROW,
-        @required_only,
-        1u64,
-        @required_only,
-        1u64,
-        @observed_impure,
-        @carrier_matches,
-        2u64,
-        @domains,
-        4u64,
+        @steps[..],
+        @required_only[..],
+        @required_only[..],
+        @observed_impure[..2],
+        @impure_carriers[..],
+        @domains[..],
         false,
         false,
         true
@@ -440,15 +418,12 @@ public machine test_capture_lookups_carrier_access_and_contracts()
     let mut_impure_fail: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
         |origin_backings|::ACCESS_MUTABLE_BORROW,
         |origin_backings|::ACCESS_MUTABLE_BORROW,
-        @required_only,
-        1u64,
-        @required_only,
-        1u64,
-        @observed_impure,
-        @carrier_matches,
-        2u64,
-        @domains,
-        4u64,
+        @steps[..],
+        @required_only[..],
+        @required_only[..],
+        @observed_impure[..2],
+        @impure_carriers[..],
+        @domains[..],
         false,
         false,
         true
@@ -546,43 +521,27 @@ public machine test_resident_array_cell_matches_only_the_selected_loan()
     let parent: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_REFERENT,
         value: 0u64,
-        range_end: 0u64
+        detail: 0u64
     };
     let index: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_FIXED_INDEX,
         value: 4u64,
-        range_end: 0u64
+        detail: 0u64
     };
-    let backing: |capture|::ResidentPlace = |capture|::ResidentPlace {
-        opaque_identity: 7u64,
-        path: [parent, empty, empty, empty],
-        path_length: 1u64
-    };
-    let cell: |capture|::ResidentPlace = |capture|::ResidentPlace {
-        opaque_identity: 7u64,
-        path: [parent, index, empty, empty],
-        path_length: 2u64
-    };
-    mutable loan: |capture|::ResidentPlace = cell;
-    loan.path[2u64] = index;
-    let matches: bool8 = |capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan);
+    let backing: [|capture|::PathSegmentEntry; 1] = [parent];
+    let cell: [|capture|::PathSegmentEntry; 2] = [parent, index];
+    mutable loan: [|capture|::PathSegmentEntry; 3] = [parent, index, index];
+    let other: [|capture|::PathSegmentEntry; 1] = [empty];
+    let matches: bool8 = |capture|::resident_array_cell_matches(7, @backing[..], 4, 7, @cell[..], 7, @loan[..2]);
     assert_condition(matches);
-    assert_condition(!|capture|::resident_array_cell_matches(@backing, 3u64, @cell, @loan));
-    assert_condition(!|capture|::resident_array_cell_matches(@backing, 4u64, @backing, @backing));
-    mutable other: |capture|::ResidentPlace = backing;
-    other.path[0u64] = empty;
-    assert_condition(!|capture|::resident_array_cell_matches(@other, 4u64, @cell, @loan));
-    other = backing;
-    other.opaque_identity = 8u64;
-    assert_condition(!|capture|::resident_array_cell_matches(@other, 4u64, @cell, @loan));
-    other = backing;
-    other.path_length = 4u64;
-    assert_condition(!|capture|::resident_array_cell_matches(@other, 4u64, @cell, @loan));
-    loan.opaque_identity = 8u64;
-    assert_condition(!|capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan));
-    loan = cell;
-    loan.path[1u64].value = 5u64;
-    let sibling: bool8 = |capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan);
+    assert_condition(!|capture|::resident_array_cell_matches(7, @backing[..], 3, 7, @cell[..], 7, @loan[..2]));
+    assert_condition(!|capture|::resident_array_cell_matches(7, @backing[..], 4, 7, @backing[..], 7, @backing[..]));
+    assert_condition(!|capture|::resident_array_cell_matches(7, @other[..], 4, 7, @cell[..], 7, @loan[..2]));
+    assert_condition(!|capture|::resident_array_cell_matches(8, @backing[..], 4, 7, @cell[..], 7, @loan[..2]));
+    assert_condition(!|capture|::resident_array_cell_matches(7, @loan[..], 4, 7, @cell[..], 7, @loan[..2]));
+    assert_condition(!|capture|::resident_array_cell_matches(7, @backing[..], 4, 7, @cell[..], 8, @loan[..2]));
+    loan[1].value = 5;
+    let sibling: bool8 = |capture|::resident_array_cell_matches(7, @backing[..], 4, 7, @cell[..], 7, @loan[..2]);
     assert_condition(!sibling);
     let rejected: |capture|::ResidentArrayRegionCheck = |capture|::validate_resident_array_region(true, sibling, 4u64, 16u64, 16u64, 2u64, 8u64, 8u64, false);
     assert_condition(!rejected.ok && rejected.error_code == |capture|::CAPTURE_ERR_REFERENCE_FORMATION);
@@ -594,91 +553,68 @@ public machine test_resident_array_cell_matches_only_the_selected_loan()
 public machine test_projection_byte_owner_presentation_and_boundaries()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap {
-    let empty_owner: |projection|::CapturedByteOwnerRow = |projection|::empty_byte_owner_row();
-    let owner_row: |projection|::CapturedByteOwnerRow = |projection|::CapturedByteOwnerRow {
-        opaque_identity: 42u64,
-        structural_type: 90u64,
-        path_length: 2u64,
-        segment_0: 3u64,
-        segment_1: 7u64,
-        segment_2: 0u64,
-        segment_3: 0u64,
-        has_byte_owner: true,
-        byte_owner_binding_id: 999u64
+    let field: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIELD, value: 3, detail: 0 };
+    let item: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_FIXED_INDEX,
+        value: 7,
+        detail: 0
     };
-    let owner_table: [|projection|::CapturedByteOwnerRow; 8] = [
-        owner_row,
-        empty_owner,
-        empty_owner,
-        empty_owner,
-        empty_owner,
-        empty_owner,
-        empty_owner,
-        empty_owner
-    ];
-    let hit: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(@owner_table, 1u64, 42u64, 90u64, 2u64, 3u64, 7u64, 0u64, 0u64);
-    let miss: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(@owner_table, 1u64, 42u64, 90u64, 2u64, 3u64, 8u64, 0u64, 0u64);
+    let steps: [|capture|::PathSegmentEntry; 5] = [field, field, field, field, item];
+    mutable query: [|capture|::PathSegmentEntry; 5] = steps;
+    let owner_row: |projection|::CapturedByteOwnerRow = |projection|::CapturedByteOwnerRow {
+        opaque_identity: 42,
+        structural_type: 90,
+        path: |capture|::PathSpan { start: 0, end: 5 },
+        has_byte_owner: true,
+        byte_owner_binding_id: 999
+    };
+    let owner_table: [|projection|::CapturedByteOwnerRow; 1] = [owner_row];
+    let hit: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(@owner_table[..1], @steps[..], 42u64, 90u64, @query[..]);
+    query[4].kind = |capture|::PATH_SEGMENT_FIELD;
+    let miss: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(@owner_table[..1], @steps[..], 42u64, 90u64, @query[..]);
+    query[4] = item;
+    assert_condition(!|projection|::captured_byte_owner_binding_at(@owner_table[..], @steps[..4], 42, 90, @query[..]).found);
     assert_condition(hit.found && hit.byte_owner_binding_id == 999u64);
     assert_condition(!miss.found);
-    assert_condition(!|projection|::captured_byte_owner_binding_at(@owner_table, 1u64, 41u64, 90u64, 2u64, 3u64, 7u64, 0u64, 0u64).found);
-    assert_condition(!|projection|::captured_byte_owner_binding_at(@owner_table, 1u64, 42u64, 91u64, 2u64, 3u64, 7u64, 0u64, 0u64).found);
-    assert_condition(!|projection|::captured_byte_owner_binding_at(@owner_table, 1u64, 42u64, 90u64, 1u64, 3u64, 7u64, 0u64, 0u64).found);
+    assert_condition(!|projection|::captured_byte_owner_binding_at(@owner_table[..1], @steps[..], 41u64, 90u64, @query[..]).found);
+    assert_condition(!|projection|::captured_byte_owner_binding_at(@owner_table[..1], @steps[..], 42u64, 91u64, @query[..]).found);
+    assert_condition(!|projection|::captured_byte_owner_binding_at(@owner_table[..1], @steps[..], 42u64, 90u64, @query[..1]).found);
 
     mutable missing_binding: |projection|::CapturedByteOwnerRow = owner_row;
     missing_binding.has_byte_owner = false;
     mutable later: |projection|::CapturedByteOwnerRow = owner_row;
     later.byte_owner_binding_id = 1000u64;
-    let repeated: [|projection|::CapturedByteOwnerRow; 8] = [
-        missing_binding,
-        owner_row,
-        later,
-        empty_owner,
-        empty_owner,
-        empty_owner,
-        empty_owner,
-        empty_owner
-    ];
-    let inactive: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(
-        @repeated,
-        1u64,
-        42u64,
-        90u64,
-        2u64,
-        3u64,
-        7u64,
-        0u64,
-        0u64
-    );
+    let repeated: [|projection|::CapturedByteOwnerRow; 3] = [missing_binding, owner_row, later];
+    let inactive: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(@repeated[..1], @steps[..], 42u64, 90u64, @query[..]);
     assert_condition(!inactive.found && inactive.byte_owner_binding_id == 0u64);
-    let first: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(@repeated, 3u64, 42u64, 90u64, 2u64, 3u64, 7u64, 0u64, 0u64);
+    let first: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(@repeated[..3], @steps[..], 42u64, 90u64, @query[..]);
     assert_condition(first.found && first.byte_owner_binding_id == 999u64);
 
     let empty_seg: |capture|::PathSegmentEntry = |capture|::empty_path_segment();
     let field_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_FIELD,
         value: 1u64,
-        range_end: 0u64
+        detail: 0u64
     };
     let index_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_FIXED_INDEX,
         value: 2u64,
-        range_end: 0u64
+        detail: 0u64
     };
     let referent_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_REFERENT,
         value: 0u64,
-        range_end: 0u64
+        detail: 0u64
     };
     let rep_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_REPRESENTATION_VIEW,
         value: 5u64,
-        range_end: 0u64
+        detail: 0u64
     };
     let arg_path: [|capture|::PathSegmentEntry; 4] = [field_seg, index_seg, referent_seg, empty_seg];
 
     let presented: |projection|::StructuralArgumentPresentation = |projection|::present_structural_argument(
-        @arg_path,
-        3u64,
+        @arg_path[..3],
         |origin_backings|::ACCESS_SHARED_BORROW,
         true,
         false,
@@ -699,8 +635,7 @@ public machine test_projection_byte_owner_presentation_and_boundaries()
         && presented.presented_structural_type == 77u64 && presented.updated_placed_access == |origin_backings|::ACCESS_SHARED_BORROW);
 
     let owned_agg_rejected: |projection|::StructuralArgumentPresentation = |projection|::present_structural_argument(
-        @arg_path,
-        3u64,
+        @arg_path[..3],
         |origin_backings|::ACCESS_OWNED,
         false,
         true,
@@ -724,26 +659,25 @@ public machine test_projection_byte_owner_presentation_and_boundaries()
     assert_condition(|projection|::select_borrowed_projection_leaf_mode(|origin_backings|::ACCESS_SHARED_BORROW) == |projection|::LEAF_MODE_BORROWED_PRESENTATION);
     assert_condition(|projection|::select_storage_projection_leaf_mode(|origin_backings|::ACCESS_SHARED_BORROW) == |projection|::LEAF_MODE_SHARED_OBSERVATION);
     assert_condition(|projection|::check_storage_projection_authority(
-        @arg_path,
-        3u64,
+        @arg_path[..3],
         |origin_backings|::ACCESS_SHARED_BORROW,
         |origin_backings|::ACCESS_MUTABLE_BORROW
     ) == |projection|::PROJECTION_ERR_MALFORMED);
     assert_condition(|projection|::should_reroute_aggregate_array_loan(false, false, true, 2u64, |capture|::PATH_SEGMENT_FIXED_INDEX, true, false));
 
     let elem_flags: [bool8; 4] = [false, true, false, false];
-    let elem_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path, @elem_flags, 3u64);
+    let elem_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path[..3], @elem_flags[..3]);
     assert_condition(elem_boundary.boundary_kind == |projection|::BOUNDARY_ELEMENT_VIEW_INDEX && elem_boundary.boundary_index == 1u64);
 
     let no_elem_flags: [bool8; 4] = [false, false, false, false];
-    let ref_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path, @no_elem_flags, 3u64);
+    let ref_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path[..3], @no_elem_flags[..3]);
     assert_condition(ref_boundary.boundary_kind == |projection|::BOUNDARY_REFERENT && ref_boundary.boundary_index == 2u64);
 
-    let prefix: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path, @no_elem_flags, 2u64);
+    let prefix: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path[..2], @no_elem_flags[..2]);
     assert_condition(prefix.boundary_kind == |projection|::BOUNDARY_NONE && prefix.boundary_index == 2u64);
 
     let rep_path: [|capture|::PathSegmentEntry; 4] = [field_seg, rep_seg, empty_seg, empty_seg];
-    assert_condition(|projection|::activates_representation_aggregate_view(false, @rep_path, 2u64));
+    assert_condition(|projection|::activates_representation_aggregate_view(false, @rep_path[..2]));
 
     let ev_step: |projection|::ElementViewIndexStep = |projection|::step_element_view_index_boundary(
         |origin_backings|::ACCESS_MUTABLE_BORROW,
@@ -1125,12 +1059,12 @@ public machine test_placed_projection_and_dispatch()
     let view_field_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_FIELD,
         value: 10u64,
-        range_end: 0u64
+        detail: 0u64
     };
     let sub_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_FIELD,
         value: 22u64,
-        range_end: 0u64
+        detail: 0u64
     };
     let proj_prefix: [|capture|::PathSegmentEntry; 4] = [view_field_seg, sub_seg, empty_seg, empty_seg];
     let proj_res: |placed|::ProjectPresentationResult = |placed|::project_access_presentation(
@@ -1937,7 +1871,7 @@ public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
     };
     assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(50u64, 50u64, true, true, false, 1u64, 2u64, overlong_path, p_root) == |placed|::PLACED_ERR_MALFORMED);
 
-    // Over-depth paths fail closed in key_starts_with_prefix and captured_byte_owner_binding_at_slice.
+    // Over-depth paths fail closed in key_starts_with_prefix.
     let over_ref_key: |reference_returns|::ReferentKey = |reference_returns|::ReferentKey {
         opaque_identity: 7u64,
         path_len: 3u64,
@@ -1945,9 +1879,6 @@ public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
         seg1: 2u64
     };
     assert_condition(!|reference_returns|::key_starts_with_prefix(over_ref_key, over_ref_key));
-
-    let over_owner_rows: [|projection|::CapturedByteOwnerRow; 1] = [|projection|::CapturedByteOwnerRow { opaque_identity: 11u64, structural_type: 22u64, path_length: 5u64, segment_0: 1u64, segment_1: 2u64, segment_2: 3u64, segment_3: 4u64, has_byte_owner: true, byte_owner_binding_id: 77u64 }];
-    assert_condition(!|projection|::captured_byte_owner_binding_at_slice(@over_owner_rows[..], 1u64, 11u64, 22u64, 5u64, 1u64, 2u64, 3u64, 4u64).found);
 }
 
 machine authorize_region_read(
