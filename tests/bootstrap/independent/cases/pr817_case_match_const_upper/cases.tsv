@@ -1,0 +1,4 @@
+pr817_case_match_ok	exit	42
+pr817_mismatch_overflow_bad	refuse	2	1026	bound
+pr817_bound_overflow_bad	refuse	2	1026	bound
+pr817_unbounded_bad	refuse	2	1034	bound
