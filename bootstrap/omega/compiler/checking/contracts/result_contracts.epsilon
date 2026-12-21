@@ -5760,6 +5760,75 @@ machine OmegaScalarCompiler::prove_result_field_signed_range(
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
             true -> self.prove_result_field_signed_range(source, state_index, self.local_befores[lidx], decl.initial_value,
                 field, has_min, minimum, has_max, maximum, guard, truth, depth - 1)
+            _ -> local_mut_field_scan(65536 + lidx, decl)
+        }
+    }
+    machine local_mut_field_scan(root: i32, decl: OmegaLocalDataStatementSyntax) {
+        let foff: i32 = self.place_offsets[value] + self.field_offsets[field];
+        let fext: i32 = self.type_size(source, self.field_types[field]);
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (decl.is_mutable == 1) && (fext > 0) &&
+            (before >= 0) && (before < body.statement_count) {
+            true -> local_mut_step(body.first_statement, root, foff, fext, before,
+                self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine local_mut_step(first_stmt: i32, root: i32, foff: i32, fext: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= 0 {
+            true -> local_mut_stmt(first_stmt, root, foff, fext, cursor, active_edge,
+                self.parser.statements[first_stmt + cursor])
+            _ -> 0
+        }
+    }
+    machine local_mut_stmt(first_stmt: i32, root: i32, foff: i32, fext: i32, cursor: i32, active_edge: i32,
+        row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::Assignment -> local_mut_assign(first_stmt, root, foff, fext, cursor, active_edge,
+                self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::LocalData -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::UnitExpression -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::Expression -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::MatchTest -> local_mut_mtest(first_stmt, root, foff, fext, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> local_mut_mother(first_stmt, root, foff, fext, cursor, active_edge, row.item_index)
+            OmegaStatementKind::MatchEnd -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::JoinedResult -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine local_mut_mtest(first_stmt: i32, root: i32, foff: i32, fext: i32, cursor: i32, active_edge: i32) {
+        transition active_edge == first_stmt + cursor + 1 {
+            true -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, self.enclosing_match_edges[first_stmt + cursor])
+            _ -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+        }
+    }
+    machine local_mut_mother(first_stmt: i32, root: i32, foff: i32, fext: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= first_stmt) {
+            true -> local_mut_step(first_stmt, root, foff, fext, (mtest - first_stmt) - 1, self.enclosing_match_edges[mtest])
+            _ -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+        }
+    }
+    machine local_mut_assign(first_stmt: i32, root: i32, foff: i32, fext: i32, cursor: i32, active_edge: i32,
+        arow: OmegaAssignmentStatementSyntax) {
+        let tgt: i32 = arow.target;
+        transition (self.place_indirect[tgt] == 0) &&
+            ((self.place_roots[tgt] != root) ||
+             (self.place_offsets[tgt] + self.place_extent[tgt] <= foff) ||
+             (foff + fext <= self.place_offsets[tgt])) {
+            true -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            _ -> local_mut_match(root, foff, fext, cursor, tgt, arow.value)
+        }
+    }
+    machine local_mut_match(root: i32, foff: i32, fext: i32, cursor: i32, tgt: i32, rhs: i32) {
+        transition (self.place_indirect[tgt] == 0) &&
+            (self.place_roots[tgt] == root) && (self.place_offsets[tgt] == foff) &&
+            (self.place_extent[tgt] == fext) && (self.place_types[tgt] == self.field_types[field]) &&
+            (self.call_effects.preserves_since(state_index, cursor + 1, before - 1, root, foff) == 1) {
+            true -> self.prove_signed_range(source, state_index, cursor, rhs,
+                has_min, minimum, has_max, maximum, -1, 0)
             _ -> 0
         }
     }
