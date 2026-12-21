@@ -91,19 +91,38 @@ machine saturating_inc_u64(
     }
 }
 
-machine record_select_refusal(
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
-    refusal_code: u32,
-    refusal_site: u64
-) -> u32 {
+// Counts publish the occupied prefixes. Clear every one when reusing a
+// destination or refusing a batch after partially selecting it.
+machine clear_selection(
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+) {
     out_selected.admitted = false;
-    out_selected.refusal_code = refusal_code;
-    out_selected.refusal_site = refusal_site;
     out_selected.function_count = 0u64;
     out_selected.block_count = 0u64;
     out_selected.instruction_count = 0u64;
     out_selected.arguments.count = 0;
     out_selected.literals.count = 0;
+    out_selected.vreg_count = 0u64;
+    out_selected.shifted_alu_fusions = 0u64;
+    out_selected.branch_fusions = 0u64;
+    out_selected.immediate_folds = 0u64;
+    out_selected.strength_reductions = 0u64;
+    out_selected.address_mode_folds = 0u64;
+    out_selected.redundant_copies_removed = 0u64;
+    out_selected.slp_lane_matches = 0u64;
+    out_selected.published_flag_units = 0u64;
+    out_selected.entry_machine_id = 0;
+    |publication|::reset_external_imports(@mutable out_selected.external_imports);
+}
+
+machine record_select_refusal(
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    refusal_code: u32,
+    refusal_site: u64
+) -> u32 {
+    clear_selection(out_selected);
+    out_selected.refusal_code = refusal_code;
+    out_selected.refusal_site = refusal_site;
     refusal_code
 }
 
@@ -2490,14 +2509,6 @@ machine select_functions_loop(
     }
 }
 
-public machine select_abstract_operations(
-    abstract_program: @|abstract_ir|::AbstractOperationProgram,
-    selections: |selections|::OptimizationSelections,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
-) -> u32 {
-    select_range(abstract_program, selections, out_selected, 0, abstract_program.function_count)
-}
-
 // Read absolute source spans, but pack the selected rows from zero in each batch.
 public machine select_range(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
@@ -2521,25 +2532,11 @@ public machine select_range(
                             && block_limit > 0u64 && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_EMPTY_PROGRAM, 0u64),
                         true -> {
-                            out_selected.admitted = false;
+                            clear_selection(out_selected);
                             out_selected.refusal_code = |selected_ir|::SELECT_OK;
-                            out_selected.refusal_site = 0u64;
+                            out_selected.refusal_site = 0;
                             out_selected.target_arch = target_arch;
                             out_selected.entry_machine_id = abstract_program.entry_machine_id;
-                            out_selected.function_count = 0u64;
-                            out_selected.block_count = 0u64;
-                            out_selected.instruction_count = 0u64;
-                            out_selected.arguments.count = 0;
-                            out_selected.literals.count = 0;
-                            out_selected.vreg_count = 0u64;
-                            out_selected.shifted_alu_fusions = 0u64;
-                            out_selected.branch_fusions = 0u64;
-                            out_selected.immediate_folds = 0u64;
-                            out_selected.strength_reductions = 0u64;
-                            out_selected.address_mode_folds = 0u64;
-                            out_selected.redundant_copies_removed = 0u64;
-                            out_selected.slp_lane_matches = 0u64;
-                            out_selected.published_flag_units = 0u64;
                             mutable fn_table: |sel_funcs|::SelectedFunctionsTable;
                             |sel_funcs|::functions_table_init(@mutable fn_table);
                             mutable state: BlockSelectionState;
