@@ -312,6 +312,13 @@ public machine test_nested_case_fields_and_requirements()
     let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
     require_true(read.status == |codec|::CODEC_OK && read.next == 116 && read.type_count == 1);
     require_true(rows[0].case_count == 1 && rows[0].field_count == 2 && rows[0].payload_end == 107 && rows[0].clause_count == 1);
+    let lists: |catalog|::DeclarationFields = |catalog|::declaration_fields(@bytes[..], rows[0]);
+    require_true(lists.fields_start == 36 && lists.field_count == 1);
+    require_true(lists.cases_start == 60 && lists.case_count == 1);
+    require_true(|catalog|::declaration_fields(@bytes[..106], rows[0]).cases_start == 0);
+    bytes[32] = 3; // common fields cannot outnumber all fields
+    require_true(|catalog|::declaration_fields(@bytes[..], rows[0]).fields_start == 0);
+    bytes[32] = 1;
     match |catalog|::find_case(@bytes[..], @rows[..], 1, 5) {
         |catalog|::CaseLookup::Found { identity, field_count, fields_start, fields_end } ->
             require_true(identity == 4 && field_count == 1 && fields_start == 80 && fields_end == 107),
@@ -416,6 +423,28 @@ public machine test_erased_field_type_identity()
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[51] = 5;
     check_status(@bytes[..], |codec|::CODEC_OK);
+}
+
+public machine test_target_record_layout_index_precedes_its_fields()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 56];
+    single_header(@mutable bytes[..], 13);
+    bytes[28] = 7; // layout application
+    bytes[32] = 1; // field count
+    bytes[36] = 9; // field ID
+    bytes[44] = 2; // identity
+    bytes[48] = 3; // declaration
+    bytes[52] = 1; // relevance
+    bytes[54] = 1; // scalar
+    bytes[55] = 1; // bool
+    mutable rows: [|catalog|::StructuralRow; 1];
+    mutable scratch: CatalogScratch;
+    let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
+    require_true(read.status == |codec|::CODEC_OK && read.next == bytes.length);
+    let lists: |catalog|::DeclarationFields = |catalog|::declaration_fields(@bytes[..], rows[0]);
+    require_true(lists.fields_start == 36 && lists.field_count == 1);
+    require_true(lists.cases_start == 0 && lists.case_count == 0);
 }
 
 public machine test_sum_requires_a_case_even_when_the_payload_is_empty()
@@ -1031,6 +1060,8 @@ public machine test_authored_record_storage_precedes_requirements()
     require_true(read.status == |codec|::CODEC_OK && read.next == 158 && read.type_count == 2);
     require_true(rows[0].byte_size == 16 && rows[0].byte_alignment == 8 && rows[0].field_count == 2);
     require_true(rows[0].storage_start == 99 && rows[0].payload_end == 121 && rows[0].clause_count == 1);
+    let authored: |catalog|::DeclarationFields = |catalog|::declaration_fields(@bytes[..], rows[0]);
+    require_true(authored.fields_start == 49 && authored.field_count == 2 && authored.case_count == 0);
 
     // Follow the record with a sum whose case list starts at byte 264.
     // The preceding i64 mapping used that value in the same name slot.
@@ -1044,6 +1075,8 @@ public machine test_authored_record_storage_precedes_requirements()
     followed[276] = 1;
     let linked: |catalog|::CatalogResult = decode_catalog(@followed[..], 106, @mutable rows[..], @mutable scratch);
     require_true(linked.status == |codec|::CODEC_OK && linked.next == followed.length && rows[1].case_count == 1);
+    let sum: |catalog|::DeclarationFields = |catalog|::declaration_fields(@followed[..], rows[1]);
+    require_true(sum.fields_start == 0 && sum.field_count == 0 && sum.cases_start == 264 && sum.case_count == 1);
 
     bytes[110] = 8; // narrower than the declared i64
     check_catalog_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 2);

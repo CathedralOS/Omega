@@ -290,7 +290,7 @@ machine append_u64_text(
 data ExtractState [copy] {
     text_used: u32;
     field_used: u64;
-    cfield_used: u64;
+    constraint_count: u64;
 }
 
 machine shape_kind_from_tag(
@@ -298,9 +298,8 @@ machine shape_kind_from_tag(
 ) -> u8 {
     transition {
         tag == |stype|::TAG_RECORD_PACKED -> |constraints|::SHAPE_PACKED_RECORD,
-        tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT || tag == |stype|::TAG_RECORD_ACCESS_VIEW || tag == |stype|::TAG_RECORD_ACCESSOR ->
-            |constraints|::SHAPE_OTHER_RECORD,
-        tag == |stype|::TAG_TARGET_SUM -> |constraints|::SHAPE_TARGET_SUM,
+        |stype|::is_record_storage_tag(tag) -> |constraints|::SHAPE_OTHER_RECORD,
+        tag == |stype|::TAG_TARGET_SUM || tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES -> |constraints|::SHAPE_TARGET_SUM,
         tag == |stype|::TAG_REFERENCE -> |constraints|::SHAPE_REFERENCE,
         tag == |stype|::TAG_FIXED_ARRAY -> |constraints|::SHAPE_FIXED_ARRAY,
         tag == |stype|::TAG_ELEMENT_VIEW -> |constraints|::SHAPE_ELEMENT_VIEW,
@@ -324,7 +323,7 @@ machine extract_case_field_refs_loop(
             transition field_count.status != |codec|::CODEC_OK {
                 true -> {},
                 false -> {
-                    let after: u64 = extract_case_fields_only_loop(semantic, reader.offset, field_count.value, scratch, extraction);
+                    let after: u64 = extract_constraint_fields(semantic, reader.offset, field_count.value, scratch, extraction);
                     extract_case_field_refs_loop(semantic, after, remaining_cases - 1u64, scratch, extraction)
                 }
             }
@@ -332,7 +331,7 @@ machine extract_case_field_refs_loop(
     }
 }
 
-machine extract_case_fields_only_loop(
+machine extract_constraint_fields(
     semantic: @[u8],
     offset: u64,
     remaining: u64,
@@ -348,72 +347,56 @@ machine extract_case_fields_only_loop(
             transition code != |codec|::CODEC_OK {
                 true -> offset,
                 false -> {
-                    let structural_type: u64 = match field.field_type {
-                        |sfield|::FieldType::Structural { type_id } -> type_id,
-                        _ -> 0u64
-                    };
-                    match extraction.cfield_used < MAX_FIELDS {
-                        true -> {
-                            scratch.constraint_field_refs[extraction.cfield_used] = |constraints|::ConstraintFieldRef {
-                                has_structural_type: structural_type != 0u64,
-                                structural_type_id: structural_type
-                            };
-                            extraction.cfield_used = extraction.cfield_used + 1u64;
-                        },
-                        false -> {}
-                    };
-                    extract_case_fields_only_loop(semantic, field.end, remaining - 1u64, scratch, extraction)
+                    _ = add_field_constraint(@field, scratch, extraction);
+                    extract_constraint_fields(semantic, field.end, remaining - 1u64, scratch, extraction)
                 }
             }
         }
     }
 }
 
-machine extract_decl_fields_for_row(
+// Only structural fields add an edge to the layout constraint graph.
+machine add_field_constraint(
+    field: @|sfield|::FieldDeclaration,
+    scratch: @mutable AnalyzeScratch,
+    extraction: @mutable ExtractState
+) -> u64 {
+    let target: u64 = match field.field_type {
+        |sfield|::FieldType::Structural { type_id } -> type_id,
+        _ -> 0
+    };
+    match target != 0 && extraction.constraint_count < MAX_FIELDS {
+        true -> {
+            scratch.constraint_field_refs[extraction.constraint_count] = |constraints|::ConstraintFieldRef {
+                has_structural_type: true,
+                structural_type_id: target
+            };
+            extraction.constraint_count = extraction.constraint_count + 1;
+        },
+        false -> {}
+    };
+    target
+}
+
+machine extract_declaration_fields(
     row: |structural|::StructuralRow,
-    tag: u8,
     semantic: @[u8],
     id_count: u64,
     type_count: u64,
     scratch: @mutable AnalyzeScratch,
-    st: @mutable ExtractState
+    extraction: @mutable ExtractState
 )
     requires type_count <= MAX_TYPES, id_count <= 16384u64
     terminates? {
-    transition {
-        tag == |stype|::TAG_RECORD_PACKED || tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT || tag == |stype|::TAG_RECORD_ACCESS_VIEW || tag == |stype|::TAG_RECORD_ACCESSOR -> {
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
-            let fcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
-            match fcnt.status == |codec|::CODEC_OK {
-                true -> extract_record_fields_scratch(semantic, id_count, type_count, r.offset, 0u64, fcnt.value, true, scratch, st),
-                false -> {}
-            }
-        },
-        tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES -> {
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
-            let ccnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
-            match ccnt.status == |codec|::CODEC_OK {
-                true -> extract_case_field_refs_loop(semantic, r.offset, ccnt.value, scratch, st),
-                false -> {}
-            }
-        },
-        tag == |stype|::TAG_MIXED || tag == |stype|::TAG_TARGET_SUM -> {
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
-            let fcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
-            match fcnt.status == |codec|::CODEC_OK {
-                true -> {
-                    let after_common: u64 = extract_case_fields_only_loop(semantic, r.offset, fcnt.value, scratch, st);
-                    mutable r2: |wire|::WireReader = |wire|::WireReader { offset: after_common };
-                    let ccnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r2, semantic, 1u64);
-                    match ccnt.status == |codec|::CODEC_OK {
-                        true -> extract_case_field_refs_loop(semantic, r2.offset, ccnt.value, scratch, st),
-                        false -> {}
-                    }
-                },
-                false -> {}
-            }
-        },
-        _ -> {}
+    let lists: |structural|::DeclarationFields = |structural|::declaration_fields(semantic, row);
+    // Only record fields need names and geometry for access and padding
+    // reports. A sum contributes constraint edges from both field lists.
+    transition |stype|::is_record_storage_tag(row.header.shape.shape_tag) {
+        true -> extract_record_fields_scratch(semantic, id_count, type_count, lists.fields_start, 0, lists.field_count, scratch, extraction),
+        false -> {
+            _ = extract_constraint_fields(semantic, lists.fields_start, lists.field_count, scratch, extraction);
+            extract_case_field_refs_loop(semantic, lists.cases_start, lists.case_count, scratch, extraction)
+        }
     }
 }
 
@@ -423,7 +406,7 @@ machine build_decl_specs_loop(
     semantic: @[u8],
     id_count: u64,
     scratch: @mutable AnalyzeScratch,
-    st: @mutable ExtractState
+    extraction: @mutable ExtractState
 )
     requires type_count <= MAX_TYPES, id_count <= 16384u64, idx <= type_count
     terminates? {
@@ -435,48 +418,50 @@ machine build_decl_specs_loop(
             let shape_kind: u8 = shape_kind_from_tag(tag);
             // Record display name
             let id_slot_ok: bool = (row.header.identity as u64) < id_count && (row.header.identity as u64) < scratch.identities.length;
-            let rname: |model|::TextSlice = match id_slot_ok {
+            let record_name: |model|::TextSlice = match id_slot_ok {
                 true -> {
-                    let sl: |prefix|::IdentitySlot = scratch.identities[row.header.identity as u64];
-                    match sl.start < sl.end && sl.end <= semantic.length {
+                    let identity: |prefix|::IdentitySlot = scratch.identities[row.header.identity as u64];
+                    match identity.start < identity.end && identity.end <= semantic.length {
                         true -> {
-                            let res: |model|::AppendTextOutcome = |render|::append_display_type(
+                            let display_name: |model|::AppendTextOutcome = |render|::append_display_type(
                                 @mutable scratch.text_pool[..],
-                                st.text_used,
-                                @semantic[sl.start..sl.end]
+                                extraction.text_used,
+                                @semantic[identity.start..identity.end]
                             );
-                            st.text_used = res.next_used;
-                            res.slice
+                            extraction.text_used = display_name.next_used;
+                            display_name.slice
                         },
                         false -> {
-                            let fb: |model|::AppendTextOutcome = append_u64_text(@mutable scratch.text_pool[..], st.text_used, "record #", row.header.type_id);
-                            st.text_used = fb.next_used;
-                            fb.slice
+                            let fallback: |model|::AppendTextOutcome = append_u64_text(
+                                @mutable scratch.text_pool[..],
+                                extraction.text_used,
+                                "record #",
+                                row.header.type_id
+                            );
+                            extraction.text_used = fallback.next_used;
+                            fallback.slice
                         }
                     }
                 },
                 false -> {
-                    let fb: |model|::AppendTextOutcome = append_u64_text(@mutable scratch.text_pool[..], st.text_used, "record #", row.header.type_id);
-                    st.text_used = fb.next_used;
-                    fb.slice
+                    let fallback: |model|::AppendTextOutcome = append_u64_text(
+                        @mutable scratch.text_pool[..],
+                        extraction.text_used,
+                        "record #",
+                        row.header.type_id
+                    );
+                    extraction.text_used = fallback.next_used;
+                    fallback.slice
                 }
             };
-            let f_start: u64 = st.field_used;
-            let cf_start: u64 = st.cfield_used;
-            extract_decl_fields_for_row(row, tag, semantic, id_count, type_count, scratch, st);
-            let f_count: u64 = match st.field_used >= f_start {
-                true -> st.field_used - f_start,
-                false -> 0u64
-            };
-            let cf_count: u64 = match st.cfield_used >= cf_start {
-                true -> st.cfield_used - cf_start,
-                false -> 0u64
-            };
+            let fields_start: u64 = extraction.field_used;
+            let constraints_start: u64 = extraction.constraint_count;
+            extract_declaration_fields(row, semantic, id_count, type_count, scratch, extraction);
             let has_decl_id: bool = row.header.declaration_identity != 0u32;
-            let is_tc: bool = identity_is_toolchain_contract(semantic, @scratch.identities[..id_count], row.header.declaration_identity);
+            let toolchain_contract: bool = identity_is_toolchain_contract(semantic, @scratch.identities[..id_count], row.header.declaration_identity);
             scratch.declarations[idx] = |layout|::RecordDeclSpec {
                 type_id: row.header.type_id,
-                name: rname,
+                name: record_name,
                 has_declaration_identity: has_decl_id,
                 declaration_identity: row.header.declaration_identity,
                 has_location: false,
@@ -486,20 +471,20 @@ machine build_decl_specs_loop(
                     column: 0u32
                 },
                 shape_kind: shape_kind,
-                fields_start: f_start,
-                fields_count: f_count
+                fields_start: fields_start,
+                fields_count: extraction.field_used -| fields_start
             };
             scratch.constraint_nodes[idx] = |constraints|::ConstraintNode {
                 type_id: row.header.type_id,
                 has_declaration_identity: has_decl_id,
                 declaration_identity: row.header.declaration_identity,
-                is_toolchain_contract: is_tc,
+                is_toolchain_contract: toolchain_contract,
                 shape_kind: shape_kind,
                 child_type_id: row.target_type,
-                fields_start: cf_start,
-                fields_count: cf_count
+                fields_start: constraints_start,
+                fields_count: extraction.constraint_count -| constraints_start
             };
-            build_decl_specs_loop(idx + 1u64, type_count, semantic, id_count, scratch, st)
+            build_decl_specs_loop(idx + 1u64, type_count, semantic, id_count, scratch, extraction)
         }
     }
 }
@@ -511,7 +496,6 @@ machine extract_record_fields_scratch(
     offset: u64,
     ordinal: u64,
     total_fields: u64,
-    is_packed: bool,
     scratch: @mutable AnalyzeScratch,
     extraction: @mutable ExtractState
 )
@@ -526,21 +510,8 @@ machine extract_record_fields_scratch(
                 true -> {},
                 false -> {
                     let is_erased: bool = |layout_reader|::erased_field(@field);
-                    let structural_type: u64 = match field.field_type {
-                        |sfield|::FieldType::Structural { type_id } -> type_id,
-                        _ -> 0u64
-                    };
-                    match extraction.cfield_used < MAX_FIELDS {
-                        true -> {
-                            scratch.constraint_field_refs[extraction.cfield_used] = |constraints|::ConstraintFieldRef {
-                                has_structural_type: structural_type != 0u64,
-                                structural_type_id: structural_type
-                            };
-                            extraction.cfield_used = extraction.cfield_used + 1u64;
-                        },
-                        false -> {}
-                    };
-                    match is_packed && extraction.field_used < MAX_FIELDS && ordinal <= 4294967295u64 {
+                    let structural_type: u64 = add_field_constraint(@field, scratch, extraction);
+                    match extraction.field_used < MAX_FIELDS && ordinal <= 4294967295u64 {
                         true -> {
                             let field_shape: |geometry|::Shape = match is_erased {
                                 true -> |geometry|::Shape { ok: true, size: 0u32, alignment: 1u32 },
@@ -590,7 +561,7 @@ machine extract_record_fields_scratch(
                         },
                         false -> {}
                     };
-                    extract_record_fields_scratch(semantic, id_count, type_count, field.end, ordinal + 1u64, total_fields, is_packed, scratch, extraction)
+                    extract_record_fields_scratch(semantic, id_count, type_count, field.end, ordinal + 1u64, total_fields, scratch, extraction)
                 }
             }
         }
@@ -2017,13 +1988,6 @@ machine find_structural_type_idx_loop(
     }
 }
 
-machine is_record_shape_tag(
-    tag: u8
-) -> bool {
-    tag == |stype|::TAG_RECORD_PACKED || tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT || tag == |stype|::TAG_RECORD_ACCESS_VIEW
-        || tag == |stype|::TAG_RECORD_ACCESSOR
-}
-
 machine type_is_borrowed_descriptor(
     semantic: @[u8],
     types: @[|structural|::StructuralRow],
@@ -2198,7 +2162,7 @@ machine walk_prefix_type_from_wire_loop(
                                     let next_ty: u64 = match {
                                         tag.value == |places|::SEG_FIELD -> {
                                             let d: |layout|::RecordDeclSpec = scratch.declarations[tidx];
-                                            match is_record_shape_tag(stag) && d.fields_start <= MAX_FIELDS && d.fields_count <= MAX_FIELDS - d.fields_start {
+                                            match |stype|::is_record_storage_tag(stag) && d.fields_start <= MAX_FIELDS && d.fields_count <= MAX_FIELDS - d.fields_start {
                                                 true ->
                                                     find_field_struct_type_by_identity_loop(
                                                         @scratch.field_identities[..],
@@ -2679,7 +2643,7 @@ machine decode_sparse_access_op(
                 false -> 0u64
             };
             let eidx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, elem_ty);
-            let is_rec: bool = eidx < tcount && is_record_shape_tag(scratch.tables.structural_types[eidx].header.shape.shape_tag);
+            let is_rec: bool = eidx < tcount && |stype|::is_record_storage_tag(scratch.tables.structural_types[eidx].header.shape.shape_tag);
             let rfield: u64 = match is_rec && apr.count > 0u64 && apr.start < 2048u64 && scratch.acc_segs[apr.start].kind == |access_rule|::SEGMENT_FIELD {
                 true -> resolve_live_field_by_identity(tcount, elem_ty, scratch.acc_segs[apr.start].field_identity, scratch),
                 false -> 0u64
@@ -2745,7 +2709,7 @@ machine decode_sparse_access_op(
                 false -> 0u64
             };
             let eidx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, elem_ty);
-            let is_rec: bool = eidx < tcount && is_record_shape_tag(scratch.tables.structural_types[eidx].header.shape.shape_tag);
+            let is_rec: bool = eidx < tcount && |stype|::is_record_storage_tag(scratch.tables.structural_types[eidx].header.shape.shape_tag);
             let rfield: u64 = match is_rec && apr.count > 0u64 && apr.start < 2048u64 && scratch.acc_segs[apr.start].kind == |access_rule|::SEGMENT_FIELD {
                 true -> resolve_live_field_by_identity(tcount, elem_ty, scratch.acc_segs[apr.start].field_identity, scratch),
                 false -> 0u64
@@ -2819,7 +2783,7 @@ machine decode_sparse_access_op(
                 false -> 0u64
             };
             let eidx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, elem_ty);
-            let is_rec: bool = eidx < tcount && is_record_shape_tag(scratch.tables.structural_types[eidx].header.shape.shape_tag);
+            let is_rec: bool = eidx < tcount && |stype|::is_record_storage_tag(scratch.tables.structural_types[eidx].header.shape.shape_tag);
             let rfield: u64 = match is_rec && idx_rel < apr.count {
                 false -> 0u64,
                 true -> {
@@ -3849,7 +3813,7 @@ machine run_analysis_on_module(
                     mutable est: ExtractState = ExtractState {
                         text_used: target_text.next_used,
                         field_used: 0u64,
-                        cfield_used: 0u64
+                        constraint_count: 0u64
                     };
                     // 1. Resolve all structural type shapes & build RecordDeclSpec/FieldSpec/ConstraintNode
                     |layout_reader|::resolve_type_shapes(
