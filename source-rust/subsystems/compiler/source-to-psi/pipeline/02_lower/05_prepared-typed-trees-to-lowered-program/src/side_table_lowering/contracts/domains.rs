@@ -206,9 +206,9 @@ pub(crate) fn lower_record_requires_facts(
     Ok(lowered)
 }
 
-fn bind_domain_value_parameters_to_record_fields(
+fn bind_value_parameters_to_record_fields(
     context: &SideTableContext<'_>,
-    definition: &DomainDefinition,
+    type_parameters: arena::HandleSpan<syntax_trees::item::TypeParameter>,
     record: StructuralTypeId,
     scope: &mut ClauseScope<'_>,
 ) {
@@ -216,11 +216,8 @@ fn bind_domain_value_parameters_to_record_fields(
     let Some(record_row) = context.records.get(record) else {
         return;
     };
-    let domain_params = context
-        .syntax
-        .items
-        .type_parameters(definition.type_parameters);
-    for (ordinal, param) in domain_params.iter().enumerate() {
+    let params = context.syntax.items.type_parameters(type_parameters);
+    for (ordinal, param) in params.iter().enumerate() {
         if !matches!(
             param.kind,
             syntax_trees::item::TypeParameterKind::Value { .. }
@@ -269,7 +266,7 @@ pub(in super::super) fn applied_record_predicate(
     arguments: &[u32],
 ) -> Checked<Proposition> {
     let mut scope = ClauseScope::for_data_record(machine, arguments, record);
-    bind_domain_value_parameters_to_record_fields(context, definition, record, &mut scope);
+    bind_value_parameters_to_record_fields(context, definition.type_parameters, record, &mut scope);
     scope.type_param_bindings =
         type_param_bindings_from_type_params(context, definition.type_parameters, arguments);
     let expected_type_params = context
@@ -328,7 +325,12 @@ pub(in super::super) fn domain_predicate_with_arguments(
         }
         ValueType::Record(record, ..) => {
             let mut scope = ClauseScope::for_data_record(machine, spec_type_args, record);
-            bind_domain_value_parameters_to_record_fields(context, definition, record, &mut scope);
+            bind_value_parameters_to_record_fields(
+                context,
+                definition.type_parameters,
+                record,
+                &mut scope,
+            );
             scope
         }
         _ => return Err(super::super::access::unsupported(machine)),
@@ -864,6 +866,14 @@ pub(super) fn lower_data_field_domain_constraints(
     let Some(record) = context.records.get(record_id) else {
         return Ok(());
     };
+    let mut data_scope = scope.clone();
+    bind_value_parameters_to_record_fields(
+        context,
+        definition.type_parameters,
+        record_id,
+        &mut data_scope,
+    );
+    let scope = &data_scope;
     let root_place = PlaceId::new(1).expect("self place id");
     let members = context.syntax.items.data_members(definition.members);
     match &record.shape {

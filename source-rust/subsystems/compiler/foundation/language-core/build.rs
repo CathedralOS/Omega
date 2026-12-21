@@ -18,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (name, components) in [
         ("ACTIVATION", &["concurrency", "activation.omg"][..]),
         ("ALPHA_PRIMITIVES", &["alpha_primitives.omg"]),
+        ("BACKING", &["memory", "backing.omg"]),
         ("EXTENT", &["memory", "extent.omg"]),
         (
             "FILESYSTEM_AUTHORITY",
@@ -35,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         ("PROGRAM_IMAGE", &["process", "program_image.omg"]),
         ("PROGRAM_LAUNCH", &["process", "program_launch.omg"]),
+        ("REGION", &["memory", "region.omg"]),
         ("REPLY", &["concurrency", "reply.omg"]),
         ("SYNCHRONIZATION", &["concurrency", "synchronization.omg"]),
         (

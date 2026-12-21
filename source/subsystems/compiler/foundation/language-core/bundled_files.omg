@@ -1,7 +1,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/bundled_files.rs`.
-// Package-relative identities of the 54 bundled core library files and 5 Build companion files.
+// Package-relative identities of the 55 bundled core library files and 5 Build companion files.
 
-public const BUNDLED_FILE_COUNT: u64 = 53u64;
+public const BUNDLED_FILE_COUNT: u64 = 55u64;
 
 public const BF_CORE_ACCESS: u8 = 0u8;
 public const BF_CORE_ACTIVATION: u8 = 1u8;
@@ -56,9 +56,11 @@ public const BF_CORE_X86_64: u8 = 49u8;
 public const BF_CORE_NATURAL_PROJECTION: u8 = 50u8;
 public const BF_CORE_PRESENTATION_AUTHORITY: u8 = 51u8;
 public const BF_CORE_TIME_AUTHORITY: u8 = 52u8;
+public const BF_CORE_REGION: u8 = 53u8;
+public const BF_CORE_BACKING: u8 = 54u8;
 
 // Mask of bundled core files with pinned toolchain source revisions.
-const PINNED_REVISION_MASK: u64 = 0x007823f484d002u64;
+const PINNED_REVISION_MASK: u64 = 0x607823f484d002u64;
 
 public data BundledFileResult [copy] {
     found: bool;
@@ -160,6 +162,8 @@ public machine bundled_file_core_relative_path(
         50u8 -> "math/natural_projection.omg",
         51u8 -> "authority/presentation_authority.omg",
         52u8 -> "authority/time_authority.omg",
+        53u8 -> "memory/region.omg",
+        54u8 -> "memory/backing.omg",
         _ -> ""
     }
 }
@@ -249,11 +253,18 @@ public machine bundled_file_from_core_relative_path(
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_ACCESS)) -> BundledFileResult { found: true, file: BF_CORE_ACCESS },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_EXTENT)) -> BundledFileResult { found: true, file: BF_CORE_EXTENT },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_LAYOUT)) -> BundledFileResult { found: true, file: BF_CORE_LAYOUT },
+                            bytes_eq(path, bundled_file_core_relative_path(BF_CORE_REGION)) -> BundledFileResult { found: true, file: BF_CORE_REGION },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_UNSAFE)) -> BundledFileResult { found: true, file: BF_CORE_UNSAFE },
                             _ -> none
                         }
                     },
-                    18u64 -> match_bundled(path, BF_CORE_MEASURE),
+                    18u64 -> {
+                        transition {
+                            bytes_eq(path, bundled_file_core_relative_path(BF_CORE_BACKING)) -> BundledFileResult { found: true, file: BF_CORE_BACKING },
+                            bytes_eq(path, bundled_file_core_relative_path(BF_CORE_MEASURE)) -> BundledFileResult { found: true, file: BF_CORE_MEASURE },
+                            _ -> none
+                        }
+                    },
                     25u64 -> match_bundled(path, BF_CORE_REPRESENTATION),
                     27u64 -> match_bundled(path, BF_CORE_NATURAL_PROJECTION),
                     _ -> none

@@ -1,0 +1,67 @@
+use memory/region.omg;
+
+// Generic backing acquisition, installed initial-entry handoff, and virtual
+// mapping seams (memory.md).
+//
+// `omega::core` contains zero OS, UEFI, Wasm, or allocator names. External
+// `Region in Backed` authority is established solely at `Build`-admitted
+// acquisition, entry, or mapping boundaries returning these carriers.
+
+public data AcquiredRegion<AddressSpace, Access, Fill, Ticket> [linear] {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<AddressSpace, Access, Fill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    ticket: Ticket;
+}
+
+public data BackingOutcome<AddressSpace, Ticket, Failure> {
+    case Acquired(mapping: AcquiredRegion<AddressSpace, |region|::ReadWrite, |region|::UnknownFill, Ticket>);
+    case AcquiredZeroed(mapping: AcquiredRegion<AddressSpace, |region|::ReadWrite, |region|::ZeroFilled, Ticket>);
+    case Failed(reason: Failure);
+}
+
+// Generic acquisition seam selected by `Build::select_provider`. `Role`
+// separates independent suppliers; `Host` enforces initial-call authority;
+// `Request` specifies size/alignment/flags without minting arbitrary addresses.
+public boundary trait BackingAcquisition<Role, AddressSpace, Host, Request, Ticket, Failure> {
+    machine acquire(
+        host: @mutable Host,
+        request: Request
+    ) -> BackingOutcome<AddressSpace, Ticket, Failure>
+        reaches none
+        crashes? Trap
+        crashes? Abort;
+}
+
+// Generic installed boot/firmware entry handoff bound via `Build::bind`.
+public boundary trait InitialBackingEntry<Role, AddressSpace, Access, Fill, Ticket> {
+    machine enter(
+        initial: AcquiredRegion<AddressSpace, Access, Fill, Ticket>
+    )
+        reaches none
+        crashes? Trap
+        crashes? Abort;
+}
+
+// Generic mapping carrier returned when an admitted hardware/OS mapping
+// boundary installs translations establishing addressable `DestSpace` backing.
+public data MappedRegion<DestSpace, Access, Fill, Ticket> [linear] {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<DestSpace, Access, Fill, base, length> in |region|::Region::Backed;
+    ticket: Ticket;
+}
+
+public data MappingOutcome<DestSpace, Access, Fill, Ticket, Failure> {
+    case Mapped(mapping: MappedRegion<DestSpace, Access, Fill, Ticket>);
+    case Failed(reason: Failure);
+}
+
+public boundary trait VirtualMapping<Role, SourceSpace, DestSpace, Access, Fill, Request, Ticket, Failure> {
+    machine activate(
+        request: Request
+    ) -> MappingOutcome<DestSpace, Access, Fill, Ticket, Failure>
+        reaches none
+        crashes? Trap
+        crashes? Abort;
+}

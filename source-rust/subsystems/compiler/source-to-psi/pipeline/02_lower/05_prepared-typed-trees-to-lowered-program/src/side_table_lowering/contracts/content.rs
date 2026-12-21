@@ -204,6 +204,47 @@ fn generic_carrier_base_matches(
     carrier_types_match(context, subject_ref, domain_target)
 }
 
+fn format_canonical_generic_arg(
+    context: &SideTableContext<'_>,
+    arg: &super::super::context::CanonicalGenericArg,
+) -> Option<String> {
+    let symbol_name = |symbol: u32| {
+        let name = context
+            .item_for_symbol(symbol)
+            .and_then(|handle| match context.syntax.items.item(handle) {
+                syntax_trees::item::Item::Data(def) => {
+                    Some(def.name.as_str(context.syntax).to_owned())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| format!("type#{symbol}"));
+        format!("{name}#{symbol}")
+    };
+    match arg {
+        super::super::context::CanonicalGenericArg::Raw(raw) => {
+            let ty = typed_trees::TypeId::new(*raw)?;
+            let row = context.typed.type_pool.row(ty)?;
+            matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                .then(|| symbol_name(row.data_first))
+        }
+        super::super::context::CanonicalGenericArg::GenericInstance { owner_symbol, args } => {
+            let head = symbol_name(*owner_symbol);
+            if args.is_empty() {
+                Some(head)
+            } else {
+                let mut rendered = Vec::with_capacity(args.len());
+                for nested in args {
+                    rendered.push(format_canonical_generic_arg(context, nested)?);
+                }
+                Some(format!("{head}<{}>", rendered.join(",")))
+            }
+        }
+        super::super::context::CanonicalGenericArg::ConstU64(value) => Some(value.to_string()),
+        super::super::context::CanonicalGenericArg::ConstBool(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
 fn concrete_algebra_parameter(
     context: &SideTableContext<'_>,
     concrete_carrier: Option<StructuralTypeId>,
@@ -212,26 +253,58 @@ fn concrete_algebra_parameter(
     let record_id = concrete_carrier?;
     let (_, args) = context.data_instances.find_by_record(record_id)?;
     let arg = args.get(param_index)?;
-    let symbol = match arg {
-        super::super::context::CanonicalGenericArg::Raw(raw) => {
-            let ty = typed_trees::TypeId::new(*raw)?;
-            let row = context.typed.type_pool.row(ty)?;
-            matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
-                .then_some(row.data_first)?
+    format_canonical_generic_arg(context, arg)
+}
+
+fn resolve_algebra_parameter(
+    context: &SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    machine_type_params: &[syntax_trees::item::TypeParameter],
+    concrete_carrier: Option<StructuralTypeId>,
+) -> Option<String> {
+    let syntax = context.syntax;
+    match syntax.type_references.type_reference(type_ref) {
+        syntax_trees::types::TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } => {
+            let head =
+                if let Some(symbol) = context.resolved.type_symbol(context.dense_index, type_ref) {
+                    format!("{}#{}", base_name.as_str(syntax), symbol.raw())
+                } else {
+                    base_name.as_str(syntax).to_owned()
+                };
+            let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+            if arg_handles.is_empty() {
+                return Some(head);
+            }
+            let mut rendered = Vec::with_capacity(arg_handles.len());
+            for argument in arg_handles {
+                rendered.push(resolve_algebra_parameter(
+                    context,
+                    *argument,
+                    machine_type_params,
+                    concrete_carrier,
+                )?);
+            }
+            Some(format!("{head}<{}>", rendered.join(",")))
         }
-        super::super::context::CanonicalGenericArg::GenericInstance { owner_symbol, .. } => {
-            *owner_symbol
+        _ => {
+            let raw_name = carrier_name_for_type_reference(context, type_ref)?;
+            if let Some(param_pos) = machine_type_params
+                .iter()
+                .position(|param| param.name.as_str(syntax) == raw_name)
+            {
+                Some(
+                    concrete_algebra_parameter(context, concrete_carrier, param_pos)
+                        .unwrap_or(raw_name),
+                )
+            } else {
+                Some(raw_name)
+            }
         }
-        _ => return None,
-    };
-    let name = context
-        .item_for_symbol(symbol)
-        .and_then(|handle| match context.syntax.items.item(handle) {
-            syntax_trees::item::Item::Data(def) => Some(def.name.as_str(context.syntax).to_owned()),
-            _ => None,
-        })
-        .unwrap_or_else(|| format!("type#{symbol}"));
-    Some(format!("{name}#{symbol}"))
+    }
 }
 
 fn read_projection(
@@ -346,16 +419,9 @@ fn read_projection(
     let [unit] = syntax.type_references.type_reference_handles(*arguments) else {
         return Err("core Measure requires IntervalSet<Space> or Quantity<Unit>");
     };
-    let unit_raw_name = carrier_name_for_type_reference(context, *unit)
-        .ok_or("core Measure requires IntervalSet<Space> or Quantity<Unit>")?;
-    let algebra_parameter = if let Some(param_pos) = machine_type_params
-        .iter()
-        .position(|param| param.name.as_str(syntax) == unit_raw_name)
-    {
-        concrete_algebra_parameter(context, concrete_carrier, param_pos).unwrap_or(unit_raw_name)
-    } else {
-        unit_raw_name
-    };
+    let algebra_parameter =
+        resolve_algebra_parameter(context, *unit, machine_type_params, concrete_carrier)
+            .ok_or("core Measure requires IntervalSet<Space> or Quantity<Unit>")?;
     let [statement] = items.statements(state.statements) else {
         return Err("unresolved content projection body");
     };

@@ -243,11 +243,12 @@ impl<'a> Lowering<'a> {
         }
         self.write_literal_fields(exact, at, declared, operands)?;
         if !value_index_terms.is_empty() {
+            let (whole, projected) = self.memberships(record, crate::body::Qualification::NONE)?;
             let (checked_root, checked_exact) = self.establish_value_index_invariant(
                 root,
                 record,
-                Vec::new(),
-                Vec::new(),
+                whole,
+                projected,
                 value_index_terms,
                 source,
             )?;

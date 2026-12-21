@@ -1006,13 +1006,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let value_handle = cast.value;
                 match &mut expr.kind {
                     ExpressionKind::Requalify(inner) => {
-                        let existing_qualified = matches!(
-                            expr.result,
-                            Some(ValueType::Scalar(_, qual)) if !qual.is_none()
-                        );
-                        let inner_target = match target_ty {
-                            ValueType::Scalar(scalar, _) => ValueType::plain(scalar),
-                            other => other,
+                        let existing_qualified = expr
+                            .result
+                            .is_some_and(|result| !result.qualification().is_none());
+                        let inner_target = match (target_ty, inner.result) {
+                            (ValueType::Scalar(scalar, _), _) => ValueType::plain(scalar),
+                            (
+                                ValueType::Record(record, _, regions),
+                                Some(ValueType::Record(_, inner_qual, _)),
+                            ) => ValueType::Record(record, inner_qual, regions),
+                            (other, _) => other,
                         };
                         if inner.result != Some(inner_target) {
                             self.coerce_literal_expression(value_handle, inner, inner_target);
@@ -1032,31 +1035,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ..
                     } => {
                         let old_scalar = inner.result.and_then(ValueType::scalar);
-                        let existing_qualified = matches!(
-                            expr.result,
-                            Some(ValueType::Scalar(_, qual)) if !qual.is_none()
-                        );
-                        // Keep the cast operand unqualified so `requalify` sees the
-                        // domain transition and emits its `StructuralQualificationChange`.
-                        let inner_target = match target_ty {
-                            ValueType::Scalar(scalar, _) => ValueType::plain(scalar),
-                            ValueType::Record(record, _, regions) => {
+                        let existing_qualified = expr
+                            .result
+                            .is_some_and(|result| !result.qualification().is_none());
+                        // Keep an unqualified cast operand unqualified so `requalify`
+                        // sees the domain transition and emits its
+                        // `StructuralQualificationChange`, while preserving any
+                        // qualification already produced by a chained inner cast.
+                        let inner_target = match (target_ty, inner.result) {
+                            (ValueType::Scalar(scalar, _), _) => ValueType::plain(scalar),
+                            (
+                                ValueType::Record(record, _, regions),
+                                Some(ValueType::Record(_, inner_qual, _)),
+                            ) if !inner_qual.is_none() => {
+                                ValueType::Record(record, inner_qual, regions)
+                            }
+                            (ValueType::Record(record, _, regions), _) => {
                                 ValueType::Record(record, crate::body::Qualification::NONE, regions)
                             }
-                            other => other,
+                            (other, _) => other,
                         };
                         if inner.result != Some(inner_target) {
                             self.coerce_literal_expression(value_handle, inner, inner_target);
                         }
-                        let scalar_matches = match target_ty {
-                            ValueType::Scalar(..) => {
-                                !existing_qualified
-                                    || expr.result.map(ValueType::qualification)
-                                        == Some(target_ty.qualification())
-                            }
-                            _ => true,
-                        };
-                        if inner.result == Some(inner_target) && scalar_matches {
+                        let qualification_matches = !existing_qualified
+                            || expr.result.map(ValueType::qualification)
+                                == Some(target_ty.qualification());
+                        if inner.result == Some(inner_target) && qualification_matches {
                             expr.result = Some(target_ty);
                             let selected = self
                                 .context
