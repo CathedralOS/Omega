@@ -1,0 +1,12 @@
+data R [copy] { cursor: u64; }
+
+machine bad(limit: u64, cur: R) -> R
+    requires limit < 100u64 && cur.cursor <= limit
+    ensures result.cursor <= limit
+    reaches none {
+    mutable adv: R = cur;
+    adv.cursor = limit + 1u64;
+    adv
+}
+
+machine main() -> u8 { 42 }
