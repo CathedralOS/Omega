@@ -82,12 +82,12 @@ framework or a list of unimplemented features.
 - Cost: Adding a `wasm32_wasi` entry to `registered_run_slice` fails in both Psi and native admission before target lowering. The same test passes on `wasm64_wasi`. Check the admitted address carrier independently from the count width.
 - Reported: 2026-12-21, Codex, while verifying Wasm run lowering
 
-### Forwarding a mutable sample slice through a provider loses the access frame
-- Category: Branch per shape.
-- Where: [operation permissions](source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/operation_permissions.rs#L3060), [PCM](source/library/audio/pcm.omg).
-- Saw: In NativeInput::read and its ALSA provider, change pointer: u64 to samples: @mutable [i16], require samples.length > 0 and frames <= samples.length, and take the address in the adapter instead. Building the audio/run/stream fixture for linux_x86_64 reports an internal error: a helper's memory accesses are unresolved in read.
-- Cost: A checked provider cannot keep the slice loan through the last call; the library must lower to an address earlier.
-- Reported: 2026-12-20, Codex, while testing ALSA capture.
+### A sample rate conversion reaches integer-only cast lowering
+- Category: A verdict with nothing behind it.
+- Where: [AudioQueue](source/library/audio/platforms/darwin/queue.omg#L15), [cast lowering](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/lower/operations.rs#L1219).
+- Saw: On a03f35cac63, `omega build --target macos_arm64 source-rust/application/tests/fixtures/audio/run/stream/build.omg` passes `format.rate as f64` from a u32 field to a lowering operation that requires two integers.
+- Cost: AudioQueue fails with an internal lowering error before the compiler can publish the program or diagnose the conversion at its source.
+- Reported: 2026-12-21, Codex, while cross-building PCM capture.
 
 ### Restored bundled packages can reach product opening without a planning source
 - Category: Verifying costs more than writing.

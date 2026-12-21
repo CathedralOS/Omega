@@ -988,6 +988,76 @@ public machine main()
 }
 
 #[test]
+fn blocking_provider_writes_follow_a_forwarded_scalar_slice() {
+    let declarations = DECLARATIONS
+        .replace("WRITERS", "[]")
+        .replace("amount: u32", "amount: [i16; 2]");
+    let source = r#"use {omega}/language/core/memory/unsafe.omg;
+DECLARATIONS
+public boundary trait Change {
+    machine update(samples: @mutable [i16], count: u64) -> i64
+        blocks? reaches |unsafe|::ForeignCodeExecution
+        requires samples.length > 0 && count <= samples.length;
+}
+
+public Provider satisfies Change {
+    machine update(samples: @mutable [i16], count: u64) -> i64
+        blocks? requires samples.length > 0 && count <= samples.length {
+        samples[0] = 9;
+        1
+    }
+}
+
+machine forward(samples: @mutable [i16]) -> i64
+    blocks? reaches |unsafe|::ForeignCodeExecution {
+    transition samples.length > 0 {
+        true -> blocks? Change::update(samples, samples.length),
+        false -> 0
+    }
+}
+
+public machine main()
+    blocks? reaches |unsafe|::ForeignCodeExecution
+    crashes? Trap {
+    mutable fixed: Stub = Stub { ticket: stamp(Ticket { amount: [0, 0] }), count: 0 };
+    mutable scratch: Ticket = Ticket { amount: [0, 0] };
+    let count: i64 = blocks? forward(@mutable FIELD.amount[1..2]);
+    transition count == 1 && scratch.amount[0] == 0 && scratch.amount[1] == 9 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    let build = SELECT_CHANGE.replace("windows_x86_64", "linux_x86_64");
+    for (field, allowed) in [("scratch", true), ("fixed.ticket", false)] {
+        let main = source
+            .replace("DECLARATIONS", &declarations)
+            .replace("FIELD", field);
+        let project = project::stage(
+            &format!("blocking-slice-{field}"),
+            &[("main.omg", &main), ("build.omg", &build)],
+        );
+        let (ok, report) = project::status(&project::omega(
+            project.path(),
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        ));
+        assert_eq!(ok, allowed, "{field}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{field}: {report}");
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            for action in ["run", "build"] {
+                let output = project::observe(project.path(), &[action, "build.omg"]);
+                assert!(output.status.success(), "{action}: {output:?}");
+                assert!(
+                    output.stdout.is_empty() && output.stderr.is_empty(),
+                    "{action}: {output:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_checked_host_provider_can_write_only_the_unprotected_slice_through_a_helper() {
     let declarations = DECLARATIONS
         .replace("WRITERS", "[]")

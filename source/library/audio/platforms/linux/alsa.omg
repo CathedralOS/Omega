@@ -194,11 +194,13 @@ PcmInput satisfies |pcm|::NativeInput {
         handle: u64,
         completion: u64,
         channels_count: u32,
-        pointer: u64,
+        samples: @mutable [i16],
         frames: u64
     ) -> i64
         blocks?
-        reaches |output|::AudioInput {
+        reaches |output|::AudioInput
+        requires samples.length > 0 && frames <= samples.length {
+        let pointer: u64 = address_of(@mutable samples[0]) as u64;
         blocks? AlsaCapture::read(handle, pointer, frames)
     }
 

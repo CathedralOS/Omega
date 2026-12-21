@@ -188,11 +188,12 @@ boundary trait NativeInput {
         handle: u64,
         completion: u64,
         channels_count: u32,
-        pointer: u64,
+        samples: @mutable [i16],
         frames: u64
     ) -> i64
         blocks?
-        reaches |sound|::AudioInput;
+        reaches |sound|::AudioInput
+        requires samples.length > 0 && frames <= samples.length;
 
     machine close(
         handle: u64,
@@ -234,13 +235,7 @@ public machine read(
     transition {
         destination.length == 0 -> 0,
         channels > 0 && destination.length > 0 && destination.length % channels == 0 ->
-            blocks? NativeInput::read(
-                stream.state.handle,
-                stream.state.completion,
-                stream.state.channels,
-                address_of(@mutable destination[0]) as u64,
-                destination.length / channels
-            ),
+            blocks? NativeInput::read(stream.state.handle, stream.state.completion, stream.state.channels, destination, destination.length / channels),
         _ -> -22
     }
 }
