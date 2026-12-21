@@ -1,7 +1,12 @@
 // Durable multi-file rewrite commit journal with concurrent-edit detection and rollback recovery.
 
+use platform_custody::capability::{
+    ambient_authority,
+    fs::{Dir as CapabilityDir, FollowSymlinks, OpenOptions as CapabilityOpenOptions},
+};
 use std::collections::HashSet;
-use std::fs::{self, File, OpenOptions};
+use std::ffi::OsStr;
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const RECOVERY_DIR_NAME: &str = ".omega-rewrite-recovery";
 const MANIFEST_NAME: &str = "manifest.txt";
 const MAX_STACK_BACKUP_INDEX: usize = 999_999;
-static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+pub(super) static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // Format `backup_000000.orig`..`backup_999999.orig` on the stack to avoid per-file heap
 // formatting in the common case; callers fall back to a reusable `String` above 999,999.
@@ -26,18 +31,54 @@ fn format_backup_name_stack(backup_index: usize) -> Option<[u8; 18]> {
     Some(name)
 }
 
-// Open `path` only if it is a regular non-symlink file, re-verifying file kind
-// (and device/inode identity on Unix) after opening to catch TOCTOU swaps.
+fn split_parent_and_normal_file_name<'a>(
+    path: &'a Path,
+    description: &str,
+) -> std::io::Result<(&'a Path, &'a OsStr)> {
+    let raw_text = path.to_str().unwrap_or("");
+    if raw_text == "."
+        || raw_text.ends_with(['/', '\\'])
+        || raw_text.ends_with("/.")
+        || raw_text.ends_with("\\.")
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{description} must end in a normal file name"),
+        ));
+    }
+    let Some(Component::Normal(file_name)) = path.components().next_back() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{description} must end in a normal file name"),
+        ));
+    };
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    Ok((parent, file_name))
+}
+
+// Open `path` only if it is a regular non-symlink file, anchoring on the parent
+// directory handle with no-follow and non-blocking flags and re-verifying file
+// kind and object identity after opening to catch TOCTOU swaps and raced FIFOs.
 fn open_regular_file(path: &Path, description: &str) -> std::io::Result<File> {
-    let link_meta = fs::symlink_metadata(path)?;
-    if link_meta.file_type().is_symlink() || !link_meta.file_type().is_file() {
+    let (parent, file_name) = split_parent_and_normal_file_name(path, description)?;
+    let parent_dir = CapabilityDir::open_ambient_dir(parent, ambient_authority())?;
+    let link_meta = parent_dir.symlink_metadata(file_name)?;
+    if link_meta.is_symlink() || !link_meta.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("{description} is not a regular file"),
         ));
     }
-    let file = File::open(path)?;
-    let opened_meta = file.metadata()?;
+    let mut open_options = CapabilityOpenOptions::new();
+    open_options
+        .read(true)
+        .follow(FollowSymlinks::No)
+        .nonblock(true);
+    let capability_file = parent_dir.open_with(file_name, &open_options)?;
+    let opened_meta = capability_file.metadata()?;
     if !opened_meta.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -46,7 +87,6 @@ fn open_regular_file(path: &Path, description: &str) -> std::io::Result<File> {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt;
         if (opened_meta.dev(), opened_meta.ino()) != (link_meta.dev(), link_meta.ino()) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -54,7 +94,22 @@ fn open_regular_file(path: &Path, description: &str) -> std::io::Result<File> {
             ));
         }
     }
-    Ok(file)
+    #[cfg(windows)]
+    {
+        if let (Some(link_volume), Some(link_index), Some(open_volume), Some(open_index)) = (
+            link_meta.volume_serial_number(),
+            link_meta.file_index(),
+            opened_meta.volume_serial_number(),
+            opened_meta.file_index(),
+        ) && (open_volume, open_index) != (link_volume, link_index)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{description} changed while opening"),
+            ));
+        }
+    }
+    Ok(capability_file.into_std())
 }
 
 // A short read is not EOF. After matching the last expected byte, one more
@@ -131,6 +186,7 @@ fn validate_backup_name(backup_name: &str) -> bool {
     let mut previous_was_dot = false;
     for &byte in bytes {
         if matches!(byte, b'/' | b'\\' | b'\t' | b'\n' | b'\r' | b'\0')
+            || (cfg!(windows) && byte == b':')
             || (previous_was_dot && byte == b'.')
         {
             return false;
@@ -545,16 +601,27 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
     Ok(())
 }
 
-// Write to a unique sibling temp file, fsync it, preserve existing permissions, and
-// atomically rename into place so crashes never leave truncated manifests or targets.
+// Write to a unique sibling temp file via an open parent directory handle, fsync
+// it, preserve existing permissions, and atomically rename into place so crashes
+// never leave truncated manifests or targets and symlink races cannot redirect writes.
 fn write_and_sync_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let existing_permissions = match fs::symlink_metadata(path) {
+    let (parent, file_name) = split_parent_and_normal_file_name(path, "rewrite target path")
+        .map_err(|error| {
+            format!(
+                "cannot inspect rewrite target path {}: {error}",
+                path.display()
+            )
+        })?;
+    let parent_dir =
+        CapabilityDir::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
+            format!(
+                "cannot open parent directory for rewrite target path {}: {error}",
+                path.display()
+            )
+        })?;
+    let existing_permissions = match parent_dir.symlink_metadata(file_name) {
         Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            if meta.is_symlink() || !meta.is_file() {
                 return Err(format!(
                     "rewrite target path {} must be a regular file and not a symbolic link",
                     path.display()
@@ -571,17 +638,18 @@ fn write_and_sync_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         }
     };
     let pid = std::process::id();
+    let mut create_options = CapabilityOpenOptions::new();
+    create_options
+        .write(true)
+        .create_new(true)
+        .follow(FollowSymlinks::No);
 
-    let mut temp_path = PathBuf::new();
+    let mut temp_name = String::new();
     let mut temp_file = None;
     for _ in 0..64 {
         let sequence = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        temp_path = parent.join(format!(".omega-rewrite-tmp-{pid}-{sequence}"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)
-        {
+        temp_name = format!(".omega-rewrite-tmp-{pid}-{sequence}");
+        match parent_dir.open_with(&temp_name, &create_options) {
             Ok(file) => {
                 temp_file = Some(file);
                 break;
@@ -613,30 +681,29 @@ fn write_and_sync_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
     drop(file);
     if let Err(error) = write_result {
-        let _ = fs::remove_file(&temp_path);
+        let _ = parent_dir.remove_file(&temp_name);
         return Err(error);
     }
 
-    if let Err(error) = fs::rename(&temp_path, path) {
+    if let Err(error) = parent_dir.rename(&temp_name, &parent_dir, file_name) {
         #[cfg(windows)]
         #[allow(clippy::permissions_set_readonly_false)]
-        if let Ok(mut permissions) = fs::symlink_metadata(&temp_path).map(|m| m.permissions())
+        if let Ok(mut permissions) = parent_dir
+            .symlink_metadata(&temp_name)
+            .map(|m| m.permissions())
             && permissions.readonly()
         {
             permissions.set_readonly(false);
-            let _ = fs::set_permissions(&temp_path, permissions);
+            let _ = parent_dir.set_permissions(&temp_name, permissions);
         }
-        let _ = fs::remove_file(&temp_path);
+        let _ = parent_dir.remove_file(&temp_name);
         return Err(format!(
             "cannot atomically replace {}: {error}",
             path.display()
         ));
     }
 
-    #[cfg(unix)]
-    if let Ok(dir) = File::open(parent) {
-        let _ = dir.sync_all();
-    }
+    let _ = parent_dir.sync_all();
 
     Ok(())
 }
