@@ -1969,37 +1969,18 @@ machine lookup_place_type_loop(
     }
 }
 
-machine find_structural_type_idx_loop(
-    types: @[|structural|::StructuralRow],
-    idx: u64,
-    tcount: u64,
-    target_id: u64
-) -> u64
-    requires tcount <= types.length, idx <= tcount
-    ensures result <= tcount
-    terminates by tcount - idx {
-    transition idx >= tcount {
-        true -> tcount,
-        false ->
-            match types[idx].header.type_id == target_id {
-                true -> idx,
-                false -> find_structural_type_idx_loop(types, idx + 1u64, tcount, target_id)
-            }
-    }
-}
-
 machine type_is_borrowed_descriptor(
     semantic: @[u8],
     types: @[|structural|::StructuralRow],
-    tcount: u64,
+    type_count: u64,
     type_id: u64
 ) -> bool
-    requires tcount <= types.length {
-    let idx: u64 = find_structural_type_idx_loop(types, 0u64, tcount, type_id);
-    transition idx >= tcount {
+    requires type_count <= types.length {
+    let position: u64 = |structural|::structural_type_position(@types[..type_count], type_id);
+    transition position >= type_count {
         true -> false,
         false -> {
-            let row: |structural|::StructuralRow = types[idx];
+            let row: |structural|::StructuralRow = types[position];
             let tag: u8 = row.header.shape.shape_tag;
             transition {
                 tag == |stype|::TAG_REFERENCE || tag == |stype|::TAG_ELEMENT_VIEW -> true,
@@ -2076,118 +2057,62 @@ machine find_live_field_id_by_id_loop(
     }
 }
 
-machine resolve_live_field_by_identity(
-    tcount: u64,
-    elem_type_id: u64,
-    field_ident: u32,
-    scratch: @AnalyzeScratch
-) -> u64
-    requires tcount <= MAX_TYPES {
-    let idx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, elem_type_id);
-    transition idx >= tcount {
-        true -> 0u64,
-        false -> {
-            let d: |layout|::RecordDeclSpec = scratch.declarations[idx];
-            let fs: u64 = d.fields_start;
-            let fc: u64 = d.fields_count;
-            transition fs > MAX_FIELDS || fc > MAX_FIELDS {
-                true -> 0u64,
-                false -> {
-                    let fend: u64 = fs + fc;
-                    transition fend > MAX_FIELDS {
-                        true -> 0u64,
-                        false -> find_live_field_id_by_identity_loop(@scratch.field_identities[..], @scratch.field_specs[..], fs, fend, field_ident)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine resolve_live_field_by_id(
-    tcount: u64,
-    elem_type_id: u64,
-    field_id: u64,
-    scratch: @AnalyzeScratch
-) -> u64
-    requires tcount <= MAX_TYPES {
-    let idx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, elem_type_id);
-    transition idx >= tcount {
-        true -> 0u64,
-        false -> {
-            let d: |layout|::RecordDeclSpec = scratch.declarations[idx];
-            let fs: u64 = d.fields_start;
-            let fc: u64 = d.fields_count;
-            transition fs > MAX_FIELDS || fc > MAX_FIELDS {
-                true -> 0u64,
-                false -> {
-                    let fend: u64 = fs + fc;
-                    transition fend > MAX_FIELDS {
-                        true -> 0u64,
-                        false -> find_live_field_id_by_id_loop(@scratch.field_specs[..], fs, fend, field_id)
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine walk_prefix_type_from_wire_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    rem: u64,
-    cur_type: u64,
-    tcount: u64,
+    remaining: u64,
+    current_type: u64,
+    type_count: u64,
     scratch: @AnalyzeScratch
 ) -> u64
-    requires tcount <= MAX_TYPES
-    terminates by rem {
-    transition rem == 0u64 || cur_type == 0u64 {
-        true -> cur_type,
+    requires type_count <= MAX_TYPES
+    terminates by remaining {
+    transition remaining == 0u64 || current_type == 0u64 {
+        true -> current_type,
         false -> {
             let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
             transition tag.status != |codec|::CODEC_OK {
                 true -> 0u64,
                 false -> {
-                    let seg: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, semantic, tag.value);
-                    transition seg.status != |codec|::CODEC_OK {
+                    let segment: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, semantic, tag.value);
+                    transition segment.status != |codec|::CODEC_OK {
                         true -> 0u64,
                         false -> {
-                            let tidx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, cur_type);
-                            transition tidx >= tcount {
+                            let position: u64 = |structural|::structural_type_position(@scratch.tables.structural_types[..type_count], current_type);
+                            transition position >= type_count {
                                 true -> 0u64,
                                 false -> {
-                                    let row: |structural|::StructuralRow = scratch.tables.structural_types[tidx];
-                                    let stag: u8 = row.header.shape.shape_tag;
-                                    let next_ty: u64 = match {
+                                    let row: |structural|::StructuralRow = scratch.tables.structural_types[position];
+                                    let shape_tag: u8 = row.header.shape.shape_tag;
+                                    let next_type: u64 = match {
                                         tag.value == |places|::SEG_FIELD -> {
-                                            let d: |layout|::RecordDeclSpec = scratch.declarations[tidx];
-                                            match |stype|::is_record_storage_tag(stag) && d.fields_start <= MAX_FIELDS && d.fields_count <= MAX_FIELDS - d.fields_start {
+                                            let record: |layout|::RecordDeclSpec = scratch.declarations[position];
+                                            match |stype|::is_record_storage_tag(shape_tag) && record.fields_start <= MAX_FIELDS && record.fields_count <= MAX_FIELDS - record.fields_start {
                                                 true ->
                                                     find_field_struct_type_by_identity_loop(
                                                         @scratch.field_identities[..],
                                                         @scratch.field_struct_types[..],
                                                         @scratch.field_specs[..],
-                                                        d.fields_start,
-                                                        d.fields_start + d.fields_count,
-                                                        seg.value.field_index
+                                                        record.fields_start,
+                                                        record.fields_start + record.fields_count,
+                                                        segment.value.field_index
                                                     ),
                                                 false -> 0u64
                                             }
                                         },
                                         tag.value == |places|::SEG_FIXED_INDEX || tag.value == |places|::SEG_RUNTIME_INDEX ->
-                                            match stag == |stype|::TAG_FIXED_ARRAY || stag == |stype|::TAG_ELEMENT_VIEW {
+                                            match shape_tag == |stype|::TAG_FIXED_ARRAY || shape_tag == |stype|::TAG_ELEMENT_VIEW {
                                                 true -> row.target_type,
                                                 false -> 0u64
                                             },
                                         tag.value == |places|::SEG_REFERENT ->
-                                            match stag == |stype|::TAG_REFERENCE {
+                                            match shape_tag == |stype|::TAG_REFERENCE {
                                                 true -> row.target_type,
                                                 false -> 0u64
                                             },
                                         _ -> 0u64
                                     };
-                                    walk_prefix_type_from_wire_loop(reader, semantic, rem - 1u64, next_ty, tcount, scratch)
+                                    walk_prefix_type_from_wire_loop(reader, semantic, remaining - 1u64, next_type, type_count, scratch)
                                 }
                             }
                         }
@@ -2204,35 +2129,35 @@ machine resolve_collection_element_from_wire(
     pcount: u64,
     path_offset: u64,
     prefix_len: u64,
-    tcount: u64,
+    type_count: u64,
     scratch: @AnalyzeScratch
 ) -> u64
-    requires pcount <= 1024u64, tcount <= MAX_TYPES {
+    requires pcount <= 1024u64, type_count <= MAX_TYPES {
     let root_ty: u64 = lookup_place_type_loop(@scratch.place_ids[..], @scratch.place_types[..], 0u64, pcount, root_place);
     transition root_ty == 0u64 {
         true -> 0u64,
         false -> {
-            let col_ty: u64 = match prefix_len == 0u64 {
+            let collection_type: u64 = match prefix_len == 0u64 {
                 true -> root_ty,
                 false -> {
                     mutable r: |wire|::WireReader = |wire|::WireReader { offset: path_offset };
                     let scnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
                     match scnt.status == |codec|::CODEC_OK && prefix_len <= scnt.value {
-                        true -> walk_prefix_type_from_wire_loop(@mutable r, semantic, prefix_len, root_ty, tcount, scratch),
+                        true -> walk_prefix_type_from_wire_loop(@mutable r, semantic, prefix_len, root_ty, type_count, scratch),
                         false -> 0u64
                     }
                 }
             };
-            transition col_ty == 0u64 {
+            transition collection_type == 0u64 {
                 true -> 0u64,
                 false -> {
-                    let tidx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, col_ty);
-                    transition tidx >= tcount {
+                    let position: u64 = |structural|::structural_type_position(@scratch.tables.structural_types[..type_count], collection_type);
+                    transition position >= type_count {
                         true -> 0u64,
                         false -> {
-                            let row: |structural|::StructuralRow = scratch.tables.structural_types[tidx];
-                            let stag: u8 = row.header.shape.shape_tag;
-                            match stag == |stype|::TAG_FIXED_ARRAY || stag == |stype|::TAG_ELEMENT_VIEW {
+                            let row: |structural|::StructuralRow = scratch.tables.structural_types[position];
+                            let shape_tag: u8 = row.header.shape.shape_tag;
+                            match shape_tag == |stype|::TAG_FIXED_ARRAY || shape_tag == |stype|::TAG_ELEMENT_VIEW {
                                 true -> row.target_type,
                                 false -> 0u64
                             }
@@ -2494,26 +2419,47 @@ machine empty_cycle_access_op(
     }
 }
 
-machine resolve_seg_field_id(
-    tcount: u64,
-    elem_ty: u64,
-    seg_start: u64,
-    rel_idx: u64,
+// The first field after an index selects the element field. A scalar
+// store can carry an explicit field ID instead when its path ends there.
+data CollectionField [copy] {
+    is_record: bool;
+    field_id: u64;
+}
+
+machine collection_field(
+    type_count: u64,
+    element_type: u64,
+    path: PathSegRead,
+    field_offset: u64,
+    explicit_id: u64,
     scratch: @AnalyzeScratch
-) -> u64
-    requires tcount <= MAX_TYPES {
-    transition seg_start > 2048u64 || rel_idx > 2048u64 {
-        true -> 0u64,
+) -> CollectionField
+    requires type_count <= MAX_TYPES {
+    let position: u64 = |structural|::structural_type_position(@scratch.tables.structural_types[..type_count], element_type);
+    transition position >= type_count || !|stype|::is_record_storage_tag(scratch.tables.structural_types[position].header.shape.shape_tag) {
+        true -> CollectionField { .. },
         false -> {
-            let sidx: u64 = seg_start + rel_idx;
-            transition sidx >= 2048u64 {
-                true -> 0u64,
-                false ->
-                    match scratch.acc_segs[sidx].kind == |access_rule|::SEGMENT_FIELD {
-                        true -> resolve_live_field_by_identity(tcount, elem_ty, scratch.acc_segs[sidx].field_identity, scratch),
-                        false -> 0u64
+            let record: |layout|::RecordDeclSpec = scratch.declarations[position];
+            let start: u64 = record.fields_start;
+            let end: u64 = start +| record.fields_count;
+            let segment: u64 = path.start +| field_offset;
+            let field_id: u64 = match start <= end && end <= MAX_FIELDS {
+                false -> 0,
+                true ->
+                    match {
+                        field_offset == path.count && explicit_id != 0 -> find_live_field_id_by_id_loop(@scratch.field_specs[..], start, end, explicit_id),
+                        field_offset < path.count && segment < scratch.acc_segs.length && scratch.acc_segs[segment].kind == |access_rule|::SEGMENT_FIELD ->
+                            find_live_field_id_by_identity_loop(
+                                @scratch.field_identities[..],
+                                @scratch.field_specs[..],
+                                start,
+                                end,
+                                scratch.acc_segs[segment].field_identity
+                            ),
+                        _ -> 0
                     }
-            }
+            };
+            CollectionField { is_record: true, field_id: field_id }
         }
     }
 }
@@ -2628,7 +2574,7 @@ machine decode_sparse_access_op(
                 true -> |wire|::read_id(@mutable r, semantic).status,
                 false -> s1
             };
-            let apr: PathSegRead = match s2 == |codec|::CODEC_OK && tag == 92u8 {
+            let access_path: PathSegRead = match s2 == |codec|::CODEC_OK && tag == 92u8 {
                 true -> read_path_into_acc_segs(@mutable r, semantic, @mutable scratch.acc_segs[..], seg_used),
                 false -> PathSegRead {
                         ok: s2 == |codec|::CODEC_OK,
@@ -2638,16 +2584,11 @@ machine decode_sparse_access_op(
                         has_other_segment: false
                     }
             };
-            let elem_ty: u64 = match apr.ok {
+            let element_type: u64 = match access_path.ok {
                 true -> resolve_collection_element_from_wire(semantic, src_place, pcount, src_path_off, src_path_len, tcount, scratch),
                 false -> 0u64
             };
-            let eidx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, elem_ty);
-            let is_rec: bool = eidx < tcount && |stype|::is_record_storage_tag(scratch.tables.structural_types[eidx].header.shape.shape_tag);
-            let rfield: u64 = match is_rec && apr.count > 0u64 && apr.start < 2048u64 && scratch.acc_segs[apr.start].kind == |access_rule|::SEGMENT_FIELD {
-                true -> resolve_live_field_by_identity(tcount, elem_ty, scratch.acc_segs[apr.start].field_identity, scratch),
-                false -> 0u64
-            };
+            let field: CollectionField = collection_field(tcount, element_type, access_path, 0, 0, scratch);
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
                     operation_id: operation.identity,
@@ -2655,22 +2596,22 @@ machine decode_sparse_access_op(
                     op_kind: |access_rule|::ACCESS_OP_ELEMENT_VIEW_READ,
                     uses_storage: true,
                     source_is_borrowed_descriptor: false,
-                    has_collection_element: elem_ty != 0u64,
-                    collection_element_type_id: elem_ty,
-                    collection_is_record: is_rec,
+                    has_collection_element: element_type != 0u64,
+                    collection_element_type_id: element_type,
+                    collection_is_record: field.is_record,
                     has_explicit_index: idx_id.status == |codec|::CODEC_OK,
                     explicit_index_value_id: idx_id.value,
                     has_explicit_field_id: false,
                     explicit_field_id: 0u64,
                     source_path_start: 0u64,
                     source_path_count: 0u64,
-                    access_path_start: apr.start,
-                    access_path_count: apr.count,
-                    resolved_field_id: rfield,
+                    access_path_start: access_path.start,
+                    access_path_count: access_path.count,
+                    resolved_field_id: field.field_id,
                     has_location: false,
                     location: |model|::empty_location()
                 },
-                next_seg: apr.next_seg
+                next_seg: access_path.next_seg
             }
         },
         tag == 97u8 -> {
@@ -2690,7 +2631,7 @@ machine decode_sparse_access_op(
                 true -> skip_qual_path_segments_loop(@mutable r, semantic, dpc.value),
                 false -> dpc.status
             };
-            let apr: PathSegRead = match s0 == |codec|::CODEC_OK {
+            let access_path: PathSegRead = match s0 == |codec|::CODEC_OK {
                 true -> read_path_into_acc_segs(@mutable r, semantic, @mutable scratch.acc_segs[..], seg_used),
                 false -> PathSegRead {
                         ok: false,
@@ -2700,20 +2641,15 @@ machine decode_sparse_access_op(
                         has_other_segment: false
                     }
             };
-            let idx_id: |wire|::ReadU64Result = match apr.ok {
+            let idx_id: |wire|::ReadU64Result = match access_path.ok {
                 true -> |wire|::read_id(@mutable r, semantic),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
             };
-            let elem_ty: u64 = match idx_id.status == |codec|::CODEC_OK {
+            let element_type: u64 = match idx_id.status == |codec|::CODEC_OK {
                 true -> resolve_collection_element_from_wire(semantic, dp.value, pcount, dst_path_off, dpc.value, tcount, scratch),
                 false -> 0u64
             };
-            let eidx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, elem_ty);
-            let is_rec: bool = eidx < tcount && |stype|::is_record_storage_tag(scratch.tables.structural_types[eidx].header.shape.shape_tag);
-            let rfield: u64 = match is_rec && apr.count > 0u64 && apr.start < 2048u64 && scratch.acc_segs[apr.start].kind == |access_rule|::SEGMENT_FIELD {
-                true -> resolve_live_field_by_identity(tcount, elem_ty, scratch.acc_segs[apr.start].field_identity, scratch),
-                false -> 0u64
-            };
+            let field: CollectionField = collection_field(tcount, element_type, access_path, 0, 0, scratch);
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
                     operation_id: operation.identity,
@@ -2721,22 +2657,22 @@ machine decode_sparse_access_op(
                     op_kind: |access_rule|::ACCESS_OP_ELEMENT_VIEW_WRITE,
                     uses_storage: true,
                     source_is_borrowed_descriptor: false,
-                    has_collection_element: elem_ty != 0u64,
-                    collection_element_type_id: elem_ty,
-                    collection_is_record: is_rec,
+                    has_collection_element: element_type != 0u64,
+                    collection_element_type_id: element_type,
+                    collection_is_record: field.is_record,
                     has_explicit_index: idx_id.status == |codec|::CODEC_OK,
                     explicit_index_value_id: idx_id.value,
                     has_explicit_field_id: false,
                     explicit_field_id: 0u64,
                     source_path_start: 0u64,
                     source_path_count: 0u64,
-                    access_path_start: apr.start,
-                    access_path_count: apr.count,
-                    resolved_field_id: rfield,
+                    access_path_start: access_path.start,
+                    access_path_count: access_path.count,
+                    resolved_field_id: field.field_id,
                     has_location: false,
                     location: |model|::empty_location()
                 },
-                next_seg: apr.next_seg
+                next_seg: access_path.next_seg
             }
         },
         tag == 62u8 || tag == 43u8 -> {
@@ -2751,16 +2687,16 @@ machine decode_sparse_access_op(
         },
         tag == 89u8 || tag == 90u8 || tag == 116u8 || tag == 46u8 || tag == 75u8 -> {
             // Projected PrimitiveScalarRead (89), WriteOnlyPrimitiveStore (90,116), StructuralScalarFieldStore (46,75)
-            let is_sfs: bool = tag == 46u8 || tag == 75u8;
+            let is_field_store: bool = tag == 46u8 || tag == 75u8;
             let kind: u8 = match {
                 tag == 89u8 -> |access_rule|::ACCESS_OP_PRIMITIVE_SCALAR_READ,
-                is_sfs -> |access_rule|::ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE,
+                is_field_store -> |access_rule|::ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE,
                 _ -> |access_rule|::ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE
             };
             mutable r: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
             let rp: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
             let path_off: u64 = r.offset;
-            let apr: PathSegRead = match rp.status == |codec|::CODEC_OK {
+            let access_path: PathSegRead = match rp.status == |codec|::CODEC_OK {
                 true -> read_path_into_acc_segs(@mutable r, semantic, @mutable scratch.acc_segs[..], seg_used),
                 false -> PathSegRead {
                         ok: false,
@@ -2770,34 +2706,23 @@ machine decode_sparse_access_op(
                         has_other_segment: false
                     }
             };
-            let exp_fid: |wire|::ReadU64Result = match apr.ok && is_sfs {
+            let field_operand: |wire|::ReadU64Result = match access_path.ok && is_field_store {
                 true -> |wire|::read_id(@mutable r, semantic),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
             };
-            let idx_rel: u64 = match apr.ok && apr.start <= 2048u64 && apr.count <= 2048u64 - apr.start {
-                true -> find_first_idx_seg_rel(@scratch.acc_segs[..], apr.start, 0u64, apr.count),
-                false -> apr.count
+            let index_offset: u64 = match access_path.ok && access_path.start <= 2048u64 && access_path.count <= 2048u64 - access_path.start {
+                true -> find_first_idx_seg_rel(@scratch.acc_segs[..], access_path.start, 0u64, access_path.count),
+                false -> access_path.count
             };
-            let elem_ty: u64 = match apr.ok && idx_rel < apr.count {
-                true -> resolve_collection_element_from_wire(semantic, rp.value, pcount, path_off, idx_rel, tcount, scratch),
+            let element_type: u64 = match access_path.ok && index_offset < access_path.count {
+                true -> resolve_collection_element_from_wire(semantic, rp.value, pcount, path_off, index_offset, tcount, scratch),
                 false -> 0u64
             };
-            let eidx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, elem_ty);
-            let is_rec: bool = eidx < tcount && |stype|::is_record_storage_tag(scratch.tables.structural_types[eidx].header.shape.shape_tag);
-            let rfield: u64 = match is_rec && idx_rel < apr.count {
-                false -> 0u64,
-                true -> {
-                    let suf_rel: u64 = idx_rel + 1u64;
-                    match suf_rel < apr.count {
-                        true -> resolve_seg_field_id(tcount, elem_ty, apr.start, suf_rel, scratch),
-                        false ->
-                            match is_sfs && exp_fid.status == |codec|::CODEC_OK && exp_fid.value != 0u64 {
-                                true -> resolve_live_field_by_id(tcount, elem_ty, exp_fid.value, scratch),
-                                false -> 0u64
-                            }
-                    }
-                }
+            let explicit_field: u64 = match is_field_store && field_operand.status == |codec|::CODEC_OK {
+                true -> field_operand.value,
+                false -> 0
             };
+            let field: CollectionField = collection_field(tcount, element_type, access_path, index_offset +| 1, explicit_field, scratch);
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
                     operation_id: operation.identity,
@@ -2805,22 +2730,22 @@ machine decode_sparse_access_op(
                     op_kind: kind,
                     uses_storage: true,
                     source_is_borrowed_descriptor: false,
-                    has_collection_element: elem_ty != 0u64,
-                    collection_element_type_id: elem_ty,
-                    collection_is_record: is_rec,
+                    has_collection_element: element_type != 0u64,
+                    collection_element_type_id: element_type,
+                    collection_is_record: field.is_record,
                     has_explicit_index: false,
                     explicit_index_value_id: 0u64,
-                    has_explicit_field_id: is_sfs && exp_fid.status == |codec|::CODEC_OK && exp_fid.value != 0u64,
-                    explicit_field_id: exp_fid.value,
+                    has_explicit_field_id: explicit_field != 0,
+                    explicit_field_id: explicit_field,
                     source_path_start: 0u64,
                     source_path_count: 0u64,
-                    access_path_start: apr.start,
-                    access_path_count: apr.count,
-                    resolved_field_id: rfield,
+                    access_path_start: access_path.start,
+                    access_path_count: access_path.count,
+                    resolved_field_id: field.field_id,
                     has_location: false,
                     location: |model|::empty_location()
                 },
-                next_seg: apr.next_seg
+                next_seg: access_path.next_seg
             }
         },
         tag == 112u8 || tag == 147u8 -> {
