@@ -882,7 +882,7 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                 ));
-                bind_admitted!(filesystem::private_posix::ConfinedPosixLibcImport::admit(
+                bind_admitted!(filesystem::ConfinedPosixLibcImport::admit(
                     &context.filesystem,
                     program,
                     declaration,
@@ -926,13 +926,6 @@ pub(super) fn bind<'host>(
                     }
                     continue;
                 }
-                bind_admitted!(filesystem::DarwinFilesystemImport::admit(
-                    &context.filesystem,
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
                 let filesystem =
                     context
                         .filesystem

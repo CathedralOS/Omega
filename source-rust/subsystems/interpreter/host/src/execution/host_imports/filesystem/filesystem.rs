@@ -27,20 +27,18 @@ use terminal_psi::{
     StructuralTypeShape,
 };
 
-#[cfg(target_os = "macos")]
-use super::matches_platform_c_symbol;
 use super::{TerminalRuntimeError, native_provider::rejection};
 use crate::execution::TerminalFilesystemDelegation;
 
-pub(super) mod darwin_mapped;
 mod guest_descriptors;
+#[path = "posix/posix.rs"]
+mod posix;
 use guest_descriptors::{GuestDescriptorTable, NativeDescriptor};
 pub(super) mod linux;
-pub(super) mod private_posix;
 #[path = "windows/windows.rs"]
 mod windows;
-pub(super) use darwin_mapped::DarwinFilesystemImport;
 pub(super) use linux::LinuxFilesystemWrite;
+pub(super) use posix::ConfinedPosixLibcImport;
 pub(super) use windows::mapped::WindowsFilesystemImport;
 
 #[derive(Clone)]
@@ -92,7 +90,7 @@ pub(super) struct LibcFilesystemCall {
     context: FilesystemContext,
     descriptor: DescriptorEffect,
     namespace_admission: Result<(), &'static str>, // Deferred until call time for `DescriptorEffect::Io` so modeled stdio works without filesystem authority.
-    path_argument_mask: u64, // Bitmask of structural parameter indices carrying NUL-terminated path arrays.
+    path_arguments: Vec<usize>, // structural parameter indices carrying NUL-terminated path arrays.
     flags_without_mode: Option<usize>, // Scalar index of `open`/`openat` flags when no `mode` parameter is present; rejects `O_CREAT`.
 }
 
@@ -381,294 +379,51 @@ impl FilesystemContext {
         let Some(locator) = binding.foreign_import_locator() else {
             return Ok(None);
         };
-        // Linux reaches libc only for `realpath`; every other Linux filesystem
-        // operation is a kernel call the `linux` adapter executes directly.
-        let linux = matches!(
-            locator.target(),
-            target::TargetProfile::LinuxX64 | target::TargetProfile::LinuxArm64
-        ) && Some(locator.target()) == target::TargetProfile::host_if_supported();
-        let darwin = matches!(
-            locator.target(),
-            target::TargetProfile::MacosArm64 | target::TargetProfile::MacosX64
-        ) && Some(locator.target()) == target::TargetProfile::host_if_supported();
-        if !linux && !darwin {
-            return Ok(None);
-        }
-        use DescriptorEffect::{Acquire, Close, Duplicate, None as NoDescriptor, OpenAt, Use};
-        use Formal::{ByteView, IntegerReference, Signed, Unsigned, UnsignedArray};
-        use StructuralAccess::{MutableBorrow, SharedBorrow};
-        let path = UnsignedArray(4096, 8, SharedBorrow);
-        let realpath: &[Formal] = &[path, UnsignedArray(4096, 8, MutableBorrow)];
-        let metadata = UnsignedArray(144, 8, MutableBorrow);
-        let candidates: &[(&[u8], &[Formal], Formal, DescriptorEffect)] = &[
-            (b"open", &[path, Signed(32)], Signed(32), Acquire),
-            (
-                b"__open",
-                &[path, Signed(32), Unsigned(16)],
-                Signed(32),
-                Acquire,
-            ),
-            (b"creat", &[path, Unsigned(16)], Signed(32), Acquire),
-            (b"close", &[Signed(32)], Signed(32), Close),
-            (
-                b"pread",
-                &[Signed(32), ByteView(MutableBorrow), Signed(64)],
-                Signed(64),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (
-                b"pwrite",
-                &[Signed(32), ByteView(SharedBorrow), Signed(64)],
-                Signed(64),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (b"unlink", &[path], Signed(32), NoDescriptor),
-            (b"rmdir", &[path], Signed(32), NoDescriptor),
-            (b"realpath", realpath, Unsigned(64), NoDescriptor),
-            (b"mkdir", &[path, Unsigned(16)], Signed(32), NoDescriptor),
-            (b"rename", &[path, path], Signed(32), NoDescriptor),
-            (b"link", &[path, path], Signed(32), NoDescriptor),
-            (b"symlink", &[path, path], Signed(32), NoDescriptor),
-            (b"chmod", &[path, Unsigned(16)], Signed(32), NoDescriptor),
-            (
-                b"chown",
-                &[path, Unsigned(32), Unsigned(32)],
-                Signed(32),
-                NoDescriptor,
-            ),
-            (
-                b"lchown",
-                &[path, Unsigned(32), Unsigned(32)],
-                Signed(32),
-                NoDescriptor,
-            ),
-            (
-                b"openat",
-                &[Signed(32), path, Signed(32)],
-                Signed(32),
-                OpenAt,
-            ),
-            (
-                b"unlinkat",
-                &[Signed(32), path, Signed(32)],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: true,
-                },
-            ),
-            (
-                b"fstatat",
-                &[Signed(32), path, metadata, Signed(32)],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: true,
-                },
-            ),
-            (
-                b"fstatat$INODE64",
-                &[Signed(32), path, metadata, Signed(32)],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: true,
-                },
-            ),
-            (
-                b"fstat",
-                &[Signed(32), metadata],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (
-                b"fstat$INODE64",
-                &[Signed(32), metadata],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (
-                b"fchmod",
-                &[Signed(32), Unsigned(16)],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (
-                b"fchown",
-                &[Signed(32), Unsigned(32), Unsigned(32)],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (
-                b"ftruncate",
-                &[Signed(32), Signed(64)],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (
-                b"lseek",
-                &[Signed(32), Signed(64), Signed(32)],
-                Signed(64),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (
-                b"futimens",
-                &[
-                    Signed(32),
-                    Formal::SignedRecordArray {
-                        records: 2,
-                        words: 2,
-                        bits: 64,
-                        alignment: 8,
-                        access: SharedBorrow,
-                    },
-                ],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (
-                b"fsync",
-                &[Signed(32)],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (
-                b"fdatasync",
-                &[Signed(32)],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (
-                b"flock",
-                &[Signed(32), Signed(32)],
-                Signed(32),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-            (b"dup", &[Signed(32)], Signed(32), Duplicate),
-            (
-                b"__getdirentries64",
-                &[
-                    Signed(32),
-                    ByteView(MutableBorrow),
-                    IntegerReference(IntegerSign::Signed, 64, MutableBorrow),
-                ],
-                Signed(64),
-                Use {
-                    scalar: 0,
-                    current_directory: false,
-                },
-            ),
-        ];
-        let mut selected = None;
-        if linux {
-            if glibc_realpath(locator)? {
-                selected = Some((Some(realpath), Unsigned(64), NoDescriptor));
-            }
-        } else if let target::ForeignLocatorCandidate::MachODylibSymbol {
-            install_name,
-            symbol,
-        } = locator.locator()
-            && install_name.as_slice() == b"/usr/lib/libSystem.B.dylib"
-            && let Some(unprefixed_symbol) = symbol.strip_prefix(b"_")
-        {
-            for &(candidate_symbol, parameters, result, descriptor) in candidates {
-                if unprefixed_symbol == candidate_symbol {
-                    selected = Some((Some(parameters), result, descriptor));
-                    break;
+        use posix::contracts::{Route, select};
+
+        let (descriptor, path_arguments, flags_without_mode, namespace_admission) =
+            if Some(locator.target()) == target::TargetProfile::host_if_supported()
+                && self.process_namespace().is_ok()
+                && matches!(
+                    runtime_abi::descriptor_import(locator),
+                    Some((runtime_abi::DescriptorAbi::DarwinLibSystem, _))
+                )
+            {
+                (
+                    DescriptorEffect::Io,
+                    Vec::new(),
+                    None,
+                    self.admit_services(program, declaration),
+                )
+            } else {
+                let Some(contract) = select(locator, Route::Process) else {
+                    return Ok(None);
+                };
+                let Some(result) = contract.result else {
+                    return Ok(None);
+                };
+                self.process_namespace()
+                    .and_then(|_| self.admit_services(program, declaration))
+                    .map_err(|reason| {
+                        TerminalRuntimeError::missing("runtime-filesystem", reason)
+                    })?;
+                if !matches_signature(program, declaration, contract.parameters, result, layouts) {
+                    return Err(TerminalRuntimeError::InvalidProvision(
+                        "filesystem import differs from its complete OS contract",
+                    ));
                 }
-            }
-        }
-        if !linux
-            && self.process_namespace().is_ok()
-            && matches!(
-                runtime_abi::descriptor_import(locator),
-                Some((runtime_abi::DescriptorAbi::DarwinLibSystem, _))
-            )
-        {
-            selected = Some((None, Signed(64), DescriptorEffect::Io));
-        }
-        let Some((parameters, result, descriptor)) = selected else {
-            return Ok(None);
-        };
-        self.process_namespace()
-            .map_err(|reason| TerminalRuntimeError::missing("runtime-filesystem", reason))?;
-        let namespace_admission = self.admit_services(program, declaration);
-        if !matches!(descriptor, DescriptorEffect::Io) {
-            namespace_admission
-                .map_err(|reason| TerminalRuntimeError::missing("runtime-filesystem", reason))?;
-        }
-        if parameters.is_some_and(|parameters| {
-            !matches_signature(program, declaration, parameters, result, layouts)
-        }) {
-            return Err(TerminalRuntimeError::InvalidProvision(
-                "filesystem import differs from its complete OS contract",
-            ));
-        }
-        let flags_without_mode = match (descriptor, parameters) {
-            (Acquire, Some([UnsignedArray(4096, 8, SharedBorrow), Signed(32)])) => Some(0),
-            (OpenAt, _) => Some(1),
-            _ => None,
-        };
-        let mut structural = 0usize;
-        let mut path_argument_mask = 0u64;
-        for formal in parameters.into_iter().flatten() {
-            match formal {
-                UnsignedArray(count, bits, access) => {
-                    if *count == 4096 && *bits == 8 && *access == SharedBorrow && structural < 64 {
-                        path_argument_mask |= 1u64 << structural;
-                    }
-                    structural += 1;
-                }
-                ByteView(_)
-                | Formal::UnsignedWindow { .. }
-                | IntegerReference(_, _, _)
-                | Formal::IntegerRecord { .. }
-                | Formal::SignedRecordArray { .. } => structural += 1,
-                crate::execution::host_imports::filesystem::Formal::Signed(_)
-                | crate::execution::host_imports::filesystem::Formal::Unsigned(_) => {}
-            }
-        }
+                (
+                    contract.descriptor,
+                    contract.paths(),
+                    contract.flags_without_mode(),
+                    Ok(()),
+                )
+            };
         Ok(Some(FilesystemCall::Libc(LibcFilesystemCall {
             context: self.clone(),
             descriptor,
             namespace_admission,
-            path_argument_mask,
+            path_arguments,
             flags_without_mode,
         })))
     }
@@ -693,40 +448,6 @@ impl FilesystemContext {
         }
         Ok(())
     }
-}
-
-/// Whether `locator` is glibc's versioned `realpath` for its Linux target.
-fn glibc_realpath(
-    locator: &target::NormalizedForeignLocator,
-) -> Result<bool, TerminalRuntimeError> {
-    let expected_version: &[u8] = match locator.target() {
-        target::TargetProfile::LinuxX64 => b"GLIBC_2.3",
-        target::TargetProfile::LinuxArm64 => b"GLIBC_2.17",
-        target::TargetProfile::MacosArm64
-        | target::TargetProfile::MacosX64
-        | target::TargetProfile::WindowsX64
-        | target::TargetProfile::WindowsArm64
-        | target::TargetProfile::UefiX64
-        | target::TargetProfile::CrossPlatformCli
-        | target::TargetProfile::LocalUnchecked
-        | target::TargetProfile::AlphaBootstrap
-        | target::TargetProfile::Wasm32Wasi
-        | target::TargetProfile::Wasm32Freestanding
-        | target::TargetProfile::Wasm32WasiP2
-        | target::TargetProfile::Wasm64Wasi
-        | target::TargetProfile::Wasm64Freestanding
-        | target::TargetProfile::LinuxRiscv64 => return Ok(false),
-    };
-    Ok(matches!(
-        locator.locator(),
-        target::ForeignLocatorCandidate::ElfVersioned {
-            object,
-            symbol,
-            version,
-        } if object.as_slice() == b"libc.so.6"
-            && symbol.as_slice() == b"realpath"
-            && version.as_slice() == expected_version
-    ))
 }
 
 fn matches_signature(
@@ -884,7 +605,7 @@ impl LibcFilesystemCall {
     }
 
     pub(super) fn path_argument(&self, argument: usize) -> bool {
-        argument < 64 && (self.path_argument_mask & (1u64 << argument)) != 0
+        self.path_arguments.contains(&argument)
     }
     pub(super) fn descriptor_io(&self) -> bool {
         matches!(self.descriptor, DescriptorEffect::Io)
@@ -1253,7 +974,7 @@ mod tests {
             context: FilesystemContext::new(TerminalFilesystemDelegation::HostNamespace).unwrap(),
             descriptor: DescriptorEffect::Io,
             namespace_admission,
-            path_argument_mask: 0,
+            path_arguments: Vec::new(),
             flags_without_mode: None,
         }
     }
