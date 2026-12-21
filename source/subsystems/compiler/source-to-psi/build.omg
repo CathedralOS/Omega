@@ -228,6 +228,7 @@ machine build(
     _ = builder.tests.group::<|root_bindings_test|::RootBindingTests::run>();
     _ = builder.tests.group::<|inline_members_test|::InlineMemberTests::run>();
     _ = builder.tests.group::<|type_source_batch_test|::TypeSourceBatchTests::run>();
+    _ = builder.tests.group::<|type_source_batch_test|::AliasDependencyTests::run>();
     _ = builder.tests.group::<|type_source_batch_test|::StoredApplicationTests::run>();
     _ = builder.tests.group::<|prepare_source_batch_test|::PrepareSourceBatchTests::run>();
     _ = builder.tests.group::<|prepare_source_batch_test|::RetainedStorageTests::run>();
