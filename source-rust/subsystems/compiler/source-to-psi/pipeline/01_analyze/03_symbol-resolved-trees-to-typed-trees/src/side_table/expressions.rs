@@ -21,6 +21,32 @@ impl<'input> SideTableTyper<'input> {
         )
     }
 
+    // A block forwards its tail's result. Follow only that path, never
+    // a comparison in a statement or in an argument to a user operator.
+    fn arm_result_path(
+        ast: &SyntaxTrees,
+        root: ExpressionHandle,
+    ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+        std::iter::successors(Some(root), move |&current| {
+            let ExpressionNode::Block(block) = ast.expressions.expression(current) else {
+                return None;
+            };
+            ast.expressions
+                .contains_expression(block.tail)
+                .then_some(block.tail)
+        })
+        .take(ast.expressions.expression_count())
+    }
+
+    fn fresh_truth_arm(&self, value: ExpressionHandle) -> bool {
+        Self::arm_result_path(self.ast, value)
+            .last()
+            .is_some_and(|tail| {
+                Self::is_intrinsic_truth(self.ast.expressions.expression(tail))
+                    || self.last_builtin_truth_comparison == Some(tail)
+            })
+    }
+
     pub(super) fn truth_type(&self, expected: Option<TypeId>) -> TypeId {
         expected
             .filter(|&ty| self.is_boolean_carrier(ty))
@@ -785,7 +811,7 @@ impl<'input> SideTableTyper<'input> {
             self.typed.type_pool.kind(actual),
         ) {
             // Only fresh truth results take a width here. A binding or a call
-            // already has a carrier, even when it has the legacy truth type.
+            // already has a carrier, even if its type is the default truth type.
             (Some(TypeKind::Bool | TypeKind::GenericInstance), Some(TypeKind::Bool))
                 if actual == TypeId::BOOL
                     && self.is_boolean_carrier(expected)
@@ -2626,9 +2652,6 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(arm_type) =
                         self.type_at_destination(arm.value, unified_result, destination)
                     {
-                        let is_fresh_truth =
-                            Self::is_intrinsic_truth(self.ast.expressions.expression(arm.value))
-                                || self.last_builtin_truth_comparison == Some(arm.value);
                         if matches!(
                             self.typed.type_pool.kind(arm_type),
                             Some(
@@ -2663,7 +2686,7 @@ impl<'input> SideTableTyper<'input> {
                             deferred_arms.push((arm.value, arm_type, false));
                         } else if unified_result.is_none()
                             && arm_type == TypeId::BOOL
-                            && is_fresh_truth
+                            && self.fresh_truth_arm(arm.value)
                         {
                             anonymous_result.get_or_insert(arm_type);
                             deferred_arms.push((arm.value, arm_type, true));
@@ -2697,8 +2720,11 @@ impl<'input> SideTableTyper<'input> {
                             && result != actual
                             && self.is_boolean_carrier(result)
                         {
-                            if let Some(slot) = self.dense_index.expression_slot(expression) {
-                                let _ = self.typed.bind_expression_type(slot, result);
+                            for value in Self::arm_result_path(self.ast, expression) {
+                                let slot = self.dense_index.expression_slot(value)?;
+                                self.typed
+                                    .bind_expression_type(slot, result)
+                                    .then_some(())?;
                             }
                         } else {
                             self.apply_at_destination(
