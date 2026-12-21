@@ -1,7 +1,14 @@
+use {compiler_build_inputs_core_artifact_store}/core_artifact_store.omg as artifact;
+use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {symbol_table}/imported_interfaces.omg as imp;
 use interface_summary_store.omg as store;
 use source_key.omg;
 use {wire}/hashes/digest_encoder.omg as de;
 use {wire}/codec_bytes.omg as cb;
+
+const FIXTURE_KEY: [u8; 32] = "\xa9[4\xc4J\x19q;w.\xcd\xef0\xc7;\xcf\xc8\x5czWn\xddo~\xff)\xdbz\x9cui?";
 
 public trait InterfaceWireTests {
     machine run()
@@ -100,13 +107,24 @@ public machine test_rust_envelope()
         "upstream.omg",
         "public machine a() -> u64 { 1 }"
     );
-    let expected_key: [u8; 32] = "\xa9[4\xc4J\x19q;w.\xcd\xef0\xc7;\xcf\xc8\x5czWn\xddo~\xff)\xdbz\x9cui?";
-    require_true(key.ok && |store|::bytes32_eq(key.digest, expected_key));
+    require_true(key.ok && |store|::bytes32_eq(key.digest, FIXTURE_KEY));
     mutable expected: [u8; 1390];
     rust_fixture(@mutable expected[..]);
-    let decoded: |store|::VerifiedEnvelopeSlice = |store|::decode_and_verify_store_envelope(@mutable enc, key.digest, true, @expected[..]);
-    require_true(decoded.status == |store|::STORE_OK);
+    mutable scratch: StoreScratch;
+    scratch.work.limit = 1000000;
+    let decoded: |store|::VerifiedEnvelopeSlice = load(@mutable enc, key.digest, true, @expected[..], @mutable scratch);
+    require_true(decoded.status == |store|::STORE_OK && scratch.work.used > 0);
     require_true(decoded.section6_start == 160 && decoded.section6_len == 1006 && decoded.aligned_start == 1166 && decoded.aligned_len == 192);
+    require_true(decoded.header.package_id == 27 && decoded.header.decl_count == 1 && decoded.header.machine_count == 1);
+    require_true(|store|::bytes32_eq(decoded.header.abi_hash, decoded.commitments.section6_abi_hash));
+    require_true(|store|::bytes32_eq(decoded.header.program_fingerprint, decoded.commitments.program_fingerprint));
+    require_true(|store|::bytes32_eq(decoded.header.content_sha256, decoded.commitments.content_sha256));
+    let decl: |imp|::ImportedPublicDeclaration = scratch.declarations[0];
+    require_true(decl.decl_id == 1 && decl.kind == |imp|::IMPORTED_DECL_KIND_MACHINE && decl.name_start == 562 && decl.name_len == 113);
+    require_true(decl.flags == 11 && decl.abi_hash == 12405017554609712669u64);
+    let machine_row: |imp|::ImportedMachineSummary = scratch.machines[0];
+    require_true(machine_row.decl_id == 1 && machine_row.flags == 11 && machine_row.abi_hash == decl.abi_hash);
+    compare_bytes(@expected[1134..1166], @machine_row.content_sha256[..], 0);
     mutable out: [u8; 1390];
     let encoded: |store|::StoreEnvelopeEncodeResult = |store|::encode_store_envelope(
         @mutable enc,
@@ -114,10 +132,175 @@ public machine test_rust_envelope()
         decoded.commitments,
         @expected[160..1166],
         @expected[1166..1358],
+        @mutable scratch.work,
+        @mutable scratch.names[..],
+        @mutable scratch.records[..],
         @mutable out[..]
     );
     require_true(encoded.status == |store|::STORE_OK && encoded.written_bytes == expected.length);
+    require_true(encoded.written_bytes == |store|::encoded_store_envelope_len(1006, 192));
     compare_bytes(@expected[..], @out[..], 0);
+
+    let changed: |source_key|::PackageKey = |source_key|::package_interface_source_key(
+        @mutable enc,
+        "omega-v0.1",
+        "upstream_pkg",
+        @mutable units[..],
+        "upstream.omg",
+        "public machine b() -> u64 { 1 }"
+    );
+    require_true(changed.ok && !|store|::bytes32_eq(key.digest, changed.digest));
+    expect_miss(load(@mutable enc, changed.digest, true, @out[..], @mutable scratch), |store|::STORE_MISS_INTEGRITY_DIGEST_MISMATCH);
+}
+
+data StoreScratch {
+    work: |loading|::LoadAccount;
+    names: [|prefix|::IdentitySlot; 12];
+    records: [|sec6|::MachineSummary; 1];
+    declarations: [|imp|::ImportedPublicDeclaration; 1];
+    machines: [|imp|::ImportedMachineSummary; 1];
+}
+
+machine load(
+    enc: @mutable |de|::DomainDigestEncoder,
+    key: [u8; 32],
+    trusted: bool,
+    bytes: @[u8],
+    scratch: @mutable StoreScratch
+) -> |store|::VerifiedEnvelopeSlice {
+    |store|::decode_and_verify_store_envelope(
+        enc,
+        key,
+        27,
+        trusted,
+        bytes,
+        @mutable scratch.work,
+        @mutable scratch.names[..],
+        @mutable scratch.records[..],
+        @mutable scratch.declarations[..],
+        @mutable scratch.machines[..]
+    )
+}
+
+machine expect_miss(
+    result: |store|::VerifiedEnvelopeSlice,
+    status: u8
+)
+    crashes? Trap {
+    require_true(result.status == status && result.header.decl_count == 0 && result.header.machine_count == 0);
+}
+
+public machine test_store_rejects_untrusted_corrupt_and_incomplete_inputs()
+    satisfies InterfaceWireTests::run
+    crashes? Trap {
+    mutable enc: |de|::DomainDigestEncoder;
+    mutable scratch: StoreScratch;
+    mutable bytes: [u8; 1390];
+    rust_fixture(@mutable bytes[..]);
+    scratch.work.limit = 0;
+    expect_miss(load(@mutable enc, FIXTURE_KEY, true, @bytes[..], @mutable scratch), |store|::STORE_MISS_SUMMARY_VERIFICATION_FAILED);
+    scratch.work.limit = 1000000;
+    expect_miss(load(@mutable enc, FIXTURE_KEY, false, @bytes[..], @mutable scratch), |store|::STORE_MISS_UNTRUSTED_PRODUCER);
+    expect_miss(load(@mutable enc, FIXTURE_KEY, true, @bytes[0..90], @mutable scratch), |store|::STORE_MISS_TRUNCATED_CONTAINER);
+    let short: |store|::VerifiedEnvelopeSlice = |store|::decode_and_verify_store_envelope(
+        @mutable enc,
+        FIXTURE_KEY,
+        27,
+        true,
+        @bytes[..],
+        @mutable scratch.work,
+        @mutable scratch.names[..],
+        @mutable scratch.records[..],
+        @mutable scratch.declarations[..],
+        @mutable scratch.machines[0..0]
+    );
+    expect_miss(short, |store|::STORE_MISS_OUTPUT_TOO_SMALL);
+    bytes[1358] = 0;
+    expect_miss(load(@mutable enc, FIXTURE_KEY, true, @bytes[..], @mutable scratch), |store|::STORE_MISS_INTEGRITY_DIGEST_MISMATCH);
+    bytes[8] = 2;
+    expect_miss(load(@mutable enc, FIXTURE_KEY, true, @bytes[..], @mutable scratch), |store|::STORE_MISS_UNSUPPORTED_CONTAINER_VERSION);
+    bytes[0] = 0;
+    expect_miss(load(@mutable enc, FIXTURE_KEY, true, @bytes[..], @mutable scratch), |store|::STORE_MISS_INVALID_CONTAINER_MAGIC);
+}
+
+public machine test_store_will_not_seal_disagreeing_tables()
+    satisfies InterfaceWireTests::run
+    crashes? Trap {
+    mutable enc: |de|::DomainDigestEncoder;
+    mutable scratch: StoreScratch;
+    mutable bytes: [u8; 1390];
+    rust_fixture(@mutable bytes[..]);
+    scratch.work.limit = 1000000;
+    let frame: |store|::VerifiedEnvelopeSlice = load(@mutable enc, FIXTURE_KEY, true, @bytes[..], @mutable scratch);
+    require_true(frame.status == |store|::STORE_OK);
+    let semantic: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: frame.commitments.vocabulary_marker,
+        program_fingerprint: frame.commitments.program_fingerprint
+    };
+    mutable commitments: |store|::EnvelopeCommitments = frame.commitments;
+    mutable wrong: [|sec6|::MachineSummary; 1] = [scratch.records[0]];
+    wrong[0].code_offset = 17;
+    mutable aligned: [u8; 192];
+    let changed: |sec6|::AlignedMachineSummaryEncodeResult = |sec6|::encode_aligned_machine_summaries(
+        @mutable enc,
+        semantic,
+        commitments.content_sha256,
+        @wrong[..],
+        @mutable aligned[..]
+    );
+    require_true(changed.status == |sec6|::SUMMARY_OK);
+    refuse(@mutable enc, commitments, @bytes[160..1166], @aligned[..], @mutable scratch, |store|::STORE_MISS_ALIGNED_VIEW_VERIFICATION_FAILED);
+    // Give the altered table its own valid ABI and a fresh package-bound
+    // envelope digest. Only cross-table agreement can reject this pair.
+    mutable twin: [u8; 1390] = bytes;
+    require_true(|cb|::write_bytes(@mutable twin[..], 80, @changed.header.abi_hash[..]).ok);
+    require_true(|cb|::write_bytes(@mutable twin[..], 1166, @aligned[..]).ok);
+    |de|::dde_init(@mutable enc, "");
+    |de|::dde_bytes(@mutable enc, "omega-psi-section6-envelope-v1");
+    |artifact|::hash_segment(@mutable enc, @FIXTURE_KEY[..]);
+    |artifact|::hash_segment(@mutable enc, @twin[0..1358]);
+    let digest: [u8; 32] = |de|::dde_finish(@enc);
+    require_true(|cb|::write_bytes(@mutable twin[..], 1358, @digest[..]).ok);
+    expect_miss(load(@mutable enc, FIXTURE_KEY, true, @twin[..], @mutable scratch), |store|::STORE_MISS_MACHINE_SUMMARY_RECORD_MISMATCH);
+
+    commitments.aligned_abi_hash = changed.header.abi_hash;
+    refuse(@mutable enc, commitments, @bytes[160..1166], @aligned[..], @mutable scratch, |store|::STORE_MISS_MACHINE_SUMMARY_RECORD_MISMATCH);
+    let empty: |sec6|::AlignedMachineSummaryEncodeResult = |sec6|::encode_aligned_machine_summaries(
+        @mutable enc,
+        semantic,
+        commitments.content_sha256,
+        @wrong[0..0],
+        @mutable aligned[..]
+    );
+    require_true(empty.status == |sec6|::SUMMARY_OK);
+    commitments.aligned_abi_hash = empty.header.abi_hash;
+    refuse(@mutable enc, commitments, @bytes[160..1166], @aligned[0..128], @mutable scratch, |store|::STORE_MISS_MACHINE_SUMMARY_PARITY_MISMATCH);
+    refuse(@mutable enc, frame.commitments, @bytes[160..176], @bytes[1166..1358], @mutable scratch, |store|::STORE_MISS_SUMMARY_VERIFICATION_FAILED);
+    refuse(@mutable enc, frame.commitments, @bytes[160..1166], @bytes[1166..1182], @mutable scratch, |store|::STORE_MISS_ALIGNED_VIEW_VERIFICATION_FAILED);
+
+    machine refuse(
+        enc: @mutable |de|::DomainDigestEncoder,
+        commitments: |store|::EnvelopeCommitments,
+        section: @[u8],
+        aligned: @[u8],
+        scratch: @mutable StoreScratch,
+        status: u8
+    )
+        crashes? Trap {
+        mutable out: [u8; 1390];
+        let result: |store|::StoreEnvelopeEncodeResult = |store|::encode_store_envelope(
+            enc,
+            FIXTURE_KEY,
+            commitments,
+            section,
+            aligned,
+            @mutable scratch.work,
+            @mutable scratch.names[..],
+            @mutable scratch.records[..],
+            @mutable out[..]
+        );
+        require_true(result.status == status && result.written_bytes == 0);
+    }
 }
 
 machine compare_bytes(

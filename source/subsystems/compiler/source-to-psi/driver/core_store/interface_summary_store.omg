@@ -1,6 +1,6 @@
 // Fail-closed modular `.psi` Section 6 interface summary store (`OMGS6C01`
-// persistent envelope codec, `PSISUM\0\0` / `PSIALN\0\0` header & parity
-// verifier, Stage 02 `ImportedMachineSummary` projection, and flat sorted-slice
+// persistent envelope codec, `PSISUM\0\0` / `PSIALN\0\0` admission and parity
+// verifier, Stage 02 `ImportedInterfaceHeader` projection, and flat sorted-slice
 // in-process cache).
 // Package source ordering lives in source_key.omg. Both hashes use the
 // artifact segment framing shared with toolchain parsing.
@@ -8,12 +8,14 @@ use {compiler_build_inputs_core_artifact_store}/core_artifact_store.omg as artif
 use {symbol_table}/imported_interfaces.omg as imp;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
+use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/interface/rows.omg;
 
 // ---- Persistent container envelope constants (`OMGS6C01`) ----
 
 public const STORE_CONTAINER_MAGIC: [u8; 8] = [79u8, 77u8, 71u8, 83u8, 54u8, 67u8, 48u8, 49u8];
-public const PSISUM_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 83u8, 85u8, 77u8, 0u8, 0u8];
-public const PSIALN_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 76u8, 78u8, 0u8, 0u8];
 public const STORE_CONTAINER_VERSION: u16 = 1u16;
 // 8 (magic) + 2 (version) + 2 (reserved_a) + 2 (vocab_marker) + 2 (reserved_b)
 // + 32 (program_fingerprint) + 32 (section6_abi_hash)
@@ -56,17 +58,12 @@ public data StoreEnvelopeEncodeResult [copy] {
 public data VerifiedEnvelopeSlice [copy] {
     status: u8;
     detail_code: u64;
+    header: |imp|::ImportedInterfaceHeader;
     commitments: EnvelopeCommitments;
     section6_start: u64;
     section6_len: u64;
     aligned_start: u64;
     aligned_len: u64;
-}
-
-public data MachineParityResult [copy] {
-    status: u8;
-    mismatch_index: u64;
-    projected_count: u64;
 }
 
 // Flat sorted-slice in-process cache slot (zero HashMap / BTreeMap).
@@ -251,6 +248,92 @@ public machine encoded_store_envelope_len(
     }
 }
 
+// Both publication and reuse check the same pair. The envelope binds the
+// package key and both ABI hashes. A digest alone never grants host trust.
+data Admission [copy] {
+    status: u8;
+    detail_code: u64;
+    section: |sec6|::Section;
+}
+
+machine admit_section6_interface_bytes(
+    enc: @mutable |de|::DomainDigestEncoder,
+    commitments: EnvelopeCommitments,
+    summary: @[u8],
+    aligned: @[u8],
+    work: @mutable |loading|::LoadAccount,
+    names: @mutable [|prefix|::IdentitySlot],
+    records: @mutable [|sec6|::MachineSummary]
+) -> Admission {
+    let semantic: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: commitments.vocabulary_marker,
+        program_fingerprint: commitments.program_fingerprint
+    };
+    let summary_policy: [|sec6|::Commitments; 1] = [|sec6|::Commitments { semantic: semantic, abi_hash: commitments.section6_abi_hash, content_sha256: commitments.content_sha256 }];
+    let section: |sec6|::Section = |sec6|::decode_interface_summary_section(summary, enc, work, names);
+    transition |sec6|::admit_interface_summary(section, @summary_policy[..]) {
+        false -> Admission {
+                status: STORE_MISS_SUMMARY_VERIFICATION_FAILED,
+                detail_code: section.status as u64,
+                ..
+            },
+        true -> {
+            let aligned_policy: [|sec6|::Commitments; 1] = [|sec6|::Commitments { semantic: semantic, abi_hash: commitments.aligned_abi_hash, content_sha256: commitments.content_sha256 }];
+            let view: |sec6|::AlignedMachineSummaryDecodeResult = |sec6|::decode_aligned_machine_summaries(enc, aligned, work, records);
+            transition {
+                !|sec6|::admit_aligned_machine_summaries(view, @aligned_policy[..]) ->
+                    Admission {
+                        status: STORE_MISS_ALIGNED_VIEW_VERIFICATION_FAILED,
+                        detail_code: view.status as u64,
+                        ..
+                    },
+                view.machines_written != section.machines.count || view.machines_written > records.length ->
+                    Admission {
+                        status: STORE_MISS_MACHINE_SUMMARY_PARITY_MISMATCH,
+                        detail_code: view.machines_written,
+                        ..
+                    },
+                _ -> {
+                    let matched: u64 = matching_prefix(summary, section.machines.start, @records[0..view.machines_written], 0);
+                    match matched == view.machines_written {
+                        false -> Admission {
+                                status: STORE_MISS_MACHINE_SUMMARY_RECORD_MISMATCH,
+                                detail_code: matched,
+                                ..
+                            },
+                        true -> Admission { status: STORE_OK, section: section, .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only PSISUM has per-machine content digests. Compare every field of the
+// common 64-byte record before exposing either representation to Stage 02.
+machine matching_prefix(
+    summary: @[u8],
+    pos: u64,
+    records: @[|sec6|::MachineSummary],
+    i: u64
+) -> u64
+    requires i <= records.length
+    terminates by records.length - i {
+    transition {
+        i == records.length || pos > U64_MAX - |sec6|::MACHINE_ENTRY_BYTES || pos > summary.length || summary.length - pos < |sec6|::MACHINE_ENTRY_BYTES -> i,
+        _ -> {
+            let left: |sec6|::MachineSummary = |sec6|::read_machine_entry(summary, pos).record;
+            let right: |sec6|::MachineSummary = records[i];
+            transition left.decl_id == right.decl_id && left.reaches_mask == right.reaches_mask && left.write_frame == right.write_frame && left.ret_lo == right.ret_lo
+                    && left.ret_hi == right.ret_hi && left.abi_hash == right.abi_hash && left.crashes_mask == right.crashes_mask && left.flags == right.flags
+                    && left.frame_bytes == right.frame_bytes && left.code_offset == right.code_offset {
+                false -> i,
+                true -> matching_prefix(summary, pos + |sec6|::MACHINE_ENTRY_BYTES, records, i + 1)
+            }
+        }
+    }
+}
+
 // Encodes verified Section 6 `PSISUM\0\0` and `PSIALN\0\0` payloads into a
 // persistent `OMGS6C01` store envelope with trailing BLAKE3 integrity digest
 // bound to `package_key`.
@@ -260,28 +343,16 @@ public machine encode_store_envelope(
     commitments: EnvelopeCommitments,
     section6_bytes: @[u8],
     aligned_bytes: @[u8],
+    work: @mutable |loading|::LoadAccount,
+    names: @mutable [|prefix|::IdentitySlot],
+    records: @mutable [|sec6|::MachineSummary],
     out: @mutable [u8]
 ) -> StoreEnvelopeEncodeResult
     ensures result.written_bytes <= out.length {
     let fixed_bytes: u64 = STORE_HEADER_BYTES + STORE_TRAILER_BYTES;
-    let psisum_magic: [u8; 8] = PSISUM_MAGIC;
-    let psialn_magic: [u8; 8] = PSIALN_MAGIC;
-    let commitments_ok: bool = commitments.vocabulary_marker != 0u16 && !|imp|::bytes32_is_zero(commitments.program_fingerprint) && !|imp|::bytes32_is_zero(commitments.section6_abi_hash)
-        && !|imp|::bytes32_is_zero(commitments.aligned_abi_hash) && !|imp|::bytes32_is_zero(commitments.content_sha256);
+    let admitted: Admission = admit_section6_interface_bytes(digest_enc, commitments, section6_bytes, aligned_bytes, work, names, records);
     transition {
-        !commitments_ok -> StoreEnvelopeEncodeResult {
-                status: STORE_MISS_SUMMARY_VERIFICATION_FAILED,
-                written_bytes: 0u64
-            },
-        !magic_matches(section6_bytes, @psisum_magic[..]) -> StoreEnvelopeEncodeResult {
-                status: STORE_MISS_SUMMARY_VERIFICATION_FAILED,
-                written_bytes: 0u64
-            },
-        !magic_matches(aligned_bytes, @psialn_magic[..]) ->
-            StoreEnvelopeEncodeResult {
-                status: STORE_MISS_ALIGNED_VIEW_VERIFICATION_FAILED,
-                written_bytes: 0u64
-            },
+        admitted.status != STORE_OK -> StoreEnvelopeEncodeResult { status: admitted.status, written_bytes: 0 },
         out.length < fixed_bytes -> StoreEnvelopeEncodeResult { status: STORE_MISS_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
         _ -> {
             let max_body: u64 = out.length - STORE_TRAILER_BYTES;
@@ -338,28 +409,10 @@ machine empty_verified_envelope(
     detail_code: u64
 ) -> VerifiedEnvelopeSlice
     reaches none {
-    VerifiedEnvelopeSlice {
-        status: status,
-        detail_code: detail_code,
-        commitments: EnvelopeCommitments {
-            vocabulary_marker: 0u16,
-            program_fingerprint: |imp|::bytes32_zero(),
-            section6_abi_hash: |imp|::bytes32_zero(),
-            aligned_abi_hash: |imp|::bytes32_zero(),
-            content_sha256: |imp|::bytes32_zero()
-        },
-        section6_start: 0u64,
-        section6_len: 0u64,
-        aligned_start: 0u64,
-        aligned_len: 0u64
-    }
+    VerifiedEnvelopeSlice { status: status, detail_code: detail_code, .. }
 }
 
-// Strictly verifies an `OMGS6C01` persistent envelope bound to `package_key`,
-// failing closed on truncation, bad magic, unsupported version, nonzero reserved
-// bytes, BLAKE3 integrity digest mismatch, zero commitments, untrusted producer,
-// or invalid `PSISUM\0\0` / `PSIALN\0\0` payload magics.
-public machine decode_and_verify_store_envelope(
+machine read_frame(
     digest_enc: @mutable |de|::DomainDigestEncoder,
     package_key: [u8; 32],
     host_explicitly_trusts_producer: bool,
@@ -413,39 +466,25 @@ public machine decode_and_verify_store_envelope(
                                         body[159u64]
                                     );
                                     let payload_avail: u64 = body.length - STORE_HEADER_BYTES;
-                                    let commitments_ok: bool = vocab_raw != 0u16 && !|imp|::bytes32_is_zero(fingerprint) && !|imp|::bytes32_is_zero(section6_abi_hash)
-                                        && !|imp|::bytes32_is_zero(aligned_abi_hash) && !|imp|::bytes32_is_zero(content_sha256);
-                                    transition {
-                                        section6_len > payload_avail || aligned_len != payload_avail - section6_len ->
-                                            empty_verified_envelope(STORE_MISS_TRUNCATED_CONTAINER, 0u64),
-                                        !commitments_ok -> empty_verified_envelope(STORE_MISS_SUMMARY_VERIFICATION_FAILED, 0u64),
-                                        _ -> {
+                                    transition section6_len > payload_avail || aligned_len != payload_avail - section6_len {
+                                        true -> empty_verified_envelope(STORE_MISS_TRUNCATED_CONTAINER, 0),
+                                        false -> {
                                             let section6_end: u64 = STORE_HEADER_BYTES + section6_len;
-                                            let s6_slice: @[u8] = @body[STORE_HEADER_BYTES..section6_end];
-                                            let aln_slice: @[u8] = @body[section6_end..body.length];
-                                            let psisum_magic: [u8; 8] = PSISUM_MAGIC;
-                                            let psialn_magic: [u8; 8] = PSIALN_MAGIC;
-                                            transition {
-                                                !magic_matches(s6_slice, @psisum_magic[..]) ->
-                                                    empty_verified_envelope(STORE_MISS_SUMMARY_VERIFICATION_FAILED, 0u64),
-                                                !magic_matches(aln_slice, @psialn_magic[..]) ->
-                                                    empty_verified_envelope(STORE_MISS_ALIGNED_VIEW_VERIFICATION_FAILED, 0u64),
-                                                _ ->
-                                                    VerifiedEnvelopeSlice {
-                                                        status: STORE_OK,
-                                                        detail_code: 0u64,
-                                                        commitments: EnvelopeCommitments {
-                                                            vocabulary_marker: vocab_raw,
-                                                            program_fingerprint: fingerprint,
-                                                            section6_abi_hash: section6_abi_hash,
-                                                            aligned_abi_hash: aligned_abi_hash,
-                                                            content_sha256: content_sha256
-                                                        },
-                                                        section6_start: STORE_HEADER_BYTES,
-                                                        section6_len: section6_len,
-                                                        aligned_start: section6_end,
-                                                        aligned_len: aligned_len
-                                                    }
+                                            VerifiedEnvelopeSlice {
+                                                status: STORE_OK,
+                                                detail_code: 0u64,
+                                                commitments: EnvelopeCommitments {
+                                                    vocabulary_marker: vocab_raw,
+                                                    program_fingerprint: fingerprint,
+                                                    section6_abi_hash: section6_abi_hash,
+                                                    aligned_abi_hash: aligned_abi_hash,
+                                                    content_sha256: content_sha256
+                                                },
+                                                section6_start: STORE_HEADER_BYTES,
+                                                section6_len: section6_len,
+                                                aligned_start: section6_end,
+                                                aligned_len: aligned_len,
+                                                ..
                                             }
                                         }
                                     }
@@ -459,71 +498,125 @@ public machine decode_and_verify_store_envelope(
     }
 }
 
-// Verifies record-for-record `ImportedMachineSummary` parity between decoded
-// `PSISUM\0\0` and `PSIALN\0\0` machine summary tables and writes the verified
-// records to `out_machines`.
-public machine verify_machine_summary_parity(
-    summary_machines: @[|imp|::ImportedMachineSummary],
-    aligned_machines: @[|imp|::ImportedMachineSummary],
-    out_machines: @mutable [|imp|::ImportedMachineSummary]
-) -> MachineParityResult
-    reaches none {
+// Name offsets refer to the caller's envelope. Only the returned header
+// publishes live ranges. Scratch and destination tails are unspecified.
+public machine decode_and_verify_store_envelope(
+    enc: @mutable |de|::DomainDigestEncoder,
+    package_key: [u8; 32],
+    package_id: u64,
+    host_explicitly_trusts_producer: bool,
+    envelope: @[u8],
+    work: @mutable |loading|::LoadAccount,
+    names: @mutable [|prefix|::IdentitySlot],
+    records: @mutable [|sec6|::MachineSummary],
+    declarations: @mutable [|imp|::ImportedPublicDeclaration],
+    machines: @mutable [|imp|::ImportedMachineSummary]
+) -> VerifiedEnvelopeSlice {
+    mutable frame: VerifiedEnvelopeSlice = read_frame(enc, package_key, host_explicitly_trusts_producer, envelope);
     transition {
-        summary_machines.length != aligned_machines.length ->
-            MachineParityResult {
-                status: STORE_MISS_MACHINE_SUMMARY_PARITY_MISMATCH,
-                mismatch_index: aligned_machines.length,
-                projected_count: 0u64
-            },
-        summary_machines.length > out_machines.length ->
-            MachineParityResult {
-                status: STORE_MISS_OUTPUT_TOO_SMALL,
-                mismatch_index: 0u64,
-                projected_count: 0u64
-            },
-        _ -> check_loop(summary_machines, aligned_machines, out_machines, 0u64)
+        frame.status != STORE_OK -> frame,
+        frame.section6_start > frame.aligned_start || frame.aligned_start > envelope.length || frame.aligned_len > envelope.length - frame.aligned_start ->
+            empty_verified_envelope(STORE_MISS_TRUNCATED_CONTAINER, 0),
+        _ -> {
+            let summary: @[u8] = @envelope[frame.section6_start..frame.aligned_start];
+            let aligned: @[u8] = @envelope[frame.aligned_start..frame.aligned_start + frame.aligned_len];
+            let admitted: Admission = admit_section6_interface_bytes(enc, frame.commitments, summary, aligned, work, names, records);
+            let section: |sec6|::Section = admitted.section;
+            transition {
+                admitted.status != STORE_OK -> empty_verified_envelope(admitted.status, admitted.detail_code),
+                section.decls.count > declarations.length || section.machines.count > machines.length || section.machines.count > records.length ->
+                    empty_verified_envelope(STORE_MISS_OUTPUT_TOO_SMALL, 0),
+                !project_declarations(summary, section.decls.start, names, @mutable declarations[0..section.decls.count], 0) ->
+                    empty_verified_envelope(STORE_MISS_SUMMARY_VERIFICATION_FAILED, 0),
+                !project_machines(summary, section.machines.start, records, @mutable machines[0..section.machines.count], 0) ->
+                    empty_verified_envelope(STORE_MISS_MACHINE_SUMMARY_RECORD_MISMATCH, 0),
+                _ -> {
+                    frame.header = |imp|::ImportedInterfaceHeader {
+                        package_id: package_id,
+                        program_fingerprint: section.commitments.semantic.program_fingerprint,
+                        abi_hash: section.commitments.abi_hash,
+                        content_sha256: section.commitments.content_sha256,
+                        decl_start: 0,
+                        decl_count: section.decls.count,
+                        machine_start: 0,
+                        machine_count: section.machines.count
+                    };
+                    frame
+                }
+            }
+        }
     }
+}
 
-    machine records_equal(
-        left: |imp|::ImportedMachineSummary,
-        right: |imp|::ImportedMachineSummary
-    ) -> bool
-        reaches none {
-        left.decl_id == right.decl_id && left.reaches_mask == right.reaches_mask && left.write_frame == right.write_frame && left.ret_lo == right.ret_lo
-            && left.ret_hi == right.ret_hi && left.abi_hash == right.abi_hash && left.crashes_mask == right.crashes_mask && left.flags == right.flags
-            && left.frame_bytes == right.frame_bytes && left.code_offset == right.code_offset && bytes32_eq(left.content_sha256, right.content_sha256)
-    }
-
-    machine check_loop(
-        summary_machines: @[|imp|::ImportedMachineSummary],
-        aligned_machines: @[|imp|::ImportedMachineSummary],
-        out_machines: @mutable [|imp|::ImportedMachineSummary],
-        index: u64
-    ) -> MachineParityResult
-        reaches none
-        requires summary_machines.length == aligned_machines.length && summary_machines.length <= out_machines.length && index <= summary_machines.length
-        terminates by summary_machines.length - index {
-        transition index < summary_machines.length {
-            false -> MachineParityResult {
-                    status: STORE_OK,
-                    mismatch_index: 0u64,
-                    projected_count: index
-                },
-            true -> {
-                let s_rec: |imp|::ImportedMachineSummary = summary_machines[index];
-                let a_rec: |imp|::ImportedMachineSummary = aligned_machines[index];
-                match records_equal(s_rec, a_rec) {
-                    false -> MachineParityResult {
-                            status: STORE_MISS_MACHINE_SUMMARY_RECORD_MISMATCH,
-                            mismatch_index: index,
-                            projected_count: 0u64
-                        },
-                    true -> {
-                        out_machines[index] = a_rec;
-                        check_loop(summary_machines, aligned_machines, out_machines, index + 1u64)
+machine project_declarations(
+    summary: @[u8],
+    pos: u64,
+    names: @[|prefix|::IdentitySlot],
+    out: @mutable [|imp|::ImportedPublicDeclaration],
+    i: u64
+) -> bool
+    requires i <= out.length
+    terminates by out.length - i {
+    transition {
+        i == out.length -> true,
+        pos > U64_MAX - |rows|::DECL_BYTES -> false,
+        _ -> {
+            let value: |rows|::ReadDecl = |rows|::read_decl(summary, pos);
+            let row: |rows|::PublicDeclSummary = value.row;
+            let n: u64 = row.name_index as u64;
+            transition {
+                !value.ok || n >= names.length || !|imp|::imported_decl_kind_valid(row.kind) -> false,
+                _ -> {
+                    let name: |prefix|::IdentitySlot = names[n];
+                    transition name.start < name.end && name.end <= summary.length && name.end <= U64_MAX - STORE_HEADER_BYTES {
+                        false -> false,
+                        true -> {
+                            out[i] = |imp|::ImportedPublicDeclaration {
+                                decl_id: row.decl_id,
+                                kind: row.kind,
+                                flags: row.flags,
+                                abi_hash: row.abi_hash,
+                                name_start: STORE_HEADER_BYTES + name.start,
+                                name_len: name.end - name.start
+                            };
+                            project_declarations(summary, pos + |rows|::DECL_BYTES, names, out, i + 1)
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+machine project_machines(
+    summary: @[u8],
+    pos: u64,
+    records: @[|sec6|::MachineSummary],
+    out: @mutable [|imp|::ImportedMachineSummary],
+    i: u64
+) -> bool
+    requires i <= out.length
+    terminates by out.length - i {
+    transition {
+        i == out.length -> true,
+        i >= records.length || pos > U64_MAX - |sec6|::MACHINE_ENTRY_BYTES || pos > summary.length || summary.length - pos < |sec6|::MACHINE_ENTRY_BYTES ->
+            false,
+        _ -> {
+            let row: |sec6|::MachineSummary = records[i];
+            out[i] = |imp|::ImportedMachineSummary {
+                decl_id: row.decl_id,
+                reaches_mask: row.reaches_mask,
+                write_frame: row.write_frame,
+                ret_lo: row.ret_lo,
+                ret_hi: row.ret_hi,
+                abi_hash: row.abi_hash,
+                crashes_mask: row.crashes_mask,
+                flags: row.flags,
+                frame_bytes: row.frame_bytes,
+                code_offset: row.code_offset,
+                content_sha256: |sec6|::read_machine_entry(summary, pos).content_digest
+            };
+            project_machines(summary, pos + |sec6|::MACHINE_ENTRY_BYTES, records, out, i + 1)
         }
     }
 }
