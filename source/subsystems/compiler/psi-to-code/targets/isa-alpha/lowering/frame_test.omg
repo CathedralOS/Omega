@@ -7948,11 +7948,11 @@ machine test_returned_literal_addresses()
             crash Trap;
         },
         true -> {
-            output[31] = 0;
+            output[|tape|::ENTRY_STUB_BYTES] = 0;
             require_true(|encoding|::encode(@program, @mutable output[..size - 1]) in |encoding|::Outcome::BufferTooSmall);
-            require_true(output[31] == 0);
+            require_true(output[|tape|::ENTRY_STUB_BYTES] == 0);
             require_true(|encoding|::encode(@program, @mutable output[..size]) in |encoding|::Outcome::Ready);
-            require_true(output[31] == |tape|::TRAP);
+            require_true(output[|tape|::ENTRY_STUB_BYTES] == |tape|::TRAP);
             check_result(@output[..size]);
         }
     };
@@ -7962,14 +7962,14 @@ machine test_returned_literal_addresses()
     program.instructions[6].literal = |literals|::Span { start: 3, length: 0 };
     require_true(|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Ready);
     program.instructions[6].literal.length = 1;
-    output[31] = 0;
+    output[|tape|::ENTRY_STUB_BYTES] = 0;
     require_true(|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Unsupported);
     program.instructions[6].literal.start = 18446744073709551615u64;
     require_true(|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Unsupported);
     program.instructions[6].literal.start = 2;
     program.literals.count = program.literals.bytes.length + 1;
     require_true(|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Unsupported);
-    require_true(output[31] == 0);
+    require_true(output[|tape|::ENTRY_STUB_BYTES] == 0);
 
     // Split off the last helper. Its pool now starts at the end of the
     // first batch, and the pending call must jump past its own data.
@@ -8008,7 +8008,7 @@ machine test_returned_literal_addresses()
     match |link|::append(@program, 2, 3, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
         |link|::Outcome::Ready { progress } -> {
             require_true(symbols[2].address == prior.length +| 2);
-            transition progress.length <= output.length {
+            match progress.length <= output.length {
                 true -> check_result(@output[..progress.length]),
                 false -> {
                     crash Trap;
