@@ -10,24 +10,6 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {source_analysis}/layout/ordering.omg;
 
-machine find_type_index_loop(
-    rows: @[|structural|::StructuralRow],
-    type_index: u64,
-    count: u64,
-    type_id: u64
-) -> u64
-    requires count <= rows.length, type_index <= count
-    terminates by count - type_index {
-    match type_index < count {
-        false -> count,
-        true ->
-            match rows[type_index].header.type_id == type_id {
-                true -> type_index,
-                false -> find_type_index_loop(rows, type_index + 1u64, count, type_id)
-            }
-    }
-}
-
 public machine lookup_field_type_shape(
     field_type: |sfield|::FieldType,
     rows: @[|structural|::StructuralRow],
@@ -44,7 +26,7 @@ public machine lookup_field_type_shape(
         |sfield|::FieldType::BoundedInteger { bounds } -> |geometry|::field(bounds.integer_type),
         |sfield|::FieldType::AtomicBoundedInteger { bounds } -> |geometry|::field(bounds.integer_type),
         |sfield|::FieldType::Structural { type_id } -> {
-            let type_index: u64 = find_type_index_loop(rows, 0u64, type_count, type_id);
+            let type_index: u64 = |structural|::structural_type_position(@rows[..type_count], type_id);
             match type_index < type_count {
                 true -> shapes[type_index],
                 false -> |geometry|::Shape { .. }
@@ -126,7 +108,7 @@ machine measure_fields(
                                         next.live_fields = 1;
                                         next.first_is_nonzero_ref = match field.field_type {
                                             |sfield|::FieldType::Structural { type_id } -> {
-                                                let type_index: u64 = find_type_index_loop(rows, 0, type_count, type_id);
+                                                let type_index: u64 = |structural|::structural_type_position(@rows[..type_count], type_id);
                                                 type_index < type_count && rows[type_index].header.shape.shape_tag == |stype|::TAG_REFERENCE
                                             },
                                             _ -> false
@@ -345,7 +327,7 @@ machine has_primitive_leaf(
                     transition array.element == 0 {
                         true -> false,
                         false -> {
-                            let element: u64 = find_type_index_loop(rows, 0, rows.length, array.element);
+                            let element: u64 = |structural|::structural_type_position(rows, array.element);
                             has_primitive_leaf(semantic, rows, element, remaining - 1)
                         }
                     }
@@ -374,7 +356,7 @@ machine compute_type_shape_tag(
             }
         },
         tag == |stype|::TAG_REFERENCE -> {
-            let referent: u64 = find_type_index_loop(rows, 0, type_count, row.target_type);
+            let referent: u64 = |structural|::structural_type_position(@rows[..type_count], row.target_type);
             transition {
                 referent >= type_count -> |geometry|::Shape { .. },
                 !is_primitive(rows[referent].header.shape.shape_tag) -> |geometry|::reference(false),
@@ -433,7 +415,7 @@ machine compute_type_shape_tag(
         },
         tag == |stype|::TAG_FIXED_ARRAY -> {
             let array: LiteralArray = read_literal_array(semantic, row);
-            let element: u64 = find_type_index_loop(rows, 0, type_count, array.element);
+            let element: u64 = |structural|::structural_type_position(@rows[..type_count], array.element);
             transition {
                 array.element == 0 || element >= type_count -> |geometry|::Shape { .. },
                 shapes[element].ok -> |geometry|::fixed_array(shapes[element], array.length, row.header.type_id),

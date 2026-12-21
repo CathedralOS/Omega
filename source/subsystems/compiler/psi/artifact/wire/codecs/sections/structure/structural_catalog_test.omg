@@ -61,6 +61,33 @@ public machine test_structural_catalog_boundaries()
     require_true(empty.status == |codec|::CODEC_OK && empty.type_count == 0 && empty.next == 4);
 }
 
+public machine test_structural_type_position_uses_active_rows()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap {
+    mutable rows: [|catalog|::StructuralRow; 5];
+    rows[0].header.type_id = 1;
+    rows[1].header.type_id = 2;
+    rows[2].header.type_id = 7;
+    rows[3].header.type_id = 256;
+    rows[4].header.type_id = 18446744073709551615;
+    require_true(|catalog|::structural_type_position(@rows[..0], 1) == 0);
+    require_true(|catalog|::structural_type_position(@rows[..], 0) == rows.length);
+    require_true(|catalog|::structural_type_position(@rows[..], 1) == 0);
+    require_true(|catalog|::structural_type_position(@rows[..], 2) == 1);
+    require_true(|catalog|::structural_type_position(@rows[..], 3) == rows.length);
+    require_true(|catalog|::structural_type_position(@rows[..], 7) == 2);
+    require_true(|catalog|::structural_type_position(@rows[..2], 256) == 2);
+    require_true(|catalog|::structural_type_position(@rows[..], 256) == 3);
+    require_true(|catalog|::structural_type_position(@rows[..], 18446744073709551615) == 4);
+
+    // Before admission a row can sit outside the ordered search range.
+    rows[0].header.type_id = 50;
+    rows[1].header.type_id = 99;
+    rows[3].header.type_id = 3;
+    require_true(|catalog|::structural_type_position(@rows[..], 3) == 3);
+    require_true(|catalog|::structural_type_position(@rows[..], 1) == rows.length);
+}
+
 public machine test_structural_type_id_order()
     satisfies StructuralCatalogTests::run
     crashes? Trap {
