@@ -431,3 +431,133 @@ fn stored_integer_and_boolean_width_mismatch_rejected() {
         .is_err()
     );
 }
+
+#[test]
+fn private_entry_ram_rejects_additional_input_qualifications_and_ambiguous_schemas() {
+    let mut parameter = terminal_psi::StructuralParameterDeclaration {
+        place: PlaceId::new(1).unwrap(),
+        position: 0,
+        structural_type: StructuralTypeId::new(1).unwrap(),
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access: terminal_psi::StructuralAccess::SharedBorrow,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    assert!(parameter_allows_private_entry_ram(&parameter));
+
+    parameter
+        .additional_input_qualifications
+        .push(terminal_psi::StructuralPathQualification {
+            path: Vec::new(),
+            domain: StructuralDomainId::new(1).unwrap(),
+        });
+    assert!(
+        !parameter_allows_private_entry_ram(&parameter),
+        "additional input qualifications cannot be established from raw private entry RAM"
+    );
+
+    let module = record(&[StructuralFieldType::Scalar(ScalarType::Boolean)], vec![]);
+    let schema = module.types.structural_types[0].clone();
+    assert_eq!(
+        unique_schema_declaration(std::slice::from_ref(&schema), schema.id),
+        Some(&schema)
+    );
+    assert_eq!(
+        unique_schema_declaration(&[schema.clone(), schema.clone()], schema.id),
+        None,
+        "duplicate schema declarations must fail closed"
+    );
+}
+
+#[test]
+fn initialize_record_rejects_erased_lifetimes_cleanup_quotient_and_duplicate_field_ids() {
+    let base = record(
+        &[
+            StructuralFieldType::Scalar(ScalarType::Boolean),
+            StructuralFieldType::Scalar(ScalarType::Boolean),
+        ],
+        vec![],
+    );
+    let catalog = terminal_codec::ClosedTypeCatalog::default();
+
+    let mut erased_lifetimes = base.clone();
+    erased_lifetimes.types.structural_types[0].has_erased_lifetimes = true;
+    assert_eq!(
+        initialize_record(
+            &erased_lifetimes,
+            &catalog,
+            &erased_lifetimes.types.structural_types,
+            &erased_lifetimes.types.structural_types[0],
+            &[],
+            &[1, 1],
+        )
+        .unwrap_err(),
+        "private entry RAM requires checked no-code cleanup custody"
+    );
+
+    let mut nominal_cleanup = base.clone();
+    nominal_cleanup.types.structural_types[0].nominal_cleanup =
+        Some(terminal_psi::NominalCleanupSelection {
+            declaration: terminal_psi::NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
+            cleanup_machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+        });
+    assert_eq!(
+        initialize_record(
+            &nominal_cleanup,
+            &catalog,
+            &nominal_cleanup.types.structural_types,
+            &nominal_cleanup.types.structural_types[0],
+            &[],
+            &[1, 1],
+        )
+        .unwrap_err(),
+        "private entry RAM requires checked no-code cleanup custody"
+    );
+
+    let mut quotient = base.clone();
+    quotient.types.structural_types[0].quotient_carrier = Some(StructuralTypeId::new(9).unwrap());
+    assert_eq!(
+        initialize_record(
+            &quotient,
+            &catalog,
+            &quotient.types.structural_types,
+            &quotient.types.structural_types[0],
+            &[],
+            &[1, 1],
+        )
+        .unwrap_err(),
+        "private entry RAM does not establish declaration predicates"
+    );
+
+    let mut duplicate_field_id = base;
+    if let StructuralTypeShape::Record { fields, storage } =
+        &mut duplicate_field_id.types.structural_types[0].shape
+    {
+        *storage = StructuralRecordStorage::Authored(semantic_vocabulary::AuthoredRecordStorage {
+            byte_size: 2,
+            byte_alignment: 1,
+        });
+        fields[0].storage = Some(semantic_vocabulary::AuthoredFieldStorage::Scalar {
+            byte_offset: 0,
+            stored_scalar: None,
+        });
+        fields[1].storage = Some(semantic_vocabulary::AuthoredFieldStorage::Scalar {
+            byte_offset: 1,
+            stored_scalar: None,
+        });
+        fields[1].id = fields[0].id;
+    }
+    assert_eq!(
+        initialize_record(
+            &duplicate_field_id,
+            &catalog,
+            &duplicate_field_id.types.structural_types,
+            &duplicate_field_id.types.structural_types[0],
+            &[],
+            &[1, 1],
+        )
+        .unwrap_err(),
+        "private entry RAM record repeats a field identity"
+    );
+}

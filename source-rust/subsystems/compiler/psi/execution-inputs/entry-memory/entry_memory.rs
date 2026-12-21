@@ -158,10 +158,7 @@ pub fn admit_private_entry_ram(
     }
     let parameter = terminal_semantics::access_view_input_parameter(module, &recipe.input)
         .map_err(|reason| format!("private entry RAM row has invalid ingress: {reason:?}"))?;
-    if !parameter.qualifications.is_empty()
-        || !parameter.projected_qualifications.is_empty()
-        || parameter.multiplicity == terminal_psi::StructuralMultiplicity::Linear
-    {
+    if !parameter_allows_private_entry_ram(parameter) {
         return Err("private entry RAM does not supply qualifications or linear custody".into());
     }
     if !layouts.target_facts().little_endian {
@@ -203,19 +200,8 @@ pub fn admit_private_entry_ram(
             "private entry RAM requires the complete nonempty bounded schema extent".into(),
         );
     }
-    let schema = plan
-        .schema
-        .get()
-        .checked_sub(1)
-        .and_then(|slot| usize::try_from(slot).ok())
-        .and_then(|slot| declarations.get(slot))
-        .filter(|declaration| declaration.id == plan.schema)
-        .or_else(|| {
-            declarations
-                .iter()
-                .find(|declaration| declaration.id == plan.schema)
-        })
-        .ok_or("private entry RAM schema declaration is missing")?;
+    let schema = unique_schema_declaration(&declarations, plan.schema)
+        .ok_or("private entry RAM schema declaration is missing or ambiguous")?;
     // A source field stays fixed only if the selected placement precludes
     // every changing transfer on that slot. Its correspondence supplies
     // the field identity used in the original record's requirements.
@@ -282,6 +268,28 @@ pub fn admit_private_entry_ram(
     })
 }
 
+fn parameter_allows_private_entry_ram(
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+) -> bool {
+    parameter.qualifications.is_empty()
+        && parameter.projected_qualifications.is_empty()
+        && parameter.additional_input_qualifications.is_empty()
+        && parameter.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+}
+
+fn unique_schema_declaration(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    schema_id: StructuralTypeId,
+) -> Option<&terminal_psi::StructuralTypeDeclaration> {
+    let mut matches = declarations
+        .iter()
+        .filter(|declaration| declaration.id == schema_id);
+    match (matches.next(), matches.next()) {
+        (Some(declaration), None) => Some(declaration),
+        _ => None,
+    }
+}
+
 fn sorted_slice_contains<T: Ord>(items: &[T], needle: &T) -> bool {
     let Some(first) = items.first() else {
         return false;
@@ -344,11 +352,13 @@ fn initialize_record(
     };
     if !schema.no_code_affine_cleanup
         || schema.owns_linear_claim
+        || schema.has_erased_lifetimes
+        || schema.nominal_cleanup.is_some()
         || schema.multiplicity == terminal_psi::StructuralMultiplicity::Linear
     {
         return Err("private entry RAM requires checked no-code cleanup custody".into());
     }
-    if schema.scalar_restriction.is_some() {
+    if schema.scalar_restriction.is_some() || schema.quotient_carrier.is_some() {
         return Err("private entry RAM does not establish declaration predicates".into());
     }
     let mut initialized = vec![0u64; contents.len().div_ceil(64)];
@@ -500,6 +510,15 @@ fn initialize_record(
         });
         for pos in start..end {
             initialized[pos >> 6] |= 1u64 << (pos & 63);
+        }
+    }
+    if initializers.len() > 1 {
+        let mut field_ids: Vec<_> = initializers.iter().map(|row| row.field).collect();
+        if !field_ids.windows(2).all(|pair| pair[0] < pair[1]) {
+            field_ids.sort_unstable();
+            if field_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err("private entry RAM record repeats a field identity".into());
+            }
         }
     }
     for (word_idx, &word) in initialized.iter().enumerate() {
