@@ -472,7 +472,7 @@ machine fail() reaches none crashes? Trap {
 
 public machine main()
 reaches |vm|::OsPageMemory, |process|::StandardOutput
-crashes? Trap crashes? Abort {
+crashes? Trap {
     transition |vm|::VirtualMemoryHost::try_allocate(18446744073709551615u64) {
         |vm|::VirtualMemoryResult::Ok { extent } -> drop_unexpected_ok(move extent),
         |vm|::VirtualMemoryResult::Failed { code } -> drop_failed(code)
@@ -480,31 +480,22 @@ crashes? Trap crashes? Abort {
 
     machine drop_failed(_code: i32)
     reaches |vm|::OsPageMemory, |process|::StandardOutput
-    crashes? Trap crashes? Abort {
+    crashes? Trap {
         alloc_real(true);
     }
 
     machine drop_unexpected_ok(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
     reaches |vm|::OsPageMemory, |process|::StandardOutput
-    crashes? Trap crashes? Abort {
+    crashes? Trap {
         |vm|::VirtualMemoryHost::deallocate(move storage);
         alloc_real(false);
     }
 
     machine alloc_real(zero_refused: bool)
     reaches |vm|::OsPageMemory, |process|::StandardOutput
-    crashes? Trap crashes? Abort {
-        transition |vm|::VirtualMemoryHost::try_allocate(8192u64) {
-            |vm|::VirtualMemoryResult::Ok { extent } ->
-                run_with_storage(move extent, zero_refused),
-            |vm|::VirtualMemoryResult::Failed { code } -> drop_alloc_fail(code)
-        }
-
-        machine drop_alloc_fail(_code: i32)
-        reaches none
-        crashes? Trap {
-            fail();
-        }
+    crashes? Trap {
+        let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |vm|::allocate(8192u64);
+        run_with_storage(move storage, zero_refused);
     }
 
     machine run_with_storage(
@@ -512,7 +503,7 @@ crashes? Trap crashes? Abort {
         zero_refused: bool
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
-    crashes? Trap crashes? Abort {
+    crashes? Trap {
         transition storage.length >= 8192u64 {
             true -> exercise(move storage, zero_refused),
             false -> drop_and_fail(move storage)
@@ -520,7 +511,7 @@ crashes? Trap crashes? Abort {
     }
 
     machine drop_and_fail(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
-    reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
+    reaches |vm|::OsPageMemory crashes? Trap {
         |vm|::VirtualMemoryHost::deallocate(move storage);
         fail();
     }
@@ -530,7 +521,7 @@ crashes? Trap crashes? Abort {
         zero_refused: bool
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
-    crashes? Trap crashes? Abort {
+    crashes? Trap {
         let orig_len: u64 = storage.length;
         mutable byte_run: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> =
             |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
@@ -691,9 +682,9 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
 
-public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
+public machine main() reaches |vm|::OsPageMemory crashes? Trap {
     let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |vm|::VirtualMemoryHost::allocate(4096u64);
+        |vm|::allocate(4096u64);
     let r: |run|::Run<u32 in PagePlacement, u32> in |run|::Run::Live<u32 in PagePlacement, u32> =
         |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
     let _s: @[u32] = |run|::Run::as_slice(@r);
@@ -744,9 +735,9 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
 
-public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
+public machine main() reaches |vm|::OsPageMemory crashes? Trap {
     let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |vm|::VirtualMemoryHost::allocate(4096u64);
+        |vm|::allocate(4096u64);
     let r: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> =
         |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
     let _leaked: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
@@ -795,9 +786,9 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
 
-public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
+public machine main() reaches |vm|::OsPageMemory crashes? Trap {
     let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |vm|::VirtualMemoryHost::allocate(4096u64);
+        |vm|::allocate(4096u64);
     let r: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> =
         |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
     let ro: @[u8] = |run|::Run::as_slice(@r);

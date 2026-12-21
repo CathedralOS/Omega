@@ -127,7 +127,7 @@ public machine classify_library_kind(
                     let is_vm_alloc: bool = scalar_count == 1u64 && structural_count == 0u64 && (|model|::text_slice_equals_bytes(
                         text_pool,
                         path,
-                        "virtual_memory.omg::VirtualMemoryHost::allocate"
+                        "virtual_memory.omg::allocate"
                     ) || |model|::text_slice_equals_bytes(text_pool, path, "virtual_memory.omg::VirtualMemoryHost::try_allocate"));
                     transition is_vm_alloc {
                         true -> LibraryKindMatch {

@@ -53,69 +53,6 @@ public Wasm64FreestandingVirtualMemory satisfies |vm|::VirtualMemoryHost {
         }
     }
 
-    machine allocate(
-        byte_count: u64
-    ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-        reaches |vm|::OsPageMemory
-        ensures result.length >= byte_count
-        crashes? Trap {
-        let aligned: u64 = round_up_64k(byte_count);
-        transition aligned >= byte_count && aligned >= 65536u64 {
-            true -> grow_or_trap(byte_count, aligned),
-            false -> trap_alloc(byte_count)
-        }
-
-        machine grow_or_trap(
-            byte_count: u64,
-            aligned: u64
-        ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-            requires aligned >= byte_count, aligned >= 65536u64
-            reaches |vm|::OsPageMemory
-            ensures result.length >= byte_count
-            crashes? Trap {
-            let pages: u64 = aligned / 65536u64;
-            let old_pages: i64 = |wasm_prim|::WasmMemory::grow_pages(pages);
-            transition old_pages > 0i64 {
-                true -> check_fit(byte_count, old_pages as u64, aligned),
-                false -> trap_alloc(byte_count)
-            }
-        }
-
-        machine check_fit(
-            byte_count: u64,
-            old_pages: u64,
-            aligned: u64
-        ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-            requires aligned >= byte_count, old_pages >= 1u64, aligned >= 65536u64
-            ensures result.length >= byte_count
-            crashes? Trap {
-            transition old_pages <= 281474976710655u64 && (old_pages * 65536u64) <= 18446744073709551615u64 - aligned {
-                true -> build_ok(byte_count, old_pages * 65536u64, aligned),
-                false -> trap_alloc(byte_count)
-            }
-        }
-
-        machine build_ok(
-            byte_count: u64,
-            base_u64: u64,
-            aligned: u64
-        ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-            requires aligned >= byte_count, base_u64 >= 65536u64, aligned >= 65536u64, aligned <= 18446744073709551615u64 - base_u64
-            ensures result.length >= byte_count
-            crashes? Trap {
-            let base_addr: address = base_u64 as address;
-            |extent|::OsPageExtentProvider::grant(|extent|::Extent { base: base_addr, length: aligned }) as + Granted + Vacant
-        }
-
-        machine trap_alloc(
-            byte_count: u64
-        ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-            ensures result.length >= byte_count
-            crashes? Trap {
-            crash Trap;
-        }
-    }
-
     machine deallocate(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
     )

@@ -295,8 +295,7 @@ fn library_kind(path: &str, scalars: usize, structures: usize) -> Option<(Alloca
             Some((AllocationKind::CollectionGrowth, 4))
         }
         (
-            "virtual_memory.omg::VirtualMemoryHost::allocate"
-            | "virtual_memory.omg::VirtualMemoryHost::try_allocate",
+            "virtual_memory.omg::allocate" | "virtual_memory.omg::VirtualMemoryHost::try_allocate",
             1,
             0,
         ) => Some((AllocationKind::VirtualMemory, 1)),
@@ -334,7 +333,7 @@ mod tests {
             Some((AllocationKind::Bump, 1))
         );
         assert_eq!(
-            library_kind("virtual_memory.omg::VirtualMemoryHost::allocate", 1, 0),
+            library_kind("virtual_memory.omg::allocate", 1, 0),
             Some((AllocationKind::VirtualMemory, 1))
         );
         assert_eq!(

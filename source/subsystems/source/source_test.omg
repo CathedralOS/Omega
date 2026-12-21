@@ -546,11 +546,7 @@ public machine test_canonical_analysis_wire_and_rules_twins(
     );
     require_true(sparse_out.finding_count == 0u32);
 
-    let vm_alloc_path: |an_model|::TextSlice = push_pool_text(
-        @mutable workspace.text_pool[..],
-        @mutable pool_used,
-        "virtual_memory.omg::VirtualMemoryHost::allocate"
-    );
+    let vm_alloc_path: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "virtual_memory.omg::allocate");
     mutable argument_bytes: [u8; 12];
     argument_bytes[0] = 1;
     argument_bytes[4] = 100;

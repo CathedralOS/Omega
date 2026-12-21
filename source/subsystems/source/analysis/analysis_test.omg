@@ -2243,7 +2243,7 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
     let p_cont_try: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "container.omg::try_grow_with_bump");
     let p_cont_grow: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "container.omg::grow_with_bump");
     let p_bump_try: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "bump/bump.omg::try_allocate");
-    let p_vm_alloc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "virtual_memory.omg::VirtualMemoryHost::allocate");
+    let p_vm_alloc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "virtual_memory.omg::allocate");
     let p_bump_alloc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "bump/bump.omg::allocate");
     let p_user_alloc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "user.omg::allocate");
     let p_wrong_shape: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "container.omg::try_grow_with_bump");
