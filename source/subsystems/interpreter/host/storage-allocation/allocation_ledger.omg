@@ -11,6 +11,7 @@ public const LEDGER_ERR_UNKNOWN_FREE: u8 = 4u8;
 public const LEDGER_ERR_DOUBLE_FREE: u8 = 5u8;
 public const LEDGER_ERR_IN_EMULATED_SPAN: u8 = 6u8;
 public const LEDGER_ERR_PAGE_LIMIT: u8 = 7u8;
+public const LEDGER_ERR_MAPPING_EXTENT: u8 = 8u8;
 
 public const WASM_PAGE_BYTES: u64 = 65536u64;
 public const WASM32_MAX_PAGES: u64 = 4096u64;
@@ -712,6 +713,50 @@ public machine release(
                             let entry: AllocationEntry = allocs[pos];
                             transition entry.address != address {
                                 true -> LEDGER_ERR_UNKNOWN_FREE,
+                                false -> {
+                                    transition entry.retired {
+                                        true -> LEDGER_ERR_DOUBLE_FREE,
+                                        false -> {
+                                            allocs[pos] = AllocationEntry {
+                                                address: entry.address,
+                                                length: entry.length,
+                                                issuer: entry.issuer,
+                                                retired: true
+                                            };
+                                            LEDGER_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `AllocationValues::release_mapping`: requires exact base and mapped
+// extent before retiring the allocation without recycling its address.
+public machine release_mapping(
+    allocs: @mutable [AllocationEntry],
+    alloc_count: u64,
+    address: u64,
+    length: u64
+) -> u8 {
+    match alloc_count <= allocs.length {
+        false -> LEDGER_ERR_UNKNOWN_FREE,
+        true -> {
+            let pos: u64 = find_alloc_exact(@allocs[..], alloc_count, address);
+            transition pos < alloc_count && pos < allocs.length {
+                false -> LEDGER_ERR_UNKNOWN_FREE,
+                true -> {
+                    let entry: AllocationEntry = allocs[pos];
+                    transition entry.address != address {
+                        true -> LEDGER_ERR_UNKNOWN_FREE,
+                        false -> {
+                            transition entry.length != length {
+                                true -> LEDGER_ERR_MAPPING_EXTENT,
                                 false -> {
                                     transition entry.retired {
                                         true -> LEDGER_ERR_DOUBLE_FREE,

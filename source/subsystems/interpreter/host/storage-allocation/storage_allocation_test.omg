@@ -1027,6 +1027,102 @@ public machine test_virtual_memory_selection_signature_and_ledger_wired_dispatch
         1u64
     );
     require_true(ok_linux.status == |bsv|::VM_EFF_OK_SIGNED && ok_linux.signed_result == 16i64 && ok_linux.next_state.alloc_count == 1u64);
+    // Linux/Darwin munmap reject null address and zero length without freeing, and reject partial extent mismatch.
+    let linux_null_unmap: |bsv|::VirtualMemoryEffectOutcome = |bsv|::handle_virtual_memory_effect(
+        |bsv|::VM_OP_LINUX_MUNMAP,
+        true,
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        64u64,
+        0i64,
+        0i64,
+        0i64,
+        0i64,
+        ok_linux.next_state,
+        @mutable allocs[..],
+        @hosts[..],
+        1u64
+    );
+    require_true(linux_null_unmap.status == |bsv|::VM_EFF_OK_SIGNED && linux_null_unmap.signed_result == -22i64);
+    let linux_zero_unmap: |bsv|::VirtualMemoryEffectOutcome = |bsv|::handle_virtual_memory_effect(
+        |bsv|::VM_OP_LINUX_MUNMAP,
+        true,
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        16u64,
+        0u64,
+        0i64,
+        0i64,
+        0i64,
+        0i64,
+        ok_linux.next_state,
+        @mutable allocs[..],
+        @hosts[..],
+        1u64
+    );
+    require_true(linux_zero_unmap.status == |bsv|::VM_EFF_OK_SIGNED && linux_zero_unmap.signed_result == -22i64);
+    let darwin_null_unmap: |bsv|::VirtualMemoryEffectOutcome = |bsv|::handle_virtual_memory_effect(
+        |bsv|::VM_OP_DARWIN_MUNMAP,
+        true,
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        64u64,
+        0i64,
+        0i64,
+        0i64,
+        0i64,
+        ok_linux.next_state,
+        @mutable allocs[..],
+        @hosts[..],
+        1u64
+    );
+    require_true(darwin_null_unmap.status == |bsv|::VM_EFF_OK_SIGNED && darwin_null_unmap.signed_result == -1i64);
+    let darwin_zero_unmap: |bsv|::VirtualMemoryEffectOutcome = |bsv|::handle_virtual_memory_effect(
+        |bsv|::VM_OP_DARWIN_MUNMAP,
+        true,
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        16u64,
+        0u64,
+        0i64,
+        0i64,
+        0i64,
+        0i64,
+        ok_linux.next_state,
+        @mutable allocs[..],
+        @hosts[..],
+        1u64
+    );
+    require_true(darwin_zero_unmap.status == |bsv|::VM_EFF_OK_SIGNED && darwin_zero_unmap.signed_result == -1i64);
+    let partial_unmap: |bsv|::VirtualMemoryEffectOutcome = |bsv|::handle_virtual_memory_effect(
+        |bsv|::VM_OP_LINUX_MUNMAP,
+        true,
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        16u64,
+        32u64,
+        0i64,
+        0i64,
+        0i64,
+        0i64,
+        ok_linux.next_state,
+        @mutable allocs[..],
+        @hosts[..],
+        1u64
+    );
+    require_true(partial_unmap.status == |bsv|::VM_EFF_ERR_LEDGER && partial_unmap.ledger_err == |al|::LEDGER_ERR_MAPPING_EXTENT);
     let rel_linux: |bsv|::VirtualMemoryEffectOutcome = |bsv|::handle_virtual_memory_effect(
         |bsv|::VM_OP_LINUX_MUNMAP,
         true,
@@ -1106,6 +1202,25 @@ public machine test_virtual_memory_selection_signature_and_ledger_wired_dispatch
         3u64
     );
     require_true(win_alloc.status == |bsv|::VM_EFF_OK_UNSIGNED && win_alloc.unsigned_result == 80u64);
+    let win_null_free: |bsv|::VirtualMemoryEffectOutcome = |bsv|::handle_virtual_memory_effect(
+        |bsv|::VM_OP_WINDOWS_VIRTUAL_FREE,
+        true,
+        0u64,
+        0u64,
+        0u64,
+        3u64,
+        0u64,
+        0u64,
+        32768i64,
+        0i64,
+        0i64,
+        0i64,
+        win_alloc.next_state,
+        @mutable allocs[..],
+        @hosts[..],
+        3u64
+    );
+    require_true(win_null_free.status == |bsv|::VM_EFF_OK_SIGNED && win_null_free.signed_result == 0i64);
     let win_free: |bsv|::VirtualMemoryEffectOutcome = |bsv|::handle_virtual_memory_effect(
         |bsv|::VM_OP_WINDOWS_VIRTUAL_FREE,
         true,
