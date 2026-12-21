@@ -1,0 +1,8 @@
+data OD [copy] { incoming: u64; }
+machine f(owners: @mutable [OD], target: u64) -> u64 reaches none {
+    transition {
+        target >= owners.length -> 0,
+        _ -> owners[target].incoming - 1
+    }
+}
+machine main() -> u8 { 42 }

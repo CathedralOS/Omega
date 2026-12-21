@@ -1,0 +1,9 @@
+data OD [copy] { incoming: u64; }
+machine f(owners: @mutable [OD], a: u64, b: u64) -> u64 reaches none {
+    transition {
+        a >= owners.length || b >= owners.length -> 0,
+        owners[a].incoming == 0 -> 0,
+        _ -> owners[b].incoming - 1
+    }
+}
+machine main() -> u8 { 42 }

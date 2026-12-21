@@ -1,0 +1,20 @@
+data OD [copy] { incoming: u64; }
+machine f(owners: @mutable [OD], target: u64) -> u64 reaches none {
+    transition {
+        target >= owners.length -> 0,
+        owners[target].incoming == 0 -> 0,
+        _ -> {
+            let incoming: u64 = owners[target].incoming - 1;
+            owners[target].incoming = incoming;
+            incoming
+        }
+    }
+}
+machine main() -> u8 {
+    mutable owners: [OD; 2];
+    owners[1] = OD { incoming: 3u64 };
+    transition f(@mutable owners[..], 1u64) == 2u64 {
+        true -> 42,
+        false -> 1
+    }
+}
