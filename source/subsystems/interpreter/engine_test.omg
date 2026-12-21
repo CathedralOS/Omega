@@ -645,13 +645,13 @@ public machine test_launch_indexes_every_published_structural_type(
     let field: u64 = |publish|::push_name_bytes(@mutable input, "x");
     records(@mutable input, field, 0);
     launch(bufs, @mutable input, @mutable scratch, 257);
-    launch(bufs, @mutable input, @mutable scratch, 512);
+    launch(bufs, @mutable input, @mutable scratch, |catalog|::MAX_STRUCTURAL_TYPES);
 
-    // Offer enough bytes and ID scratch for a 513th row. The catalog
+    // Supply scratch for one more row than the catalog holds. It
     // must reject the count before attempting to decode its payload.
-    mutable ids: [u64; 513];
+    mutable ids: [u64; |catalog|::MAX_STRUCTURAL_TYPES + 1];
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 513);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], ids.length as u32);
     let overflow: |structural|::CatalogResult = |structural|::decode_structural_catalog(
         @bufs.semantic[..],
         0,
@@ -662,7 +662,7 @@ public machine test_launch_indexes_every_published_structural_type(
     );
     require_ok(overflow.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && overflow.type_count == 0);
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
-    summary.counts.structural_type_count = 513;
+    summary.counts.structural_type_count = ids.length;
     require_ok(|eng|::init(@bufs.semantic[..], @summary, @bufs.tables, 10000, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
 
     machine records(
@@ -670,10 +670,10 @@ public machine test_launch_indexes_every_published_structural_type(
         field: u64,
         i: u64
     )
-        requires i <= 512
-        terminates by 512 - i
+        requires i <= |catalog|::MAX_STRUCTURAL_TYPES
+        terminates by |catalog|::MAX_STRUCTURAL_TYPES - i
         crashes? Trap {
-        transition i < 512 {
+        transition i < |catalog|::MAX_STRUCTURAL_TYPES {
             false -> {},
             true -> {
                 let name: [u8; 4] = [
@@ -713,7 +713,7 @@ public machine test_launch_indexes_every_published_structural_type(
         scratch: @mutable |publish|::CanonicalPublishScratch,
         count: u64
     )
-        requires count > 0 && count <= 512
+        requires count > 0 && count <= |catalog|::MAX_STRUCTURAL_TYPES
         terminates?
         crashes? Trap {
         input.structural_type_count = count;
@@ -3569,7 +3569,18 @@ machine write_record_parameter(
     mode: u8
 ) {
     _ = |wire|::write_u32(writer, bytes, 1);
-    _ = |wire|::write_id(writer, bytes, 8);
+    write_formal(writer, bytes, 8, parameter_type, position, mode);
+}
+
+machine write_formal(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    place_id: u64,
+    parameter_type: u64,
+    position: u32,
+    mode: u8
+) {
+    _ = |wire|::write_id(writer, bytes, place_id);
     _ = |wire|::write_u32(writer, bytes, position);
     _ = |wire|::write_id(writer, bytes, parameter_type);
     _ = |wire|::write_u8(writer, bytes, |tags|::MULTIPLICITY_UNRESTRICTED);
@@ -5302,6 +5313,107 @@ machine write_value_return(
     };
     _ = |wire|::write_u32(writer, bytes, 0);
     _ = |wire|::write_bool(writer, bytes, false);
+}
+
+// An owned input and a separate context are distinct from the mutable
+// receiver used by Build. Return the first argument through the real frame.
+public machine test_record_function_binds_owned_context(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    bufs.tables.structural_types[0].header.type_id = 34;
+    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u64_type());
+    bufs.tables.structural_types[1].header.type_id = 31;
+    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    write_record_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0, scalar_u64_type());
+    bufs.tables.structural_types[2].header.type_id = 32;
+    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_OPAQUE;
+    bufs.tables.structural_types[2].header.shape.offset = 0;
+    let order: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |callable|::PARAMETER_KIND_STRUCTURAL);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |callable|::PARAMETER_KIND_STRUCTURAL);
+    let params: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_formal(@mutable writer, @mutable bufs.semantic[..], 7, 31, 0, |tags|::ACCESS_OWNED);
+    write_formal(@mutable writer, @mutable bufs.semantic[..], 8, 32, 1, |tags|::ACCESS_OWNED);
+    let borrowed: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_formal(@mutable writer, @mutable bufs.semantic[..], 7, 31, 0, |tags|::ACCESS_OWNED);
+    write_formal(@mutable writer, @mutable bufs.semantic[..], 8, 32, 1, |tags|::ACCESS_SHARED_BORROW);
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 0);
+    write_value_return(@mutable writer, @mutable bufs.semantic[..], true);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    bufs.tables.machines[0].contract.parameter_order_count = 2;
+    bufs.tables.machines[0].contract.parameter_order_start = order;
+    bufs.tables.machines[0].contract.structural_parameter_count = 2;
+    bufs.tables.machines[0].contract.structural_parameters_start = params;
+    bufs.tables.machines[0].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
+    bufs.tables.machines[0].contract.result_structural_type_id = 31;
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
+    summary.counts.structural_type_count = 3;
+    mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
+    input.contents.has_scalar = true;
+    input.contents.scalar = |st|::ScalarFieldOverride { field_id: 77, value: |vals|::u64_val(42), .. };
+    let length: u64 = writer.offset;
+    transition length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            input.context_type = 32;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
+            let context: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
+            require_ok(context.found && context.binding.type_id == 32 && context.binding.access == |tags|::ACCESS_OWNED);
+            require_ok(|st|::opaque_identity(@bufs.vm, context.binding) == 2);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(done.event in |eng|::RunEvent::CompleteNonUnit && bufs.vm.frame_depth == 0);
+            match bufs.vm.entry_result {
+                |st|::EntryResult::Structural { binding } -> {
+                    require_ok(binding.type_id == 31 && binding.access == |tags|::ACCESS_OWNED && binding.root_id != context.binding.root_id);
+                    let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
+                    let cell: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, binding.root_id, path);
+                    require_ok(cell.found && cell.val.lo == 42);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
+            let empty: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
+            require_ok(empty.found && |st|::opaque_identity(@bufs.vm, empty.binding) == 0);
+            bufs.tables.machines[0].contract.erased_proof_formal_count = 1;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            bufs.tables.machines[0].contract.erased_proof_formal_count = 0;
+            bufs.tables.structural_types[1].header.owns_linear_claim = true;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            bufs.tables.structural_types[1].header.owns_linear_claim = false;
+            bufs.tables.structural_types[2].header.shape.declares_requires = true;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            bufs.tables.structural_types[2].header.shape.declares_requires = false;
+            bufs.tables.structural_types[2].header.shape.offset = bufs.tables.structural_types[1].header.shape.offset;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            bufs.tables.structural_types[2].header.shape.offset = 0;
+            input.context_type = 31;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            input.context_type = 32;
+            bufs.tables.machines[0].contract.structural_parameters_start = borrowed;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(bufs.vm.entry_result in |st|::EntryResult::Absent && bufs.vm.frame_depth == 0);
+        }
+    }
 }
 
 public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
