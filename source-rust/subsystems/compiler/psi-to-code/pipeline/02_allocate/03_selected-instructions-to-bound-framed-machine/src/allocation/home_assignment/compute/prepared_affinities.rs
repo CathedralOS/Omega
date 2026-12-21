@@ -212,6 +212,11 @@ impl PreparedAffinities {
     }
 }
 
+pub(super) fn copy_weight(affinity: &CopyAffinity, depths: &[u32]) -> u16 {
+    let depth = depths.get(affinity.block.0 as usize).copied().unwrap_or(0);
+    1 << depth.min(4)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,9 +269,4 @@ mod tests {
         assert_eq!(prepared.entry_view(1), None);
         assert_eq!(prepared.entry_view(2), None);
     }
-}
-
-pub(super) fn copy_weight(affinity: &CopyAffinity, depths: &[u32]) -> u16 {
-    let depth = depths.get(affinity.block.0 as usize).copied().unwrap_or(0);
-    1 << depth.min(4)
 }
