@@ -109,6 +109,11 @@ public data ConstDeclEntry [copy] {
     initializer: |rel|::PageHandle;
 }
 
+public data ConstPassOutcome [copy] {
+    advanced: u64;
+    waiting: bool8;
+}
+
 public machine is_ok(
     prepared: @|pside|::PreparedSyntaxSideTable
 ) -> bool8 {
@@ -4740,8 +4745,28 @@ public machine prepare_constants(
     declarations: @mutable [ConstDeclEntry],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
-    index_declarations(declarations, 0, prepared);
-    evaluate(tables, resolved, typed, @declarations[..], 0, prepared)
+    _ = prepare_constants_pass(tables, resolved, typed, declarations, prepared, false);
+}
+
+// Evaluate one page's constants. When allow_external_wait is true, a refusal
+// caused solely by an unvisited constant declared on another page clears the
+// refusal and resets in-progress constants on this page so a later batch round
+// can retry after that dependency is evaluated.
+public machine prepare_constants_pass(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    declarations: @mutable [ConstDeclEntry],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    allow_external_wait: bool8
+) -> ConstPassOutcome {
+    transition declarations.length == 0 {
+        true -> ConstPassOutcome { advanced: 0, waiting: false },
+        false -> {
+            index_declarations(declarations, 0, prepared);
+            evaluate(tables, resolved, typed, @declarations[..], 0, allow_external_wait, 0, false, prepared)
+        }
+    }
 
     machine index_declarations(
         declarations: @mutable [ConstDeclEntry],
@@ -4787,32 +4812,84 @@ public machine prepare_constants(
         }
     }
 
-    machine evaluate(
-        tables: @|trees|::SyntaxTreeTables,
+    machine can_wait_for_external_const(
         resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        declarations: @[ConstDeclEntry],
+        prepared: @|pside|::PreparedSyntaxSideTable
+    ) -> bool8 {
+        let dependency: u32 = prepared.refusal.related_symbol;
+        let dep_slot: u64 = (dependency as u64) -| 1;
+        prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR && dependency != |rside|::SYMBOL_NONE && (dependency as u64) <= |rside|::MAX_SYMBOLS
+            && dep_slot < resolved.symbol_kind.length && resolved.symbol_kind[dep_slot] == |rside|::KIND_CONSTANT && find_constant(
+            declarations,
+            dependency,
+            0,
+            declarations.length
+        ) == declarations.length && |pside|::get_const_eval_state(prepared, dependency) == |pside|::CONST_STATE_UNVISITED
+    }
+
+    machine reset_in_progress(
         declarations: @[ConstDeclEntry],
         index: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index <= declarations.length
         terminates by declarations.length - index {
-        transition index < declarations.length && |pside|::is_ok(prepared) {
+        transition index < declarations.length {
             false -> {},
+            true -> {
+                let symbol: u32 = declarations[index].const_symbol;
+                match |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_IN_PROGRESS {
+                    true -> |pside|::set_const_eval_state(prepared, symbol, |pside|::CONST_STATE_UNVISITED),
+                    false -> {}
+                };
+                reset_in_progress(declarations, index + 1, prepared)
+            }
+        }
+    }
+
+    machine evaluate(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        declarations: @[ConstDeclEntry],
+        index: u64,
+        allow_external_wait: bool8,
+        advanced: u64,
+        waiting: bool8,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> ConstPassOutcome
+        requires index <= declarations.length
+        terminates by declarations.length - index {
+        transition index < declarations.length && |pside|::is_ok(prepared) {
+            false -> ConstPassOutcome { advanced: advanced, waiting: waiting },
             true -> {
                 let record: ConstDeclEntry = declarations[index];
                 let symbol: u32 = record.const_symbol;
                 let state: u8 = |pside|::get_const_eval_state(prepared, symbol);
                 match state {
-                    |pside|::CONST_STATE_EVALUATED -> {},
-                    |pside|::CONST_STATE_IN_PROGRESS -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_CYCLE, 0, 0, symbol),
+                    |pside|::CONST_STATE_EVALUATED ->
+                        evaluate(tables, resolved, typed, declarations, index + 1, allow_external_wait, advanced, waiting, prepared),
+                    |pside|::CONST_STATE_IN_PROGRESS -> {
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_CYCLE, 0, 0, symbol);
+                        ConstPassOutcome { advanced: advanced, waiting: waiting }
+                    },
                     _ -> {
                         mutable stack: PrepWorkStack;
                         start_constant(@mutable stack, record.initializer, symbol, prepared);
                         drain_with_initializers(0, tables, resolved, typed, ExpressionUse::Runtime, declarations, @mutable stack, prepared, WORKLIST_FUEL);
+                        transition {
+                            |pside|::is_ok(prepared) ->
+                                evaluate(tables, resolved, typed, declarations, index + 1, allow_external_wait, advanced +| 1, waiting, prepared),
+                            allow_external_wait && can_wait_for_external_const(resolved, declarations, prepared) -> {
+                                reset_in_progress(declarations, 0, prepared);
+                                prepared.refusal = |pside|::PrepareRefusal { .. };
+                                evaluate(tables, resolved, typed, declarations, index + 1, allow_external_wait, advanced, true, prepared)
+                            },
+                            _ -> ConstPassOutcome { advanced: advanced, waiting: waiting }
+                        }
                     }
-                };
-                evaluate(tables, resolved, typed, declarations, index + 1, prepared)
+                }
             }
         }
     }

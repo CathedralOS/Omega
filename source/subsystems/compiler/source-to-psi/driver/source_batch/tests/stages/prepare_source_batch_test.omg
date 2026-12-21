@@ -1091,6 +1091,129 @@ public machine test_prepared_range_crosses_block_boundary()
     check(page.expr_const[2].kind == |prep|::CONST_NONE);
 }
 
+public machine test_cross_page_forward_constants_resolve_after_declarations()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "const first: u64 = base + 1; const derived: u64 = first * 2; machine read() -> u64 { derived }const base: u64 = 40u64;";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 94), file(1, 94, 24)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..94],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    check(|prepare|::prepare_with_entry(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts[..]
+    ) in |prepare|::ModuleResult::Complete);
+    let first: |prep|::ConstValue = |prep|::get_sym_const(@prepared, bindings[0].root_syms[0]);
+    let derived: |prep|::ConstValue = |prep|::get_sym_const(@prepared, bindings[0].root_syms[1]);
+    let base: |prep|::ConstValue = |prep|::get_sym_const(@prepared, bindings[1].root_syms[0]);
+    check(first.kind == |prep|::CONST_UINT && first.u64_val == 41);
+    check(derived.kind == |prep|::CONST_UINT && derived.u64_val == 82);
+    check(base.kind == |prep|::CONST_UINT && base.u64_val == 40);
+}
+
+public machine test_cross_page_constant_cycle_and_div_by_zero_refuse()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap {
+    let cycle_bytes: @[u8] = "const first: u64 = second + 1;const second: u64 = first + 1;";
+    let cycle_files: [|custody|::SourceFile; 2] = [file(0, 0, 30), file(1, 30, 30)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    check(|batch|::parse_selected(@cycle_files[..], cycle_bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(cycle_bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @cycle_bytes[..30],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        cycle_bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    let cycle_result: |prepare|::ModuleResult = |prepare|::prepare_with_entry(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts[..]
+    );
+    check(
+        match cycle_result {
+            |prepare|::ModuleResult::Refused { refusal,.. } -> refusal.kind == |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+            _ -> false
+        }
+    );
+
+    let div_bytes: @[u8] = "const first: u64 = second + 1;const second: u64 = 1u64 / 0u64;";
+    let div_files: [|custody|::SourceFile; 2] = [file(0, 0, 30), file(1, 30, 32)];
+    check(|batch|::parse_selected(@div_files[..], div_bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(div_bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @div_bytes[..30],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        div_bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    let div_result: |prepare|::ModuleResult = |prepare|::prepare_with_entry(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts[..]
+    );
+    check(
+        match div_result {
+            |prepare|::ModuleResult::Refused { refusal,.. } -> refusal.kind == |prep|::PREP_REFUSAL_DIV_BY_ZERO,
+            _ -> false
+        }
+    );
+}
+
 public trait RetainedStorageTests {
     machine run()
         crashes? Trap;
