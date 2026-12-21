@@ -174,13 +174,11 @@ impl TerminalExecution<'_> {
         let mut prepared = boundary
             .into_call_arguments(
                 &opaque_parameters,
-                &types,
-                &self.array_initialization.cases(&self.structural_cases),
+                self,
                 Some(StructuralArgumentSources {
                     arguments: &opaque_arguments,
                     provenance: &provenance,
                 }),
-                self.account.as_ref(),
             )
             .map_err(|error| error.in_argument_preparation("admit argument carriers"))?;
         prepared.scalar_arrays = scalar_arrays;

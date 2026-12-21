@@ -789,17 +789,43 @@ impl ConstructorStorage {
     ) -> Result<(), TerminalInterpretError> {
         let types = execution.structural_types();
         for row in required {
-            let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
+            let active = crate::boundary::structural_inputs::case_membership::case_projection_with_checked_membership_is_active(
                 &types,
                 root.structural_type,
                 &row.path,
-                &|prefix| self.case_at_projection(execution, root, prefix),
+                &|prefix| self.projected_membership_case(execution, root, prefix),
             )?;
             if active && !root.projected_qualifications.contains(row) {
                 return Err(malformed());
             }
         }
         Ok(())
+    }
+
+    fn projected_membership_case(
+        &self,
+        execution: &TerminalExecution,
+        root: &TerminalStructuralValue,
+        path: &[StructuralPathSegment],
+    ) -> Result<Option<semantic_vocabulary::StructuralCaseId>, TerminalInterpretError> {
+        let Some(hop) = path
+            .iter()
+            .position(|step| *step == StructuralPathSegment::Referent)
+        else {
+            return Ok(self.case_at_projection(execution, root, path));
+        };
+
+        // The staged record owns the reference descriptor, but the tag
+        // belongs to the backing it captured. Never publish just to read it.
+        let types = execution.structural_types();
+        let descriptor =
+            crate::engine::custody::project_structural_value(&types, root, &path[..hop])?;
+        let captured = self
+            .references
+            .get(&StructuralRuntimePlace::from(&descriptor))
+            .ok_or_else(malformed)?;
+        let carrier = execution.resolve_staged_case_carrier(&descriptor, captured, &path[hop..])?;
+        Ok(execution.stored_case_at_value(&carrier, &[]))
     }
 
     pub(crate) fn case_at_projection(

@@ -611,13 +611,22 @@ pub(crate) fn active_projected_qualifications(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     root: &TerminalStructuralValue,
     cases: &impl CaseSelections,
+    rows: Vec<terminal_psi::StructuralPathQualification>,
+) -> Result<Vec<terminal_psi::StructuralPathQualification>, TerminalInterpretError> {
+    filter_projected_qualifications(rows, |path| {
+        case_projection_in_value_is_active(types, root, cases, path)
+    })
+}
+
+pub(crate) fn filter_projected_qualifications(
     mut rows: Vec<terminal_psi::StructuralPathQualification>,
+    is_active: impl Fn(&[StructuralPathSegment]) -> Result<bool, TerminalInterpretError>,
 ) -> Result<Vec<terminal_psi::StructuralPathQualification>, TerminalInterpretError> {
     // Keep the active prefix in encounter order. A swap moves the path
     // with its row and leaves only discarded rows behind the prefix.
     let mut kept = 0;
     for index in 0..rows.len() {
-        if case_projection_in_value_is_active(types, root, cases, &rows[index].path)? {
+        if is_active(&rows[index].path)? {
             if kept != index {
                 rows.swap(kept, index);
             }

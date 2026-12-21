@@ -525,6 +525,81 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
 #[test]
+fn staged_reference_checks_qualified_payloads_only_in_the_active_case() {
+    let main_source = r#"
+data Cell {
+    count: u64;
+}
+
+domain Cell::Recorded;
+
+data Rows {
+    case Filled(cell: Cell in Recorded);
+    case Empty;
+}
+
+data Sheet {
+    marker: u64;
+    rows: Rows;
+}
+
+data View<'owner> {
+    index: u64;
+    sheet: @'owner Sheet;
+}
+
+data Panel<'view, 'owner> {
+    page: @'view View<'owner>;
+}
+
+machine count<'owner>(
+    sheet: @'owner Sheet
+) -> u64 {
+    let view: View<'owner> = View { index: 5, sheet: sheet };
+    read(@view)
+}
+
+machine read<'view, 'owner>(
+    view: @'view View<'owner>
+) -> u64 {
+    let panel: Panel<'view, 'owner> = Panel { page: view };
+    transition @view.sheet.rows {
+        Rows::Filled { cell } -> cell.count,
+        Rows::Empty -> panel.page.sheet.marker
+    }
+}
+
+public machine main()
+    crashes? Trap {
+    let first: Sheet = Sheet {
+        marker: 0,
+        rows: Rows::Filled { cell: Cell { count: 42 } as Cell + Recorded }
+    };
+    let second: Sheet = Sheet { marker: 17, rows: Rows::Empty };
+    transition count(@first) == 42 && count(@second) == 17 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+"#;
+    assert_project_native_psi_parity(
+        "staged-reference-case",
+        &[("build.omg", OS_PAGE_BUILD), ("main.omg", main_source)],
+    );
+    let shared_write = main_source.replace(
+        "    read(@view)",
+        "    view.sheet.marker = 0;\n    read(@view)",
+    );
+    assert_fails_closed(
+        "staged-reference-shared-write",
+        &[("build.omg", OS_PAGE_BUILD), ("main.omg", &shared_write)],
+        "build.omg",
+    );
+}
+
+#[test]
 fn run_slice_in_a_borrowed_record_case_uses_the_referent() {
     let main_source = r#"
 use {omega}/language/core/memory/run.omg;

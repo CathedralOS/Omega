@@ -1,7 +1,6 @@
 // Executes structural moves, decompositions, scalar and structural field stores, and subtree transplants while repairing enclosing memberships and custody.
 
 use super::*;
-use crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active;
 
 fn validate_move_field_projections(
     required: &[StructuralPathQualification],
@@ -458,14 +457,8 @@ impl TerminalExecution<'_> {
             {
                 return Err(malformed());
             }
-            let types = self.structural_types();
             for row in &result.projected_qualifications {
-                let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
-                    &types,
-                    value.structural_type,
-                    &row.path,
-                    &|prefix| self.stored_case_at_value(&value, prefix),
-                )?;
+                let active = self.live_membership_is_active(&value, &row.path)?;
                 if active && !value.projected_qualifications.contains(row) {
                     return Err(malformed());
                 }
@@ -835,12 +828,10 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         if !result.projected_qualifications.is_empty() {
-            let types = self.structural_types();
-            let cases = self.array_initialization.cases(&self.structural_cases);
             validate_move_field_projections(
                 &result.projected_qualifications,
                 &selected.projected_qualifications,
-                |path| case_projection_in_value_is_active(&types, &selected, &cases, path),
+                |path| self.live_membership_is_active(&selected, path),
             )?;
         }
         let hole = StructuralRuntimePlace::from(&selected);
@@ -1176,7 +1167,6 @@ impl TerminalExecution<'_> {
         let missing_projected = match &child {
             ConstructorValue::Access(access_value) => {
                 let types = self.structural_types();
-                let cases = self.array_initialization.cases(&self.structural_cases);
                 let mut missing = false;
                 for row in &projected_required {
                     if let Some((case, fields)) = partial
@@ -1189,20 +1179,9 @@ impl TerminalExecution<'_> {
                     {
                         continue;
                     }
-                    let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
-                        &types,
-                        access_value.structural_type,
-                        &row.path,
-                        &|prefix| {
-                            crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
-                                &types,
-                                access_value,
-                                &cases,
-                                prefix,
-                            )
-                        },
-                    )
-                    .map_err(|error| failure("replacement memberships", error))?;
+                    let active = self
+                        .live_membership_is_active(access_value, &row.path)
+                        .map_err(|error| failure("replacement memberships", error))?;
                     if active && !projected_qualifications.contains(row) {
                         missing = true;
                         break;

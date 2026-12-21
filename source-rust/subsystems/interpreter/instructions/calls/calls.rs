@@ -561,20 +561,12 @@ impl<'artifact> TerminalExecution<'artifact> {
             };
             let callee = self.program.verified_machine(callee_id)?;
             let mut prepared_arguments = if owned_arrays.is_empty() {
-                boundary_arguments.into_call_arguments(
-                    &callee.structural_parameters,
-                    &types,
-                    &cases,
-                    None,
-                    self.account.as_ref(),
-                )?
+                boundary_arguments.into_call_arguments(&callee.structural_parameters, self, None)?
             } else {
                 boundary_arguments.into_call_arguments(
                     &select_positions(&callee.structural_parameters, &opaque_positions)?,
-                    &types,
-                    &cases,
+                    self,
                     None,
-                    self.account.as_ref(),
                 )?
             };
             for position in owned_arrays {

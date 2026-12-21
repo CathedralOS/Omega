@@ -1,7 +1,7 @@
 // Establishes, validates, upgrades, and releases reference and view descriptors on `TerminalExecution`.
 
 use super::*;
-use crate::boundary::structural_inputs::case_membership::active_projected_qualifications;
+use crate::boundary::structural_inputs::case_membership::filter_projected_qualifications;
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 
 fn contains_sorted_qualification(
@@ -1002,12 +1002,9 @@ impl TerminalExecution<'_> {
             projected_qualifications,
             &[StructuralPathSegment::Referent],
         );
-        let required_paths = active_projected_qualifications(
-            &self.structural_types(),
-            &referent,
-            &self.array_initialization.cases(&self.structural_cases),
-            required_paths,
-        )?;
+        let required_paths = filter_projected_qualifications(required_paths, |path| {
+            self.live_membership_is_active(&referent, path)
+        })?;
         let memberships = self.program.intrinsic_memberships();
         for domain in &required_whole {
             if !referent.qualifications.contains(domain)
@@ -1064,12 +1061,10 @@ impl TerminalExecution<'_> {
             &mut required_projected,
         );
         let captured_paths = std::mem::take(&mut referent.projected_qualifications);
-        referent.projected_qualifications = active_projected_qualifications(
-            &self.structural_types(),
-            &referent,
-            &self.array_initialization.cases(&self.structural_cases),
-            captured_paths,
-        )?;
+        referent.projected_qualifications =
+            filter_projected_qualifications(captured_paths, |path| {
+                self.live_membership_is_active(&referent, path)
+            })?;
         let mut projected = Vec::new();
         terminal_psi::StructuralPathQualification::append_under(
             &referent.qualifications,
