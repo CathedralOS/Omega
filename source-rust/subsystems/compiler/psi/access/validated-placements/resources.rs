@@ -83,16 +83,17 @@ pub(crate) mod resource_compatibility {
         let Some((first, rest)) = regions.split_first() else {
             return 0;
         };
-        if first.offset + first.length > target_offset {
+        if first.offset.saturating_add(first.length) > target_offset {
             return 0;
         }
         let Some((last, middle)) = rest.split_last() else {
             return 1;
         };
-        if last.offset + last.length <= target_offset {
+        if last.offset.saturating_add(last.length) <= target_offset {
             return regions.len();
         }
-        1 + middle.partition_point(|region| region.offset + region.length <= target_offset)
+        1 + middle
+            .partition_point(|region| region.offset.saturating_add(region.length) <= target_offset)
     }
 
     pub fn require_stable_region_supply(
@@ -116,7 +117,9 @@ pub(crate) mod resource_compatibility {
             if covered == end {
                 break;
             }
-            let region_end = region.offset + region.length;
+            let region_end = region.offset.checked_add(region.length).ok_or_else(|| {
+                AccessPlanDiagnostic(format!("{description} resource region interval overflows"))
+            })?;
             if region_end <= covered {
                 continue;
             }
@@ -251,7 +254,10 @@ pub(crate) mod resource_compatibility {
                 .get(region_idx)
                 .filter(|region| {
                     descriptor.container_byte_offset >= region.offset
-                        && end <= region.offset + region.length
+                        && region
+                            .offset
+                            .checked_add(region.length)
+                            .is_some_and(|region_end| end <= region_end)
                 })
                 .ok_or_else(|| {
                     AccessPlanDiagnostic(format!(
@@ -301,18 +307,38 @@ pub(crate) mod resource_compatibility {
                 )?;
             } else {
                 let width = u64::from(region.transfer_width_bits / 8);
+                if width == 0 {
+                    return Err(AccessPlanDiagnostic(format!(
+                        "structural field `{}` has invalid zero-byte transfer width",
+                        region.field
+                    )));
+                }
                 let access = region.scalar_access();
                 let mut offset = region.byte_offset;
-                let end = offset + region.byte_length;
+                let end = offset.checked_add(region.byte_length).ok_or_else(|| {
+                    AccessPlanDiagnostic(format!(
+                        "structural field `{}` resource interval overflows",
+                        region.field
+                    ))
+                })?;
                 let mut supply_idx = 0usize;
                 while offset < end {
+                    let transfer_end = offset.checked_add(width).ok_or_else(|| {
+                        AccessPlanDiagnostic(format!(
+                            "structural field `{}` transfer at {offset} overflows",
+                            region.field
+                        ))
+                    })?;
                     supply_idx += partition_point_regions(&profile.regions[supply_idx..], offset);
                     let supply = profile
                         .regions
                         .get(supply_idx)
                         .filter(|supply| {
                             supply.offset <= offset
-                                && offset + width <= supply.offset + supply.length
+                                && supply
+                                    .offset
+                                    .checked_add(supply.length)
+                                    .is_some_and(|supply_end| transfer_end <= supply_end)
                         })
                         .ok_or_else(|| {
                             AccessPlanDiagnostic(format!(
@@ -328,14 +354,20 @@ pub(crate) mod resource_compatibility {
                     }
                     let (_, alignment) = select_effective_supply(&region.field, &access, supply)?;
                     require_base_congruence(&mut congruence, &region.field, offset, alignment)?;
-                    let covered_end = end.min(supply.offset + supply.length);
-                    if (covered_end - offset) % width != 0 {
+                    let supply_end = supply.offset.checked_add(supply.length).ok_or_else(|| {
+                        AccessPlanDiagnostic(format!(
+                            "structural field `{}` supply region interval overflows",
+                            region.field
+                        ))
+                    })?;
+                    let covered_end = end.min(supply_end);
+                    if !(covered_end - offset).is_multiple_of(width) {
                         return Err(AccessPlanDiagnostic(format!(
                             "structural field `{}` transfer straddles a resource boundary",
                             region.field
                         )));
                     }
-                    if covered_end - offset > width && width % alignment != 0 {
+                    if covered_end - offset > width && !width.is_multiple_of(alignment) {
                         return Err(AccessPlanDiagnostic(format!(
                             "structural field `{}` transfer stride violates supplied alignment",
                             region.field
@@ -561,7 +593,9 @@ pub(crate) mod resource_profile {
                 if region.offset >= end {
                     break;
                 }
-                let region_end = region.offset + region.length;
+                let region_end = region.offset.checked_add(region.length).ok_or_else(|| {
+                    AccessPlanDiagnostic("resource-profile region range overflows".into())
+                })?;
                 let start = region.offset.max(offset);
                 let retained_end = region_end.min(end);
                 if start >= retained_end {
@@ -629,7 +663,13 @@ pub(crate) mod resource_profile_validation {
                 )));
             }
             if let Some(previous) = normalized.last_mut() {
-                let previous_end = previous.offset + previous.length;
+                let previous_end =
+                    previous
+                        .offset
+                        .checked_add(previous.length)
+                        .ok_or_else(|| {
+                            AccessPlanDiagnostic("resource-profile region range overflows".into())
+                        })?;
                 if region.offset < previous_end {
                     return Err(AccessPlanDiagnostic(format!(
                         "resource-profile regions {}..{} and {}..{end} overlap",
@@ -814,7 +854,10 @@ pub(crate) mod run_relocation {
         }
         if let Some(footprint) = std::num::NonZeroU64::new(footprint) {
             for region in destination.regions() {
-                for boundary in [region.offset, region.offset + region.length] {
+                let region_end = region.offset.checked_add(region.length).ok_or_else(|| {
+                    AccessPlanDiagnostic("run relocation destination region overflows".into())
+                })?;
+                for boundary in [region.offset, region_end] {
                     let cell = boundary / footprint;
                     if cell > 0 && cell - 1 < count {
                         cells.push(cell - 1);
@@ -854,13 +897,18 @@ pub(crate) mod run_relocation {
         }
         let mut first = None;
         for cell in cells {
-            let offset = cell * footprint;
+            let offset = cell.checked_mul(footprint).ok_or_else(|| {
+                AccessPlanDiagnostic("run relocation cell byte offset overflows".into())
+            })?;
+            let cell_address = destination_base.checked_add(offset).ok_or_else(|| {
+                AccessPlanDiagnostic("run relocation destination cell address overflows".into())
+            })?;
             let profile = destination.restrict(offset, footprint, plan.reach())?;
             let compatibility = validate_initialization_resources(plan, &profile)?;
             if !compatibility
                 .placement()
                 .base_congruence()
-                .admits(destination_base + offset)
+                .admits(cell_address)
             {
                 return Err(AccessPlanDiagnostic(format!(
                     "run relocation destination cell {cell} violates placement alignment",

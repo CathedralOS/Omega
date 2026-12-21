@@ -491,4 +491,86 @@ fn record_deserialization_revalidates_sealed_placements_and_footprints() {
     let mut overflow_reader =
         RecordReader::<()>::new(&overflow_bytes, RecordLimits::default()).unwrap();
     assert!(RelativeEffectFootprint::read(&mut overflow_reader).is_err());
+
+    // Zero-width and overflowing LogicalFieldFragment records must be rejected on Record::read.
+    for (layout_bit, source_bit, width) in [
+        (0u64, 0u64, 0u64),
+        (u64::MAX, 0u64, 2u64),
+        (0u64, u64::MAX, 2u64),
+    ] {
+        let mut frag_writer = RecordWriter::new(RecordLimits::default());
+        layout_bit.write(&mut frag_writer).unwrap();
+        source_bit.write(&mut frag_writer).unwrap();
+        width.write(&mut frag_writer).unwrap();
+        let frag_bytes = frag_writer.finish();
+        let mut frag_reader =
+            RecordReader::<()>::new(&frag_bytes, RecordLimits::default()).unwrap();
+        assert!(LogicalFieldFragment::read(&mut frag_reader).is_err());
+    }
+}
+
+#[test]
+fn invalid_layout_alignment_and_fragment_or_region_overflow_are_rejected() {
+    for bad_align in [0u64, 3u64, 6u64] {
+        let mut layout = uart_layout();
+        layout.align = bad_align;
+        let plan = uart_access_source(&layout);
+        let err = validate_access_fields(plan.clone(), &layout)
+            .expect_err("non-power-of-two layout alignment must fail admission");
+        assert!(err.0.contains("power-of-two layout alignment"), "{}", err.0);
+        assert!(validate_placement(layout, plan, uart_reach()).is_err());
+    }
+
+    assert!(LogicalFieldFragment::from_layout_placement(0, 0, 0, 0).is_none());
+    assert!(LogicalFieldFragment::from_layout_placement(0, 0, u64::MAX, 2).is_none());
+    assert!(LogicalFieldFragment::from_layout_placement(0, 0, u64::MAX, 1).is_some());
+
+    // Region projection and resource validation fail closed on overflowing FieldRegion intervals.
+    let layout = layout_report(
+        vec![layout_field_entry(
+            "reg",
+            LayoutPlacementReport::At { offset: 0 },
+        )],
+        None,
+        Some(8),
+        4,
+    );
+    let access = FieldAccess::Region {
+        byte_length: 8,
+        byte_alignment: 4,
+        transfer_width_bits: 32,
+        observation: ObservationModel::External,
+        permissions: AccessPermissions {
+            read: true,
+            ..AccessPermissions::default()
+        },
+        exposure: AccessExposure::Exported,
+    };
+    let mut placement = validate_placement(
+        layout.clone(),
+        access_plan(&layout, &[("reg", access)]),
+        uart_reach(),
+    )
+    .unwrap();
+    let key = field_key(placement.access(), "reg");
+    placement.access.field_regions[0].byte_offset = u64::MAX - 3;
+    placement.access.field_regions[0].byte_length = 8;
+    assert!(
+        placement
+            .access()
+            .validate_region_projection(key, u64::MAX - 3, 32)
+            .is_err()
+    );
+    let profile =
+        validate_resource_profile(uart_resource_profile_data(8, &uart_reach()), 8).unwrap();
+    let err = validate_access_resources(&placement, &profile)
+        .expect_err("overflowing field region must fail closed");
+    assert!(err.0.contains("interval overflows"), "{}", err.0);
+
+    placement.access.field_regions[0].byte_offset = 0;
+    placement.access.field_regions[0].byte_length = 8;
+    placement.access.field_regions[0].transfer_width_bits = 0;
+    let err = validate_access_resources(&placement, &profile)
+        .expect_err("zero transfer width must fail closed");
+    assert!(err.0.contains("zero-byte transfer width"), "{}", err.0);
 }

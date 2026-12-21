@@ -314,11 +314,45 @@ impl LogicalFieldExtent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LogicalFieldFragment {
     pub(crate) layout_bit_offset: u64,
     pub(crate) source_bit_offset: u64,
     pub(crate) width_bits: u64,
+}
+
+impl record_storage::Record for LogicalFieldFragment {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        record_storage::Record::write(&self.layout_bit_offset, output)?;
+        record_storage::Record::write(&self.source_bit_offset, output)?;
+        record_storage::Record::write(&self.width_bits, output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let layout_bit_offset: u64 = record_storage::Record::read(input)?;
+        let source_bit_offset: u64 = record_storage::Record::read(input)?;
+        let width_bits: u64 = record_storage::Record::read(input)?;
+        if width_bits == 0 {
+            return Err(input.error("logical field fragment width cannot be zero"));
+        }
+        let last_delta = width_bits - 1;
+        layout_bit_offset
+            .checked_add(last_delta)
+            .ok_or_else(|| input.error("logical field fragment layout bit range overflows"))?;
+        source_bit_offset
+            .checked_add(last_delta)
+            .ok_or_else(|| input.error("logical field fragment source bit range overflows"))?;
+        Ok(Self {
+            layout_bit_offset,
+            source_bit_offset,
+            width_bits,
+        })
+    }
 }
 
 impl LogicalFieldFragment {
@@ -328,11 +362,16 @@ impl LogicalFieldFragment {
         source_bit_offset: u64,
         width_bits: u64,
     ) -> Option<Self> {
+        if width_bits == 0 {
+            return None;
+        }
         let layout_bit_offset = container_byte_offset
             .checked_mul(8)?
             .checked_add(destination_lsb)?;
+        let last_delta = width_bits - 1;
         // A fragment may include the final bit without a representable one-past-the-end offset.
-        layout_bit_offset.checked_add(width_bits.saturating_sub(1))?;
+        layout_bit_offset.checked_add(last_delta)?;
+        source_bit_offset.checked_add(last_delta)?;
         Some(Self {
             layout_bit_offset,
             source_bit_offset,
@@ -695,15 +734,18 @@ impl ValidatedAccessFields {
             )
         })?;
         let length_bytes = u64::from(transfer_width_bits / 8);
+        let region_end = region.byte_offset.checked_add(region.byte_length);
         if transfer_width_bits != region.transfer_width_bits
             || transfer_width_bits == 0
             || transfer_width_bits > 128
             || !transfer_width_bits.is_multiple_of(8)
             || !length_bytes.is_power_of_two()
             || byte_offset < region.byte_offset
-            || byte_offset
-                .checked_add(length_bytes)
-                .is_none_or(|end| end > region.byte_offset + region.byte_length)
+            || region_end.is_none_or(|region_end| {
+                byte_offset
+                    .checked_add(length_bytes)
+                    .is_none_or(|end| end > region_end)
+            })
             || !(byte_offset - region.byte_offset).is_multiple_of(length_bytes)
             || region.byte_alignment % length_bytes != 0
         {
