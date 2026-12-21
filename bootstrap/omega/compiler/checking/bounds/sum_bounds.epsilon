@@ -1944,6 +1944,34 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_wide(@mutable self, source: @
     return self.preserved_sum_ceiling_at(source, state, before, left, -1, -1, right, -1, -1, maximum, cap_high, guard, truth);
 }
 
+// A lossless u64 conversion of a direct unsigned formal preserves its
+// value. Recover the checked cell identity only. The pair still needs
+// the original ceiling, ordering and preservation checks at the use.
+machine OmegaScalarCompiler::widened_sum_parameter(@mutable self, state: i32, outer: i32, offset: i32) -> i32 {
+    let inner: i32 = self.value_payloads[outer];
+    transition (offset <= 0) && (self.cell_types[98304 + outer] == 64) && (inner >= 0) && (inner < 65536) {
+        true -> operand(inner)
+        _ -> -1
+    }
+    machine operand(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> parameter(expr, self.place_roots[expr])
+            _ -> -1
+        }
+    }
+    machine parameter(expr: i32, root: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        let kind: i32 = self.cell_types[98304 + expr];
+        transition (root >= first) && (root < first + self.state_parameter_count(state)) &&
+            (self.place_offsets[expr] == 0) && (self.place_fields[expr] < 0) &&
+            (self.place_indirect[expr] == 0) && (self.index_plans[expr].schema == 0) &&
+            (self.parameter_types[root] == kind) && (omega_unsigned_width(kind) > 0) && (omega_unsigned_width(kind) < 64) {
+            true -> root
+            _ -> -1
+        }
+    }
+}
+
 machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, left_off: i32, left_field: i32, right: i32, right_off: i32, right_field: i32,
     maximum: i32, cap_high: i32, guard: i32, truth: i32) -> i32 {
@@ -1983,8 +2011,12 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
     machine left_place() {
         transition self.value_kinds[left] {
             OmegaCheckedValueKind::Place -> left_place_kind(self.place_roots[left])
+            OmegaCheckedValueKind::RepresentationCast -> left_widened(self.widened_sum_parameter(state, left, left_off))
             _ -> 0
         }
+    }
+    machine left_widened(root: i32) {
+        transition root >= 0 { true -> resolve_right(root, 0, -1, before) _ -> 0 }
     }
     machine left_place_kind(root: i32) {
         transition (root >= 65536) && (root < 81920) && (self.place_fields[left] < 0) && (self.place_offsets[left] == 0) {
@@ -2055,8 +2087,12 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
     machine right_place(a: i32, a_off: i32, a_fld: i32, a_before: i32) {
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::Place -> right_place_kind(a, a_off, a_fld, a_before, self.place_roots[right])
+            OmegaCheckedValueKind::RepresentationCast -> right_widened(a, a_off, a_fld, a_before, self.widened_sum_parameter(state, right, right_off))
             _ -> 0
         }
+    }
+    machine right_widened(a: i32, a_off: i32, a_fld: i32, a_before: i32, root: i32) {
+        transition root >= 0 { true -> places(a, a_off, a_fld, a_before, root, 0, -1, before) _ -> 0 }
     }
     machine right_place_kind(a: i32, a_off: i32, a_fld: i32, a_before: i32, root: i32) {
         transition (root >= 65536) && (root < 81920) && (self.place_fields[right] < 0) && (self.place_offsets[right] == 0) {
