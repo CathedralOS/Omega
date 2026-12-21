@@ -967,7 +967,9 @@ public machine refine(
                         let local: u32 = |bounds|::stable_local(program, value);
                         let other: u64 = addend.local as u64;
                         let limit: i128 = endpoint as i128;
-                        let lower: i128 = match other > 0 && other <= ranges.length && ranges[other - 1].known && ranges[other - 1].minimum > 0 {
+                        // Only a stable addend still describes its entry value. An unsigned entry always has zero as a lower bound.
+                        let lower: i128 = match other > 0 && other <= program.locals.length && !program.locals[other - 1].is_mutable && other <= ranges.length
+                                && ranges[other - 1].known && ranges[other - 1].minimum > 0 {
                             true -> ranges[other - 1].minimum,
                             false -> 0
                         };
