@@ -197,7 +197,9 @@ mod tests {
     #[test]
     fn rank_tuple_wire_rejects_a_dropped_successor_suffix() {
         let mut original = rank_tuple_fixture();
-        let terminal_psi::TerminalRankedScc::Natural(components) = &mut original;
+        let terminal_psi::TerminalRankedScc::Natural(components) = &mut original else {
+            panic!("expected natural ranking fixture");
+        };
         let component = &mut components[0];
         let first = component
             .rank_values(component.edges[0].successor_ranks)
@@ -249,7 +251,9 @@ mod tests {
     #[test]
     fn rank_tuple_wire_rejects_reordered_differently_typed_components() {
         let mut original = rank_tuple_fixture();
-        let terminal_psi::TerminalRankedScc::Natural(components) = &mut original;
+        let terminal_psi::TerminalRankedScc::Natural(components) = &mut original else {
+            panic!("expected natural ranking fixture");
+        };
         let component = &mut components[0];
         let mut values = component
             .rank_values(component.edges[0].successor_ranks)
@@ -265,12 +269,56 @@ mod tests {
             ))
         );
     }
+
+    #[test]
+    fn synchronization_retry_wire_round_trips_and_rejects_empty_rosters() {
+        use terminal_psi::{
+            TerminalRankedScc, TerminalSynchronizationRetryCycle, TerminalSynchronizationRetryEdge,
+            TerminalSynchronizationRetryKind,
+        };
+        let block = semantic_vocabulary::BlockId::new(1).unwrap();
+        let original =
+            TerminalRankedScc::SynchronizationRetry(vec![TerminalSynchronizationRetryCycle {
+                blocks: vec![block],
+                edges: vec![
+                    TerminalSynchronizationRetryEdge {
+                        edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                        source: block,
+                        target: block,
+                        kind: TerminalSynchronizationRetryKind::ParkedWait,
+                    },
+                    TerminalSynchronizationRetryEdge {
+                        edge: semantic_vocabulary::EdgeId::new(2).unwrap(),
+                        source: block,
+                        target: block,
+                        kind: TerminalSynchronizationRetryKind::CompareExchangeContention,
+                    },
+                ],
+            }]);
+        let mut writer = super::Writer::default();
+        super::encode_ranked_scc(&mut writer, Some(&original)).unwrap();
+        let bytes = writer.finish();
+        assert_eq!(bytes[0], 4);
+        assert_eq!(
+            super::decode_ranked_scc(&mut super::Reader::new(&bytes)).unwrap(),
+            Some(original)
+        );
+        let empty = TerminalRankedScc::SynchronizationRetry(Vec::new());
+        assert_eq!(
+            super::encode_ranked_scc(&mut super::Writer::default(), Some(&empty)),
+            Err(crate::CodecError::MalformedRanking(
+                "empty synchronization retry component roster"
+            ))
+        );
+    }
 }
 
 use terminal_psi::{
     LoanCompletion, RegisterTargetApplicability, StructuralPlaceDeclaration,
     TerminalBlockNaturalRank, TerminalIntegerRankValue, TerminalMachine, TerminalNaturalCycle,
-    TerminalNaturalRankComparison, TerminalNaturalRankEdge, TerminalRankedScc, ValueDeclaration,
+    TerminalNaturalRankComparison, TerminalNaturalRankEdge, TerminalRankedScc,
+    TerminalSynchronizationRetryCycle, TerminalSynchronizationRetryEdge,
+    TerminalSynchronizationRetryKind, ValueDeclaration,
 };
 
 use super::CodecError;
@@ -433,60 +481,98 @@ pub(crate) fn decode_declaration(reader: &mut Reader<'_>) -> Result<ValueDeclara
     })
 }
 
-// @Volatile: `TerminalRankedScc` tag 0 is `None`, tag 3 is natural rank tuples;
-// retired tag 2 must remain rejected.
+// @Volatile: `TerminalRankedScc` tag 0 is `None`, tag 3 is natural rank tuples,
+// tag 4 is synchronization-retry cycles; retired tag 2 must remain rejected.
 fn encode_ranked_scc(
     writer: &mut Writer,
     ranked_scc: Option<&TerminalRankedScc>,
 ) -> Result<(), CodecError> {
-    let Some(TerminalRankedScc::Natural(components)) = ranked_scc else {
-        writer.u8(0);
-        return Ok(());
-    };
-    if components.is_empty() {
-        return Err(CodecError::MalformedRanking(
-            "empty ranked component roster",
-        ));
-    }
-    // Validate all components before emitting tag 3 so malformed rankings fail
-    // fast without writing partial bytes.
-    for component in components {
-        if component.ranks.is_empty() {
-            return Err(CodecError::MalformedRanking("empty cyclic rank roster"));
+    match ranked_scc {
+        None => {
+            writer.u8(0);
+            Ok(())
         }
-        for rank in &component.ranks {
-            if component.rank_values(rank.values).is_none() {
+        Some(TerminalRankedScc::Natural(components)) => {
+            if components.is_empty() {
                 return Err(CodecError::MalformedRanking(
-                    "incomplete or differently typed rank tuple",
+                    "empty ranked component roster",
                 ));
             }
+            // Validate all components before emitting tag 3 so malformed rankings fail
+            // fast without writing partial bytes.
+            for component in components {
+                if component.ranks.is_empty() {
+                    return Err(CodecError::MalformedRanking("empty cyclic rank roster"));
+                }
+                for rank in &component.ranks {
+                    if component.rank_values(rank.values).is_none() {
+                        return Err(CodecError::MalformedRanking(
+                            "incomplete or differently typed rank tuple",
+                        ));
+                    }
+                }
+                for edge in &component.edges {
+                    if component.rank_values(edge.successor_ranks).is_none() {
+                        return Err(CodecError::MalformedRanking(
+                            "incomplete or differently typed rank tuple",
+                        ));
+                    }
+                }
+            }
+            writer.u8(3);
+            writer.len("integer cycle components", components.len())?;
+            for component in components {
+                writer.len("integer block ranks", component.ranks.len())?;
+                for rank in &component.ranks {
+                    writer.id(rank.block);
+                    encode_rank_values(writer, component, rank.values)?;
+                }
+                writer.len("integer rank edges", component.edges.len())?;
+                for edge in &component.edges {
+                    writer.id(edge.edge);
+                    writer.id(edge.source);
+                    writer.id(edge.target);
+                    encode_rank_values(writer, component, edge.successor_ranks)?;
+                    RankComparison::write(writer, &edge.comparison)?;
+                }
+            }
+            Ok(())
         }
-        for edge in &component.edges {
-            if component.rank_values(edge.successor_ranks).is_none() {
+        Some(TerminalRankedScc::SynchronizationRetry(components)) => {
+            if components.is_empty() {
                 return Err(CodecError::MalformedRanking(
-                    "incomplete or differently typed rank tuple",
+                    "empty synchronization retry component roster",
                 ));
             }
+            for component in components {
+                if component.blocks.is_empty() || component.edges.is_empty() {
+                    return Err(CodecError::MalformedRanking(
+                        "empty synchronization retry cycle blocks or edges",
+                    ));
+                }
+            }
+            writer.u8(4);
+            writer.len("synchronization retry components", components.len())?;
+            for component in components {
+                writer.len("synchronization retry blocks", component.blocks.len())?;
+                for &block in &component.blocks {
+                    writer.id(block);
+                }
+                writer.len("synchronization retry edges", component.edges.len())?;
+                for edge in &component.edges {
+                    writer.id(edge.edge);
+                    writer.id(edge.source);
+                    writer.id(edge.target);
+                    writer.u8(match edge.kind {
+                        TerminalSynchronizationRetryKind::ControlFlow => 1,
+                        TerminalSynchronizationRetryKind::ParkedWait => 2,
+                        TerminalSynchronizationRetryKind::CompareExchangeContention => 3,
+                    });
+                }
+            }
+            Ok(())
         }
     }
-    writer.u8(3);
-    writer.len("integer cycle components", components.len())?;
-    for component in components {
-        writer.len("integer block ranks", component.ranks.len())?;
-        for rank in &component.ranks {
-            writer.id(rank.block);
-            encode_rank_values(writer, component, rank.values)?;
-        }
-        writer.len("integer rank edges", component.edges.len())?;
-        for edge in &component.edges {
-            writer.id(edge.edge);
-            writer.id(edge.source);
-            writer.id(edge.target);
-            encode_rank_values(writer, component, edge.successor_ranks)?;
-            RankComparison::write(writer, &edge.comparison)?;
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn decode_ranked_scc(
@@ -558,6 +644,67 @@ pub(crate) fn decode_ranked_scc(
                 components.push(component);
             }
             Ok(Some(TerminalRankedScc::Natural(components)))
+        }
+        4 => {
+            let component_count = bounded_count(reader, 8)?;
+            if component_count == 0 {
+                return Err(CodecError::MalformedRanking(
+                    "empty synchronization retry component roster",
+                ));
+            }
+            let mut components = Vec::new();
+            components
+                .try_reserve_exact(component_count)
+                .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+            for _ in 0..component_count {
+                let block_count = bounded_count(reader, 8)?;
+                if block_count == 0 {
+                    return Err(CodecError::MalformedRanking(
+                        "empty synchronization retry cycle blocks or edges",
+                    ));
+                }
+                let mut blocks = Vec::new();
+                blocks
+                    .try_reserve_exact(block_count)
+                    .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+                for _ in 0..block_count {
+                    blocks.push(Id::read(reader)?);
+                }
+                let edge_count = bounded_count(reader, 25)?;
+                if edge_count == 0 {
+                    return Err(CodecError::MalformedRanking(
+                        "empty synchronization retry cycle blocks or edges",
+                    ));
+                }
+                let mut edges = Vec::new();
+                edges
+                    .try_reserve_exact(edge_count)
+                    .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+                for _ in 0..edge_count {
+                    let edge = Id::read(reader)?;
+                    let source = Id::read(reader)?;
+                    let target = Id::read(reader)?;
+                    let kind = match reader.u8()? {
+                        1 => TerminalSynchronizationRetryKind::ControlFlow,
+                        2 => TerminalSynchronizationRetryKind::ParkedWait,
+                        3 => TerminalSynchronizationRetryKind::CompareExchangeContention,
+                        tag => {
+                            return Err(CodecError::InvalidTag(
+                                "TerminalSynchronizationRetryKind",
+                                tag,
+                            ));
+                        }
+                    };
+                    edges.push(TerminalSynchronizationRetryEdge {
+                        edge,
+                        source,
+                        target,
+                        kind,
+                    });
+                }
+                components.push(TerminalSynchronizationRetryCycle { blocks, edges });
+            }
+            Ok(Some(TerminalRankedScc::SynchronizationRetry(components)))
         }
         tag => Err(CodecError::InvalidTag("TerminalRankedScc", tag)),
     }

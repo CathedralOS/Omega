@@ -5,11 +5,11 @@ use super::linear_component::verify;
 const PROVIDER: &str = r#"
 public boundary trait Protect {
     machine hold<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>) -> |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>
-        reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort;
+        reaches |wait_wake|::WaitWake blocks? crashes? Trap crashes? Abort;
 }
 public Factory satisfies Protect {
     machine hold<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>) -> |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>
-        reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+        reaches |wait_wake|::WaitWake blocks? crashes? Trap crashes? Abort {
         blocks? |synchronization|::acquire::<u64>(lock)
     }
 }

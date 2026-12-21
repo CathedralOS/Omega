@@ -7905,6 +7905,12 @@ impl PlannedDeclaration<'_> {
     pub(crate) fn machine_id(&self) -> MachineId {
         self.machine
     }
+
+    pub(crate) fn is_core_synchronization(&self) -> bool {
+        self.nominal
+            .as_ref()
+            .is_some_and(declarations::NominalSource::is_core_synchronization)
+    }
     /// Grant routes and the published machine must name the same declaration.
     pub(crate) fn identities(
         &self,

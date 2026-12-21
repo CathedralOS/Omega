@@ -608,15 +608,26 @@ fn update_ranked_scc(
     new_source: BlockId,
     _added_blocks: &[BlockId],
 ) {
-    let Some(TerminalRankedScc::Natural(cycles)) = &mut machine.ranked_scc else {
-        return;
-    };
-    for cycle in cycles {
-        for cycle_edge in &mut cycle.edges {
-            if cycle_edge.edge == edge {
-                cycle_edge.source = new_source;
+    match &mut machine.ranked_scc {
+        Some(TerminalRankedScc::Natural(cycles)) => {
+            for cycle in cycles {
+                for cycle_edge in &mut cycle.edges {
+                    if cycle_edge.edge == edge {
+                        cycle_edge.source = new_source;
+                    }
+                }
             }
         }
+        Some(TerminalRankedScc::SynchronizationRetry(cycles)) => {
+            for cycle in cycles {
+                for cycle_edge in &mut cycle.edges {
+                    if cycle_edge.edge == edge {
+                        cycle_edge.source = new_source;
+                    }
+                }
+            }
+        }
+        None => {}
     }
 }
 

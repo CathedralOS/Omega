@@ -12,9 +12,13 @@ const RELEASE: &str = "|synchronization|::release::<u64>(move outer);";
 const INNER: &str = "let inner:";
 
 pub(super) fn check(source: &str, refusal: Option<&str>) {
+    check_with_build(source, BUILD, refusal);
+}
+
+fn check_with_build(source: &str, build: &str, refusal: Option<&str>) {
     let scratch = project::stage(
         "linear-guards",
-        &[("main.omg", source), ("build.omg", BUILD)],
+        &[("main.omg", source), ("build.omg", build)],
     );
     let root = scratch.path();
     let (built, report) = project::status(&project::omega(
@@ -157,8 +161,8 @@ fn prepared_workers_share_one_lock_order() {
     let source = SOURCE.replace("use {omega}/language/core/concurrency/synchronization.omg;", "")
         .replace("use {omega}/language/core/concurrency/wait_wake.omg;", "")
         .replace(
-            "public machine main()\n    reaches |wait_wake|::WaitWake\n    blocks?\n    terminates? {",
-            "public machine main()\n    reaches |wait_wake|::WaitWake\n    blocks?\n    terminates?\n    crashes? Trap\n    crashes? Abort {",
+            "public machine main()\n    reaches |wait_wake|::WaitWake\n    blocks? {",
+            "public machine main()\n    reaches |wait_wake|::WaitWake\n    blocks?\n    crashes? Trap\n    crashes? Abort {",
         )
         .replace(ENTER,r#"mutable first_stack: [u8; 65536];
     mutable second_stack: [u8; 65536];
@@ -269,7 +273,7 @@ fn a_forwarded_acquisition_keeps_the_callers_lock_identity() {
     let helper = r#"
 machine enter<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
     -> |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>
-    reaches |wait_wake|::WaitWake blocks? terminates? {
+    reaches |wait_wake|::WaitWake blocks? {
     blocks? |synchronization|::acquire::<u64>(lock)
 }
 "#;
@@ -285,10 +289,10 @@ machine enter<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchro
 fn callback_reentry_requires_release_before_the_call() {
     let helper = r#"
 data LockOperation = machine(lock: @|synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
-    reaches |wait_wake|::WaitWake blocks? terminates?;
+    reaches |wait_wake|::WaitWake blocks?;
 
 machine take_and_release<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
-    reaches |wait_wake|::WaitWake blocks? terminates? {
+    reaches |wait_wake|::WaitWake blocks? {
     let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(lock);
     |synchronization|::release::<u64>(move guard);
 }
@@ -306,4 +310,123 @@ machine take_and_release<'storage>(lock: @'storage |synchronization|::Lock<u64> 
         .replace(RELEASE, "")
         .replace(call, &format!("{call}\n    {RELEASE}"));
     check(&(exercise(&nested) + helper), Some("deadlock"));
+}
+
+#[test]
+fn terminating_caller_keeps_loop_termination_checking_when_using_locks_and_channels() {
+    // Positive: a terminating caller (no `terminates?`) exercises all five core
+    // blocking waits (`acquire`, `acquire_permit`, `wait`, `send`, `receive`)
+    // paying `blocks?` only, and agrees between Psi and native execution.
+    let body = r#"
+    let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(first);
+    |synchronization|::release::<u64>(move guard);
+    let pool: |synchronization|::PermitPool<u64> in |synchronization|::PermitPool::Bounded<u64> = |synchronization|::permit_pool::<u64>(1u64);
+    let permit: |synchronization|::Permit<u64> in |synchronization|::Permit::Reserved<u64> = blocks? |synchronization|::acquire_permit::<u64>(@pool);
+    |synchronization|::release_permit::<u64>(move permit);
+    mutable oneshot_slot: |synchronization|::Slot<u64>;
+    let completion: |synchronization|::Completion<u64> = |synchronization|::oneshot::<u64>(@mutable oneshot_slot);
+    |synchronization|::fulfill::<u64>(move completion.obligation, 11u64);
+    let _: u64 = blocks? |synchronization|::wait::<u64>(move completion.awaiter);
+    mutable stream: |synchronization|::Channel<'storage, u64> = |synchronization|::channel::<u64>(slot);
+    let _: |synchronization|::SendOutcome<u64> = blocks? |synchronization|::send::<u64>(@mutable stream.sender, 12u64);
+    let _: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable stream.receiver);
+    |synchronization|::close::<u64>(move stream.sender);
+    let _: |synchronization|::ReceiverCloseOutcome<u64> = |synchronization|::close_receiver::<u64>(move stream.receiver);
+"#;
+    let positive = exercise(body);
+    check(&positive, None);
+
+    // Negative twin: adding an unranked self-recursive loop in the same caller
+    // (still omitting `terminates?`) must still reject, proving lock/channel
+    // usage does not disable termination checking on callers' own loops.
+    let spin_helper = r#"
+machine unranked_spin(flag: u64) -> u64 reaches none {
+    transition flag == 0u64 {
+        true -> 0u64,
+        false -> unranked_spin(flag)
+    }
+}
+"#;
+    let negative =
+        exercise(&format!("{body}\n    let _: u64 = unranked_spin(0u64);")) + spin_helper;
+    check(
+        &negative,
+        Some("recursive machine-call cycle has no ordinary termination proof"),
+    );
+}
+
+#[test]
+fn user_written_atomic_parking_retry_loop_still_requires_ranking() {
+    // Raw atomic retry cycles outside sealed `omega::core` receive no
+    // synchronization-proved termination discharge even when they call
+    // `AtomicParking::wait` and `AtomicParking::acquisition_progress`.
+    let user_retry = r#"
+machine custom_park_retry(word: @AtomicU64)
+    reaches |wait_wake|::WaitWake
+    blocks? {
+    let prev: u64 = word.swap(1u64, Receive);
+    transition prev == 0u64 {
+        true -> {},
+        false -> {
+            let _: |synchronization|::SynchronizationAcquisition = |synchronization|::AtomicParking::acquisition_progress();
+            let _: |wait_wake|::WaitOutcome = blocks? |synchronization|::AtomicParking::wait(word, prev);
+            blocks? custom_park_retry(word)
+        }
+    }
+}
+"#;
+    let body = "    mutable cell: AtomicU64;\n    blocks? custom_park_retry(@cell);";
+    check(
+        &(exercise(body) + user_retry),
+        Some("recursive machine-call cycle has no ordinary termination proof"),
+    );
+}
+
+#[test]
+fn synchronization_progress_profile_requires_explicit_build_admission_distinct_from_weak_fair() {
+    // Positive: BUILD explicitly calls `Build::accept_boundary::<|application|::UncontendedWaitWake>(builder)`.
+    check(SOURCE, None);
+
+    // Negative A: omitting `Build::accept_boundary` must reject.
+    let without_grant = BUILD.replace(
+        "    Build::accept_boundary::<|application|::UncontendedWaitWake>(builder);\n",
+        "",
+    );
+    assert_ne!(without_grant, BUILD);
+    check_with_build(
+        SOURCE,
+        &without_grant,
+        Some("synchronization-proved termination requires explicit `Build::accept_boundary`"),
+    );
+
+    // Negative B: admitting only a separate `WeakFair` scheduler progress profile
+    // (without admitting `UncontendedWaitWake`) must still reject.
+    let weak_fair_defs = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Scheduler [copy] {}
+public domain Scheduler::WeakFair satisfies ProgressProfile access |layout|::IssuedBy<|reflect|::callable(SchedulerBoundary::token)>;
+public boundary trait SchedulerBoundary {
+    machine token() -> Scheduler
+        reaches none
+        ensures result in Scheduler::WeakFair;
+}
+public WeakFairScheduler satisfies SchedulerBoundary {
+    machine token() -> Scheduler
+        reaches none {
+        Scheduler {}
+    }
+}
+"#;
+    let source_with_weak_fair = format!("{SOURCE}\n{weak_fair_defs}");
+    let build_weak_fair_only = BUILD.replace(
+        "Build::accept_boundary::<|application|::UncontendedWaitWake>(builder);",
+        "Build::accept_boundary::<|application|::WeakFairScheduler>(builder);\n    Build::select_provider::<|application|::SchedulerBoundary, |application|::WeakFairScheduler>(builder, linux_x86_64);",
+    );
+    check_with_build(
+        &source_with_weak_fair,
+        &build_weak_fair_only,
+        Some("synchronization-proved termination requires explicit `Build::accept_boundary`"),
+    );
 }

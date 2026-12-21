@@ -6,7 +6,6 @@ trait Checks {
     machine exercise()
         reaches |wait_wake|::WaitWake
         blocks?
-        terminates?
         crashes? Trap;
 }
 
@@ -29,7 +28,6 @@ machine check<'storage>(
 )
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
     crashes? Trap {
     mutable guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(lock);
     let protected: u64 = |synchronization|::protected_value::<u64>(@guard);
@@ -46,7 +44,6 @@ machine round_trip()
     satisfies Checks::exercise
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
     crashes? Trap {
     let lock: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(7u64);
     let pool: |synchronization|::PermitPool<u64> in |synchronization|::PermitPool::Bounded<u64> = |synchronization|::permit_pool::<u64>(1u64);
@@ -57,7 +54,6 @@ machine communication()
     satisfies Checks::exercise
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
     crashes? Trap {
     mutable completion_slot: |synchronization|::Slot<u64>;
     mutable channel_slot: |synchronization|::Slot<u64>;
@@ -117,7 +113,6 @@ machine channel_nonblocking_and_drain()
     satisfies Checks::exercise
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
     crashes? Trap {
     // 2. Non-blocking try_send/try_receive, early close_receiver draining a buffered item,
     // and send after receiver closure returning ownership of the unsent value.
@@ -168,8 +163,7 @@ machine channel_nonblocking_and_drain()
 
 public machine main()
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     let lock: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(7u64);
     let guard: |synchronization|::Guard<u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(@lock);
     |synchronization|::release::<u64>(move guard);
@@ -192,6 +186,11 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
         reaches |wait_wake|::WaitWake {
         |wait_wake|::WakeCount::Known { count: 0u64 }
     }
+
+    machine acquisition_progress() -> |synchronization|::SynchronizationAcquisition
+        reaches none {
+        |synchronization|::SynchronizationAcquisition {}
+    }
 }
 public HostedWaitWake satisfies |synchronization|::AtomicParking {
     machine wait(
@@ -208,5 +207,10 @@ public HostedWaitWake satisfies |synchronization|::AtomicParking {
     ) -> |wait_wake|::WakeCount
         reaches |wait_wake|::WaitWake {
         |system_wait|::AtomicWaitWake::wake_one(word)
+    }
+
+    machine acquisition_progress() -> |synchronization|::SynchronizationAcquisition
+        reaches none {
+        |synchronization|::SynchronizationAcquisition {}
     }
 }

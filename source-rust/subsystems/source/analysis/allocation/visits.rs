@@ -21,7 +21,9 @@ pub(super) fn upper_bound<'machine>(
     if cycle.binary_search(&machine.entry).is_ok() {
         return None;
     }
-    let TerminalRankedScc::Natural(components) = machine.ranked_scc.as_ref()?;
+    let TerminalRankedScc::Natural(components) = machine.ranked_scc.as_ref()? else {
+        return None;
+    };
     let component = components.iter().find(|component| {
         component
             .ranks

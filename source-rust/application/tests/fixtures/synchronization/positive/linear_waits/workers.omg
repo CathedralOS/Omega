@@ -11,25 +11,25 @@ data PairRef<'storage> {
 machine fail() -> u8 crashes Abort { crash Abort; }
 
 machine worker_ab<'storage>(pair: PairRef<'storage>) -> u8
-    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Abort crashes? Trap {
+    reaches |wait_wake|::WaitWake blocks? crashes? Abort crashes? Trap {
     mutable slot: |synchronization|::Slot<u64>;
     blocks? exercise(pair.first, pair.second, @mutable slot);
     1
 }
 
 machine worker_ba<'storage>(pair: PairRef<'storage>) -> u8
-    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Abort crashes? Trap {
+    reaches |wait_wake|::WaitWake blocks? crashes? Abort crashes? Trap {
     mutable slot: |synchronization|::Slot<u64>;
     blocks? exercise(pair.second, pair.first, @mutable slot);
     2
 }
 
 machine run_pair<'storage>(first: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, second: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, first_stack: @'storage mutable [u8], second_stack: @'storage mutable [u8]) -> u8
-reaches |wait_wake|::WaitWake terminates? blocks? crashes? Abort crashes? Trap {
+reaches |wait_wake|::WaitWake blocks? crashes? Abort crashes? Trap {
     let first_input: PairRef<'storage> = PairRef { first: first, second: second };
     let first_result: u8 = match |activation|::prepare::<PairRef<'storage>, u8, worker_ab, |task|::ActivationStorage::Fixed>(move first_input, first_stack) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match blocks? |activation|::step_fixed::<PairRef<'storage>, u8, worker_ab>(move owner) {
+            match blocks? |activation|::step_fixed_progress::<PairRef<'storage>, u8, worker_ab>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -38,7 +38,7 @@ reaches |wait_wake|::WaitWake terminates? blocks? crashes? Abort crashes? Trap {
     let second_input: PairRef<'storage> = PairRef { first: first, second: second };
     let second_result: u8 = match |activation|::prepare::<PairRef<'storage>, u8, worker_ba, |task|::ActivationStorage::Fixed>(move second_input, second_stack) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match blocks? |activation|::step_fixed::<PairRef<'storage>, u8, worker_ba>(move owner) {
+            match blocks? |activation|::step_fixed_progress::<PairRef<'storage>, u8, worker_ba>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },

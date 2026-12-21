@@ -1480,12 +1480,22 @@ fn obligation_edges(machine: &TerminalMachine, tables: &MachineTables) -> IdSet<
             edges.insert(edge);
         }
     }
-    if let Some(terminal_psi::TerminalRankedScc::Natural(cycles)) = &machine.ranked_scc {
-        for cycle in cycles {
-            for edge in &cycle.edges {
-                edges.insert(edge.edge);
+    match &machine.ranked_scc {
+        Some(terminal_psi::TerminalRankedScc::Natural(cycles)) => {
+            for cycle in cycles {
+                for edge in &cycle.edges {
+                    edges.insert(edge.edge);
+                }
             }
         }
+        Some(terminal_psi::TerminalRankedScc::SynchronizationRetry(cycles)) => {
+            for cycle in cycles {
+                for edge in &cycle.edges {
+                    edges.insert(edge.edge);
+                }
+            }
+        }
+        None => {}
     }
     edges
 }
@@ -1794,51 +1804,68 @@ fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut MachineTable
     if !swapped_pairs.is_empty()
         && let Some(mut ranked_scc) = machine.ranked_scc.take()
     {
-        let terminal_psi::TerminalRankedScc::Natural(cycles) = &mut ranked_scc;
-        for cycle in cycles {
-            let old_id = terminal_semantics::control_graph::control_cycle_identity(machine, cycle);
-            let mut changed = false;
-            for &(first, second) in &swapped_pairs {
-                if let (Some(i), Some(j)) = (
-                    cycle.edges.iter().position(|edge| edge.edge == first),
-                    cycle.edges.iter().position(|edge| edge.edge == second),
-                ) {
-                    cycle.edges.swap(i, j);
-                    changed = true;
+        match &mut ranked_scc {
+            terminal_psi::TerminalRankedScc::Natural(cycles) => {
+                for cycle in cycles {
+                    let old_id =
+                        terminal_semantics::control_graph::control_cycle_identity(machine, cycle);
+                    let mut changed = false;
+                    for &(first, second) in &swapped_pairs {
+                        if let (Some(i), Some(j)) = (
+                            cycle.edges.iter().position(|edge| edge.edge == first),
+                            cycle.edges.iter().position(|edge| edge.edge == second),
+                        ) {
+                            cycle.edges.swap(i, j);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        let new_id = terminal_semantics::control_graph::control_cycle_identity(
+                            machine, cycle,
+                        );
+                        for (_, row) in tables.obligations.iter_mut() {
+                            match &mut row.kind {
+                                ObligationKind::WellFoundedness { component }
+                                | ObligationKind::RankComparison { component, .. }
+                                    if *component == old_id =>
+                                {
+                                    *component = new_id;
+                                }
+                                ObligationKind::Claim { .. }
+                                | ObligationKind::Loan { .. }
+                                | ObligationKind::RestorationWindow { .. }
+                                | ObligationKind::DomainDebt { .. }
+                                | ObligationKind::EstablishmentDebt { .. }
+                                | ObligationKind::ExecutableMembership { .. }
+                                | ObligationKind::IrrefutableCase { .. }
+                                | ObligationKind::IntegerWidthPositive { .. }
+                                | ObligationKind::RecordIndexCompatibility { .. }
+                                | ObligationKind::TheoremRequirement { .. }
+                                | ObligationKind::CallRequirement { .. }
+                                | ObligationKind::CollectionRequirement { .. }
+                                | ObligationKind::OperationSafety { .. }
+                                | ObligationKind::AssemblyInstructionContract { .. }
+                                | ObligationKind::DataDomain { .. }
+                                | ObligationKind::ArrivalInvariant { .. }
+                                | ObligationKind::NormalGuarantee { .. }
+                                | ObligationKind::PublishedGuarantee { .. }
+                                | ObligationKind::CrashCoverage { .. }
+                                | ObligationKind::WellFoundedness { .. }
+                                | ObligationKind::RankComparison { .. } => {}
+                            }
+                        }
+                    }
                 }
             }
-            if changed {
-                let new_id =
-                    terminal_semantics::control_graph::control_cycle_identity(machine, cycle);
-                for (_, row) in tables.obligations.iter_mut() {
-                    match &mut row.kind {
-                        ObligationKind::WellFoundedness { component }
-                        | ObligationKind::RankComparison { component, .. }
-                            if *component == old_id =>
-                        {
-                            *component = new_id;
+            terminal_psi::TerminalRankedScc::SynchronizationRetry(cycles) => {
+                for cycle in cycles {
+                    for &(first, second) in &swapped_pairs {
+                        if let (Some(i), Some(j)) = (
+                            cycle.edges.iter().position(|edge| edge.edge == first),
+                            cycle.edges.iter().position(|edge| edge.edge == second),
+                        ) {
+                            cycle.edges.swap(i, j);
                         }
-                        ObligationKind::Claim { .. }
-                        | ObligationKind::Loan { .. }
-                        | ObligationKind::RestorationWindow { .. }
-                        | ObligationKind::DomainDebt { .. }
-                        | ObligationKind::EstablishmentDebt { .. }
-                        | ObligationKind::ExecutableMembership { .. }
-                        | ObligationKind::IrrefutableCase { .. }
-                        | ObligationKind::IntegerWidthPositive { .. }
-                        | ObligationKind::RecordIndexCompatibility { .. }
-                        | ObligationKind::TheoremRequirement { .. }
-                        | ObligationKind::CallRequirement { .. }
-                        | ObligationKind::CollectionRequirement { .. }
-                        | ObligationKind::OperationSafety { .. }
-                        | ObligationKind::AssemblyInstructionContract { .. }
-                        | ObligationKind::DataDomain { .. }
-                        | ObligationKind::ArrivalInvariant { .. }
-                        | ObligationKind::NormalGuarantee { .. }
-                        | ObligationKind::PublishedGuarantee { .. }
-                        | ObligationKind::CrashCoverage { .. }
-                        | ObligationKind::WellFoundedness { .. }
-                        | ObligationKind::RankComparison { .. } => {}
                     }
                 }
             }

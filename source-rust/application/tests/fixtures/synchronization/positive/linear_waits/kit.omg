@@ -5,7 +5,7 @@ public machine add<'storage>(
     counter: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
     gate: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
     delta: u64
-) reaches |wait_wake|::WaitWake blocks? terminates? {
+) reaches |wait_wake|::WaitWake blocks? {
     mutable outer: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(counter);
     let inner: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(gate);
     let previous: u64 = |synchronization|::protected_value::<u64>(@outer);
@@ -16,7 +16,7 @@ public machine add<'storage>(
 
 public machine read<'storage>(
     counter: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
-) -> u64 reaches |wait_wake|::WaitWake blocks? terminates? {
+) -> u64 reaches |wait_wake|::WaitWake blocks? {
     let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(counter);
     let total: u64 = |synchronization|::protected_value::<u64>(@guard);
     |synchronization|::release::<u64>(move guard);
@@ -27,7 +27,7 @@ public machine answer<'storage>(
     counter: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
     request: |synchronization|::Await<'storage, u64> in |synchronization|::Await::Waiting<u64>,
     reply: |synchronization|::Obligation<'storage, u64> in |synchronization|::Obligation::Pending<u64>
-) reaches |wait_wake|::WaitWake blocks? terminates? {
+) reaches |wait_wake|::WaitWake blocks? {
     let expected: u64 = blocks? |synchronization|::wait::<u64>(move request);
     let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(counter);
     let total: u64 = |synchronization|::protected_value::<u64>(@guard);

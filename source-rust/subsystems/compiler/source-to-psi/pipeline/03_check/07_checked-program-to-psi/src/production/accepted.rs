@@ -415,7 +415,8 @@ fn extract_build_companions(
                                 (
                                     BuildOperation::RepresentationSelection
                                     | BuildOperation::ServiceExclusion
-                                    | BuildOperation::ServiceAudit,
+                                    | BuildOperation::ServiceAudit
+                                    | BuildOperation::BoundaryAcceptance,
                                     Selection::Prepare | Selection::Select,
                                     None,
                                 )

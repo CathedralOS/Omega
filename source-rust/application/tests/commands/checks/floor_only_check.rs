@@ -203,19 +203,22 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
         reaches |wait_wake|::WaitWake {
         |wait_wake|::WakeCount::Known { count: 0u64 }
     }
+
+    machine acquisition_progress() -> |synchronization|::SynchronizationAcquisition
+        reaches none {
+        |synchronization|::SynchronizationAcquisition {}
+    }
 }
 
 data LockOp = machine(lock: @|synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates?;
+    blocks?;
 
 machine take_and_drop<'s>(
     lock: @'s |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
 )
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
 {
     let guard: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
         blocks? |synchronization|::acquire::<u64>(lock);
@@ -228,7 +231,6 @@ machine nested<'s>(
 )
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
 {
     let outer: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
         blocks? |synchronization|::acquire::<u64>(first);
@@ -243,7 +245,6 @@ machine sequential<'s>(
 )
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
 {
     let g1: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
         blocks? |synchronization|::acquire::<u64>(lock);
@@ -256,7 +257,6 @@ machine sequential<'s>(
 public machine main()
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
 {
     let a: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> =
         |synchronization|::new_lock::<u64>(0u64);
@@ -273,6 +273,7 @@ use {omega}/language/core/concurrency/synchronization.omg;
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"floor_check\" };
+    Build::accept_boundary::<|app|::UncontendedWaitWake>(builder);
     Build::select_provider::<|synchronization|::AtomicParking, |app|::UncontendedWaitWake>(builder, linux_x86_64);
     Build::select_provider::<|synchronization|::AtomicParking, |app|::UncontendedWaitWake>(builder, linux_arm64);
     Build::select_provider::<|synchronization|::AtomicParking, |app|::UncontendedWaitWake>(builder, macos_arm64);

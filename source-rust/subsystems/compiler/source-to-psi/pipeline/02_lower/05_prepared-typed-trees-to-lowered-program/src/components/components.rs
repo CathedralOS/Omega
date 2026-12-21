@@ -158,6 +158,7 @@ pub(crate) fn components<'a>(
     const_scopes: impl Iterator<Item = (MachineId, &'a [crate::read::ConstBinding])>,
     allow_nontail_ranked: bool,
     runtime_entry: Option<MachineId>,
+    sync_retry_eligible: &dyn Fn(MachineId) -> bool,
     describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<Components> {
     let (calls, mut table) = call_graph(bodies)?;
@@ -165,8 +166,13 @@ pub(crate) fn components<'a>(
     let ranked = bodies
         .keys()
         .map(|machine| {
-            terminal_check_tables::row(signatures, machine, machine, Construct::Machine)
-                .map(|signature| signature.ranking.is_some())
+            terminal_check_tables::row(signatures, machine, machine, Construct::Machine).map(
+                |signature| {
+                    signature.ranking.is_some()
+                        || (signature.termination == Termination::Promised
+                            && sync_retry_eligible(machine))
+                },
+            )
         })
         .collect::<Checked<Vec<_>>>()?;
     table.rank(&calls, &ranked);
@@ -198,7 +204,8 @@ pub(crate) fn components<'a>(
         let members = table.members(machine)?;
         let unserved = |what| Err(refuse(machine, Construct::Machine, what));
         // A terminating machine can only reach cycles where every member has a
-        // ranking measure; lowering and checking still verify each edge's descent.
+        // ranking measure (or is an authentic core synchronization retry cycle
+        // verified by Stage 06); lowering and checking still verify each edge.
         if signature.termination == Termination::Promised && table.reaches_unranked_cycle(this) {
             let cycle = table.unranked_cycle_member(&calls, this).unwrap_or(machine);
             return Err(unranked_cycle(machine, cycle, describe));
@@ -225,6 +232,7 @@ pub(crate) fn components<'a>(
                     return non_tail("recursion outside a terminal position");
                 }
                 if signature.termination != Termination::Promised
+                    || signature.ranking.is_none()
                     || table.reaches_unranked_cycle(this)
                 {
                     return non_tail("unranked recursion outside a terminal position");

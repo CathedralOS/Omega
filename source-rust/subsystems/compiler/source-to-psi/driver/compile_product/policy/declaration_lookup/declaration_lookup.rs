@@ -239,7 +239,13 @@ impl<'path> SideTableProductScope<'path> {
         occurrence: SourceSpan,
         name: &'path str,
     ) -> Self {
-        let file = source_map.file_at(occurrence);
+        let rejoined = source_map
+            .get(occurrence.source_id)
+            .and_then(|original| source_map.rejoined_source_id(original))
+            .map_or(occurrence, |source| {
+                SourceSpan::new(source, occurrence.span)
+            });
+        let file = source_map.file_at(rejoined);
         let names = crate::compile_product::ProductNames {
             sources: source_map,
             resolved,

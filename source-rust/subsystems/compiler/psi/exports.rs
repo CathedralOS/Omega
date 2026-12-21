@@ -81,8 +81,9 @@ pub use crate::machines::{
     StructuralOperationResult, StructuralResultClaimBinding, StructuralStoreDisposition,
     SuccessorEdge, TargetMachineCallable, TerminalBlockNaturalRank, TerminalIntegerRankValue,
     TerminalMachine, TerminalNaturalCycle, TerminalNaturalRankComparison, TerminalNaturalRankEdge,
-    TerminalRankedScc, Terminator, TrappingIntegerOperation, TrappingIntegerPrimitive,
-    structural_parameter_position,
+    TerminalRankedScc, TerminalSynchronizationRetryCycle, TerminalSynchronizationRetryEdge,
+    TerminalSynchronizationRetryKind, Terminator, TrappingIntegerOperation,
+    TrappingIntegerPrimitive, structural_parameter_position,
 };
 pub use crate::proofs::evidence::*;
 pub use crate::proofs::proof_application_scope::{

@@ -2071,6 +2071,12 @@ pub(super) fn compile_product_for_extent_target(
         &exports,
         &exported_data,
     )?;
+    validate_synchronization_progress_profile_admission(
+        root_purpose,
+        &checked.program().elaboration().module,
+        &prepared_provider_selections,
+        &prepared_product.policy.grants,
+    )?;
     drop(validation);
     let advisories = timings.record_result(stages::ADVISORIES, || {
         Ok::<_, Vec<Diagnostic>>(accepted_advisories.get().to_vec())
@@ -2172,4 +2178,72 @@ pub(super) fn compile_product_for_extent_target(
         advisories,
         stats,
     })
+}
+
+/// Enforces Obligation 4 of `wiki/spec/language/concurrency.md#synchronization-proved-termination`:
+/// an executable closure that relies on `TerminalRankedScc::SynchronizationRetry`
+/// must explicitly admit the selected `AtomicParking` provider's
+/// `SynchronizationAcquisition::FairAcquisition` progress profile via
+/// `Build::accept_boundary` (distinct from weak scheduler fairness `WeakFair`).
+fn validate_synchronization_progress_profile_admission(
+    root_purpose: terminal_check_tables::RootPurpose,
+    module: &terminal_psi::TerminalModule,
+    providers: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
+    grants: &[crate::compile_product::policy::declaration_lookup::SideTableAuthoredRootGrant],
+) -> Result<(), Vec<Diagnostic>> {
+    use crate::compile_product::policy::declaration_lookup::SideTableRootGrantSubject;
+    use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
+    if root_purpose != terminal_check_tables::RootPurpose::Execution {
+        return Ok(());
+    }
+    let uses_sync_retry = module.machines.iter().any(|machine| {
+        matches!(
+            machine.ranked_scc,
+            Some(terminal_psi::TerminalRankedScc::SynchronizationRetry(_))
+        )
+    });
+    if !uses_sync_retry {
+        return Ok(());
+    }
+    let selected_parking: Vec<&PreparedProviderSelection> = providers
+        .iter()
+        .filter(|sel| {
+            sel.selected
+                && (sel.schema_name == "AtomicParking"
+                    || sel.schema_name.ends_with("::AtomicParking"))
+        })
+        .collect();
+    if selected_parking.is_empty() {
+        return Err(vec![Diagnostic::error(
+            "synchronization-proved termination requires a selected `AtomicParking` provider \
+             admitted with `Build::accept_boundary` for `SynchronizationAcquisition::FairAcquisition`",
+        )]);
+    }
+    let mut errors = Vec::new();
+    for sel in selected_parking {
+        let admitted = grants.iter().any(|grant| match &grant.subject {
+            SideTableRootGrantSubject::Provider { symbol, .. } => {
+                symbol.raw() == sel.conformance_symbol_id
+            }
+            SideTableRootGrantSubject::BoundaryRequirement { symbol, path } => {
+                symbol.raw() == sel.trait_symbol_id
+                    && (path.ends_with("::acquisition_progress") || path.ends_with("::wait"))
+            }
+            SideTableRootGrantSubject::AcceptedMachine { .. } => false,
+        });
+        if !admitted {
+            errors.push(Diagnostic::error(format!(
+                "synchronization-proved termination requires explicit `Build::accept_boundary` \
+                 admission for selected `AtomicParking` provider `{}` \
+                 (`SynchronizationAcquisition::FairAcquisition` progress profile; weak scheduler \
+                 fairness alone does not discharge lock/channel acquisition progress)",
+                sel.provider_name
+            )));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }

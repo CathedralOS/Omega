@@ -59,14 +59,14 @@ public boundary trait Registrar {
 public machine work<'storage>(
     lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
 )
-    reaches |wait_wake|::WaitWake + Registrar blocks? terminates? {
+    reaches |wait_wake|::WaitWake + Registrar blocks? {
     Registrar::install();
     blocks? enter(lock);
 }
 machine enter<'storage>(
     lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
 )
-    reaches |wait_wake|::WaitWake blocks? terminates? {
+    reaches |wait_wake|::WaitWake blocks? {
     let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(lock);
     |synchronization|::release::<u64>(move guard);
 }
