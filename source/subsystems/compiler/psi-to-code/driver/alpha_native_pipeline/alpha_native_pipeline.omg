@@ -34,6 +34,8 @@ public const STAGE_ALLOCATE: u8 = 4u8;
 public const STAGE_EMIT: u8 = 5u8;
 public const STAGE_DECODE: u8 = |admitted_bridge|::BRIDGE_STAGE_DECODE;
 
+// The input envelope and the emitted tape have independent byte limits.
+public const MAX_ARTIFACT_BYTES: u64 = |canonical_publish|::CANONICAL_MAX_ARTIFACT_BYTES;
 public const MAX_TAPE_BYTES: u64 = |tape|::MAX_BYTES;
 public const EMIT_OK: u32 = 0u32;
 public const EMIT_REFUSAL_EMPTY_PROGRAM: u32 = 403u32;

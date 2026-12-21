@@ -1109,6 +1109,21 @@ machine assert_alpha_tape_compiles(
     require_ok(contains_byte(@bufs.response[31u64..out.response_length], 20u8, 0u64));
 }
 
+public machine test_alpha_entry_publication_span(
+    bufs: @mutable AlphaEntryTestBufs
+)
+    satisfies AlphaEntryAggregateTests::run
+    crashes? Trap {
+    let capacity: u64 = |entry|::ALPHA_PSIART_CAPACITY;
+    let publication: @mutable [u8] = |entry|::publication_buffer(@mutable bufs.workspace.compilation);
+    require_ok(capacity > 0 && publication.length == capacity);
+    publication[capacity - 1] = 42u8;
+    require_ok(bufs.workspace.compilation.artifact[capacity - 1] == 42u8);
+    let oversized: |entry|::StandaloneDispatchOutcome = |entry|::emit_published(capacity + 1, @mutable bufs.workspace.compilation, @mutable bufs.response[..]);
+    require_ok(oversized.encoded && oversized.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && oversized.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
+    require_ok(bufs.response[8] == |standalone|::HALT_INCOMPLETE && bufs.response[9] == |standalone|::SPACE_NONE && bufs.response[12] == 25u8);
+}
+
 public machine test_alpha_entry_record_two_word_return(
     bufs: @mutable AlphaEntryTestBufs
 )
