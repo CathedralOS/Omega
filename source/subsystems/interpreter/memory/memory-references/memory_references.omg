@@ -3,6 +3,7 @@
 // Directory map:
 // - `placed/`: placed access references, scalar placed operations, and placed
 //   value transfers (`placed`, `placed_scalar`, `placed_transfer`).
+// - `placed/private_entry_observation.omg`: private RAM output on return.
 // - `views/`: aggregate view geometry, reference capture, origin backings,
 //   view projection, and reference returns (`aggregate_views`, `capture`,
 //   `origin_backings`, `projection`, `reference_returns`).
@@ -11,6 +12,7 @@ use {omega}/language/core/types/option.omg;
 use placed/placed.omg as pl;
 use placed/placed_scalar.omg as psc;
 use placed/placed_transfer.omg as pt;
+use placed/private_entry_observation.omg as observation;
 use views/aggregate_views.omg as av;
 use views/capture.omg as cap;
 use views/origin_backings.omg as ob;
@@ -49,9 +51,9 @@ public machine mref_authorize_ram_transfer(
 
 public machine mref_apply_placed_scalar_on_cell(
     plan: |psc|::PlacedScalarExecutionPlan,
-    current_cell_value: u64,
+    current_cell_value: u128,
     read_value_satisfies_field: bool8,
-    incoming_value: u64
+    incoming_value: u128
 ) -> |psc|::PlacedScalarCellOutcome {
     |psc|::apply_placed_scalar_on_cell(plan, current_cell_value, read_value_satisfies_field, incoming_value)
 }
@@ -240,12 +242,10 @@ public machine mref_observe_private_entry_ram_bytes_into(
     result_is_unit: bool8,
     call_stack_is_empty: bool8,
     contents_byte_length: u64,
-    fields: @[|pl|::PrivateEntryScalarField],
-    field_count: u64,
+    fields: @[|observation|::PrivateEntryScalarField],
     out_buffer: @mutable [u8]
-) -> |pl|::PrivateEntryObservationSliceResult
-    requires field_count <= fields.length {
-    |pl|::observe_private_entry_ram_bytes_into(result_is_unit, call_stack_is_empty, contents_byte_length, fields, field_count, out_buffer)
+) -> |observation|::PrivateEntryObservationResult {
+    |observation|::observe_private_entry_ram_bytes_into(result_is_unit, call_stack_is_empty, contents_byte_length, fields, out_buffer)
 }
 
 public machine mref_dispatch_access_boundary_slice(

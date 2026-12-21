@@ -56,8 +56,8 @@ public data PlacedScalarCellOutcome [copy] {
     ok: bool8;
     error_code: u8;
     result_kind: u8;
-    returned_value: u64;
-    updated_cell_value: u64;
+    returned_value: u128;
+    updated_cell_value: u128;
 }
 
 machine scalar_plan_error(
@@ -222,50 +222,38 @@ machine plan_ram_transfer(
     }
 }
 
-// Applies a verified `PlacedScalarExecutionPlan` to a live scalar storage cell.
+// Validate the read before replacing a cell. A failed swap leaves every bit intact.
 public machine apply_placed_scalar_on_cell(
     plan: PlacedScalarExecutionPlan,
-    current_cell_value: u64,
+    current_cell_value: u128,
     read_value_satisfies_field: bool8,
-    incoming_value: u64
+    incoming_value: u128
 ) -> PlacedScalarCellOutcome {
-    transition (!plan.ok) {
+    transition !plan.ok || (plan.performs_read && !read_value_satisfies_field) {
         true ->
             PlacedScalarCellOutcome {
                 ok: false,
-                error_code: plan.error_code,
+                error_code: match plan.ok {
+                    true -> |placed|::PLACED_ERR_MALFORMED,
+                    false -> plan.error_code
+                },
                 result_kind: EFFECT_RESULT_UNIT,
-                returned_value: 0u64,
+                returned_value: 0u128,
                 updated_cell_value: current_cell_value
             },
-        false -> {
-            transition (plan.performs_read && !read_value_satisfies_field) {
-                true ->
-                    PlacedScalarCellOutcome {
-                        ok: false,
-                        error_code: |placed|::PLACED_ERR_MALFORMED,
-                        result_kind: EFFECT_RESULT_UNIT,
-                        returned_value: 0u64,
-                        updated_cell_value: current_cell_value
-                    },
-                false -> {
-                    let returned_value: u64 = match plan.performs_read {
-                        true -> current_cell_value,
-                        false -> 0u64
-                    };
-                    let next_cell_value: u64 = match plan.performs_write {
-                        true -> incoming_value,
-                        false -> current_cell_value
-                    };
-                    PlacedScalarCellOutcome {
-                        ok: true,
-                        error_code: |placed|::PLACED_ERR_OK,
-                        result_kind: plan.result_kind,
-                        returned_value: returned_value,
-                        updated_cell_value: next_cell_value
-                    }
+        false ->
+            PlacedScalarCellOutcome {
+                ok: true,
+                error_code: |placed|::PLACED_ERR_OK,
+                result_kind: plan.result_kind,
+                returned_value: match plan.performs_read {
+                    true -> current_cell_value,
+                    false -> 0u128
+                },
+                updated_cell_value: match plan.performs_write {
+                    true -> incoming_value,
+                    false -> current_cell_value
                 }
             }
-        }
     }
 }

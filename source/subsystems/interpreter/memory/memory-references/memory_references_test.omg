@@ -10,6 +10,7 @@ use views/origin_backings.omg as ob;
 use placed/placed.omg as pl;
 use placed/placed_scalar.omg as psc;
 use placed/placed_transfer.omg as pt;
+use placed/private_entry_observation.omg as observation;
 use views/projection.omg as proj;
 use views/reference_returns.omg as rr;
 
@@ -235,7 +236,7 @@ public machine test_wired_all_memory_references_entrypoints()
     assert_true(|mrefe|::mref_authorize_ram_transfer(empty_ref, empty_slot, |pl|::ACCESSOR_READ, 0u64, 64u16) != |pl|::PLACED_ERR_OK);
 
     let bad_plan: |psc|::PlacedScalarExecutionPlan = |psc|::PlacedScalarExecutionPlan { ok: false, error_code: 1u8, .. };
-    assert_true(!|mrefe|::mref_apply_placed_scalar_on_cell(bad_plan, 0u64, true, 0u64).ok);
+    assert_true(!|mrefe|::mref_apply_placed_scalar_on_cell(bad_plan, 0u128, true, 0u128).ok);
 
     let p0: |pt|::TransferPath = |pt|::empty_transfer_path();
     assert_true(|mrefe|::mref_transfer_paths_conflict(p0, p0));
@@ -546,7 +547,7 @@ machine fill_path_12_loop(
 
 machine fill_placed_slice_fixtures_loop(
     priv_entries: @mutable [|pl|::PrivateEntryRecord],
-    scalar_fields: @mutable [|pl|::PrivateEntryScalarField],
+    scalar_fields: @mutable [|observation|::PrivateEntryScalarField],
     slots: @mutable [|pl|::AccessViewPlanSlot],
     ram_fields: @mutable [|pl|::AccessRamFieldRow],
     owners: @mutable [|proj|::CapturedByteOwnerRow],
@@ -603,10 +604,10 @@ machine fill_placed_slice_fixtures_loop(
                         input_position: idx as u32,
                         contents_byte_length: 64u64
                     };
-                    scalar_fields[idx] = |pl|::PrivateEntryScalarField {
+                    scalar_fields[idx] = |observation|::PrivateEntryScalarField {
                         byte_offset: idx * 4u64,
                         byte_width: 4u64,
-                        raw_bits: 0x04030200u64 + idx
+                        raw_bits: (0x04030200u64 + idx) as u128
                     };
                     fill_placed_slice_fixtures_loop(priv_entries, scalar_fields, slots, ram_fields, owners, idx + 1u64)
                 },
@@ -717,7 +718,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
 
     // 2. placed.omg: 16 private entries, 64-byte (>32) RAM observation, 24 slots & 24 RAM fields
     mutable priv_entries: [|pl|::PrivateEntryRecord; 16];
-    mutable scalar_fields: [|pl|::PrivateEntryScalarField; 16];
+    mutable scalar_fields: [|observation|::PrivateEntryScalarField; 16];
     mutable slots: [|pl|::AccessViewPlanSlot; 24];
     mutable ram_fields: [|pl|::AccessRamFieldRow; 24];
     mutable owners: [|proj|::CapturedByteOwnerRow; 24];
@@ -741,22 +742,20 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     assert_true(|mrefe|::mref_validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 7015u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_MALFORMED);
 
     mutable obs_buf: [u8; 64];
-    let obs_ok: |pl|::PrivateEntryObservationSliceResult = |mrefe|::mref_observe_private_entry_ram_bytes_into(
+    let obs_ok: |observation|::PrivateEntryObservationResult = |mrefe|::mref_observe_private_entry_ram_bytes_into(
         true,
         true,
         64u64,
         @scalar_fields[..],
-        16u64,
         @mutable obs_buf[..]
     );
     assert_true(obs_ok.ok && obs_ok.byte_length == 64u64 && obs_buf[60u64] == 15u8 && obs_buf[63u64] == 4u8);
     // Negative twin: buffer shorter than 64 fails closed
-    let obs_short: |pl|::PrivateEntryObservationSliceResult = |mrefe|::mref_observe_private_entry_ram_bytes_into(
+    let obs_short: |observation|::PrivateEntryObservationResult = |mrefe|::mref_observe_private_entry_ram_bytes_into(
         true,
         true,
         64u64,
         @scalar_fields[..],
-        16u64,
         @mutable obs_buf[0u64..32u64]
     );
     assert_true(!obs_short.ok && obs_short.error_code == |pl|::PLACED_ERR_MALFORMED);

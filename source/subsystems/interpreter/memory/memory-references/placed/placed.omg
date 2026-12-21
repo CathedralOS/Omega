@@ -2,7 +2,7 @@
 // source-rust/subsystems/interpreter/memory/references/placed/placed.rs.
 // Mirrors AccessReference / AccessStorage / AccessRamHome, RAM transfer
 // authorization, returned access interpretation retention, backing validation,
-// private entry RAM establishment/observation, resident & RAM reference capture,
+// private entry RAM establishment, resident & RAM reference capture,
 // presentation projection, and access boundary dispatch.
 
 use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
@@ -13,7 +13,6 @@ public const PLACED_MAX_SLOTS: u64 = 8u64;
 public const PLACED_MAX_RAM_FIELDS: u64 = 8u64;
 public const PLACED_MAX_PROJECTION: u64 = 4u64;
 public const PLACED_MAX_PRIVATE_ENTRIES: u64 = 4u64;
-public const PLACED_MAX_OBSERVATION_BYTES: u64 = 32u64;
 public const PLACED_U64_MAX: u64 = 18446744073709551615u64;
 
 public const ACCESS_STORAGE_RAM: u8 = 0u8;
@@ -111,25 +110,6 @@ public data PrivateEntryRecord [copy] {
     contents_byte_length: u64;
 }
 
-public data PrivateEntryScalarField [copy] {
-    byte_offset: u64;
-    byte_width: u64;
-    raw_bits: u64;
-}
-
-public data PrivateEntryObservationResult [copy] {
-    ok: bool8;
-    error_code: u8;
-    byte_length: u64;
-    bytes: [u8; 32];
-}
-
-public data PrivateEntryObservationSliceResult [copy] {
-    ok: bool8;
-    error_code: u8;
-    byte_length: u64;
-}
-
 public data ProjectPresentationResult [copy] {
     ok: bool8;
     error_code: u8;
@@ -221,11 +201,6 @@ public machine empty_private_entry_record(
         input_position: 0u32,
         contents_byte_length: 0u64
     }
-}
-
-public machine empty_private_entry_scalar_field(
-) -> PrivateEntryScalarField {
-    PrivateEntryScalarField { byte_offset: 0u64, byte_width: 0u64, raw_bits: 0u64 }
 }
 
 // Mirrors `AccessReference::carrier`.
@@ -486,160 +461,6 @@ public machine validate_private_entry_ram_recipe(
         existing_entry_count,
         all_fields_scalar_and_unique
     )
-}
-
-machine zero_bytes_slice_loop(
-    buffer: @mutable [u8],
-    count: u64,
-    idx: u64
-)
-    requires count <= buffer.length && idx <= count
-    terminates by count - idx {
-    transition (idx == count) {
-        true -> {},
-        false -> {
-            buffer[idx] = 0u8;
-            zero_bytes_slice_loop(buffer, count, idx + 1u64)
-        }
-    }
-}
-
-machine write_le_field_bytes_slice_loop(
-    buffer: @mutable [u8],
-    byte_offset: u64,
-    byte_width: u64,
-    byte_index: u64,
-    remaining_bits: u64
-) -> bool8
-    requires byte_offset <= buffer.length
-    requires byte_width <= buffer.length - byte_offset
-    requires byte_index <= byte_width
-    terminates by byte_width - byte_index {
-    transition (byte_index == byte_width) {
-        true -> true,
-        false -> {
-            let low_byte: u8 = (remaining_bits & 255u64) as u8;
-            buffer[byte_offset + byte_index] = low_byte;
-            write_le_field_bytes_slice_loop(buffer, byte_offset, byte_width, byte_index + 1u64, remaining_bits >> 8u64)
-        }
-    }
-}
-
-machine observe_private_entry_fields_slice_loop(
-    fields: @[PrivateEntryScalarField],
-    field_count: u64,
-    field_index: u64,
-    contents_byte_length: u64,
-    buffer: @mutable [u8]
-) -> bool8
-    requires field_count <= fields.length && field_index <= field_count
-    requires contents_byte_length <= buffer.length
-    terminates by field_count - field_index {
-    transition (field_index == field_count) {
-        true -> true,
-        false -> {
-            let field: PrivateEntryScalarField = fields[field_index];
-            transition (field.byte_width == 0u64 || field.byte_width > 8u64 || field.byte_offset > contents_byte_length || field.byte_width > contents_byte_length - field.byte_offset
-                    || field.byte_width > buffer.length - field.byte_offset) {
-                true -> false,
-                false -> {
-                    _ = write_le_field_bytes_slice_loop(buffer, field.byte_offset, field.byte_width, 0u64, field.raw_bits);
-                    observe_private_entry_fields_slice_loop(fields, field_count, field_index + 1u64, contents_byte_length, buffer)
-                }
-            }
-        }
-    }
-}
-
-machine validate_private_entry_fields_slice_loop(
-    fields: @[PrivateEntryScalarField],
-    field_count: u64,
-    field_index: u64,
-    contents_byte_length: u64
-) -> bool8
-    requires field_count <= fields.length && field_index <= field_count
-    terminates by field_count - field_index {
-    transition (field_index == field_count) {
-        true -> true,
-        false -> {
-            let field: PrivateEntryScalarField = fields[field_index];
-            transition (field.byte_width == 0u64 || field.byte_width > 8u64 || field.byte_offset > contents_byte_length || field.byte_width > contents_byte_length - field.byte_offset) {
-                true -> false,
-                false -> validate_private_entry_fields_slice_loop(fields, field_count, field_index + 1u64, contents_byte_length)
-            }
-        }
-    }
-}
-
-// Mirrors `observe_private_entry_ram` normal-return gate and little-endian byte assembly into caller slices.
-// Pre-validates all fields before zeroing or writing `out_buffer` so malformed inputs stay atomic.
-public machine observe_private_entry_ram_bytes_into(
-    result_is_unit: bool8,
-    call_stack_is_empty: bool8,
-    contents_byte_length: u64,
-    fields: @[PrivateEntryScalarField],
-    field_count: u64,
-    out_buffer: @mutable [u8]
-) -> PrivateEntryObservationSliceResult
-    requires field_count <= fields.length {
-    transition (!result_is_unit || !call_stack_is_empty) {
-        true -> PrivateEntryObservationSliceResult {
-                ok: false,
-                error_code: PLACED_ERR_UNSUPPORTED_VARIANT,
-                byte_length: 0u64
-            },
-        false -> {
-            transition (contents_byte_length > out_buffer.length || !validate_private_entry_fields_slice_loop(fields, field_count, 0u64, contents_byte_length)) {
-                true -> PrivateEntryObservationSliceResult {
-                        ok: false,
-                        error_code: PLACED_ERR_MALFORMED,
-                        byte_length: 0u64
-                    },
-                false -> {
-                    zero_bytes_slice_loop(out_buffer, contents_byte_length, 0u64);
-                    let fields_ok: bool8 = observe_private_entry_fields_slice_loop(fields, field_count, 0u64, contents_byte_length, out_buffer);
-                    transition (fields_ok) {
-                        true -> PrivateEntryObservationSliceResult {
-                                ok: true,
-                                error_code: PLACED_ERR_OK,
-                                byte_length: contents_byte_length
-                            },
-                        false -> PrivateEntryObservationSliceResult {
-                                ok: false,
-                                error_code: PLACED_ERR_MALFORMED,
-                                byte_length: 0u64
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `observe_private_entry_ram` normal-return gate and little-endian byte assembly.
-public machine observe_private_entry_ram_bytes(
-    result_is_unit: bool8,
-    call_stack_is_empty: bool8,
-    contents_byte_length: u64,
-    fields: [PrivateEntryScalarField; 8],
-    field_count: u64
-) -> PrivateEntryObservationResult
-    requires field_count <= PLACED_MAX_RAM_FIELDS {
-    mutable output_buffer: [u8; 32] = zero_value::<[u8; 32]>();
-    let res: PrivateEntryObservationSliceResult = observe_private_entry_ram_bytes_into(
-        result_is_unit,
-        call_stack_is_empty,
-        contents_byte_length,
-        @fields[..],
-        field_count,
-        @mutable output_buffer[..]
-    );
-    PrivateEntryObservationResult {
-        ok: res.ok,
-        error_code: res.error_code,
-        byte_length: res.byte_length,
-        bytes: output_buffer
-    }
 }
 
 // Mirrors `capture_access_ram_home` allocation geometry and alignment validation.
