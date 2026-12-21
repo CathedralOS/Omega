@@ -1903,7 +1903,7 @@ pub(super) fn expand_domain_constraints_on_scope(
                         && qualified.is_some_and(|ty| {
                             ty.qualification().domains.contains(application.instance)
                         })
-                        && Some(application.instance.declaration.arena_index() + 1) == domain_symbol
+                        && Some(application.declaration_symbol().raw()) == domain_symbol
                 })
             });
             // A fact-free domain is only valid here if it is already enforced via an issued

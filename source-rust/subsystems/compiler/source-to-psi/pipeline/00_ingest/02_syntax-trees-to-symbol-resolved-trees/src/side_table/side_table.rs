@@ -542,6 +542,18 @@ fn resolve(
             // Wait until all files are indexed so forward and imported traits
             // have the same identity as they do during full body resolution.
             for &handle in ast.root_item_handles() {
+                if let syntax_trees::item::Item::Domain(domain) = ast.root_item(handle)
+                    && domain.target_type.is_valid()
+                    && let Some(scope) = sink.item_symbol(handle)
+                {
+                    bodies::resolve_domain_carrier(
+                        ast,
+                        &mut sink,
+                        &mut symbol_index,
+                        scope,
+                        domain,
+                    );
+                }
                 if let Some(machine) = ast.root_item(handle).as_machine()
                     && !machine.satisfies.is_empty()
                     && let Some(scope) = sink.item_symbol(handle)

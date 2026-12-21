@@ -1182,6 +1182,10 @@ fn check_forwarded_type(argument: &str) {
             .item_type(dense_index.item_slot(selected_record).unwrap())
             .unwrap()
     } else {
+        typed.set_builtin_operands(vec![(
+            argument_identifier(argument).source_span(),
+            TypeId::U64,
+        )]);
         TypeId::U64
     };
     let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
@@ -1893,7 +1897,11 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
         resolved.bind_item_symbol(&dense, callee_item, sym_helper);
         resolved.bind_item_symbol(&dense, main_item, sym_main);
         resolved.bind_expression_symbol(&dense, callee_expr, sym_helper);
-        let typed = build_typed_side_table(&syntax, 4);
+        let mut typed = build_typed_side_table(&syntax, 4);
+        typed.set_builtin_operands(vec![(
+            Identifier::generated("u32").source_span(),
+            TypeId::U32,
+        )]);
         prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
     };
     assert!(
@@ -3609,7 +3617,11 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         resolved.bind_expression_symbol(&dense, call_place_expr, sym_place);
         resolved.bind_expression_symbol(&dense, call_push_expr, sym_push);
 
-        let typed = build_typed_side_table(&syntax, 8);
+        let mut typed = build_typed_side_table(&syntax, 8);
+        typed.set_builtin_operands(vec![(
+            Identifier::generated("u64").source_span(),
+            TypeId::U64,
+        )]);
         let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
         (prepared, sym_place, sym_up)
     };

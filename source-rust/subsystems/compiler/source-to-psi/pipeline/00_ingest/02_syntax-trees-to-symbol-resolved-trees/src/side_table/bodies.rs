@@ -784,19 +784,7 @@ fn resolve_item_body_inner(
                 domain.type_parameters,
             );
             if domain.target_type.is_valid() {
-                let carrier = resolve_type_reference(
-                    ast,
-                    sink,
-                    symbols,
-                    item_scope,
-                    source_id,
-                    domain.target_type,
-                );
-                if let Some(symbol) = carrier {
-                    sink.side_table
-                        .domain_carriers
-                        .push((domain.name.source_span(), symbol));
-                }
+                let carrier = resolve_domain_carrier(ast, sink, symbols, item_scope, domain);
                 if let (Some(owner), Some(member)) = (carrier, domain.qualified_member.as_deref())
                     && let Some(name) = symbols.names.lookup(member.as_str(ast))
                     && let Some(existing) = symbols.find_direct_child_by_name_and_kind(
@@ -1176,6 +1164,26 @@ fn check_interface_type(
             });
         }
     }
+}
+
+pub(super) fn resolve_domain_carrier(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    domain: &syntax_trees::item::DomainDefinition,
+) -> Option<SymbolId> {
+    let span = domain.name.source_span();
+    let carrier = resolve_type_reference(
+        ast,
+        sink,
+        symbols,
+        scope,
+        span.source_id,
+        domain.target_type,
+    )?;
+    sink.side_table.domain_carriers.push((span, carrier));
+    Some(carrier)
 }
 
 /// The declared trait belongs to the machine header. Its type arguments

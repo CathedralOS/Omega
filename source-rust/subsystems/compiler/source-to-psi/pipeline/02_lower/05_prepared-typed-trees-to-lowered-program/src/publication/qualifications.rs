@@ -195,6 +195,13 @@ pub(crate) struct ScalarApplication {
 }
 
 impl ScalarApplication {
+    /// Scalar domain handles store the zero-based slot of the selected declaration.
+    pub(crate) fn declaration_symbol(&self) -> symbol_resolved_trees::side_table::SymbolId {
+        symbol_resolved_trees::side_table::SymbolId::from_zero_based(
+            self.instance.declaration.arena_index() as usize,
+        )
+    }
+
     pub(crate) fn label(&self) -> String {
         let mut label = self.name.clone();
         if !self.arguments.is_empty() {

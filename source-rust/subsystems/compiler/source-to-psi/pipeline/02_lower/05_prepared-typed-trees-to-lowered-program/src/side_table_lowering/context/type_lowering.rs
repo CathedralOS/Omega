@@ -1619,9 +1619,9 @@ impl<'a> SideTableContext<'a> {
                     self.resolved
                         .constraint_domain(self.dense_index, type_reference, ordinal)
                         .is_some_and(|domain| {
-                            self.scalar_applications.iter().any(|application| {
-                                application.instance.declaration.arena_index() == domain.raw()
-                            })
+                            self.scalar_applications
+                                .iter()
+                                .any(|application| application.declaration_symbol() == domain)
                         })
                 })
             && let Some(ValueType::Scalar(scalar, _)) =

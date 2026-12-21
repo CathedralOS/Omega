@@ -674,7 +674,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .context
             .literal_arguments(cast.semantic_domain_arguments)?;
         self.context.scalar_applications.iter().find(|application| {
-            application.instance.declaration.arena_index() == symbol.raw()
+            application.declaration_symbol() == symbol
                 && application.carrier == scalar
                 && application.arguments == arguments
         })

@@ -1437,7 +1437,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     super::super::access::domain_symbol(self.context, current);
                                 if let Some(app) =
                                     self.context.scalar_applications.iter().find(|app| {
-                                        Some(app.instance.declaration.arena_index()) == selected
+                                        Some(app.declaration_symbol().raw()) == selected
                                             && app.carrier == scalar
                                             && app.arguments.is_empty()
                                     })
