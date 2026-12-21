@@ -263,6 +263,24 @@ public machine test_structural_observations_and_byte_seq_read()
     assert_true(r_oob.status == |obs|::OBS_MALFORMED);
 }
 
+public machine test_byte_reads_validate_only_the_requested_window()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap {
+    mutable bytes: [u64; 16];
+    bytes[0u64] = 256u64;
+    bytes[1u64] = 255u64;
+    bytes[4u64] = 128u64;
+    bytes[5u64] = 256u64;
+    let valid: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read(bytes, 1u64, 5u64, 32u64);
+    assert_true(valid.status == |obs|::OBS_OK && valid.value == 2147483903u64);
+    let invalid: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read(bytes, 0u64, 5u64, 8u64);
+    assert_true(invalid.status == |obs|::OBS_MALFORMED && invalid.value == 0u64);
+    let late: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read_slice(@bytes[..], 2u64, 6u64, 32u64);
+    assert_true(late.status == |obs|::OBS_MALFORMED && late.value == 0u64);
+    assert_true(|entry|::execute_byte_sequence_read_slice(@bytes[..], 18446744073709551615u64, 16u64, 64u64).status == |obs|::OBS_MALFORMED);
+    assert_true(|entry|::execute_byte_sequence_read_slice(@bytes[..], 1u64, 17u64, 8u64).status == |obs|::OBS_MALFORMED);
+}
+
 public machine test_byte_region_projection_and_anchor_agreement()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap {

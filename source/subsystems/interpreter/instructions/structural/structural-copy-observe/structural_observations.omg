@@ -136,79 +136,61 @@ public machine select_observation_route(
     }
 }
 
-machine read_seq_le_loop(
-    bytes: [u64; 16],
-    start: u64,
-    offset: u64,
-    width: u64,
-    acc: u64
-) -> u64
-    requires offset <= 8u64
-    requires width <= 8u64
-    requires start <= MAX_SEQ_BYTES
-    terminates by 8u64 - offset {
-    transition (offset >= width || offset >= 8u64) {
-        true -> acc,
-        false -> {
-            let idx: u64 = start + offset;
-            transition (idx >= MAX_SEQ_BYTES) {
-                true -> acc,
-                false -> {
-                    let b: u64 = bytes[idx] & 255u64;
-                    let shift: u64 = offset + offset + offset + offset + offset + offset + offset + offset;
-                    read_seq_le_loop(bytes, start, offset + 1u64, width, acc | (b << shift))
-                }
-            }
-        }
-    }
-}
-
-machine byte_width_for_bits(
-    result_bits: u64
-) -> u64
-    ensures result <= 8u64 {
-    transition (result_bits == 8u64) {
-        true -> 1u64,
-        false -> {
-            transition (result_bits == 32u64) {
-                true -> 4u64,
-                false -> {
-                    transition (result_bits == 64u64) {
-                        true -> 8u64,
-                        false -> 0u64
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `TerminalExecution::execute_byte_sequence_read` for u8 (1), u32 (4), u64 (8).
+// Both entry points read from the live prefix of the supplied storage.
 public machine execute_byte_sequence_read(
     bytes: [u64; 16],
     byte_index: u64,
     byte_length: u64,
     result_bits: u64
 ) -> ByteSeqReadResult {
-    let width: u64 = byte_width_for_bits(result_bits);
-    transition (width == 0u64 || byte_length > MAX_SEQ_BYTES || byte_index > byte_length) {
-        true -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 },
-        false -> {
-            transition (width > byte_length - byte_index) {
-                true -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 },
-                false -> {
-                    let assembled: u64 = read_seq_le_loop(bytes, byte_index, 0u64, width, 0u64);
-                    ByteSeqReadResult { status: OBS_OK, value: assembled }
+    execute_byte_sequence_read_slice(@bytes[..], byte_index, byte_length, result_bits)
+}
+
+public machine execute_byte_sequence_read_slice(
+    bytes: @[u64],
+    byte_index: u64,
+    byte_length: u64,
+    result_bits: u64
+) -> ByteSeqReadResult {
+    match result_bits {
+        8u64 -> read_window(bytes, byte_index, byte_length, 1u64),
+        32u64 -> read_window(bytes, byte_index, byte_length, 4u64),
+        64u64 -> read_window(bytes, byte_index, byte_length, 8u64),
+        _ -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 }
+    }
+
+    machine read_window(
+        bytes: @[u64],
+        start: u64,
+        length: u64,
+        width: u64
+    ) -> ByteSeqReadResult
+        requires width <= 8u64 {
+        transition {
+            length > bytes.length || start > length || width > length - start -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 },
+            _ -> read_little_endian(@bytes[start..start + width], 0u64, 0u64)
+        }
+    }
+
+    machine read_little_endian(
+        window: @[u64],
+        position: u64,
+        value: u64
+    ) -> ByteSeqReadResult
+        requires window.length <= 8u64, position <= window.length
+        terminates by window.length - position {
+        transition position < window.length {
+            false -> ByteSeqReadResult { status: OBS_OK, value: value },
+            true -> {
+                let byte: u64 = window[position];
+                match byte > 255u64 {
+                    true -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 },
+                    false -> read_little_endian(window, position + 1u64, value | (byte << (position * 8u64)))
                 }
             }
         }
     }
 }
-
-// =========================================================================
-// Unbounded slice-backed owner remapping and byte-sequence reads
-// (removes MAX_OWNERS = 4 and MAX_SEQ_BYTES = 16)
-// =========================================================================
 
 machine find_owner_at_depth_slice(
     owners: @[OwnerStorageRow],
@@ -280,51 +262,6 @@ public machine resolve_package_owner_member_slice(
             transition (owner_count == 0u64) {
                 true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
                 false -> walk_owner_ancestors_slice(owners, owner_count, identity, path_depth, public_type, public_field)
-            }
-        }
-    }
-}
-
-machine read_seq_le_slice_loop(
-    bytes: @[u64],
-    byte_length: u64,
-    start_offset: u64,
-    byte_offset: u64,
-    byte_width: u64,
-    accumulated: u64
-) -> u64
-    requires byte_length <= bytes.length
-    requires byte_offset <= byte_width
-    requires byte_width <= 8u64
-    requires start_offset <= byte_length
-    requires byte_width <= byte_length - start_offset
-    terminates by byte_width - byte_offset {
-    transition (byte_offset >= byte_width) {
-        true -> accumulated,
-        false -> {
-            let byte_value: u64 = bytes[start_offset + byte_offset] & 255u64;
-            let bit_shift: u64 = byte_offset * 8u64;
-            read_seq_le_slice_loop(bytes, byte_length, start_offset, byte_offset + 1u64, byte_width, accumulated | (byte_value << bit_shift))
-        }
-    }
-}
-
-public machine execute_byte_sequence_read_slice(
-    bytes: @[u64],
-    byte_index: u64,
-    byte_length: u64,
-    result_bits: u64
-) -> ByteSeqReadResult {
-    let byte_width: u64 = byte_width_for_bits(result_bits);
-    transition (byte_width == 0u64 || byte_length > bytes.length || byte_index > byte_length) {
-        true -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 },
-        false -> {
-            transition (byte_width <= byte_length - byte_index) {
-                false -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 },
-                true -> {
-                    let assembled: u64 = read_seq_le_slice_loop(bytes, byte_length, byte_index, 0u64, byte_width, 0u64);
-                    ByteSeqReadResult { status: OBS_OK, value: assembled }
-                }
             }
         }
     }

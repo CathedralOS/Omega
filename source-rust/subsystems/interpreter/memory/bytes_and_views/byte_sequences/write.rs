@@ -1,4 +1,4 @@
-// Byte-level length queries, indexed reads, and little-endian scalar writes (u8/u32/u64) into mutable byte sequences.
+// Byte-level length queries and little-endian scalar writes (u8/u32/u64) into mutable byte sequences.
 
 use semantic_vocabulary::{IntegerSign, IntegerType, PlaceId, ValueId};
 use terminal_psi::{
@@ -250,40 +250,6 @@ impl TerminalExecution<'_> {
             | ByteSequenceBinding::MutableOwner { .. } => self
                 .mutable_byte_sequence_storage(source)
                 .map(|(_, length)| length),
-        }
-    }
-
-    pub(crate) fn byte_sequence_read(
-        &self,
-        source: &StructuralArgument,
-        index: u64,
-        observed_length: u64,
-    ) -> Result<u8, TerminalInterpretError> {
-        let (selected, binding) = self.readable_byte_descriptor(source)?;
-        if self.byte_descriptor_length(&binding, &selected)? != observed_length
-            || index >= observed_length
-        {
-            return Err(malformed());
-        }
-        let index = usize::try_from(index).map_err(|_| malformed())?;
-        match &binding {
-            ByteSequenceBinding::MutableArray { array, offset, .. } => {
-                let index = usize::try_from(*offset)
-                    .ok()
-                    .and_then(|offset| offset.checked_add(index))
-                    .ok_or(malformed())?;
-                self.stored_byte_array_read(array, index)
-            }
-            ByteSequenceBinding::MutableField { .. } | ByteSequenceBinding::MutableOwner { .. } => {
-                self.exclusive_owner_bytes(&binding)?
-                    .0
-                    .get(index)
-                    .copied()
-                    .ok_or(malformed())
-            }
-            ByteSequenceBinding::Immutable(_) | ByteSequenceBinding::Representation(_) => {
-                binding.read_view(self)?.read(index)
-            }
         }
     }
 
