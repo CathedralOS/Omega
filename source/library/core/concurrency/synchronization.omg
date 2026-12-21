@@ -12,16 +12,12 @@ public boundary trait AtomicParking {
         expected: u64
     ) -> |wait_wake|::WaitOutcome
         reaches |wait_wake|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     machine wake_one(
         word: @AtomicU64
     ) -> u64
-        reaches |wait_wake|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |wait_wake|::WaitWake;
 }
 
 // All waiters recheck the predicate after wake or mismatch. Only sleep on
@@ -31,18 +27,14 @@ machine park(
     observed: u64
 )
     reaches |wait_wake|::WaitWake
-    blocks?
-    crashes? Trap
-    crashes? Abort {
+    blocks? {
     let _outcome: |wait_wake|::WaitOutcome = blocks? AtomicParking::wait(word, observed);
 }
 
 machine notify(
     word: @AtomicU64
 )
-    reaches |wait_wake|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |wait_wake|::WaitWake {
     let _count: u64 = AtomicParking::wake_one(word);
 }
 
@@ -85,9 +77,7 @@ machine reserve(
 )
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let previous: u64 = word.swap(1u64, Receive);
     transition previous == 0u64 {
         true -> {},
@@ -103,9 +93,7 @@ public machine acquire<'storage, T>(
 ) -> Guard<'storage, T> in Held<T>
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     blocks? reserve(@lock.held);
     let guard: Guard<'storage, T> = Guard { lock: lock, seal: ReleaseSeal::Active { debt: Debt { } } };
     guard as + Held<T>
@@ -129,9 +117,7 @@ public machine set_protected_value<'storage, T>(
 public machine release<'storage, T>(
     guard: Guard<'storage, T> in Held<T>
 )
-    reaches |wait_wake|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |wait_wake|::WaitWake {
     let token: Guard<'storage, T> = move guard as - Held<T>;
     let Guard { lock, seal } = move token;
     settle_release(move seal);
@@ -171,9 +157,7 @@ machine take_capacity(
 )
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let observed: u64 = available.load(Receive);
     transition observed == 0u64 {
         true -> {
@@ -196,9 +180,7 @@ public machine acquire_permit<'storage, Pool>(
 ) -> Permit<'storage, Pool> in Reserved<Pool>
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     blocks? take_capacity(@pool.available);
     let permit: Permit<'storage, Pool> = Permit { pool: pool, seal: CapacitySeal::Active { debt: Debt { } } };
     permit as + Reserved<Pool>
@@ -207,9 +189,7 @@ public machine acquire_permit<'storage, Pool>(
 public machine release_permit<'storage, Pool>(
     permit: Permit<'storage, Pool> in Reserved<Pool>
 )
-    reaches |wait_wake|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |wait_wake|::WaitWake {
     let token: Permit<'storage, Pool> = move permit as - Reserved<Pool>;
     let Permit { pool, seal } = move token;
     settle_capacity(move seal);
@@ -234,9 +214,7 @@ machine wait_for_change(
 ) -> u64
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let observed: u64 = state.load(Receive);
     transition observed == pending {
         true -> {
@@ -290,9 +268,7 @@ public machine fulfill<'storage, T>(
     obligation: Obligation<'storage, T> in Pending<T>,
     value: T
 )
-    reaches |wait_wake|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |wait_wake|::WaitWake {
     let token: Obligation<'storage, T> = move obligation as - Pending<T>;
     let Obligation { slot, seal } = move token;
     settle_fulfillment(move seal);
@@ -306,9 +282,7 @@ public machine wait<'storage, T>(
 ) -> T
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let token: Await<'storage, T> = move awaiter as - Waiting<T>;
     let Await { slot, seal } = move token;
     settle_wait(move seal);
@@ -362,9 +336,7 @@ public machine send<'storage, T>(
 )
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let _empty: u64 = blocks? wait_for_change(@sender.slot.state, FULL);
     sender.slot.payload.store(move value, NoOrdering);
     sender.slot.state.store(FULL, Publish);
@@ -374,9 +346,7 @@ public machine send<'storage, T>(
 public machine close<'storage, T>(
     sender: ChannelSender<'storage, T> in Open<T>
 )
-    reaches |wait_wake|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |wait_wake|::WaitWake {
     let token: ChannelSender<'storage, T> = move sender as - Open<T>;
     let ChannelSender { slot, seal } = move token;
     settle_close(move seal);
@@ -389,9 +359,7 @@ public machine receive<'storage, T>(
 ) -> Delivery<T>
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let observed: u64 = blocks? wait_for_change(@receiver.slot.state, EMPTY);
     transition observed == CLOSED {
         true -> Delivery::<T>::Closed,

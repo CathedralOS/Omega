@@ -6,20 +6,22 @@
 // waits, and I/O waits on top of it wherever the target supports it, without
 // pretending unlike host mechanisms share guarantees they do not have.
 //
-// `wait` reads the caller's word at its address and blocks until a matching
-// wake on that same word arrives. If the word already differs from `expected`,
+// `wait` reads the caller's word at its address and may block until notified.
+// An interrupted or spurious return is allowed. If the word already differs from `expected`,
 // `wait` returns immediately without blocking. This interface is blocking, not
 // suspending: a suspending wait would require pinning and tracking live borrows
 // across suspension points, which belongs to the task runtime instead.
 // Suspension, blocking, and progress guarantees remain separate explicit
 // contracts; this trait declares blocking and promises no bounded wait time.
-// `wake_one` and `wake_many` never block.
+// `wake_one` and `wake_many` never block. A provider must support waiting
+// on a valid word without trapping or aborting. A wake is a reason to
+// recheck the predicate, not proof that the word changed.
 //
 // The waited word is ordinary caller memory passed by shared borrow. The
 // provider manages only wait and wake operations; callers that modify the word
 // between waits must use atomic operations for ordering and visibility.
-// Result of a `WaitWake::wait` call. `Woken` means a wake on the word released
-// the wait. `Mismatched` means the initial read already differed from
+// Result of a `WaitWake::wait` call. `Woken` means the waiter should recheck
+// the word. `Mismatched` means the initial read already differed from
 // `expected`, so `wait` returned without waiting (the caller saw a stale value,
 // not a lost wakeup).
 public data WaitOutcome {
@@ -39,18 +41,14 @@ public boundary trait WaitWake {
         expected: u64
     ) -> WaitOutcome
         reaches WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     // Wake at most one caller waiting on `word`; returns how many waiters were
     // actually woken (0 or 1).
     machine wake_one(
         word: @u64
     ) -> u64
-        reaches WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches WaitWake;
 
     // Wake up to `limit` callers waiting on `word`; returns how many waiters
     // were actually woken. Passing `limit` 0 is valid and wakes no one.
@@ -58,7 +56,5 @@ public boundary trait WaitWake {
         word: @u64,
         limit: u64
     ) -> u64
-        reaches WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches WaitWake;
 }

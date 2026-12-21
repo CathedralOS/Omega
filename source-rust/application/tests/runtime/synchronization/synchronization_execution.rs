@@ -1,5 +1,4 @@
-// A parking attempt traps, so successful runs also prove that each release
-// made the protected counter available to the next fixed activation.
+// A spurious wake never supplies ownership: the lock must recheck the word.
 #[path = "../../support/program.rs"]
 mod program;
 
@@ -109,12 +108,35 @@ fn reject(root: &Path, source: &str, reason: &str) {
 }
 
 #[test]
+fn parking_cannot_add_a_crash_to_a_lock() {
+    let directory = project::stage(
+        "parking-contract",
+        &[("main.omg", ENTRY), ("build.omg", BUILD)],
+    );
+    let root = directory.path();
+    verify_host(root);
+    for cause in ["Trap", "Abort"] {
+        let source = ENTRY
+            .replace("blocks? {", &format!("blocks? crashes? {cause} {{"))
+            .replace(
+                "|wait_wake|::WaitOutcome::Woken",
+                &format!("crash {cause};"),
+            );
+        let reason = match cause {
+            "Trap" => "crash guarantee of `UncontendedWaitWake::wait`",
+            _ => "`UncontendedWaitWake::wait` has an uncovered Abort crash",
+        };
+        reject(root, &source, reason);
+    }
+}
+
+#[test]
 fn controlled_schedule_guard_release_reacquire_and_wakeup_native_and_psi() {
     let source = r#"use {sync_kit}/main.omg as sync_kit;
 use {omega}/language/core/concurrency/synchronization.omg;
 use {omega}/language/core/concurrency/wait_wake.omg;
 
-public machine main() reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+public machine main() reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap {
     let counter: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(0u64);
     let gate: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(0u64);
     blocks? |sync_kit|::add(@counter, @gate, 7u64);
