@@ -1985,7 +1985,7 @@ public machine resolve_named_path(
             false -> |rside|::SYMBOL_NONE,
             true -> {
                 let kind: u8 = resolved.symbol_kind[(symbol - 1) as u64];
-                transition kind == |rside|::KIND_DATA || kind == |rside|::KIND_TRAIT {
+                transition kind == |rside|::KIND_DATA || kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_TYPE_ALIAS {
                     true -> symbol,
                     false -> |rside|::SYMBOL_NONE
                 }

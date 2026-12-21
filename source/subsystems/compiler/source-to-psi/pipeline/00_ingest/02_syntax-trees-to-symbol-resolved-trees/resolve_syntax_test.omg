@@ -2361,3 +2361,34 @@ public machine test_alias_openings_require_the_declared_witness_position()
     require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
     require_ok(bad_outcome in |decl_types|::AliasCheckOutcome::InvalidSomeOpeningSlot);
 }
+
+public machine test_imported_constructor_accepts_type_aliases()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let alias: u32 = |rside|::intern_name(@mutable resolved.names, "api");
+    let alias_name: u32 = |rside|::intern_name(@mutable resolved.names, "AliasRecord");
+    let hidden_name: u32 = |rside|::intern_name(@mutable resolved.names, "HiddenAlias");
+    let helper_name: u32 = |rside|::intern_name(@mutable resolved.names, "Helper");
+    let path_alias: u32 = |rside|::intern_name(@mutable resolved.names, "|api|::AliasRecord");
+    let path_hidden: u32 = |rside|::intern_name(@mutable resolved.names, "|api|::HiddenAlias");
+    let path_helper: u32 = |rside|::intern_name(@mutable resolved.names, "|api|::Helper");
+    let path_missing: u32 = |rside|::intern_name(@mutable resolved.names, "|api|::Missing");
+    let module: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, 0, 0, false, 0, 0, 0);
+    let exported_alias: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TYPE_ALIAS, module, alias_name, true, 0, 0, 0);
+    let hidden_alias: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TYPE_ALIAS, module, hidden_name, false, 0, 0, 0);
+    let helper_machine: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, module, helper_name, true, 0, 0, 0);
+    require_ok(module != 0 && exported_alias != 0 && hidden_alias != 0 && helper_machine != 0);
+    resolved.has_file_selection = true;
+    resolved.file_alias_count = 1;
+    resolved.file_aliases[0] = |rside|::FileAlias { importer: 0, name: alias, scope: module, .. };
+    |rside|::sync_symbol_index(@mutable resolved);
+
+    // Positive twin: a public imported type alias resolves as a constructor target.
+    require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_alias, 0, |declarations|::PathRole::Constructor) == exported_alias);
+    // Negative twins: private aliases, machines, and missing names fail closed.
+    require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_hidden, 0, |declarations|::PathRole::Constructor) == |rside|::SYMBOL_NONE);
+    require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_helper, 0, |declarations|::PathRole::Constructor) == |rside|::SYMBOL_NONE);
+    require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_missing, 0, |declarations|::PathRole::Constructor) == |rside|::SYMBOL_NONE);
+}
