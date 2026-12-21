@@ -6,7 +6,7 @@
 // every Stage 09 artifact carries the private `PhysicalRecipeOrigin` marker (and,
 // once bound, `bound_framed_machine::issuer::BINDER`). A typical lifecycle runs:
 // `FunctionBodyPlanning` on each Stage 07 `FramedNativeBody`, then entry/adapter
-// planning (`HostedProgramEntryPlanning`, `PhysicalEntryPlanning`,
+// planning (`HostedProgramEntryRequest`, `PhysicalEntryPlanning`,
 // `CallableEntryTransportPlanning`, `PrivateFunctionEntryPlanning`,
 // `ForeignAdapterPlanning`), then `InstalledHandlerMeasurement` for retained
 // interrupt handlers, and finally `FunctionBodyBinding` and `*EntryBinding` to
@@ -160,34 +160,15 @@ impl sealed::PlanningRequestSealed for FunctionBodyPlanning {
 
 impl PlanningRequest for FunctionBodyPlanning {}
 
-/// Plan the hosted executable entry after reachable physical frames have closed.
-pub struct HostedProgramEntryPlanning<'a>(pub HostedProgramEntryRequest<'a>);
-
-impl sealed::PlanningRequestSealed for HostedProgramEntryPlanning<'_> {
+impl sealed::PlanningRequestSealed for HostedProgramEntryRequest<'_> {
     type Output = Result<PlannedHostedProgramEntry, diagnostics::Diagnostic>;
 
     fn execute(self) -> Self::Output {
-        hosted_program::plan_hosted_program_entry(self.0)
+        hosted_program::plan_hosted_program_entry(self)
     }
 }
 
-impl PlanningRequest for HostedProgramEntryPlanning<'_> {}
-
-/// Plan one cohort test's hosted executable entry sharing the compiled program's frames.
-pub struct HostedCohortEntryPlanning<'a> {
-    pub request: HostedProgramEntryRequest<'a>,
-    pub entry: semantic_vocabulary::MachineId,
-}
-
-impl sealed::PlanningRequestSealed for HostedCohortEntryPlanning<'_> {
-    type Output = Result<PlannedHostedProgramEntry, diagnostics::Diagnostic>;
-
-    fn execute(self) -> Self::Output {
-        hosted_program::plan_hosted_program_entry_for_machine(self.request, Some(self.entry))
-    }
-}
-
-impl PlanningRequest for HostedCohortEntryPlanning<'_> {}
+impl PlanningRequest for HostedProgramEntryRequest<'_> {}
 
 /// Plan the physical UEFI arrival entry, bridge, retained stack, and CPU scopes.
 pub struct PhysicalEntryPlanning<'a>(pub PhysicalEntryPlanningRequest<'a>);

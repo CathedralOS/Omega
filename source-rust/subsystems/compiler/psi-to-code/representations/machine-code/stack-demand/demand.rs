@@ -143,7 +143,7 @@ pub fn derive_physical_stack_demand(
     if let Some(duplicate) = functions.first_duplicate_machine() {
         return Err(Error::ConflictingTerminalStackEvidence(duplicate));
     }
-    let root = functions
+    let root_index = functions
         .binary_search(entry)
         .map_err(|_| Error::EntryFunctionMissing(entry))?;
     let mut composition = Composition {
@@ -172,14 +172,14 @@ pub fn derive_physical_stack_demand(
             None
         };
     let ceiling_bytes = visit_iterative(
-        root,
+        root_index,
         &functions,
         &private_demands,
         private_index.as_deref(),
         &mut composition,
     )?;
-    let mut peak_path = vec![functions.get(root).machine];
-    let mut current = root;
+    let mut peak_path = vec![functions.get(root_index).machine];
+    let mut current = root_index;
     while let VisitState::Done {
         peak_callee: Some(callee),
         ..
@@ -231,7 +231,7 @@ pub fn derive_physical_stack_demand(
     Ok(StackDemand {
         psi: program.psi,
         target: program.target,
-        entry,
+        root,
         ceiling_bytes,
         stack_alignment: 16,
         contributing_machines,
@@ -436,7 +436,7 @@ fn visit_iterative(
 pub struct StackDemand {
     psi: TerminalPsiIdentity,
     target: NativeTarget,
-    entry: MachineId,
+    root: StackEntry,
     ceiling_bytes: u64, // Known checked/admitted ceiling in bytes; exposed as `ceiling_bytes()` only when `!requires_host_stack()`.
     stack_alignment: u32, // Minimum required stack alignment in bytes (defaults to 16).
     contributing_machines: Vec<MachineId>, // Every machine reachable from `entry` during composition.
@@ -467,8 +467,16 @@ impl StackDemand {
         self.target
     }
 
+    /// Preserve the compiled primary even when a cohort starts elsewhere.
+    pub const fn root(&self) -> StackEntry {
+        self.root
+    }
+
     pub const fn entry(&self) -> MachineId {
-        self.entry
+        match self.root {
+            StackEntry::Primary(primary) => primary,
+            StackEntry::Cohort { member, .. } => member,
+        }
     }
 
     pub fn ceiling_bytes(&self) -> Option<u64> {
