@@ -1,7 +1,7 @@
 // Shared invocation-owned `stdout`/`stderr` capture and optional host-stdio
 // streaming buffers (`BufferedStreams`, `BufferedOutput`) for output adapters.
 
-use semantic_vocabulary::IntegerValue;
+use semantic_vocabulary::{BoundaryMachineId, IntegerValue};
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 use terminal_interpreter::{
@@ -149,6 +149,7 @@ impl BufferedStreams {
 }
 
 pub(in crate::execution::host_imports) struct BufferedOutput {
+    boundary: BoundaryMachineId,
     signature: TerminalImportSignature,
     kind: OutputKind,
     output: BufferedStreams,
@@ -156,11 +157,13 @@ pub(in crate::execution::host_imports) struct BufferedOutput {
 
 impl BufferedOutput {
     pub(in crate::execution::host_imports) fn new(
+        boundary: BoundaryMachineId,
         signature: TerminalImportSignature,
         kind: OutputKind,
         output: BufferedStreams,
     ) -> Self {
         Self {
+            boundary,
             signature,
             kind,
             output,
@@ -177,7 +180,9 @@ impl TerminalEffectHandler for BufferedOutput {
         let call = super::super::call_operands(effect, || {
             TerminalEffectRejection::new("buffered output received a non-boundary operation")
         })?;
-        if call.arguments.len() != self.signature.scalar_parameters.len()
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
+            || call.arguments.len() != self.signature.scalar_parameters.len()
             || !call
                 .arguments
                 .iter()
@@ -242,6 +247,7 @@ mod tests {
         let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
         let output = BufferedStreams::new(None);
         let mut adapter = BufferedOutput::new(
+            BoundaryMachineId::new(1).unwrap(),
             TerminalImportSignature {
                 completion: BoundaryCompletion::NormalReturn,
                 scalar_parameters: vec![ScalarType::Integer(signed)],
@@ -296,6 +302,17 @@ mod tests {
                 .handle_effect(&effect(unsigned, IntegerValue::Unsigned(0x41)))
                 .is_err()
         );
+        assert_eq!(output.snapshot().unwrap().0, [0x41, 0, 0xFF, 0, 0, 0xFF]);
+        let mut wrong_boundary = effect(signed, IntegerValue::Signed(0x42));
+        if let TerminalEffect::BoundaryCall { site, .. } = &mut wrong_boundary {
+            site.boundary = BoundaryMachineId::new(2).unwrap();
+        }
+        assert!(adapter.handle_effect(&wrong_boundary).is_err());
+        let mut wrong_result = effect(signed, IntegerValue::Signed(0x42));
+        if let TerminalEffect::BoundaryCall { result, .. } = &mut wrong_result {
+            *result = BoundaryMachineResult::Scalar(ScalarType::Integer(signed).into());
+        }
+        assert!(adapter.handle_effect(&wrong_result).is_err());
         assert_eq!(output.snapshot().unwrap().0, [0x41, 0, 0xFF, 0, 0, 0xFF]);
     }
 

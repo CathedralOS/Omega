@@ -214,7 +214,9 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
                 "wasm intrinsic result type does not match admitted declaration",
             ));
         }
-        if !byte_sequence_arguments.is_empty() {
+        if byte_sequence_arguments.len() != structural_arguments.len()
+            || byte_sequence_arguments.iter().any(Option::is_some)
+        {
             return Err(TerminalEffectRejection::new(
                 "wasm intrinsic expects no byte sequence arguments",
             ));
@@ -701,7 +703,7 @@ mod tests {
                 },
             ],
             structural_arguments: vec![TerminalStructuralValue::minted(1, word_type, Vec::new())],
-            byte_sequence_arguments: Vec::new(),
+            byte_sequence_arguments: vec![None],
             completion_receipts: Vec::new(),
             result: BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into()),
         };
@@ -709,6 +711,60 @@ mod tests {
             import
                 .handle_effect_with_buffers(&wrong_boundary_effect, &mut [], &mut [])
                 .is_err()
+        );
+
+        // Wait32 must reject a present byte sequence argument or empty byte_sequence_arguments,
+        // while accepting `[None]` and proceeding to storage validation.
+        let non_null_bytes_effect = TerminalEffect::BoundaryCall {
+            float_evaluation: terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+            site: test_site(BoundaryMachineId::new(7).unwrap()),
+            arguments: vec![
+                TerminalScalarValue::Integer {
+                    scalar_type: u32_t,
+                    value: IntegerValue::Unsigned(0),
+                },
+                TerminalScalarValue::Integer {
+                    scalar_type: i64_t,
+                    value: IntegerValue::Signed(0),
+                },
+            ],
+            structural_arguments: vec![TerminalStructuralValue::minted(1, word_type, Vec::new())],
+            byte_sequence_arguments: vec![Some(vec![1, 2, 3, 4])],
+            completion_receipts: Vec::new(),
+            result: BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into()),
+        };
+        let bytes_error = import
+            .handle_effect_with_buffers(&non_null_bytes_effect, &mut [], &mut [])
+            .unwrap_err();
+        assert!(
+            format!("{bytes_error:?}").contains("byte sequence"),
+            "{bytes_error:?}"
+        );
+
+        let none_bytes_effect = TerminalEffect::BoundaryCall {
+            float_evaluation: terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+            site: test_site(BoundaryMachineId::new(7).unwrap()),
+            arguments: vec![
+                TerminalScalarValue::Integer {
+                    scalar_type: u32_t,
+                    value: IntegerValue::Unsigned(0),
+                },
+                TerminalScalarValue::Integer {
+                    scalar_type: i64_t,
+                    value: IntegerValue::Signed(0),
+                },
+            ],
+            structural_arguments: vec![TerminalStructuralValue::minted(1, word_type, Vec::new())],
+            byte_sequence_arguments: vec![None],
+            completion_receipts: Vec::new(),
+            result: BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into()),
+        };
+        let storage_error = import
+            .handle_effect_with_buffers(&none_bytes_effect, &mut [], &mut [])
+            .unwrap_err();
+        assert!(
+            format!("{storage_error:?}").contains("structural word argument"),
+            "{storage_error:?}"
         );
 
         // Grow pages rejects wrong scalar carrier (`i64` instead of `u64`).

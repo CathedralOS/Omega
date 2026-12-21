@@ -1171,7 +1171,7 @@ pub(super) fn bind<'host>(
         }
         instance.bind_import(
             *slot,
-            buffered_output::BufferedOutput::new(signature, kind, output.clone()),
+            buffered_output::BufferedOutput::new(declaration.id, signature, kind, output.clone()),
         )?;
         if output.writes_host_descriptor() {
             installed.descriptors.push(*slot);

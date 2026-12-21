@@ -1323,12 +1323,12 @@ import_signature_via_clone!(ProgramLauncherImport, contained: |_adapter| true);
 impl TerminalEffectHandler for ProgramLauncherImport {
     fn storage_requirements(
         &self,
-        _boundary: BoundaryMachineId,
+        boundary: BoundaryMachineId,
         _arguments: &[TerminalScalarValue],
     ) -> TerminalCallStorageRequirements<'_> {
         TerminalCallStorageRequirements {
             original: false,
-            arguments: &[1],
+            arguments: if boundary == self.boundary { &[1] } else { &[] },
         }
     }
 
@@ -1343,7 +1343,11 @@ impl TerminalEffectHandler for ProgramLauncherImport {
         let invalid =
             super::refusal("ProgramLauncher arguments do not match its declared signature");
         let call = super::call_operands(effect, invalid)?;
-        if *call.boundary != self.boundary || *call.result != self.signature.result {
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
+            || call.structural_arguments.len() != self.signature.structural_parameters.len()
+            || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+        {
             return Err(invalid());
         }
         let [
@@ -1399,11 +1403,22 @@ impl TerminalEffectHandler for ProgramLauncherImport {
                 encode_run_result(run_shape, observation.outcome)
             }
             HostedProgramLauncherShape::LaunchCaptured(captured_shape) => {
+                if byte_buffers.len() != 2 {
+                    return Err(invalid());
+                }
                 let (mut stdout_slot, mut stderr_slot) = (None, None);
                 for (idx, buffer) in byte_buffers.iter().enumerate() {
                     match buffer.argument_index() {
-                        2 => stdout_slot = Some(idx),
-                        3 => stderr_slot = Some(idx),
+                        2 => {
+                            if stdout_slot.replace(idx).is_some() {
+                                return Err(invalid());
+                            }
+                        }
+                        3 => {
+                            if stderr_slot.replace(idx).is_some() {
+                                return Err(invalid());
+                            }
+                        }
                         _ => return Err(invalid()),
                     }
                 }
@@ -1424,6 +1439,11 @@ impl TerminalEffectHandler for ProgramLauncherImport {
                     self.mapped_directories.as_ref(),
                 )
                 .map_err(TerminalEffectRejection::new)?;
+                if observation.stdout.len() > stdout_cap || observation.stderr.len() > stderr_cap {
+                    return Err(TerminalEffectRejection::new(
+                        "captured program output exceeded guest buffer capacity",
+                    ));
+                }
                 byte_buffers[stdout_idx].bytes_mut()[..observation.stdout.len()]
                     .copy_from_slice(&observation.stdout);
                 byte_buffers[stderr_idx].bytes_mut()[..observation.stderr.len()]

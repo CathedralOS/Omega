@@ -6,7 +6,8 @@ use calling_conventions::{
     BoundaryCallingApplication, BoundaryValueGraph, CallSignature, ValueShape,
 };
 use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, IntegerSign, IntegerType, IntegerValue, ScalarType,
+    BoundaryMachineId, CanonicalStructuralPathSegment, IntegerSign, IntegerType, IntegerValue,
+    ScalarType,
 };
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
@@ -65,6 +66,7 @@ impl CIntegerWordFunction {
 }
 
 pub(in crate::execution::host_imports) struct CIntegerWordImport {
+    boundary: BoundaryMachineId,
     function: CIntegerWordFunction,
     signature: TerminalImportSignature,
     word: IntegerType,
@@ -168,6 +170,7 @@ impl CIntegerWordImport {
             },
         )?;
         Ok(Some(Self {
+            boundary: declaration.id,
             function,
             signature,
             word,
@@ -183,12 +186,16 @@ import_signature_via_clone!(CIntegerWordImport, contained: |_adapter| true);
 impl TerminalEffectHandler for CIntegerWordImport {
     fn storage_requirements(
         &self,
-        _: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         _arguments: &[terminal_interpreter::TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: if self.payload.is_some() { &[0] } else { &[] },
+            arguments: if boundary == self.boundary && self.payload.is_some() {
+                &[0]
+            } else {
+                &[]
+            },
         }
     }
 
@@ -204,7 +211,12 @@ impl TerminalEffectHandler for CIntegerWordImport {
             "C int function arguments do not match the expected integer signature",
         );
         let call = super::super::call_operands(effect, invalid)?;
-        if *call.result != self.signature.result || !byte_buffers.is_empty() {
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
+            || !byte_buffers.is_empty()
+            || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+            || call.byte_sequence_arguments.iter().any(Option::is_some)
+        {
             return Err(invalid());
         }
         let value = if let Some(path) = &self.payload {

@@ -74,9 +74,11 @@ impl TerminalEffectHandler for IntegerDivisionImport {
         else {
             return Err(invalid());
         };
-        if *left_type != integer
+        if *call.boundary != self.boundary
+            || *left_type != integer
             || *right_type != integer
             || !call.structural_arguments.is_empty()
+            || !call.byte_sequence_arguments.is_empty()
             || *call.result != self.signature.result
         {
             return Err(invalid());

@@ -6,7 +6,9 @@ use super::super::super::super::TerminalRuntimeError;
 use calling_conventions::{
     BoundaryCallingApplication, BoundaryValueClass, BoundaryValueGraph, CallSignature,
 };
-use semantic_vocabulary::{IeeeFloatFormat, ScalarType, StructuralFieldId, StructuralTypeId};
+use semantic_vocabulary::{
+    BoundaryMachineId, IeeeFloatFormat, ScalarType, StructuralFieldId, StructuralTypeId,
+};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{TerminalImportSignature, TerminalProgram};
 use terminal_psi::{
@@ -15,6 +17,7 @@ use terminal_psi::{
 };
 
 pub(in crate::execution::host_imports) struct ScalarRecordAdmission<const FIELD_COUNT: usize> {
+    pub boundary: BoundaryMachineId,
     pub signature: TerminalImportSignature,
     pub structural_type: StructuralTypeId,
     pub fields: [StructuralFieldId; FIELD_COUNT], // Field IDs in declaration order at consecutive 8-byte offsets.
@@ -228,6 +231,7 @@ pub(in crate::execution::host_imports) fn admit_c_word_record<const FIELD_COUNT:
     let signature = TerminalImportSignature::from(declaration);
     super::super::admit_exact_foreign_call(&signature, declaration, binding, &native)?;
     Ok(ScalarRecordAdmission {
+        boundary: declaration.id,
         structural_type: result.structural_type,
         fields: std::array::from_fn(|field_index| fields[field_index].id),
         signature,

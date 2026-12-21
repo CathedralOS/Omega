@@ -7,7 +7,9 @@ use calling_conventions::{
     BoundaryCallingApplication, BoundaryValueClass, BoundaryValueGraph, CallSignature, ValueShape,
 };
 use runtime_abi::HostInternetAddress;
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType, StructuralTypeId};
+use semantic_vocabulary::{
+    BoundaryMachineId, IntegerSign, IntegerType, IntegerValue, ScalarType, StructuralTypeId,
+};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
     TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
@@ -91,6 +93,7 @@ impl AddressValues {
 }
 
 pub(in crate::execution::host_imports) struct NetworkAddressImport {
+    boundary: BoundaryMachineId,
     signature: TerminalImportSignature,
     operation: AddressOperation,
     contract: AddressContract,
@@ -109,6 +112,7 @@ impl NetworkAddressImport {
         };
         let (signature, contract) = validate(declaration, binding, application, operation)?;
         Ok(Some(Self {
+            boundary: declaration.id,
             signature,
             operation,
             contract,
@@ -299,6 +303,9 @@ impl TerminalEffectHandler for NetworkAddressImport {
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid = super::super::refusal("inet arguments do not match the expected signature");
         let call = super::super::call_operands(effect, invalid)?;
+        if *call.boundary != self.boundary || *call.result != self.signature.result {
+            return Err(invalid());
+        }
         let word = IntegerType::new(IntegerSign::Unsigned, 32).map_err(|_| invalid())?;
         let mut values = self.values.lock().map_err(|_| {
             TerminalEffectRejection::new("inet owned occurrence store was poisoned")
@@ -324,6 +331,7 @@ impl TerminalEffectHandler for NetworkAddressImport {
                 if *network_type != word
                     || *host_type != word
                     || !call.structural_arguments.is_empty()
+                    || !call.byte_sequence_arguments.is_empty()
                     || result.structural_type != self.contract.structural_type
                     || result.multiplicity != self.contract.multiplicity
                     || !result.qualifications.is_empty()
@@ -362,6 +370,7 @@ impl TerminalEffectHandler for NetworkAddressImport {
                     return Err(invalid());
                 };
                 if !call.arguments.is_empty()
+                    || !matches!(call.byte_sequence_arguments, [None])
                     || call.result != &self.signature.result
                     || address.structural_type != self.contract.structural_type
                     || !address.path.is_empty()
