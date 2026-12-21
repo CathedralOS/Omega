@@ -135,36 +135,68 @@ public machine sch_err(
 machine find_boundary_loop(
     boundaries: @[BoundaryDeclInput],
     id: u64,
-    i: u64
+    i: u64,
+    count: u64,
+    first_idx: u64
 ) -> u64
     requires i <= boundaries.length
     terminates by boundaries.length - i {
-    transition i < boundaries.length {
-        true -> {
-            transition boundaries[i].id == id {
-                true -> i,
-                _ -> find_boundary_loop(boundaries, id, i + 1u64)
+    transition id == 0u64 {
+        true -> boundaries.length,
+        _ -> {
+            transition i < boundaries.length {
+                true -> {
+                    transition boundaries[i].id == id {
+                        true -> {
+                            transition count == 0u64 {
+                                true -> find_boundary_loop(boundaries, id, i + 1u64, 1u64, i),
+                                _ -> boundaries.length
+                            }
+                        },
+                        _ -> find_boundary_loop(boundaries, id, i + 1u64, count, first_idx)
+                    }
+                },
+                _ ->
+                    match count == 1u64 {
+                        true -> first_idx,
+                        _ -> boundaries.length
+                    }
             }
-        },
-        _ -> boundaries.length
+        }
     }
 }
 
 machine find_service_loop(
     services: @[ServiceDeclInput],
     id: u64,
-    i: u64
+    i: u64,
+    count: u64,
+    first_idx: u64
 ) -> u64
     requires i <= services.length
     terminates by services.length - i {
-    transition i < services.length {
-        true -> {
-            transition services[i].id == id {
-                true -> i,
-                _ -> find_service_loop(services, id, i + 1u64)
+    transition id == 0u64 {
+        true -> services.length,
+        _ -> {
+            transition i < services.length {
+                true -> {
+                    transition services[i].id == id {
+                        true -> {
+                            transition count == 0u64 {
+                                true -> find_service_loop(services, id, i + 1u64, 1u64, i),
+                                _ -> services.length
+                            }
+                        },
+                        _ -> find_service_loop(services, id, i + 1u64, count, first_idx)
+                    }
+                },
+                _ ->
+                    match count == 1u64 {
+                        true -> first_idx,
+                        _ -> services.length
+                    }
             }
-        },
-        _ -> services.length
+        }
     }
 }
 
@@ -195,7 +227,7 @@ machine services_sorted_by_id_loop(
     terminates by services.length - i {
     transition i < services.length {
         true -> {
-            transition services[i].id < services[i - 1u64].id {
+            transition services[i].id <= services[i - 1u64].id {
                 true -> false,
                 _ -> services_sorted_by_id_loop(services, i + 1u64)
             }
@@ -497,21 +529,26 @@ machine resolve_service_names_loop(
     transition i < len {
         true -> {
             let sid: u64 = svc_ids[start + i];
-            let sidx: u64 = match services_sorted {
-                true -> bsearch_service_by_id_loop(services, 0u64, services.length, sid),
-                _ -> find_service_loop(services, sid, 0u64)
-            };
-            transition sidx >= services.length {
+            transition sid == 0u64 {
                 true -> SCH_ERR_MISSING_SERVICE,
                 _ -> {
-                    let ident: u64 = services[sidx].identity_id;
-                    transition ident == 0u64 {
-                        true -> SCH_ERR_MISSING_IDENTITY,
+                    let sidx: u64 = match services_sorted {
+                        true -> bsearch_service_by_id_loop(services, 0u64, services.length, sid),
+                        _ -> find_service_loop(services, sid, 0u64, 0u64, 0u64)
+                    };
+                    transition sidx >= services.length {
+                        true -> SCH_ERR_MISSING_SERVICE,
                         _ -> {
-                            let st: u8 = append_unique_u64_buffered(out_names, out_count, ident);
-                            transition st != SCH_OK {
-                                true -> st,
-                                _ -> resolve_service_names_loop(svc_ids, start, len, i + 1u64, services, services_sorted, out_names, out_count)
+                            let ident: u64 = services[sidx].identity_id;
+                            transition ident == 0u64 {
+                                true -> SCH_ERR_MISSING_IDENTITY,
+                                _ -> {
+                                    let st: u8 = append_unique_u64_buffered(out_names, out_count, ident);
+                                    transition st != SCH_OK {
+                                        true -> st,
+                                        _ -> resolve_service_names_loop(svc_ids, start, len, i + 1u64, services, services_sorted, out_names, out_count)
+                                    }
+                                }
                             }
                         }
                     }
@@ -694,7 +731,7 @@ public machine hosted_requirement_schema(
     transition requirement_id == 0u64 {
         true -> sch_err(SCH_ERR_NO_REQUIREMENT),
         _ -> {
-            let bidx: u64 = find_boundary_loop(boundaries, requirement_id, 0u64);
+            let bidx: u64 = find_boundary_loop(boundaries, requirement_id, 0u64, 0u64, 0u64);
             transition bidx >= boundaries.length {
                 true -> sch_err(SCH_ERR_NO_REQUIREMENT),
                 _ -> {
@@ -713,7 +750,7 @@ public machine hosted_requirement_schema(
                                             transition !b.has_owning_service || b.owning_service_id == 0u64 {
                                                 true -> sch_err(SCH_ERR_NO_OWNING_SERVICE),
                                                 _ -> {
-                                                    let sidx: u64 = find_service_loop(services, b.owning_service_id, 0u64);
+                                                    let sidx: u64 = find_service_loop(services, b.owning_service_id, 0u64, 0u64, 0u64);
                                                     transition sidx >= services.length {
                                                         true -> sch_err(SCH_ERR_NO_OWNING_SERVICE),
                                                         _ -> {
