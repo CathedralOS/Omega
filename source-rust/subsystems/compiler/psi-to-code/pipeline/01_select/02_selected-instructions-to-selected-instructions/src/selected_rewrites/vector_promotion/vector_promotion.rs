@@ -203,7 +203,12 @@ pub(crate) fn promote_and_simplify_with_contracts(
                 },
             )
         });
-    let run = |function: &mut SelectedFunction| {
+    let entries = crate::aegraph::dp_extract::vector_entry_features(
+        functions,
+        environment.target(),
+        contracts,
+    );
+    let run = |(index, function): (usize, &mut SelectedFunction)| {
         if is_checked_assembly_function(contracts, function.machine) {
             return Ok(());
         }
@@ -217,7 +222,18 @@ pub(crate) fn promote_and_simplify_with_contracts(
             &packed_keys,
             vec128_class,
             gpr64_class,
-            PromotionMode::Explicit(ranges, contracts),
+            PromotionMode::Explicit(
+                ranges,
+                contracts.map(|contracts| {
+                    (
+                        contracts,
+                        entries
+                            .get(index)
+                            .copied()
+                            .unwrap_or(target::X86FeatureSet::EMPTY),
+                    )
+                }),
+            ),
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
@@ -246,9 +262,9 @@ pub(crate) fn promote_and_simplify_with_contracts(
     };
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
         use worker_budget::prelude::*;
-        functions.par_iter_mut().try_for_each(run)?;
+        functions.par_iter_mut().enumerate().try_for_each(run)?;
     } else {
-        functions.iter_mut().try_for_each(run)?;
+        functions.iter_mut().enumerate().try_for_each(run)?;
     }
     if let Some(contracts) = contracts
         && environment.target().architecture == target::Architecture::X86_64
@@ -1960,7 +1976,10 @@ enum PromotionMode<'a> {
     Baseline(Option<&'a target_vocabulary::NativePublicationFacts>),
     Explicit(
         Option<crate::aegraph::EntryRanges<'a>>,
-        Option<&'a selected_instructions::SelectedProgramContracts>,
+        Option<(
+            &'a selected_instructions::SelectedProgramContracts,
+            target::X86FeatureSet,
+        )>,
     ),
 }
 
@@ -1973,13 +1992,14 @@ fn promote_function(
     gpr64_class: RegisterClassId,
     mode: PromotionMode<'_>,
 ) -> Result<(), StructuralRewriteError> {
-    let (proved_value_ranges, fold_rotates, publication, contracts) = match mode {
-        PromotionMode::Baseline(facts) => (None, false, facts, None),
+    let (proved_value_ranges, fold_rotates, publication, contracts, features) = match mode {
+        PromotionMode::Baseline(facts) => (None, false, facts, None, target::X86FeatureSet::EMPTY),
         PromotionMode::Explicit(ranges, contracts) => (
             ranges,
             true,
-            contracts.map(|contracts| contracts.publication()),
-            contracts,
+            contracts.map(|(contracts, _)| contracts.publication()),
+            contracts.map(|(contracts, _)| contracts),
+            contracts.map_or(target::X86FeatureSet::EMPTY, |(_, features)| features),
         ),
     };
     if function.blocks.is_empty() {
@@ -3482,14 +3502,17 @@ fn promote_function(
     let remapped = original_parameters
         .as_deref()
         .and_then(|before| proved_value_ranges?.remap_parameters(before, function));
+    let model = crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target())
+        .with_x86_features(features);
     let strength_reduced =
-        crate::aegraph::optimize_function_aegraph(
+        crate::aegraph::optimize_function_aegraph_with_model(
             function,
             environment,
             keys,
             gpr64_class,
             proved_value_ranges
                 .and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
+            &model,
         ) | strength_reduce::strength_reduce_constant_multiplies(
             function,
             environment,

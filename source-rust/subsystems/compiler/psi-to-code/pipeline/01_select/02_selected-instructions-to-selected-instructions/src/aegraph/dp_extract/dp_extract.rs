@@ -5,9 +5,9 @@
 // and `max_i (r_i + i)` over descending distinct child needs for k-ary nodes)
 // and charging `max(0, needed - budget) * spill_penalty` per file. For native
 // SIMD roots we rank on `bottleneck_q4` (the greater of critical path and issue
-// demand, plus vector spills via `simd.rs`) before encoded bytes; scalar
-// regions keep encoded bytes first. Because shared subgraphs can beat the
-// pure-tree winner, we also score sharing-aware re-solves and — when enabled —
+// demand, plus vector spills via `simd.rs`) before encoded bytes; x86 scalar
+// regions compare excess GPR demand before size. Shared subgraphs can beat
+// the tree winner, so we score sharing-aware re-solves and — when enabled —
 // bounded-treewidth exact byte extraction (`bounded.rs`) on the same complete-
 // schedule `ForestScore`, then reconstruct evaluation order by scheduling
 // children in descending `regs_needed` order to minimize peak live pressure.
@@ -25,11 +25,62 @@
 
 pub(crate) use selected_instruction_analyses::simd_cost::OpCost;
 use selected_instruction_analyses::simd_cost::{RegisterBudget, SimdProfile};
-use target::{Architecture, NativeTarget};
+use selected_instructions::{
+    SelectedFunction, SelectedInstruction, SelectedInstructionKind, SelectedProgramContracts,
+};
+use target::{Architecture, NativeTarget, X86FeatureSet, X86TargetFeature};
+
+pub(super) fn probes_avx512vl(instruction: &SelectedInstruction) -> bool {
+    matches!(
+        instruction.kind,
+        SelectedInstructionKind::RegisterAccess {
+            operation: selected_instructions::RegisterOperation::CpuFeatureProbe(
+                target::CpuFeature::X86_64(X86TargetFeature::Avx512vl)
+            )
+        }
+    )
+}
+
+// Compute call-site proofs before any function bodies change. VL implies F
+// in the target vocabulary and enables EVEX for the extractor's short vectors.
+pub(crate) fn vector_entry_features(
+    functions: &[SelectedFunction],
+    target: NativeTarget,
+    contracts: Option<&SelectedProgramContracts>,
+) -> Vec<X86FeatureSet> {
+    let Some(contracts) = contracts.filter(|_| target.architecture == Architecture::X86_64) else {
+        return Vec::new();
+    };
+    let deployment = contracts.x86_deployment_features().with_implied();
+    let feature = X86TargetFeature::Avx512vl;
+    if deployment.contains(feature) {
+        return vec![deployment; functions.len()];
+    }
+    if !functions
+        .iter()
+        .any(|function| function.instructions().any(probes_avx512vl))
+    {
+        return Vec::new();
+    }
+    selected_instruction_analyses::feature_availability::compute_x86_entry_feature(
+        functions, contracts, feature,
+    )
+    .into_iter()
+    .map(|proved| {
+        if proved {
+            deployment
+                .union(X86FeatureSet::from_feature(feature))
+                .with_implied()
+        } else {
+            deployment
+        }
+    })
+    .collect()
+}
 
 mod bounded;
 mod simd;
-pub(super) use simd::placed_score;
+pub(super) use simd::{placed_gpr_pressure, placed_score};
 
 use super::egraph::{AeGraph, EClassId, ENode, ENodeId, RegFileClass};
 
@@ -137,7 +188,7 @@ pub(crate) struct TargetCostModel {
     /// Penalty in cycles per GPR exceeding `target_reg_budget`.
     pub(crate) spill_penalty_per_reg: u32,
     /// Available 128-bit vector register budget before spills occur
-    /// (24 on M4, 28 on Neoverse and 14 on x86-64).
+    /// (24 on M4, 28 on Neoverse and 14 or 30 on x86-64).
     pub(crate) target_vec_reg_budget: u16,
     /// Penalty in cycles per vector register exceeding `target_vec_reg_budget`.
     pub(crate) vec_spill_penalty_per_reg: u32,
@@ -146,6 +197,14 @@ pub(crate) struct TargetCostModel {
 }
 
 impl TargetCostModel {
+    fn scalar_pressure(&self, needed: u16) -> u16 {
+        if self.arch == Architecture::X86_64 {
+            needed.saturating_sub(self.target_reg_budget)
+        } else {
+            0
+        }
+    }
+
     fn register_budget(&self) -> RegisterBudget {
         RegisterBudget {
             gpr: self.target_reg_budget,
@@ -180,6 +239,18 @@ impl TargetCostModel {
             vec_spill_penalty_per_reg: registers.vector_spill_cycles,
             table,
         }
+    }
+
+    pub(crate) fn with_x86_features(mut self, features: X86FeatureSet) -> Self {
+        if self.arch == Architecture::X86_64
+            && features.contains(X86TargetFeature::Avx512f)
+            && features.contains(X86TargetFeature::Avx512vl)
+        {
+            // Reserve the same two scratch registers as the 16-register profile.
+            self.target_vec_reg_budget = 32 - 2;
+            self.table.simd.registers.vector = self.target_vec_reg_budget;
+        }
+        self
     }
 
     pub(super) const fn prices_simd(&self) -> bool {
@@ -288,16 +359,16 @@ impl TargetCostModel {
     }
 }
 
-/// Lexicographic schedule order. A zero first component preserves the
-/// existing encoded-size objective outside native SIMD.
+/// Lexicographic schedule order. Scalar size leads when no x86 GPRs spill.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct ForestScore {
-    bottleneck_q4: u32, // Non-zero only for native SIMD roots; 0 keeps encoded bytes primary.
-    bytes: u64,         // Sum of encoded byte prices across scheduled classes (0 if unpriced).
+    bottleneck_q4: u32, // Native SIMD roots only.
+    excess_gprs: u16,
+    bytes: u64, // Sum of encoded byte prices across scheduled classes (0 if unpriced).
     penalized_cycles: u64, // `cycles` plus the peak per-class register-spill penalty.
-    cycles: u64,        // Sum of per-node cycle latencies across the schedule.
+    cycles: u64, // Sum of per-node cycle latencies across the schedule.
     throughput_q4: u64, // Sum of reciprocal throughputs in quarter-cycles.
-    exact_losses: u64,  // Count of scheduled classes that dropped exact-arithmetic provenance.
+    exact_losses: u64, // Count of scheduled classes that dropped exact-arithmetic provenance.
 }
 
 /// Optimal DP solution for a single canonical e-class.
@@ -319,6 +390,7 @@ pub(crate) struct ClassCost {
 pub(crate) struct DpExtraction {
     /// Indexed by `EClassId.0`. Only classes with a legal cover have a cost.
     costs: Vec<Option<ClassCost>>,
+    pressure_overrode_bytes: bool,
 }
 
 // No choice (None), priced extraction (Some), or a recorded fallback.
@@ -540,6 +612,8 @@ impl DpExtraction {
                     // Tree DP optimized the bottleneck, so it cannot certify
                     // a minimum byte count even for a single producer tree.
                     Err("simd_bottleneck")
+                } else if tree.pressure_overrode_bytes {
+                    Err("gpr_pressure")
                 } else {
                     Ok(Some(1))
                 };
@@ -694,7 +768,11 @@ impl DpExtraction {
                             super::graph_event(format_args!("exact improved"));
                             winner = candidate;
                         } else if plan.bytes < score.bytes {
-                            *report = Err("simd_bottleneck");
+                            *report = Err(if actual.excess_gprs > score.excess_gprs {
+                                "gpr_pressure"
+                            } else {
+                                "simd_bottleneck"
+                            });
                         }
                     } else if plan.bytes != score.bytes {
                         *report = Err("reconstruction");
@@ -719,6 +797,7 @@ impl DpExtraction {
         let mut cycles = 0u64;
         let mut throughput = 0u64;
         let mut spill = 0u32;
+        let mut peak_gprs = 0;
         let mut exact_losses = 0u64;
         let schedule = self.schedule_roots(eg, roots);
         for &class in &schedule {
@@ -733,10 +812,17 @@ impl DpExtraction {
             let op = model.node_cost(node);
             cycles += u64::from(op.latency);
             throughput += u64::from(op.recip_throughput_q4);
+            peak_gprs = peak_gprs.max(cost.gpr_regs_needed);
             spill = spill.max(cost.total_cost - cost.cycle_cost);
         }
+        let bottleneck_q4 = simd::graph_score(eg, self, model, &schedule, roots);
         ForestScore {
-            bottleneck_q4: simd::graph_score(eg, self, model, &schedule, roots),
+            bottleneck_q4,
+            excess_gprs: if bottleneck_q4 == 0 {
+                model.scalar_pressure(peak_gprs)
+            } else {
+                0
+            },
             bytes,
             penalized_cycles: cycles + u64::from(spill),
             cycles,
@@ -755,9 +841,11 @@ impl DpExtraction {
         preserves_exact: &impl Fn(EClassId, ENode) -> bool,
         selected: &[Option<ENodeId>],
     ) -> Self {
+        let mut pressure_overrode_bytes = false;
         let mut costs: Vec<Option<ClassCost>> = vec![None; eg.class_count()];
         for &class in order {
-            type Rank = (u32, u64, u8, u32, u32, u32, u16, u8, u8);
+            let mut minimum_bytes = u64::MAX;
+            type Rank = (u32, u16, u64, u8, u32, u32, u32, u16, u8, u8);
             let mut best: Option<(Rank, ClassCost)> = None;
             let alternatives = match selected.get(class.0 as usize) {
                 Some(Some(wanted)) => std::slice::from_ref(wanted),
@@ -872,8 +960,14 @@ impl DpExtraction {
                 };
                 // An equally short immediate need not keep a constant's
                 // external home live across an overlapping output copy.
+                minimum_bytes = minimum_bytes.min(subtree_bytes);
                 let key = (
                     bottleneck_q4,
+                    if vector {
+                        0
+                    } else {
+                        model.scalar_pressure(gpr_regs_needed)
+                    },
                     subtree_bytes,
                     literal_reads,
                     total_cost,
@@ -899,11 +993,17 @@ impl DpExtraction {
                 }
             }
             if let Some((_, chosen)) = best {
+                pressure_overrode_bytes |= model.arch == Architecture::X86_64
+                    && chosen.vec_regs_needed == 0
+                    && chosen.subtree_bytes > minimum_bytes;
                 costs[class.0 as usize] = Some(chosen);
             }
         }
 
-        Self { costs }
+        Self {
+            costs,
+            pressure_overrode_bytes,
+        }
     }
 
     #[inline]
@@ -1200,6 +1300,100 @@ mod tests {
     use register_environment::baseline_target_register_environment;
     use selected_instructions::VirtualRegisterId;
     use target::NativeTarget;
+
+    #[test]
+    fn vector_budget_requires_proven_evex_support() {
+        let model = TargetCostModel::for_target(NativeTarget::linux_x64());
+        let features = X86FeatureSet::from_feature(X86TargetFeature::Avx512vl).with_implied();
+        let wide = model.with_x86_features(features);
+        assert_eq!(wide.target_vec_reg_budget, 30);
+        assert_eq!(wide.register_budget().spill_cycles(0, 20), 0);
+        for feature in [X86TargetFeature::Avx2, X86TargetFeature::Avx512f] {
+            let narrow =
+                model.with_x86_features(X86FeatureSet::from_feature(feature).with_implied());
+            assert_eq!(narrow.target_vec_reg_budget, 14);
+            assert!(narrow.register_budget().spill_cycles(0, 20) > 0);
+        }
+        let arm = TargetCostModel::for_target(NativeTarget::linux_arm64());
+        assert_eq!(arm.with_x86_features(features), arm);
+    }
+
+    #[test]
+    fn placed_scalar_pressure_counts_live_outputs_and_reuses_scratch() {
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let model = TargetCostModel::for_target(target);
+        assert_eq!(model.target_reg_budget, 12);
+        let outputs: Vec<_> = (2..14).map(|index| (VirtualRegisterId(index), 0)).collect();
+        let mut tails = [0; 14];
+        // Eleven other live outputs leave room for one input at this definition.
+        for (node, excess) in [
+            (ENode::And(EClassId(0), EClassId(1)), 1),
+            (ENode::AndMask(EClassId(0), 8), 0),
+        ] {
+            let instruction = rows
+                .build_instruction(
+                    node,
+                    VirtualRegisterId(2),
+                    selected_instructions::SelectedInstructionId(0),
+                    selected_instructions::SelectedInstructionProvenance::default(),
+                    |child| Some(VirtualRegisterId(child.0)),
+                )
+                .unwrap();
+            assert_eq!(
+                placed_gpr_pressure(&model, &[instruction], &outputs, &mut tails),
+                Some(excess)
+            );
+            assert_eq!(tails, [0; 14]);
+        }
+    }
+
+    #[test]
+    fn scalar_spills_precede_bytes_only_on_x86() {
+        let mut graph = AeGraph::with_capacity(4);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        let mask = graph.add(ENode::Const(255));
+        let compact = ENode::And(input, mask);
+        let immediate = ENode::AndMask(input, 8);
+        let root = graph.add(compact);
+        assert!(graph.add_equivalent(root, immediate));
+        let choose = |arch, budget| {
+            let mut model = TargetCostModel::for_architecture(arch);
+            model.target_reg_budget = budget;
+            let mut route = Ok(None);
+            let plan = DpExtraction::solve_recorded(
+                &graph,
+                &model,
+                &[root],
+                |_| true,
+                |node| {
+                    Some(if node == immediate {
+                        4
+                    } else if node == compact {
+                        3
+                    } else {
+                        0
+                    })
+                },
+                Some(&mut route),
+            )
+            .unwrap();
+            let cost = plan.class_cost(&graph, root).unwrap();
+            (graph.node(cost.best_node), cost.gpr_regs_needed, route)
+        };
+        assert_eq!(
+            choose(Architecture::X86_64, 1),
+            (immediate, 1, Err("gpr_pressure"))
+        );
+        assert_eq!(choose(Architecture::X86_64, 2), (compact, 2, Ok(Some(1))));
+        assert_eq!(choose(Architecture::Aarch64, 1), (compact, 2, Ok(Some(1))));
+    }
 
     #[test]
     fn illegal_cheaper_mask_keeps_the_register_form_available() {

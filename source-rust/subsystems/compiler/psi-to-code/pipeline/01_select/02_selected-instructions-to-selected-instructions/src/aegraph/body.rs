@@ -161,9 +161,11 @@ pub(super) fn optimize_graph_body(
     let mut is_edge_transfer_arg = vec![false; vreg_cap];
     let mut initial_def_inst: Vec<Option<SelectedInstructionId>> = vec![None; vreg_cap];
     let mut next_inst_id = 0u32;
+    let mut probes_vl = false;
 
     for block in &function.blocks {
         for inst in &block.instructions {
+            probes_vl |= super::dp_extract::probes_avx512vl(inst);
             next_inst_id = next_inst_id.max(inst.id.0.saturating_add(1));
             for op in &inst.operands {
                 let idx = op.virtual_register.0 as usize;
@@ -326,7 +328,21 @@ pub(super) fn optimize_graph_body(
     let mut saved_ranges = Vec::new();
     let mut any_changed = false;
 
+    // A successful runtime probe widens only blocks dominated by its proof.
+    let availability = (arch == Architecture::X86_64 && probes_vl).then(|| {
+        selected_instruction_analyses::feature_availability::analyze_feature_availability(
+            function,
+            target::TargetCpuFeaturePolicies::X86_64 {
+                guaranteed: target::X86FeatureSet::BASELINE_X86_64,
+                disabled: target::X86FeatureSet::EMPTY,
+            },
+        )
+    });
     for block_idx in 0..function.blocks.len() {
+        let block_model = availability.as_ref().map(|facts| {
+            model.with_x86_features(facts.x86_features_at_block(function.blocks[block_idx].id))
+        });
+        let model = block_model.as_ref().unwrap_or(model);
         #[cfg(feature = "dag-profile")]
         let mut profile = dag_profile::Block::default();
         if has_settlements

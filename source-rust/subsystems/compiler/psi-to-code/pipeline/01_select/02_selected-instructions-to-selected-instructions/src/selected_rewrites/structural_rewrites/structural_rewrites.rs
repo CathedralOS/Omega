@@ -107,15 +107,27 @@ impl StructuralRewrite {
                         keys.materialize_i64,
                     ))?
                     .class;
+                let entries = crate::aegraph::dp_extract::vector_entry_features(
+                    functions,
+                    environment.target(),
+                    Some(contracts),
+                );
                 let mut model =
                     crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
                 model.search = policy.resolved();
                 // Assembly edges observe intermediate register versions even when
                 // the scalar result graph only consumes the final definition.
-                for function in functions
+                for (index, function) in functions
                     .iter_mut()
-                    .filter(|function| !requires_assembly_sequence(function.machine))
+                    .enumerate()
+                    .filter(|(_, function)| !requires_assembly_sequence(function.machine))
                 {
+                    let model = model.with_x86_features(
+                        entries
+                            .get(index)
+                            .copied()
+                            .unwrap_or(target::X86FeatureSet::EMPTY),
+                    );
                     // Each preceding stage invalidates register ranges for changed bodies.
                     // The surviving intervals name this exact input until we rewrite it.
                     let ranges =

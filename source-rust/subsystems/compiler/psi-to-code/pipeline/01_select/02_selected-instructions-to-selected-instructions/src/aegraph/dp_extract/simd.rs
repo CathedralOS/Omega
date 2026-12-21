@@ -1,5 +1,5 @@
-// Scores native SIMD schedules (both extracted graphs and post-placement
-// instruction sequences) with one backward dependency and liveness walk.
+// Score native SIMD schedules and measure placed scalar pressure with
+// the same backward dependency and liveness walk.
 
 use super::{AeGraph, DpExtraction, EClassId, ENode, OpCost, TargetCostModel};
 use selected_instructions::{SelectedInstruction, SelectedInstructionKind, VirtualRegisterId};
@@ -8,7 +8,7 @@ use selected_instructions::{SelectedInstruction, SelectedInstructionKind, Virtua
 struct Schedule {
     critical_path: u32, // Longest dependency chain in cycles from any input to a live output.
     port_pressure_q4: u32, // Sum of reciprocal throughputs in quarter-cycles (each producer counted once).
-    live: usize,           // Currently live vector values during the backward walk.
+    live: usize,           // Currently live values during the backward walk.
     peak: usize,           // High-water mark of `live`, fed into the vector spill estimate.
 }
 
@@ -113,17 +113,40 @@ pub(in super::super) fn placed_score(
     if instructions.len() < arithmetic.len() {
         return None;
     }
+    let mut costs = arithmetic.iter().rev();
+    let work = placed_schedule(instructions, outputs, tails, |instruction| {
+        if instruction.kind == SelectedInstructionKind::PackedCopy128Reg {
+            Some(model.table.simd.copy)
+        } else {
+            costs.next().copied()
+        }
+    })?;
+    costs.next().is_none().then(|| work.score(model))
+}
+
+pub(in super::super) fn placed_gpr_pressure(
+    model: &TargetCostModel,
+    instructions: &[SelectedInstruction],
+    outputs: &[(VirtualRegisterId, usize)],
+    tails: &mut [u32],
+) -> Option<u16> {
+    // Only liveness matters here. A zero latency still marks a required input.
+    let work = placed_schedule(instructions, outputs, tails, |_| Some(OpCost::new(0, 0)))?;
+    Some(model.scalar_pressure(u16::try_from(work.peak).unwrap_or(u16::MAX)))
+}
+
+fn placed_schedule(
+    instructions: &[SelectedInstruction],
+    outputs: &[(VirtualRegisterId, usize)],
+    tails: &mut [u32],
+    mut operation_cost: impl FnMut(&SelectedInstruction) -> Option<OpCost>,
+) -> Option<Schedule> {
     let mut work = Schedule::default();
     for &(output, _) in outputs {
         work.require(&mut tails[output.0 as usize], 0);
     }
-    let mut costs = arithmetic.iter().rev();
     let complete = instructions.iter().rev().try_for_each(|instruction| {
-        let operation = if instruction.kind == SelectedInstructionKind::PackedCopy128Reg {
-            model.table.simd.copy
-        } else {
-            *costs.next()?
-        };
+        let operation = operation_cost(instruction)?;
         let (destination, sources) = instruction.operands.split_last()?;
         let latency = work.producer(
             &mut tails[destination.virtual_register.0 as usize],
@@ -144,8 +167,7 @@ pub(in super::super) fn placed_score(
     for &(output, _) in outputs {
         tails[output.0 as usize] = 0;
     }
-    complete?;
-    costs.next().is_none().then(|| work.score(model))
+    complete.map(|()| work)
 }
 
 #[cfg(test)]
