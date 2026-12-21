@@ -1973,16 +1973,136 @@ fn successive_machines_use_their_own_cfg_and_entry_proofs() {
     );
 }
 
+fn benchmark_machine(
+    environment: &ValidatedTargetRegisterEnvironment,
+    number: u64,
+    graph: bool,
+) -> SelectedFunction {
+    let swap = number.is_multiple_of(3);
+    let mut function = build_loop_function(environment, if swap { 32 } else { 16 }, swap);
+    let contracts = Arc::make_mut(&mut function.contracts);
+    contracts.machine = MachineId::new(number).unwrap();
+    let row = environment
+        .constraint(environment.selected_keys().add_i64)
+        .unwrap();
+    let exit = &mut function.blocks[3];
+    let SelectedTerminator::Return { instruction, .. } = &mut exit.terminator else {
+        unreachable!()
+    };
+    let mut value = if graph {
+        // Both sums leave this region. Folding the two offsets
+        // into the same base can require saving that base during placement.
+        let keys = environment.selected_keys();
+        let mut add_offset = |source, offset| {
+            let result = VirtualRegisterId(contracts.virtual_registers.len() as u32);
+            contracts.virtual_registers.push(make_scratch(
+                result,
+                row.operands[2].class,
+                instruction.id,
+                1,
+            ));
+            exit.instructions.push(build_inst(
+                instruction.id,
+                SelectedInstructionKind::WrappingAddI64Immediate { offset },
+                environment.constraint(keys.add_i64_immediate).unwrap(),
+                &[source, result],
+            ));
+            instruction.id.0 += 1;
+            result
+        };
+        let first = add_offset(VirtualRegisterId(2), 1);
+        let second = add_offset(first, 19);
+        exit.instructions.push(build_inst(
+            instruction.id,
+            SelectedInstructionKind::Store {
+                byte_offset: 16,
+                byte_size: 8,
+            },
+            environment.constraint(keys.store.unwrap()).unwrap(),
+            &[VirtualRegisterId(1), first],
+        ));
+        instruction.id.0 += 1;
+        second
+    } else {
+        VirtualRegisterId(2)
+    };
+    let length = if !graph {
+        number % 24
+    } else if number.is_multiple_of(32) {
+        512
+    } else {
+        32 + number % 48
+    };
+    // A shift feeds two adds. Plain chains exercise fixed graphs too.
+    let mut shared = value;
+    let reuse_shift = graph && number % 4 != 3;
+    for index in 0..length {
+        let result = VirtualRegisterId(contracts.virtual_registers.len() as u32);
+        let shift = reuse_shift && index % 6 == 1;
+        contracts.virtual_registers.push(make_scratch(
+            result,
+            row.operands[2].class,
+            instruction.id,
+            if shift { 1 } else { 2 },
+        ));
+        let input = VirtualRegisterId(6 + (index % 2) as u32);
+        let operation = if shift {
+            shared = result;
+            build_inst(
+                instruction.id,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
+                environment
+                    .constraint(environment.selected_keys().extend_integer_word)
+                    .unwrap(),
+                &[value, result],
+            )
+        } else {
+            let right = if reuse_shift && index % 6 == 4 {
+                shared
+            } else {
+                input
+            };
+            build_inst(
+                instruction.id,
+                SelectedInstructionKind::WrappingAddI64,
+                row,
+                &[value, right, result],
+            )
+        };
+        exit.instructions.push(operation);
+        instruction.id.0 += 1;
+        value = result;
+    }
+    *instruction = build_inst(
+        instruction.id,
+        SelectedInstructionKind::ReturnScalar,
+        environment
+            .constraint(environment.selected_keys().return_i64)
+            .unwrap(),
+        &[value],
+    );
+    function
+}
+
 #[test]
 fn cold_selected_rewrites() {
+    measure_selected_rewrites(false, "OMEGA_SELECTED_BENCH_OUTPUT");
+}
+
+#[test]
+fn cold_graph_rewrites() {
+    measure_selected_rewrites(true, "OMEGA_GRAPH_BENCH_OUTPUT");
+}
+
+fn measure_selected_rewrites(graph: bool, output_variable: &str) {
     use std::time::Instant;
-    // The ordinary regression covers every loop shape and arithmetic chain.
-    // Request a dump to repeat the larger workload and compare across revisions.
-    let dump = std::env::var_os("OMEGA_SELECTED_BENCH_OUTPUT");
-    let (functions_per_run, parallel_workers, repetitions) = if dump.is_some() {
-        (768, 16, 6)
-    } else {
-        (24, 2, 1)
+    // Set the corresponding output path for repetitions and cross-revision comparison.
+    let dump = std::env::var_os(output_variable);
+    let (functions_per_run, parallel_workers, repetitions) = match (dump.is_some(), graph) {
+        (false, false) => (24, 2, 1),
+        (false, true) => (32, 2, 1),
+        (true, false) => (768, 16, 6),
+        (true, true) => (224, 16, 3),
     };
     let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
     let selected = selections(&[
@@ -2000,52 +2120,19 @@ fn cold_selected_rewrites() {
     let mut reference_bytes = None;
     for workers in [1, parallel_workers] {
         let mut samples = Vec::new();
+        let mut instructions = 0usize;
         for trial in 0..=repetitions {
             let functions = (1..=functions_per_run)
-                .map(|number| {
-                    let swap = number % 3 == 0;
-                    let mut function =
-                        build_loop_function(&environment, if swap { 32 } else { 16 }, swap);
-                    let contracts = Arc::make_mut(&mut function.contracts);
-                    contracts.machine = MachineId::new(number).unwrap();
-                    let row = environment
-                        .constraint(environment.selected_keys().add_i64)
-                        .unwrap();
-                    let exit = &mut function.blocks[3];
-                    let SelectedTerminator::Return { instruction, .. } = &mut exit.terminator
-                    else {
-                        unreachable!()
-                    };
-                    let mut value = VirtualRegisterId(2);
-                    for index in 0..(number % 24) {
-                        let result = VirtualRegisterId(contracts.virtual_registers.len() as u32);
-                        contracts.virtual_registers.push(make_scratch(
-                            result,
-                            row.operands[2].class,
-                            instruction.id,
-                            2,
-                        ));
-                        exit.instructions.push(build_inst(
-                            instruction.id,
-                            SelectedInstructionKind::WrappingAddI64,
-                            row,
-                            &[value, VirtualRegisterId(6 + (index % 2) as u32), result],
-                        ));
-                        instruction.id.0 += 1;
-                        value = result;
-                    }
-                    *instruction = build_inst(
-                        instruction.id,
-                        SelectedInstructionKind::ReturnScalar,
-                        environment
-                            .constraint(environment.selected_keys().return_i64)
-                            .unwrap(),
-                        &[value],
-                    );
-                    function
-                })
+                .map(|number| benchmark_machine(&environment, number, graph))
                 .collect();
             let mut input = program(environment.target(), functions);
+            instructions = input
+                .plan
+                .functions
+                .iter()
+                .flat_map(|function| function.blocks.iter())
+                .map(|block| block.instructions.len() + 1)
+                .sum();
             let mut evidence = custody(&environment, &input);
             evidence.budget_per_pass =
                 optimization_core::OptimizationWorkBudget::new(65536, 256, 65536, 64, 1).unwrap();
@@ -2075,12 +2162,32 @@ fn cold_selected_rewrites() {
                     )
                     .unwrap()
                     .unwrap();
+                    if graph {
+                        selected_instructions::verify_selected_plan_invariants(&output).unwrap();
+                    }
                     let elapsed = start.elapsed();
                     (elapsed, output, events.map(|report| report.counts()))
                 });
             if let Some(events) = counts {
                 eprintln!("workers={workers} stats={time:?} events={}", events.len());
                 assert!(!events.is_empty());
+                if graph {
+                    let keys: Vec<_> = events.clone().into_keys().collect();
+                    for label in [
+                        "exact attempt",
+                        "exact certified",
+                        "exact no_choice",
+                        "graph exact=true revisit=true",
+                        "revisit attempt",
+                    ] {
+                        let machines = keys
+                            .iter()
+                            .filter(|(_, event)| event.starts_with(label))
+                            .count();
+                        eprintln!("{label} machines={machines}");
+                        assert!(machines > 0, "missing graph work: {label}");
+                    }
+                }
                 if let Some(expected) = &reference_events {
                     assert_eq!(expected, &events);
                 }
@@ -2105,10 +2212,11 @@ fn cold_selected_rewrites() {
         }
         samples.sort_by(f64::total_cmp);
         eprintln!(
-            "workers={workers} min={:.3} avg={:.3} max={:.3}",
+            "workers={workers} min={:.3} avg={:.3} max={:.3} instructions={instructions} best_instr_per_second={:.0}",
             samples[0],
             samples.iter().sum::<f64>() / samples.len() as f64,
-            samples.last().unwrap()
+            samples.last().unwrap(),
+            instructions as f64 * 1000.0 / samples[0]
         );
     }
 }

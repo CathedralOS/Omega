@@ -1,6 +1,6 @@
 // We measure the real machine-code encoding length (in bytes) of a single
 // `ENode`, `SelectedInstruction`, or instruction sequence for x86-64 and
-// AArch64. `encoded_bytes` assigns each distinct virtual register a fresh low
+// AArch64. `Encoding` assigns each distinct virtual register a fresh low
 // physical register from its bank (`rax`/`rcx`/`rdx`/`rbx` or `xmm0`..`xmm3`
 // on x86-64; `x0`..`x3` or `q0`..`q3` on AArch64) while preserving repeated
 // source operands so alias-sensitive encodings pick the right form, looks up
@@ -29,117 +29,195 @@ use selected_instructions::{
 };
 use target::NativeTarget;
 
-/// A synthetic definition must be distinct from every source. Canonical
-/// child identities preserve repeated operands when selecting an alias form.
+// A row's price depends on its complete instruction kind (including immediates),
+// constraint and low-register binding. The binding uses the operand class and
+// the first position of the same virtual register. Validate every row before
+// sharing a price, even if its kind and operand count have already occurred.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Encoding {
+    architecture: Architecture,
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+    bindings: [Option<(RegisterClassId, u8)>; 4],
+}
+
+impl Encoding {
+    fn of(architecture: Architecture, instruction: &SelectedInstruction) -> Option<Self> {
+        let operands = &instruction.operands;
+        if operands.len() > 4 {
+            return None;
+        }
+        let (result, inputs) = operands.split_last()?;
+        if result.access != RegisterOperandAccess::Def
+            || inputs.iter().any(|input| {
+                input.access != RegisterOperandAccess::Use
+                    || input.virtual_register == result.virtual_register
+            })
+            || operands.iter().enumerate().any(|(index, operand)| {
+                usize::from(operand.operand) != index
+                    || operand.fixed_view.is_some()
+                    || operand.tied_to.is_some()
+            })
+        {
+            return None;
+        }
+        let mut bindings = [None; 4];
+        for (index, operand) in operands.iter().enumerate() {
+            let slot = operands[..index]
+                .iter()
+                .position(|earlier| earlier.virtual_register == operand.virtual_register)
+                .unwrap_or(index);
+            bindings[index] = Some((operand.class, slot as u8));
+        }
+        Some(Self {
+            architecture,
+            kind: instruction.kind,
+            constraint: instruction.constraint,
+            bindings,
+        })
+    }
+
+    fn bytes(&self) -> Option<u32> {
+        // Pure DAG rows have no ABI operands. Use the same baseline environment
+        // on every host, including when comparing two targets in one process.
+        let (target, names, vector_names) = match self.architecture {
+            Architecture::X86_64 => (
+                NativeTarget::linux_x64(),
+                ["rax", "rcx", "rdx", "rbx"],
+                ["xmm0", "xmm1", "xmm2", "xmm3"],
+            ),
+            Architecture::Aarch64 => (
+                NativeTarget::linux_arm64(),
+                ["x0", "x1", "x2", "x3"],
+                ["q0", "q1", "q2", "q3"],
+            ),
+            Architecture::Alpha
+            | Architecture::Riscv64
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => return None,
+        };
+        let environment = baseline_target_register_environment(target).ok()?;
+        let physical = environment.physical();
+        let mut views = [RegisterViewId(0); 4];
+        let mut count = 0;
+        for (index, (class, position)) in self.bindings.into_iter().flatten().enumerate() {
+            let slot = usize::from(position);
+            let class = physical.model().class(class)?;
+            let view = [names[slot], vector_names[slot]]
+                .into_iter()
+                .find_map(|name| {
+                    let view = physical.model().view_named(name)?.id;
+                    class.views.contains(&view).then_some(view)
+                })?;
+            views[index] = view;
+            count = index + 1;
+        }
+
+        // Read the baseline alternative from the ISA catalog. In particular,
+        // x86 subtraction and multiplication have distinct alias partitions.
+        // An optimization-selected alternative needs separate evidence.
+        let effects = prepared_machine_effect_catalog(target, environment.constraints()).ok()?;
+        let declaration = effects
+            .catalog()
+            .declaration_by_semantic(machine_semantic_kind(self.kind))?;
+        if declaration.constraint != self.constraint
+            || declaration.barrier != MachineBarrier::None
+            || declaration.memory != MachineMemoryEffect::NoneV1
+        {
+            return None;
+        }
+        let views = &views[..count];
+        let key = baseline_key(declaration, physical, views)?;
+        let length = match self.architecture {
+            Architecture::X86_64 => {
+                isa_x86_64::encode_x86_64_selected_form(physical, self.kind, key, views)
+                    .ok()?
+                    .bytes()
+                    .len()
+            }
+            Architecture::Aarch64 => {
+                isa_aarch64::encode_aarch64_selected_form(physical, self.kind, key, views)
+                    .ok()?
+                    .bytes()
+                    .len()
+            }
+            Architecture::Alpha
+            | Architecture::Riscv64
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => return None,
+        };
+        u32::try_from(length).ok()
+    }
+}
+
+// The tree, placement repairs and final comparison often price the same
+// forms. Keep a small rotating window on the stack for this region only.
+// Eviction changes only how often we call the encoder.
+#[derive(Default)]
+pub(super) struct RegionPrices {
+    entries: [Option<(Encoding, u32)>; 8],
+    next: usize,
+}
+
+impl RegionPrices {
+    fn price(&mut self, arch: Architecture, instruction: &SelectedInstruction) -> Option<u32> {
+        let encoding = Encoding::of(arch, instruction)?;
+        for (previous, bytes) in self.entries.iter().flatten() {
+            if *previous == encoding {
+                return Some(*bytes);
+            }
+        }
+        let bytes = encoding.bytes()?;
+        self.entries[self.next] = Some((encoding, bytes));
+        self.next = (self.next + 1) % self.entries.len();
+        Some(bytes)
+    }
+
+    /// A synthetic definition must be distinct from every source. Canonical
+    /// child identities preserve repeated operands when selecting an alias form.
+    pub(super) fn node_bytes(
+        &mut self,
+        graph: &AeGraph,
+        rows: &EmitRows<'_>,
+        node: ENode,
+    ) -> Option<u32> {
+        if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
+            return Some(0);
+        }
+        let row = rows.build_instruction(
+            node,
+            VirtualRegisterId(u32::MAX),
+            SelectedInstructionId(0),
+            SelectedInstructionProvenance::default(),
+            |child| Some(VirtualRegisterId(graph.find_const(child).0)),
+        )?;
+        self.price(rows.arch, &row)
+    }
+
+    pub(super) fn sequence_bytes(
+        &mut self,
+        arch: Architecture,
+        rows: &[SelectedInstruction],
+    ) -> Option<u64> {
+        rows.iter().try_fold(0u64, |total, row| {
+            total.checked_add(u64::from(self.price(arch, row)?))
+        })
+    }
+}
+
+#[cfg(any(test, feature = "dag-bytes", feature = "dag-profile"))]
 pub(super) fn node_bytes(graph: &AeGraph, rows: &EmitRows<'_>, node: ENode) -> Option<u32> {
-    if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
-        return Some(0);
-    }
-    let row = rows.build_instruction(
-        node,
-        VirtualRegisterId(u32::MAX),
-        SelectedInstructionId(0),
-        SelectedInstructionProvenance::default(),
-        |child| Some(VirtualRegisterId(graph.find_const(child).0)),
-    )?;
-    encoded_bytes(rows.arch, &row)
+    RegionPrices::default().node_bytes(graph, rows, node)
 }
 
+#[cfg(any(test, feature = "dag-bytes", feature = "dag-trial"))]
 pub(super) fn sequence_bytes(arch: Architecture, rows: &[SelectedInstruction]) -> Option<u64> {
-    rows.iter().try_fold(0u64, |total, row| {
-        total.checked_add(u64::from(encoded_bytes(arch, row)?))
-    })
+    RegionPrices::default().sequence_bytes(arch, rows)
 }
 
+#[cfg(any(test, feature = "dag-bytes"))]
 pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstruction) -> Option<u32> {
-    // Pure DAG rows have no ABI operands. Use the same baseline environment
-    // on every host, including when comparing two targets in one process.
-    let (target, names, vector_names) = match arch {
-        Architecture::X86_64 => (
-            NativeTarget::linux_x64(),
-            ["rax", "rcx", "rdx", "rbx"],
-            ["xmm0", "xmm1", "xmm2", "xmm3"],
-        ),
-        Architecture::Aarch64 => (
-            NativeTarget::linux_arm64(),
-            ["x0", "x1", "x2", "x3"],
-            ["q0", "q1", "q2", "q3"],
-        ),
-        Architecture::Alpha
-        | Architecture::Riscv64
-        | Architecture::Wasm32
-        | Architecture::Wasm64 => return None,
-    };
-    let operands = &instruction.operands;
-    if operands.len() > 4 {
-        return None;
-    }
-    let (result, inputs) = operands.split_last()?;
-    if result.access != RegisterOperandAccess::Def
-        || inputs.iter().any(|input| {
-            input.access != RegisterOperandAccess::Use
-                || input.virtual_register == result.virtual_register
-        })
-        || operands.iter().enumerate().any(|(index, operand)| {
-            usize::from(operand.operand) != index
-                || operand.fixed_view.is_some()
-                || operand.tied_to.is_some()
-        })
-    {
-        return None;
-    }
-    let environment = baseline_target_register_environment(target).ok()?;
-    let physical = environment.physical();
-    let mut views = [RegisterViewId(0); 4];
-    let views = views.get_mut(..operands.len())?;
-    for (index, operand) in operands.iter().enumerate() {
-        let slot = operands[..index]
-            .iter()
-            .position(|earlier| earlier.virtual_register == operand.virtual_register)
-            .unwrap_or(index);
-        let class = physical.model().class(operand.class)?;
-        let view = [names[slot], vector_names[slot]]
-            .into_iter()
-            .find_map(|name| {
-                let view = physical.model().view_named(name)?.id;
-                class.views.contains(&view).then_some(view)
-            })?;
-        views[index] = view;
-    }
-
-    // Read the baseline alternative from the ISA catalog. In particular,
-    // x86 subtraction and multiplication have distinct alias partitions.
-    // An optimization-selected alternative needs separate evidence.
-    let effects = prepared_machine_effect_catalog(target, environment.constraints()).ok()?;
-    let declaration = effects
-        .catalog()
-        .declaration_by_semantic(machine_semantic_kind(instruction.kind))?;
-    if declaration.constraint != instruction.constraint
-        || declaration.barrier != MachineBarrier::None
-        || declaration.memory != MachineMemoryEffect::NoneV1
-    {
-        return None;
-    }
-    let key = baseline_key(declaration, physical, views)?;
-    let length = match arch {
-        Architecture::X86_64 => {
-            isa_x86_64::encode_x86_64_selected_form(physical, instruction.kind, key, views)
-                .ok()?
-                .bytes()
-                .len()
-        }
-        Architecture::Aarch64 => {
-            isa_aarch64::encode_aarch64_selected_form(physical, instruction.kind, key, views)
-                .ok()?
-                .bytes()
-                .len()
-        }
-        Architecture::Alpha
-        | Architecture::Riscv64
-        | Architecture::Wasm32
-        | Architecture::Wasm64 => return None,
-    };
-    u32::try_from(length).ok()
+    Encoding::of(arch, instruction)?.bytes()
 }
 
 /// The pre-allocation model has no proof of dead flags or opt-in rules.
@@ -324,6 +402,29 @@ mod tests {
         assert_eq!(encoded_bytes(Architecture::Wasm32, &product), None);
         product.operands[2].tied_to = Some(0);
         assert_eq!(encoded_bytes(target.architecture, &product), None);
+    }
+
+    #[test]
+    fn region_prices_follow_the_encoder_across_aliases_immediates_and_eviction() {
+        let mut prices = RegionPrices::default();
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let arch = target.architecture;
+            let mut product = selected(target, ENode::Mul(EClassId(0), EClassId(1)));
+            for source in [1, 0, 1] {
+                product.operands[1].virtual_register = VirtualRegisterId(source);
+                assert_eq!(prices.price(arch, &product), encoded_bytes(arch, &product));
+            }
+            product.operands[2].tied_to = Some(0);
+            assert_eq!(prices.price(arch, &product), None);
+            product.operands[2].tied_to = None;
+            product.operands[2].virtual_register = VirtualRegisterId(0);
+            assert_eq!(prices.price(arch, &product), None);
+
+            for value in (0..16).map(|value| value << 32).chain([0, 1, u64::MAX]) {
+                let literal = selected(target, ENode::Const(value));
+                assert_eq!(prices.price(arch, &literal), encoded_bytes(arch, &literal));
+            }
+        }
     }
 
     #[test]
