@@ -1,0 +1,356 @@
+use memory/layout.omg;
+use types/reflect.omg;
+
+// Indexed erased linear custody (`Each`, `EachAt`, `SparseEach`, `SparseEachAt`,
+// and unpositioned `EachQuantity`) over Omega's partitionable domains
+// (`indexed_custody.md`).
+//
+// All custody carriers occupy zero runtime bytes and emit zero runtime
+// instructions. They know nothing about addresses as memory authority, RAM,
+// access permissions, backing, or allocators: any package managing runtime-sized
+// erased linear obligations uses the same primitives.
+
+// ---------------------------------------------------------------------------
+// 1. Unpositioned erased linear custody (`Quantity<Unit>` bag)
+// ---------------------------------------------------------------------------
+
+public data EachQuantity<Unit, Obligation, count: u64> [linear, erased] {}
+
+public domain<Unit, Obligation, count: u64> EachQuantity<Unit, Obligation, count>::Custody access |layout|::IssuedByAny<4, [
+    |reflect|::callable(empty_quantity),
+    |reflect|::callable(from_one_quantity),
+    |reflect|::callable(split_quantity),
+    |reflect|::callable(merge_quantity)
+]>;
+
+public data EachQuantityParts<Unit, Obligation, left_count: u64, right_count: u64> [linear, erased] {
+    left [erased]: EachQuantity<Unit, Obligation, left_count> in EachQuantity::Custody;
+    right [erased]: EachQuantity<Unit, Obligation, right_count> in EachQuantity::Custody;
+}
+
+public boundary machine empty_quantity<Unit, Obligation>(
+) -> EachQuantity<Unit, Obligation, 0u64> in EachQuantity::Custody
+    reaches none;
+
+public boundary machine retire_empty_quantity<Unit, Obligation, count: u64>(
+    each: EachQuantity<Unit, Obligation, count> in EachQuantity::Custody
+)
+    requires count == 0u64
+    reaches none;
+
+public boundary machine from_one_quantity<Unit, Obligation>(
+    obligation: Obligation
+) -> EachQuantity<Unit, Obligation, 1u64> in EachQuantity::Custody
+    reaches none;
+
+public boundary machine into_one_quantity<Unit, Obligation, count: u64>(
+    each: EachQuantity<Unit, Obligation, count> in EachQuantity::Custody
+) -> Obligation
+    requires count == 1u64
+    reaches none;
+
+public boundary machine split_quantity<Unit, Obligation, count: u64, left_count: u64, right_count: u64>(
+    each: EachQuantity<Unit, Obligation, count> in EachQuantity::Custody
+) -> EachQuantityParts<Unit, Obligation, left_count, right_count>
+    requires embed(left_count) + embed(right_count) == embed(count)
+    reaches none;
+
+public boundary machine merge_quantity<Unit, Obligation, left_count: u64, right_count: u64, merged_count: u64>(
+    left: EachQuantity<Unit, Obligation, left_count> in EachQuantity::Custody,
+    right: EachQuantity<Unit, Obligation, right_count> in EachQuantity::Custody
+) -> EachQuantity<Unit, Obligation, merged_count> in EachQuantity::Custody
+    requires embed(left_count) + embed(right_count) == embed(merged_count)
+    reaches none;
+
+// ---------------------------------------------------------------------------
+// 2. Positioned contiguous erased linear custody (`IntervalSet<Space>`, `u64` base)
+// ---------------------------------------------------------------------------
+
+public data Each<Space, Obligation, base: u64, stride: u64, start: u64, end: u64> [linear, erased] {}
+
+public domain<Space, Obligation, base: u64, stride: u64, start: u64, end: u64> Each<Space, Obligation, base, stride, start, end>::Custody requires start <= end access |layout|::IssuedByAny<7, [
+    |reflect|::callable(empty),
+    |reflect|::callable(from_one),
+    |reflect|::callable(split),
+    |reflect|::callable(merge),
+    |reflect|::callable(shift_left),
+    |reflect|::callable(shift_right),
+    |reflect|::callable(sparse_into_range)
+]>;
+
+public data EachParts<Space, Obligation, base: u64, stride: u64, start: u64, cut: u64, end: u64> [linear, erased] {
+    left [erased]: Each<Space, Obligation, base, stride, start, cut> in Each::Custody;
+    right [erased]: Each<Space, Obligation, base, stride, cut, end> in Each::Custody;
+}
+
+public boundary machine empty<Space, Obligation, base: u64, stride: u64, start: u64>(
+) -> Each<Space, Obligation, base, stride, start, start> in Each::Custody
+    reaches none;
+
+public boundary machine retire_empty<Space, Obligation, base: u64, stride: u64, start: u64, end: u64>(
+    each: Each<Space, Obligation, base, stride, start, end> in Each::Custody
+)
+    requires start == end
+    reaches none;
+
+public boundary machine from_one<Space, BaseObligation, ElementObligation, base: u64, stride: u64, index: u64, next: u64>(
+    obligation: ElementObligation
+) -> Each<Space, BaseObligation, base, stride, index, next> in Each::Custody
+    requires embed(next) == embed(index) + 1
+    reaches none;
+
+public boundary machine into_one<Space, BaseObligation, ElementObligation, base: u64, stride: u64, start: u64, end: u64, index: u64>(
+    each: Each<Space, BaseObligation, base, stride, start, end> in Each::Custody
+) -> ElementObligation
+    requires start == index, embed(end) == embed(index) + 1
+    reaches none;
+
+public boundary machine split<Space, Obligation, base: u64, stride: u64, start: u64, end: u64, cut: u64>(
+    each: Each<Space, Obligation, base, stride, start, end> in Each::Custody
+) -> EachParts<Space, Obligation, base, stride, start, cut, end>
+    requires start <= cut, cut <= end
+    reaches none;
+
+public boundary machine merge<Space, Obligation, base: u64, stride: u64, left_start: u64, left_end: u64, right_start: u64, right_end: u64, merged_start: u64, merged_end: u64>(
+    left: Each<Space, Obligation, base, stride, left_start, left_end> in Each::Custody,
+    right: Each<Space, Obligation, base, stride, right_start, right_end> in Each::Custody
+) -> Each<Space, Obligation, base, stride, merged_start, merged_end> in Each::Custody
+    requires (left_start == left_end && merged_start == right_start && merged_end == right_end)
+        || (right_start == right_end && merged_start == left_start && merged_end == left_end)
+        || (left_end == right_start && merged_start == left_start && merged_end == right_end)
+    reaches none;
+
+public boundary machine shift_left<Space, OldObligation, NewObligation, base: u64, new_base: u64, stride: u64, start: u64, end: u64, delta: u64, new_start: u64, new_end: u64>(
+    each: Each<Space, OldObligation, base, stride, start, end> in Each::Custody
+) -> Each<Space, NewObligation, new_base, stride, new_start, new_end> in Each::Custody
+    requires delta <= start, embed(new_start) + embed(delta) == embed(start), embed(new_end) + embed(delta) == embed(end), embed(new_base) == embed(base) + embed(delta) * embed(stride)
+    reaches none;
+
+public boundary machine shift_right<Space, OldObligation, NewObligation, base: u64, new_base: u64, stride: u64, start: u64, end: u64, delta: u64, new_start: u64, new_end: u64>(
+    each: Each<Space, OldObligation, base, stride, start, end> in Each::Custody
+) -> Each<Space, NewObligation, new_base, stride, new_start, new_end> in Each::Custody
+    requires embed(new_start) == embed(start) + embed(delta), embed(new_end) == embed(end) + embed(delta), embed(base) == embed(new_base) + embed(delta) * embed(stride)
+    reaches none;
+
+public boundary machine borrow_one<'view, Space, BaseObligation, ElementObligation, base: u64, stride: u64, start: u64, end: u64, index: u64>(
+    each: @'view Each<Space, BaseObligation, base, stride, start, end> in Each::Custody
+) -> @'view ElementObligation
+    requires start <= index, index < end
+    reaches none;
+
+public boundary machine borrow_one_mut<'view, Space, BaseObligation, ElementObligation, base: u64, stride: u64, start: u64, end: u64, index: u64>(
+    each: @'view mutable Each<Space, BaseObligation, base, stride, start, end> in Each::Custody
+) -> @'view mutable ElementObligation
+    requires start <= index, index < end
+    reaches none;
+
+// ---------------------------------------------------------------------------
+// 3. Positioned contiguous erased linear custody (`IntervalSet<Space>`, `address` base)
+// ---------------------------------------------------------------------------
+
+public data EachAt<Space, Obligation, base: address, stride: u64, start: u64, end: u64> [linear, erased] {}
+
+public domain<Space, Obligation, base: address, stride: u64, start: u64, end: u64> EachAt<Space, Obligation, base, stride, start, end>::Custody requires start <= end access |layout|::IssuedByAny<7, [
+    |reflect|::callable(empty_at),
+    |reflect|::callable(from_one_at),
+    |reflect|::callable(split_at),
+    |reflect|::callable(merge_at),
+    |reflect|::callable(shift_left_at),
+    |reflect|::callable(shift_right_at),
+    |reflect|::callable(sparse_into_range_at)
+]>;
+
+public data EachAtParts<Space, Obligation, base: address, stride: u64, start: u64, cut: u64, end: u64> [linear, erased] {
+    left [erased]: EachAt<Space, Obligation, base, stride, start, cut> in EachAt::Custody;
+    right [erased]: EachAt<Space, Obligation, base, stride, cut, end> in EachAt::Custody;
+}
+
+public boundary machine empty_at<Space, Obligation, base: address, stride: u64, start: u64>(
+) -> EachAt<Space, Obligation, base, stride, start, start> in EachAt::Custody
+    reaches none;
+
+public boundary machine retire_empty_at<Space, Obligation, base: address, stride: u64, start: u64, end: u64>(
+    each: EachAt<Space, Obligation, base, stride, start, end> in EachAt::Custody
+)
+    requires start == end
+    reaches none;
+
+public boundary machine from_one_at<Space, BaseObligation, ElementObligation, base: address, stride: u64, index: u64, next: u64>(
+    obligation: ElementObligation
+) -> EachAt<Space, BaseObligation, base, stride, index, next> in EachAt::Custody
+    requires embed(next) == embed(index) + 1
+    reaches none;
+
+public boundary machine into_one_at<Space, BaseObligation, ElementObligation, base: address, stride: u64, start: u64, end: u64, index: u64, element_base: address>(
+    each: EachAt<Space, BaseObligation, base, stride, start, end> in EachAt::Custody
+) -> ElementObligation
+    requires start == index, embed(end) == embed(index) + 1, embed(element_base) == embed(base) + embed(index) * embed(stride)
+    reaches none;
+
+public boundary machine split_at<Space, Obligation, base: address, stride: u64, start: u64, end: u64, cut: u64>(
+    each: EachAt<Space, Obligation, base, stride, start, end> in EachAt::Custody
+) -> EachAtParts<Space, Obligation, base, stride, start, cut, end>
+    requires start <= cut, cut <= end
+    reaches none;
+
+public boundary machine merge_at<Space, Obligation, base: address, stride: u64, left_start: u64, left_end: u64, right_start: u64, right_end: u64, merged_start: u64, merged_end: u64>(
+    left: EachAt<Space, Obligation, base, stride, left_start, left_end> in EachAt::Custody,
+    right: EachAt<Space, Obligation, base, stride, right_start, right_end> in EachAt::Custody
+) -> EachAt<Space, Obligation, base, stride, merged_start, merged_end> in EachAt::Custody
+    requires (left_start == left_end && merged_start == right_start && merged_end == right_end)
+        || (right_start == right_end && merged_start == left_start && merged_end == left_end)
+        || (left_end == right_start && merged_start == left_start && merged_end == right_end)
+    reaches none;
+
+public boundary machine shift_left_at<Space, OldObligation, NewObligation, base: address, new_base: address, stride: u64, start: u64, end: u64, delta: u64, new_start: u64, new_end: u64>(
+    each: EachAt<Space, OldObligation, base, stride, start, end> in EachAt::Custody
+) -> EachAt<Space, NewObligation, new_base, stride, new_start, new_end> in EachAt::Custody
+    requires delta <= start, embed(new_start) + embed(delta) == embed(start), embed(new_end) + embed(delta) == embed(end), embed(new_base) == embed(base) + embed(delta) * embed(stride)
+    reaches none;
+
+public boundary machine shift_right_at<Space, OldObligation, NewObligation, base: address, new_base: address, stride: u64, start: u64, end: u64, delta: u64, new_start: u64, new_end: u64>(
+    each: EachAt<Space, OldObligation, base, stride, start, end> in EachAt::Custody
+) -> EachAt<Space, NewObligation, new_base, stride, new_start, new_end> in EachAt::Custody
+    requires embed(new_start) == embed(start) + embed(delta), embed(new_end) == embed(end) + embed(delta), embed(base) == embed(new_base) + embed(delta) * embed(stride)
+    reaches none;
+
+public boundary machine borrow_one_at<'view, Space, BaseObligation, ElementObligation, base: address, stride: u64, start: u64, end: u64, index: u64, element_base: address>(
+    each: @'view EachAt<Space, BaseObligation, base, stride, start, end> in EachAt::Custody
+) -> @'view ElementObligation
+    requires start <= index, index < end, embed(element_base) == embed(base) + embed(index) * embed(stride)
+    reaches none;
+
+public boundary machine borrow_one_mut_at<'view, Space, BaseObligation, ElementObligation, base: address, stride: u64, start: u64, end: u64, index: u64, element_base: address>(
+    each: @'view mutable EachAt<Space, BaseObligation, base, stride, start, end> in EachAt::Custody
+) -> @'view mutable ElementObligation
+    requires start <= index, index < end, embed(element_base) == embed(base) + embed(index) * embed(stride)
+    reaches none;
+
+// ---------------------------------------------------------------------------
+// 4. Positioned sparse erased linear custody (`IntervalSet<Space>` with holes)
+// ---------------------------------------------------------------------------
+
+public data SparseEach<Space, Obligation, base: u64, stride: u64> [linear, erased] {}
+
+public domain<Space, Obligation, base: u64, stride: u64> SparseEach<Space, Obligation, base, stride>::Custody access |layout|::IssuedByAny<5, [
+    |reflect|::callable(sparse_empty),
+    |reflect|::callable(sparse_from_one),
+    |reflect|::callable(sparse_from_range),
+    |reflect|::callable(sparse_merge),
+    |reflect|::callable(sparse_split_one)
+]>;
+
+public data SparseEachSplit<Space, Obligation, ElementObligation, base: u64, stride: u64> [linear, erased] {
+    element [erased]: ElementObligation;
+    rest [erased]: SparseEach<Space, Obligation, base, stride> in SparseEach::Custody;
+}
+
+public boundary machine sparse_empty<Space, Obligation, base: u64, stride: u64>(
+) -> SparseEach<Space, Obligation, base, stride> in SparseEach::Custody
+    reaches none;
+
+public boundary machine sparse_retire_empty<Space, Obligation, base: u64, stride: u64>(
+    each: SparseEach<Space, Obligation, base, stride> in SparseEach::Custody
+)
+    reaches none;
+
+public boundary machine sparse_from_one<Space, BaseObligation, ElementObligation, base: u64, stride: u64, index: u64>(
+    obligation: ElementObligation
+) -> SparseEach<Space, BaseObligation, base, stride> in SparseEach::Custody
+    reaches none;
+
+public boundary machine sparse_from_range<Space, Obligation, base: u64, stride: u64, start: u64, end: u64>(
+    each: Each<Space, Obligation, base, stride, start, end> in Each::Custody
+) -> SparseEach<Space, Obligation, base, stride> in SparseEach::Custody
+    reaches none;
+
+public boundary machine sparse_into_range<Space, Obligation, base: u64, stride: u64, start: u64, end: u64>(
+    each: SparseEach<Space, Obligation, base, stride> in SparseEach::Custody
+) -> Each<Space, Obligation, base, stride, start, end> in Each::Custody
+    requires start <= end
+    reaches none;
+
+public boundary machine sparse_merge<Space, Obligation, base: u64, stride: u64>(
+    left: SparseEach<Space, Obligation, base, stride> in SparseEach::Custody,
+    right: SparseEach<Space, Obligation, base, stride> in SparseEach::Custody
+) -> SparseEach<Space, Obligation, base, stride> in SparseEach::Custody
+    reaches none;
+
+public boundary machine sparse_split_one<Space, BaseObligation, ElementObligation, base: u64, stride: u64, index: u64>(
+    each: SparseEach<Space, BaseObligation, base, stride> in SparseEach::Custody
+) -> SparseEachSplit<Space, BaseObligation, ElementObligation, base, stride>
+    reaches none;
+
+public boundary machine sparse_borrow_one<'view, Space, BaseObligation, ElementObligation, base: u64, stride: u64, index: u64>(
+    each: @'view SparseEach<Space, BaseObligation, base, stride> in SparseEach::Custody
+) -> @'view ElementObligation
+    reaches none;
+
+public boundary machine sparse_borrow_one_mut<'view, Space, BaseObligation, ElementObligation, base: u64, stride: u64, index: u64>(
+    each: @'view mutable SparseEach<Space, BaseObligation, base, stride> in SparseEach::Custody
+) -> @'view mutable ElementObligation
+    reaches none;
+
+public data SparseEachAt<Space, Obligation, base: address, stride: u64> [linear, erased] {}
+
+public domain<Space, Obligation, base: address, stride: u64> SparseEachAt<Space, Obligation, base, stride>::Custody access |layout|::IssuedByAny<5, [
+    |reflect|::callable(sparse_empty_at),
+    |reflect|::callable(sparse_from_one_at),
+    |reflect|::callable(sparse_from_range_at),
+    |reflect|::callable(sparse_merge_at),
+    |reflect|::callable(sparse_split_one_at)
+]>;
+
+public data SparseEachAtSplit<Space, Obligation, ElementObligation, base: address, stride: u64> [linear, erased] {
+    element [erased]: ElementObligation;
+    rest [erased]: SparseEachAt<Space, Obligation, base, stride> in SparseEachAt::Custody;
+}
+
+public boundary machine sparse_empty_at<Space, Obligation, base: address, stride: u64>(
+) -> SparseEachAt<Space, Obligation, base, stride> in SparseEachAt::Custody
+    reaches none;
+
+public boundary machine sparse_retire_empty_at<Space, Obligation, base: address, stride: u64>(
+    each: SparseEachAt<Space, Obligation, base, stride> in SparseEachAt::Custody
+)
+    reaches none;
+
+public boundary machine sparse_from_one_at<Space, BaseObligation, ElementObligation, base: address, stride: u64, index: u64>(
+    obligation: ElementObligation
+) -> SparseEachAt<Space, BaseObligation, base, stride> in SparseEachAt::Custody
+    reaches none;
+
+public boundary machine sparse_from_range_at<Space, Obligation, base: address, stride: u64, start: u64, end: u64>(
+    each: EachAt<Space, Obligation, base, stride, start, end> in EachAt::Custody
+) -> SparseEachAt<Space, Obligation, base, stride> in SparseEachAt::Custody
+    reaches none;
+
+public boundary machine sparse_into_range_at<Space, Obligation, base: address, stride: u64, start: u64, end: u64>(
+    each: SparseEachAt<Space, Obligation, base, stride> in SparseEachAt::Custody
+) -> EachAt<Space, Obligation, base, stride, start, end> in EachAt::Custody
+    requires start <= end
+    reaches none;
+
+public boundary machine sparse_merge_at<Space, Obligation, base: address, stride: u64>(
+    left: SparseEachAt<Space, Obligation, base, stride> in SparseEachAt::Custody,
+    right: SparseEachAt<Space, Obligation, base, stride> in SparseEachAt::Custody
+) -> SparseEachAt<Space, Obligation, base, stride> in SparseEachAt::Custody
+    reaches none;
+
+public boundary machine sparse_split_one_at<Space, BaseObligation, ElementObligation, base: address, stride: u64, index: u64, element_base: address>(
+    each: SparseEachAt<Space, BaseObligation, base, stride> in SparseEachAt::Custody
+) -> SparseEachAtSplit<Space, BaseObligation, ElementObligation, base, stride>
+    requires embed(element_base) == embed(base) + embed(index) * embed(stride)
+    reaches none;
+
+public boundary machine sparse_borrow_one_at<'view, Space, BaseObligation, ElementObligation, base: address, stride: u64, index: u64, element_base: address>(
+    each: @'view SparseEachAt<Space, BaseObligation, base, stride> in SparseEachAt::Custody
+) -> @'view ElementObligation
+    requires embed(element_base) == embed(base) + embed(index) * embed(stride)
+    reaches none;
+
+public boundary machine sparse_borrow_one_mut_at<'view, Space, BaseObligation, ElementObligation, base: address, stride: u64, index: u64, element_base: address>(
+    each: @'view mutable SparseEachAt<Space, BaseObligation, base, stride> in SparseEachAt::Custody
+) -> @'view mutable ElementObligation
+    requires embed(element_base) == embed(base) + embed(index) * embed(stride)
+    reaches none;

@@ -143,7 +143,7 @@ pub(super) fn lower_boundary_call_inner(
                             out,
                         );
                     }
-                    target_vocabulary::CompilerBuiltinExecution::FixedActivation(_) | target_vocabulary::CompilerBuiltinExecution::EmptyRunRelease | target_vocabulary::CompilerBuiltinExecution::RunPartition(_) | target_vocabulary::CompilerBuiltinExecution::RunSlice(_) | target_vocabulary::CompilerBuiltinExecution::ByteRun(_) | target_vocabulary::CompilerBuiltinExecution::ZeroedRun | target_vocabulary::CompilerBuiltinExecution::CoreResident(_) | target_vocabulary::CompilerBuiltinExecution::CoreResidentPinnedFieldMut | target_vocabulary::CompilerBuiltinExecution::StaticInterrupt { .. } | target_vocabulary::CompilerBuiltinExecution::AccessLifecycle { .. } | target_vocabulary::CompilerBuiltinExecution::AccessorScalarAccess { .. } | target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32 | target_vocabulary::CompilerBuiltinExecution::ProgramImageRetainedSuffixStart | target_vocabulary::CompilerBuiltinExecution::ProgramStorageEntry | target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32 | target_vocabulary::CompilerBuiltinExecution::WasmMemoryGrow | target_vocabulary::CompilerBuiltinExecution::AlphaConsoleReadByte | target_vocabulary::CompilerBuiltinExecution::AlphaConsoleWriteByte | target_vocabulary::CompilerBuiltinExecution::NearestIeeeFloatArithmetic { .. } => unreachable!(),
+                    target_vocabulary::CompilerBuiltinExecution::FixedActivation(_) | target_vocabulary::CompilerBuiltinExecution::EmptyRunRelease | target_vocabulary::CompilerBuiltinExecution::RunPartition(_) | target_vocabulary::CompilerBuiltinExecution::RunSlice(_) | target_vocabulary::CompilerBuiltinExecution::ByteRun(_) | target_vocabulary::CompilerBuiltinExecution::ZeroedRun | target_vocabulary::CompilerBuiltinExecution::CoreResident(_) | target_vocabulary::CompilerBuiltinExecution::CoreResidentPinnedFieldMut | target_vocabulary::CompilerBuiltinExecution::CoreEach(_) | target_vocabulary::CompilerBuiltinExecution::StaticInterrupt { .. } | target_vocabulary::CompilerBuiltinExecution::AccessLifecycle { .. } | target_vocabulary::CompilerBuiltinExecution::AccessorScalarAccess { .. } | target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32 | target_vocabulary::CompilerBuiltinExecution::ProgramImageRetainedSuffixStart | target_vocabulary::CompilerBuiltinExecution::ProgramStorageEntry | target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32 | target_vocabulary::CompilerBuiltinExecution::WasmMemoryGrow | target_vocabulary::CompilerBuiltinExecution::AlphaConsoleReadByte | target_vocabulary::CompilerBuiltinExecution::AlphaConsoleWriteByte | target_vocabulary::CompilerBuiltinExecution::NearestIeeeFloatArithmetic { .. } => unreachable!(),
                 }
                 if let Some(AbstractBoundaryResult::Scalar(res)) = result {
                     let vt = scalar_to_val_type(res.scalar_type, ctx.is_memory64);
@@ -169,6 +169,11 @@ pub(super) fn lower_boundary_call_inner(
             | target_vocabulary::CompilerBuiltinExecution::CoreResidentPinnedFieldMut => {
                 return Err(vec![Diagnostic::error(
                     "wasm target does not yet lower core::memory::resident operations",
+                )]);
+            }
+            target_vocabulary::CompilerBuiltinExecution::CoreEach(_) => {
+                return Err(vec![Diagnostic::error(
+                    "wasm target does not yet lower core::memory::each operations",
                 )]);
             }
             target_vocabulary::CompilerBuiltinExecution::ByteRun(_)

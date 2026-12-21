@@ -379,7 +379,7 @@ fn validate_address_operand(
     Ok(())
 }
 
-fn resolve_argument_geometry(
+pub(super) fn resolve_argument_geometry(
     argument: &StructuralArgument,
     site: &RowSite<'_>,
     invalid: impl Fn(&'static str) -> LoweringError,
@@ -522,7 +522,7 @@ fn record_field_geometry(
     Ok((byte_offset, shape.byte_size))
 }
 
-fn register_native_reference_result(
+pub(super) fn register_native_reference_result(
     psi_operation: semantic_vocabulary::OperationId,
     result: &terminal_psi::StructuralOperationResult,
     expected_access: StructuralAccess,

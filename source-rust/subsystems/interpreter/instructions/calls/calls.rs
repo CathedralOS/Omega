@@ -337,6 +337,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                 }
                 terminal_psi::CheckedBoundaryExecution::CoreResident(resident_op) => {
                     self.execute_core_resident(operation, resident_op, boundary_declaration)?;
+                    let loan_completions = self.loan_completions_for_operation(operation.id)?;
+                    self.complete_loan_custody(&loan_completions)?;
                     return Ok(OperationFlow::Advance);
                 }
                 terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut {
@@ -344,6 +346,14 @@ impl<'artifact> TerminalExecution<'artifact> {
                     field,
                 } => {
                     self.execute_core_resident_pinned_field_mut(operation, field)?;
+                    let loan_completions = self.loan_completions_for_operation(operation.id)?;
+                    self.complete_loan_custody(&loan_completions)?;
+                    return Ok(OperationFlow::Advance);
+                }
+                terminal_psi::CheckedBoundaryExecution::CoreEach(each_op) => {
+                    self.execute_core_each(operation, each_op, boundary_declaration)?;
+                    let loan_completions = self.loan_completions_for_operation(operation.id)?;
+                    self.complete_loan_custody(&loan_completions)?;
                     return Ok(OperationFlow::Advance);
                 }
                 _ if execution.static_interrupt_operation().is_some() => {

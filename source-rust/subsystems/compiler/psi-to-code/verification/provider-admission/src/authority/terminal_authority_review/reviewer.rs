@@ -252,6 +252,9 @@ impl<'a> Reviewer<'a> {
             Some(terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }) => Some(
                 native_intrinsics::CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut,
             ),
+            Some(terminal_psi::CheckedBoundaryExecution::CoreEach(operation)) => {
+                Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::CoreEach(operation))
+            }
             _ => self
                 .context
                 .primitive_lifecycle(boundary)

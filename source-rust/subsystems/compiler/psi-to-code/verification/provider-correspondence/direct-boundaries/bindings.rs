@@ -75,6 +75,7 @@ impl DirectBindingSource {
             | CheckedBoundaryExecution::ZeroedRun { .. }
             | CheckedBoundaryExecution::CoreResident(_)
             | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+            | CheckedBoundaryExecution::CoreEach(_)
             | CheckedBoundaryExecution::StaticInterruptInstall
             | CheckedBoundaryExecution::StaticInterruptContext
             | CheckedBoundaryExecution::StaticInterruptBeginCompletion

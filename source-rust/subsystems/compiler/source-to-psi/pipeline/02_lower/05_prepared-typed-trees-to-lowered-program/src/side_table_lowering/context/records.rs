@@ -124,9 +124,25 @@ impl<'a> SideTableContext<'a> {
         } else {
             use application_identity::type_identity::encoding::{atom, compound};
             use application_identity::type_identity::vocabulary::{Label, TypeForm};
+            let definition_type_params = self
+                .syntax
+                .items
+                .type_parameters(definition.type_parameters);
             let formatted_args: Vec<String> = type_args
                 .iter()
-                .map(|&raw_arg| {
+                .enumerate()
+                .map(|(arg_index, &raw_arg)| {
+                    if definition_type_params
+                        .get(arg_index)
+                        .is_some_and(|parameter| {
+                            matches!(
+                                parameter.kind,
+                                syntax_trees::item::TypeParameterKind::Value { .. }
+                            )
+                        })
+                    {
+                        return compound(TypeForm::Named, [atom(Label::Name, "value_index")]);
+                    }
                     if let Some(const_val) = self.resolve_raw_const_arg_u64(raw_arg) {
                         return compound(
                             TypeForm::Named,
@@ -507,15 +523,29 @@ impl<'a> SideTableContext<'a> {
                 erased.push(field);
             }
         }
+        let element_arg_index = match owner_intrinsic {
+            Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Run) => Some(1),
+            Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Resident) => Some(2),
+            Some(
+                symbol_resolved_trees::side_table::IntrinsicDeclaration::EachQuantity
+                | symbol_resolved_trees::side_table::IntrinsicDeclaration::Each
+                | symbol_resolved_trees::side_table::IntrinsicDeclaration::EachAt
+                | symbol_resolved_trees::side_table::IntrinsicDeclaration::SparseEach
+                | symbol_resolved_trees::side_table::IntrinsicDeclaration::SparseEachAt,
+            ) => Some(1),
+            _ => None,
+        };
         let has_erased_lifetimes = !matches!(shape, StorageShape::BorrowingOpaque { .. })
             && (self.data_has_erased_lifetimes(definition)
-                || (owner_intrinsic
-                    == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Run)
-                    && self.run_retains_borrowed_storage(
+                || match element_arg_index {
+                    Some(index) => self.element_arg_retains_borrowed_storage(
                         machine_id,
                         type_args,
                         spec_type_args,
-                    )?));
+                        index,
+                    )?,
+                    None => false,
+                });
         let record_id = self.records.push(RecordType {
             declaration_identity: if type_args.is_empty() {
                 crate::body::RecordIdentity::Structural
@@ -1402,26 +1432,27 @@ impl<'a> SideTableContext<'a> {
     // A run owns its elements outside its inline storage and count fields.
     // Keep their lenders in the run's erased lifetime slot so the ordinary
     // boundary lifetime relation transfers them on initialization and move-out.
-    fn run_retains_borrowed_storage(
+    fn element_arg_retains_borrowed_storage(
         &mut self,
         machine_id: MachineId,
         type_args: &[u32],
         spec_type_args: &[u32],
+        element_index: usize,
     ) -> Checked<bool> {
         let missing = || {
             refuse(
                 machine_id,
                 Construct::Machine,
-                Unserved::Type("run has no resolved element type"),
+                Unserved::Type("custody carrier has no resolved element type"),
             )
         };
-        let [_, element] = type_args else {
+        let Some(&element) = type_args.get(element_index) else {
             return Err(missing());
         };
         let element = self
             .lower_type(
                 machine_id,
-                TypeId::new(*element).ok_or_else(missing)?,
+                TypeId::new(element).ok_or_else(missing)?,
                 spec_type_args,
             )?
             .ok_or_else(missing)?;
@@ -1671,7 +1702,7 @@ impl<'a> SideTableContext<'a> {
         ))
     }
 
-    pub(super) fn is_erased_structural_record(&self, record_id: StructuralTypeId) -> bool {
+    pub(crate) fn is_erased_structural_record(&self, record_id: StructuralTypeId) -> bool {
         if let Some(owner) = self
             .record_metadata_for(record_id)
             .and_then(|metadata| metadata.owner)

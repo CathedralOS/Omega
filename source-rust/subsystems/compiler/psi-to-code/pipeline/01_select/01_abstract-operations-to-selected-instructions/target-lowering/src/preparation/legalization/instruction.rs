@@ -860,6 +860,7 @@ pub(crate) fn project(
             | target_operations::BoundaryRealization::ZeroedRun { .. }
             | target_operations::BoundaryRealization::CoreResident(_)
             | target_operations::BoundaryRealization::CoreResidentPinnedFieldMut { .. }
+            | target_operations::BoundaryRealization::CoreEach(_)
             | target_operations::BoundaryRealization::StaticInterrupt { .. }
             | target_operations::BoundaryRealization::AccessLifecycle { .. }
             | target_operations::BoundaryRealization::ProgramImageRetainedSuffixStart

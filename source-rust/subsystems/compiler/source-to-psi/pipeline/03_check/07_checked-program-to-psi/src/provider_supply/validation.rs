@@ -235,6 +235,7 @@ pub(crate) fn is_direct_compiler_primitive(
                 | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
                 | terminal_psi::CheckedBoundaryExecution::CoreResident(_)
                 | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                | terminal_psi::CheckedBoundaryExecution::CoreEach(_)
                 | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext

@@ -163,6 +163,7 @@ fn serial_builtin(execution: target_vocabulary::CompilerBuiltinExecution) -> boo
         | ZeroedRun
         | CoreResident(_)
         | CoreResidentPinnedFieldMut
+        | CoreEach(_)
         | AccessLifecycle { .. }
         | AccessorScalarAccess { .. }
         | HostedExitProcessI32
@@ -394,6 +395,7 @@ pub fn admit_native_providers<'request>(
                     | ZeroedRun
                     | CoreResident(_)
                     | CoreResidentPinnedFieldMut
+                    | CoreEach(_)
                     | AccessLifecycle { .. }
                     | AccessorScalarAccess { .. }
                     | HostedExitProcessI32
@@ -603,6 +605,7 @@ fn require_reached_providers(
                         | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
                         | terminal_psi::CheckedBoundaryExecution::CoreResident(_)
                         | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                        | terminal_psi::CheckedBoundaryExecution::CoreEach(_)
                         | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
                         | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
                         | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte

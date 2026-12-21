@@ -394,6 +394,10 @@ pub fn validate_declared_boundary_reference_outputs(
                     | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
                     | language_core::sealed_intrinsics::CoreResidentOperation::StackBackingOpen,
             ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                | terminal_psi::CheckedBoundaryExecution::CoreEach(
+                    language_core::sealed_intrinsics::CoreEachOperation::BorrowOneMut
+                        | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOneMut,
+                )
         )
     }) {
         return if boundary.reference_outputs.is_empty() {
@@ -551,6 +555,12 @@ pub fn boundary_result_slots(
                         | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
                 )
                 | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                | terminal_psi::CheckedBoundaryExecution::CoreEach(
+                    language_core::sealed_intrinsics::CoreEachOperation::BorrowOne
+                        | language_core::sealed_intrinsics::CoreEachOperation::BorrowOneMut
+                        | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOne
+                        | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOneMut,
+                )
         )
     });
     for group in groups {

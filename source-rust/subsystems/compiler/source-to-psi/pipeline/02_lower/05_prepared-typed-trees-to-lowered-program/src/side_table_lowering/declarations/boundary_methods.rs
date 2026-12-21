@@ -1784,6 +1784,7 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
         Intrinsic::CoreResidentStackBackingClose => {
             CheckedBoundaryExecution::CoreResident(CoreResidentOperation::StackBackingClose)
         }
+        Intrinsic::CoreEach(operation) => CheckedBoundaryExecution::CoreEach(operation),
         Intrinsic::LayoutTargetFacts => CheckedBoundaryExecution::LayoutTargetFacts,
         Intrinsic::StaticInterruptInstall => CheckedBoundaryExecution::StaticInterruptInstall,
         Intrinsic::StaticInterruptContext => CheckedBoundaryExecution::StaticInterruptContext,

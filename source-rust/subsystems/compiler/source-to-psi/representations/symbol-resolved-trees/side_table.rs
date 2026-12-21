@@ -661,6 +661,7 @@ pub enum SealedBoundaryIntrinsic {
     CoreResidentPinnedFieldMut,
     CoreResidentStackBackingOpen,
     CoreResidentStackBackingClose,
+    CoreEach(language_core::sealed_intrinsics::CoreEachOperation),
 }
 
 /// Natural-order proof-law machine role resolved by Stage 02 so Stage 05 never
@@ -753,6 +754,12 @@ pub enum IntrinsicDeclaration {
     IntervalSet,
     MachineControl,
     Run,
+    Resident,
+    EachQuantity,
+    Each,
+    EachAt,
+    SparseEach,
+    SparseEachAt,
     ExtentGranted,
     ExtentResident,
     ActivationClaim,

@@ -530,6 +530,7 @@ pub enum CompilerBuiltinExecution {
     ZeroedRun,
     CoreResident(language_core::sealed_intrinsics::CoreResidentOperation),
     CoreResidentPinnedFieldMut,
+    CoreEach(language_core::sealed_intrinsics::CoreEachOperation),
     StaticInterrupt {
         boundary: semantic_vocabulary::BoundaryMachineId,
         operation: language_core::static_interrupts::StaticInterruptOperation,

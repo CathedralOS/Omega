@@ -303,7 +303,7 @@ impl TerminalExecution<'_> {
         scalar_as_u64(&value)
     }
 
-    fn install_core_resident_reference(
+    pub(crate) fn install_core_resident_reference(
         &mut self,
         result: &StructuralOperationResult,
         referent: ReferenceReferent,

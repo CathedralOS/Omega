@@ -1262,6 +1262,19 @@ impl SideTableSymbolIndex {
                 {
                     Intrinsic::Run
                 }
+                SideTableSymbolKind::Data
+                    if module == Some(BundledFile::CoreResident) && name == "Resident" =>
+                {
+                    Intrinsic::Resident
+                }
+                SideTableSymbolKind::Data if module == Some(BundledFile::CoreEach) => match name {
+                    "EachQuantity" => Intrinsic::EachQuantity,
+                    "Each" => Intrinsic::Each,
+                    "EachAt" => Intrinsic::EachAt,
+                    "SparseEach" => Intrinsic::SparseEach,
+                    "SparseEachAt" => Intrinsic::SparseEachAt,
+                    _ => continue,
+                },
                 SideTableSymbolKind::Data if module == Some(BundledFile::CoreActivation) => {
                     match name {
                         "ActivationClaim" => Intrinsic::ActivationClaim,

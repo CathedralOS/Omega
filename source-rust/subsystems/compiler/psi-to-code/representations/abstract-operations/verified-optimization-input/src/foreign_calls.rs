@@ -197,6 +197,7 @@ fn inline_run_execution(execution: Option<terminal_psi::CheckedBoundaryExecution
                 | CheckedBoundaryExecution::ZeroedRun { .. }
                 | CheckedBoundaryExecution::CoreResident(_)
                 | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                | CheckedBoundaryExecution::CoreEach(_)
         )
     )
 }

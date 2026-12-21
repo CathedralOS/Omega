@@ -54,6 +54,7 @@ pub(crate) fn validate_completion_custody(
                 | target_vocabulary::BoundaryRealization::ZeroedRun { .. }
                 | target_vocabulary::BoundaryRealization::CoreResident(_)
                 | target_vocabulary::BoundaryRealization::CoreResidentPinnedFieldMut { .. }
+                | target_vocabulary::BoundaryRealization::CoreEach(_)
                 | target_vocabulary::BoundaryRealization::StaticInterrupt { .. }
                 | target_vocabulary::BoundaryRealization::AccessLifecycle { .. }
                 | target_vocabulary::BoundaryRealization::ProgramImageRetainedSuffixStart
@@ -86,6 +87,7 @@ pub(crate) fn validate_completion_custody(
             | target_vocabulary::CompilerBuiltinExecution::ZeroedRun
             | target_vocabulary::CompilerBuiltinExecution::CoreResident(_)
             | target_vocabulary::CompilerBuiltinExecution::CoreResidentPinnedFieldMut
+            | target_vocabulary::CompilerBuiltinExecution::CoreEach(_)
             | target_vocabulary::CompilerBuiltinExecution::StaticInterrupt { .. }
             | target_vocabulary::CompilerBuiltinExecution::AccessLifecycle { .. }
             | target_vocabulary::CompilerBuiltinExecution::AccessorScalarAccess { .. }

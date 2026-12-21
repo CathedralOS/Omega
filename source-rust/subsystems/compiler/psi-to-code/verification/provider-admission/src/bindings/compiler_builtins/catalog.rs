@@ -73,6 +73,9 @@ fn compiler_builtin_execution(
         CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut => {
             Some(CompilerBuiltinExecution::CoreResidentPinnedFieldMut)
         }
+        CompilerIntrinsicExecutionIdentity::CoreEach(operation) => {
+            Some(CompilerBuiltinExecution::CoreEach(operation))
+        }
         CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart => {
             Some(CompilerBuiltinExecution::ProgramImageRetainedSuffixStart)
         }

@@ -335,6 +335,7 @@ fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId, interrupts:
         | ZeroedRun { .. }
         | CoreResident(_)
         | CoreResidentPinnedFieldMut { .. }
+        | CoreEach(_)
         | AlphaConsoleReadByte
         | AlphaConsoleWriteByte => true,
     }

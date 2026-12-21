@@ -1574,6 +1574,29 @@ fn check_prepared_machine(
             }
         }
     }
+    for judged in super::each_custody::check_sparse_each_custody(
+        module,
+        lowered,
+        id,
+        context,
+        graph,
+        tables,
+        &mut knowledge,
+        activity,
+    )? {
+        let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
+        match use_index.find_first_at(&uses, judged.at) {
+            Some(used_slot) if uses[used_slot].verdict.is_ok() => {
+                uses[used_slot].verdict = judged.verdict;
+            }
+            Some(_) => {}
+            None => {
+                let new_slot = uses.len();
+                uses.push(judged);
+                use_index.record_pushed(&uses, new_slot);
+            }
+        }
+    }
     let mut closures = Vec::new();
     for consumption in storage.consumptions(references, tables, &windows)? {
         let window = windows.get(consumption.window).ok_or_else(|| {

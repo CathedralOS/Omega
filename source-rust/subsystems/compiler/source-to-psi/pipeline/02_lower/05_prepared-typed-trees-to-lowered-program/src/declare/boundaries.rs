@@ -235,6 +235,12 @@ impl BoundaryNamespace {
                                 | language_core::sealed_intrinsics::CoreResidentOperation::StackBackingOpen
                         )
                         | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                        | CheckedBoundaryExecution::CoreEach(
+                            language_core::sealed_intrinsics::CoreEachOperation::BorrowOne
+                                | language_core::sealed_intrinsics::CoreEachOperation::BorrowOneMut
+                                | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOne
+                                | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOneMut
+                        )
                 )
             {
                 return Err(refusal(
@@ -268,6 +274,42 @@ impl BoundaryNamespace {
                         }],
                         results: vec![Vec::new()],
                     }])
+                } else if let CheckedBoundaryExecution::CoreEach(each_op) = execution
+                    && each_op.is_merge()
+                    && let BoundaryMachineResult::Structural(output) = &result
+                {
+                    // `Each::merge` / `EachQuantity::merge_quantity` / `SparseEach::sparse_merge`
+                    // conservatively retain the union of all lenders carried by both inputs.
+                    let leaves = |root, multiplicity| {
+                        terminal_semantics::borrowed_result_leaves(
+                            module.types.structural_types.iter(),
+                            root,
+                            multiplicity,
+                            4096,
+                        )
+                        .map_err(refusal)
+                    };
+                    let results = leaves(output.structural_type, output.multiplicity)?
+                        .into_iter()
+                        .map(|leaf| leaf.path)
+                        .collect::<Vec<_>>();
+                    let mut inputs = Vec::new();
+                    for parameter in &header.structural_parameters {
+                        for leaf in leaves(parameter.structural_type, parameter.multiplicity)? {
+                            inputs.push(terminal_psi::BoundaryLifetimeDependency::Stored {
+                                argument_index: parameter.position,
+                                path: leaf.path,
+                                access: leaf.access,
+                            });
+                        }
+                    }
+                    inputs.sort_unstable();
+                    inputs.dedup();
+                    Some(if results.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![terminal_psi::DeclaredResultLifetime { inputs, results }]
+                    })
                 } else if let Some(sources) = &source.result_lifetime_inputs
                     && let BoundaryMachineResult::Structural(output) = &result
                 {
@@ -384,6 +426,7 @@ impl BoundaryNamespace {
                     | CheckedBoundaryExecution::ZeroedRun { .. }
                     | CheckedBoundaryExecution::CoreResident(_)
                     | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                    | CheckedBoundaryExecution::CoreEach(_)
                     | CheckedBoundaryExecution::EmptyRunRelease
                     | CheckedBoundaryExecution::RunPartition(_)
                     | CheckedBoundaryExecution::AccessView

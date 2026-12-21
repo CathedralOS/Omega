@@ -453,6 +453,35 @@ impl<'a> Storage<'a> {
             })
     }
 
+    fn has_provider_call_boundary(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        original: &Lineage,
+        at: (BlockId, u32),
+        budget: &Reaching,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        if budget.observations == Observations::None {
+            return Ok(false);
+        }
+        Ok(self
+            .native_referent_backing(references, original, at, concerns)?
+            .and_then(|backed| {
+                let (formation_machine, producer_op, formation_place) =
+                    backed.single_exact_access_formation()?;
+                if formation_machine != self.machine {
+                    return None;
+                }
+                let exact = self.interned(tables, formation_place, concerns).ok()??;
+                let values = self.boundaries.call_values(index(producer_op.get()));
+                values
+                    .binary_search_by_key(&exact, |(place, _)| *place)
+                    .ok()
+            })
+            .is_some())
+    }
+
     pub(in crate::storage::places) fn reaching_supply_with_solved(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -563,7 +592,13 @@ impl<'a> Storage<'a> {
                     )?
                 }
             };
-            if established {
+            if established
+                && !(budget.initialization == Initialization::NotAsked
+                    && matches!(source, loans::ExternalReferent::Provider)
+                    && self.has_provider_call_boundary(
+                        references, tables, original, at, budget, concerns,
+                    )?)
+            {
                 let address = budget.add_equation();
                 budget.add_supply(
                     address,
@@ -573,7 +608,11 @@ impl<'a> Storage<'a> {
             }
         }
         // A provider permission names no caller address, so a value observed
-        // through it is fresh: no earlier write reaches it.
+        // through it is fresh: no earlier write reaches it. When the provider
+        // boundary explicitly published a postcondition snapshot (`call_values`)
+        // for this exact leaf (such as an `[erased]` value-index field on an
+        // `Each::borrow_one*` referent), let the ordinary walk supply that
+        // boundary value while still respecting any intervening writes.
         if matches!(asked, Asked::Contents(_))
             && (original.segments.contains(&Segment::Referent)
                 || self.is_borrowed_arrival(original.root, concerns)?)
@@ -586,6 +625,8 @@ impl<'a> Storage<'a> {
                     loans::ExternalReferent::Provider
                 ))
             )
+            && !self
+                .has_provider_call_boundary(references, tables, original, at, budget, concerns)?
         {
             let address = budget.add_equation();
             budget.add_supply(address, Supply::Direct(Reached::Unknown));
@@ -1035,6 +1076,36 @@ impl<'a> Storage<'a> {
                         && last.is_none_or(|(_, row)| row.position <= position)
                     {
                         budget.add_supply(destination, Supply::Direct(Reached::Closed));
+                        continue;
+                    }
+                }
+                if budget.observations != Observations::None
+                    && let Asked::Contents(leaf) = asked
+                    && let Some((formation_machine, producer_op, formation_place)) =
+                        resolved.single_exact_access_formation()
+                    && formation_machine == self.machine
+                    && let Ok((producer_block, producer_position)) =
+                        self.graph.locate(ProgramPoint::AfterOperation(producer_op))
+                    && producer_block == block
+                    && producer_position <= up_to
+                    && !matches!(
+                        last,
+                        Some((_, row))
+                            if row.position > producer_position
+                                || (row.position == producer_position
+                                    && row.operation != producer_op)
+                    )
+                    && let Some(exact) = self.interned(tables, formation_place, concerns)?
+                {
+                    let values = self.boundaries.call_values(index(producer_op.get()));
+                    if let Ok(found) = values.binary_search_by_key(&exact, |(place, _)| *place) {
+                        budget.add_supply(
+                            destination,
+                            Supply::Boundary {
+                                value: values[found].1,
+                                depth: leaf.segments.len(),
+                            },
+                        );
                         continue;
                     }
                 }

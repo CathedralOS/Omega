@@ -526,6 +526,12 @@ pub(crate) fn provider_loan_access_indexed(
                                 | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
                         )
                         | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                        | terminal_psi::CheckedBoundaryExecution::CoreEach(
+                            language_core::sealed_intrinsics::CoreEachOperation::BorrowOne
+                                | language_core::sealed_intrinsics::CoreEachOperation::BorrowOneMut
+                                | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOne
+                                | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOneMut
+                        )
                 )
             });
             // Only a result that is itself the reference reborrows the input;

@@ -211,6 +211,7 @@ pub(crate) fn lower_boundary_call(
                         | BoundaryRealization::ZeroedRun { .. }
                         | BoundaryRealization::CoreResident(_)
                         | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
+                        | BoundaryRealization::CoreEach(_)
                         | BoundaryRealization::StaticInterrupt { .. }
                         | BoundaryRealization::AccessLifecycle { .. }
                         | BoundaryRealization::ProgramImageRetainedSuffixStart
@@ -489,6 +490,7 @@ pub(crate) fn lower_boundary_call(
                 | BoundaryRealization::ZeroedRun { .. }
                 | BoundaryRealization::CoreResident(_)
                 | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
+                | BoundaryRealization::CoreEach(_)
                 | BoundaryRealization::StaticInterrupt { .. }
                 | BoundaryRealization::AccessLifecycle { .. } => {
                     return Err(LoweringError::BoundaryRealizationMismatch(*boundary));

@@ -286,6 +286,7 @@ pub enum CheckedBoundaryExecution {
         owner: semantic_vocabulary::StructuralTypeId,
         field: semantic_vocabulary::StructuralFieldId,
     },
+    CoreEach(language_core::sealed_intrinsics::CoreEachOperation),
     StaticInterruptInstall,
     StaticInterruptContext,
     StaticInterruptBeginCompletion,
@@ -320,6 +321,7 @@ impl CheckedBoundaryExecution {
             | Self::ZeroedRun { .. }
             | Self::CoreResident(_)
             | Self::CoreResidentPinnedFieldMut { .. }
+            | Self::CoreEach(_)
             | Self::AccessInitialize
             | Self::AccessMoveOut
             | Self::AccessRelocate
@@ -347,6 +349,7 @@ impl CheckedBoundaryExecution {
             | Self::ZeroedRun { .. }
             | Self::CoreResident(_)
             | Self::CoreResidentPinnedFieldMut { .. }
+            | Self::CoreEach(_)
             | Self::StaticInterruptInstall
             | Self::StaticInterruptContext
             | Self::StaticInterruptBeginCompletion

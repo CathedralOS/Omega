@@ -363,10 +363,18 @@ impl<'a> SideTableContext<'a> {
                         .typed
                         .type_pool
                         .arguments_slice(arg_row.data_second, arg_row.data_third);
+                    let owner_type_params = self.item_for_symbol(owner_symbol).and_then(|item| {
+                        match self.syntax.items.item(item) {
+                            syntax_trees::item::Item::Data(def) => {
+                                Some(self.syntax.items.type_parameters(def.type_parameters))
+                            }
+                            _ => None,
+                        }
+                    });
                     let mut concrete_nested_raw = Vec::with_capacity(nested_raw.len());
                     let mut nested_args = Vec::with_capacity(nested_raw.len());
                     let mut substituted_any = false;
-                    for &nested_arg in nested_raw {
+                    for (nested_index, &nested_arg) in nested_raw.iter().enumerate() {
                         let resolved_nested = if let Some(nt) = TypeId::new(nested_arg)
                             && let Some(nrow) = self.typed.type_pool.row(nt)
                             && nrow.kind == TypeKind::GenericParam
@@ -395,13 +403,26 @@ impl<'a> SideTableContext<'a> {
                             nested_arg
                         };
                         concrete_nested_raw.push(resolved_nested);
-                        let (canonical, substituted) = self.canonicalize_generic_arg(
-                            resolved_nested,
-                            spec_type_args,
-                            depth + 1,
-                        );
-                        nested_args.push(canonical);
-                        substituted_any |= substituted;
+                        if owner_type_params
+                            .and_then(|params| params.get(nested_index))
+                            .is_some_and(|parameter| {
+                                matches!(
+                                    parameter.kind,
+                                    syntax_trees::item::TypeParameterKind::Value { .. }
+                                )
+                            })
+                        {
+                            nested_args.push(CanonicalGenericArg::ValueIndex);
+                            substituted_any = true;
+                        } else {
+                            let (canonical, substituted) = self.canonicalize_generic_arg(
+                                resolved_nested,
+                                spec_type_args,
+                                depth + 1,
+                            );
+                            nested_args.push(canonical);
+                            substituted_any |= substituted;
+                        }
                     }
                     if let Some(conf_val) = self.canonicalize_conformance_value(
                         owner_symbol,

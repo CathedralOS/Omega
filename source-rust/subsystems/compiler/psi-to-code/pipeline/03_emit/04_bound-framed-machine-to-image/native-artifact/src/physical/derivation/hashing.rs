@@ -229,6 +229,7 @@ const fn compiler_builtin_execution_tag(execution: CompilerBuiltinExecution) -> 
         CompilerBuiltinExecution::ZeroedRun => 244,
         CompilerBuiltinExecution::CoreResident(_) => 239,
         CompilerBuiltinExecution::CoreResidentPinnedFieldMut => 240,
+        CompilerBuiltinExecution::CoreEach(_) => 238,
         CompilerBuiltinExecution::AccessorScalarAccess { .. } => 250,
         CompilerBuiltinExecution::ProgramImageRetainedSuffixStart => 251,
         CompilerBuiltinExecution::ProgramStorageEntry => 252,
@@ -300,6 +301,10 @@ fn hash_boundary_realization(
             digest.byte(21);
             digest.raw(&owner.get().to_le_bytes());
             digest.raw(&field.get().to_le_bytes());
+        }
+        BoundaryRealization::CoreEach(operation) => {
+            digest.byte(22);
+            digest.byte(*operation as u8);
         }
         BoundaryRealization::ProgramImageRetainedSuffixStart => digest.byte(10),
         BoundaryRealization::WasmIntrinsic => digest.byte(17), // @Robustness: tag 17 is shared with `ZeroedRun`.

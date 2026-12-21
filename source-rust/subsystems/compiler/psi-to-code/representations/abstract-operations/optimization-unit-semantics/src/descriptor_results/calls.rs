@@ -353,6 +353,12 @@ where
                             | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
                             | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
                     ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                    | terminal_psi::CheckedBoundaryExecution::CoreEach(
+                        language_core::sealed_intrinsics::CoreEachOperation::BorrowOne
+                            | language_core::sealed_intrinsics::CoreEachOperation::BorrowOneMut
+                            | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOne
+                            | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOneMut
+                    )
                 )
             }) && matches!(
                 self.types
@@ -427,6 +433,12 @@ where
                             | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
                             | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
                     ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                    | terminal_psi::CheckedBoundaryExecution::CoreEach(
+                        language_core::sealed_intrinsics::CoreEachOperation::BorrowOne
+                            | language_core::sealed_intrinsics::CoreEachOperation::BorrowOneMut
+                            | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOne
+                            | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOneMut
+                    )
                 )
             });
         let preserved = preserved
@@ -476,6 +488,12 @@ where
                                         | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
                                         | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
                                 ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                                | terminal_psi::CheckedBoundaryExecution::CoreEach(
+                                    language_core::sealed_intrinsics::CoreEachOperation::BorrowOne
+                                        | language_core::sealed_intrinsics::CoreEachOperation::BorrowOneMut
+                                        | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOne
+                                        | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOneMut
+                                )
                             )
                     }))
             {

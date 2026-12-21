@@ -345,6 +345,7 @@ pub fn compiler_primitive_schemas(module: &TerminalModule) -> Result<Vec<Service
             | CheckedBoundaryExecution::ZeroedRun { .. }
             | CheckedBoundaryExecution::CoreResident(_)
             | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+            | CheckedBoundaryExecution::CoreEach(_)
             | CheckedBoundaryExecution::StaticInterruptInstall
             | CheckedBoundaryExecution::StaticInterruptContext
             | CheckedBoundaryExecution::StaticInterruptBeginCompletion
