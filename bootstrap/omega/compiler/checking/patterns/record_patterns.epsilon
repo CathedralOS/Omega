@@ -15,16 +15,16 @@ machine OmegaScalarCompiler::check_pattern_subject(
     }
     machine named(value: i32, name: OmegaRelativeSpan) {
         let id: i32 = self.resolve_data(source, name.start, name.end);
-        transition id >= 0 { true -> record(value, 100000 + id) _ -> unsupported() }
+        transition id >= 0 { true -> record(value, 1000000 + id) _ -> unsupported() }
     }
     machine record(value: i32, kind: i32) {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> shape(value, kind, self.parser.data_items[kind - 100000])
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> shape(value, kind, self.parser.data_items[kind - 1000000])
             _ -> unsupported()
         }
     }
     machine shape(value: i32, kind: i32, data_item: OmegaDataSyntax) {
-        transition (data_item.case_count == 0) && (self.has_known_layout(kind - 100000) == 1) &&
+        transition (data_item.case_count == 0) && (self.has_known_layout(kind - 1000000) == 1) &&
             ((self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1)) {
             true -> coverage(value, kind, data_item.field_count)
             _ -> unsupported()
@@ -44,7 +44,7 @@ machine OmegaScalarCompiler::check_pattern_subject(
     }
     machine check_field(value: i32, kind: i32, offset: i32, field: OmegaTransitionPatternFieldSyntax) {
         let name: OmegaRelativeSpan = self.parser.members[field.member];
-        let definition: i32 = self.resolve_field(source, kind - 100000, name.start, name.end);
+        let definition: i32 = self.resolve_field(source, kind - 1000000, name.start, name.end);
         self.pattern_field_definitions[pattern.first_pattern_field + offset] = definition;
         transition definition >= 0 {
             true -> unique(value, kind, offset, name, 0)
@@ -65,7 +65,7 @@ machine OmegaScalarCompiler::check_pattern_subject(
         }
     }
     machine subject(value: i32, kind: i32) {
-        transition self.require_cell(source, state, 65536 + slot, kind) {
+        transition self.require_cell(source, state, 262144 + slot, kind) {
             1 -> self.check_owned_value(source, owner, state, before, value, kind, 0)
             _ -> 0
         }
@@ -89,7 +89,7 @@ machine OmegaScalarCompiler::check_pattern_local(
     machine retain(field: i32) {
         self.local_befores[slot] = before;
         self.record_local_guard(slot);
-        return self.require_cell(source, state, 65536 + slot, self.field_types[field]);
+        return self.require_cell(source, state, 262144 + slot, self.field_types[field]);
     }
     machine duplicate(at: i32) { self.record_reject(10, 4, at); return 0; }
 }

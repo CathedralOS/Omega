@@ -701,13 +701,13 @@ machine OmegaScalarCompiler::check_nested_subject_transition(
         }
     }
     machine arm_default(arm: i32, covered: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
-        transition (self.cell_types[98304 + row.subject] == 1) && ((covered == 1) || (covered == 2)) {
+        transition (self.cell_types[294912 + row.subject] == 1) && ((covered == 1) || (covered == 2)) {
             true -> check_arm(arm, row_index, 3, covered == 1)
             _ -> check_arm(arm, row_index, 3, -1)
         }
     }
     machine arm_boolean_type(arm: i32, covered: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
-        transition self.cell_types[98304 + row.subject] == 1 {
+        transition self.cell_types[294912 + row.subject] == 1 {
             true -> arm_boolean(arm, covered, row_index, row.guard.boolean)
             _ -> reject(row.guard.start)
         }
@@ -719,7 +719,7 @@ machine OmegaScalarCompiler::check_nested_subject_transition(
         }
     }
     machine arm_integer(arm: i32, covered: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
-        transition self.check_integer_guard(source, row_index, row, self.cell_types[98304 + row.subject]) {
+        transition self.check_integer_guard(source, row_index, row, self.cell_types[294912 + row.subject]) {
             1 -> check_arm(arm, row_index, covered, -1)
             _ -> 0
         }
@@ -740,8 +740,8 @@ machine OmegaScalarCompiler::check_nested_subject_transition(
         }
     }
     machine sum_subject(kind: i32) {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> sum_shape(kind - 100000)
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> sum_shape(kind - 1000000)
             _ -> incomplete(anchor)
         }
     }

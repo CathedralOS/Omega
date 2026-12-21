@@ -29,7 +29,7 @@ data ConstructionDependencyReach {
     invalid_formation: i32;
     service_count: i32;
     services: [i32; 16384];
-    reachable: [i32; 32768];
+    reachable: [i32; 65536];
 }
 
 machine OmegaScalarCompiler::prepare_dependency_reach(@mutable self, source: @[u8]) -> i32 {

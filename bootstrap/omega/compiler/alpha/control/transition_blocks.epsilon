@@ -115,34 +115,34 @@ machine OmegaScalarCompiler::emit_declared_local(@mutable self, local: i32, befo
     }
     machine declared() {
         transition self.parser.local_data_statements[local].has_initial_value {
-            0 -> self.emit_zero_cell(65536 + local)
+            0 -> self.emit_zero_cell(262144 + local)
             _ -> initial()
         }
     }
     machine initial() {
         return (self.emit_value(self.parser.local_data_statements[local].initial_value) == 1) &&
-            (self.emit_value_store(65536 + local) == 1);
+            (self.emit_value_store(262144 + local) == 1);
     }
 }
 
 machine OmegaScalarCompiler::emit_match_subject_local(@mutable self, local: i32, subject: i32) -> i32 {
-    return (self.emit_value_load(98304 + subject) == 1) &&
-        (self.emit_value_store(65536 + local) == 1);
+    return (self.emit_value_load(294912 + subject) == 1) &&
+        (self.emit_value_store(262144 + local) == 1);
 }
 
 machine OmegaScalarCompiler::emit_pattern_local(@mutable self, local: i32, subject: i32, pattern_field: i32) -> i32 {
     let field: i32 = self.pattern_field_definitions[pattern_field];
-    return (self.emit_cell_address(0, self.cell_address(65536 + subject) + self.field_offsets[field]) == 1) &&
+    return (self.emit_cell_address(0, self.cell_address(262144 + subject) + self.field_offsets[field]) == 1) &&
         (self.emit_address_value(self.field_types[field], self.field_extents[field]) == 1) &&
-        (self.emit_value_store(65536 + local) == 1);
+        (self.emit_value_store(262144 + local) == 1);
 }
 
 machine OmegaScalarCompiler::emit_checked_store(@mutable self, target: i32, value: i32) -> i32 {
     return (self.emit_place_address(target) == 1) &&
-            (self.emit_save_address(98304 + target) == 1) &&
+            (self.emit_save_address(294912 + target) == 1) &&
             (self.emit_value(value) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_restore_address(98304 + target) == 1) &&
+            (self.emit_restore_address(294912 + target) == 1) &&
             (self.tape.emit_rr(2, 1, 0) == 1) &&
             (self.tape.emit_rr(2, 0, 2) == 1) &&
             (self.emit_assignment_store(target) == 1);

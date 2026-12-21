@@ -103,8 +103,8 @@ machine OmegaScalarCompiler::difference_cell(
         transition ((offset == 0) && (self.immutable_integer_cell(state, root, kind) == 1)) ||
             ((kind == 64) && (offset == 8) &&
              ((self.immutable_slice_length_cell(state, root, offset, field) == 1) ||
-              ((root >= 65536) && (root < 81920) && (omega_slice_element(self.cell_types[root]) > 0) &&
-               (self.parser.local_data_statements[root - 65536].is_mutable == 0)))) {
+              ((root >= 262144) && (root < 278528) && (omega_slice_element(self.cell_types[root]) > 0) &&
+               (self.parser.local_data_statements[root - 262144].is_mutable == 0)))) {
             true -> self.difference_node(root, offset, -1)
             _ -> -1
         }
@@ -117,7 +117,7 @@ machine OmegaScalarCompiler::difference_cell(
 machine OmegaScalarCompiler::difference_term(
     @mutable self, state: i32, expression: i32, positive: i32, depth: i32
 ) -> i32 {
-    transition (depth > 0) && (self.cell_types[98304 + expression] == self.difference.carrier) {
+    transition (depth > 0) && (self.cell_types[294912 + expression] == self.difference.carrier) {
         true -> checked()
         _ -> 0
     }
@@ -251,7 +251,7 @@ machine OmegaScalarCompiler::difference_guard(
         }
     }
     machine pattern(row: OmegaExpressionSyntax) {
-        transition (self.cell_types[98304 + row.payload0] == 1) &&
+        transition (self.cell_types[294912 + row.payload0] == 1) &&
             ((self.is_bool_literal(row.payload1, 1) == 1) || (self.is_bool_literal(row.payload1, 0) == 1)) {
             true -> self.difference_guard(state, row.payload0, truth == self.is_bool_literal(row.payload1, 1), depth - 1)
             _ -> skip()
@@ -389,8 +389,8 @@ machine OmegaScalarCompiler::difference_query(
     carrier_limit: i32, cap: i32, guard: i32, truth: i32
 ) -> i32 {
     transition left >= 0 {
-        true -> carrier(self.cell_types[98304 + left])
-        _ -> carrier(self.cell_types[98304 + right])
+        true -> carrier(self.cell_types[294912 + left])
+        _ -> carrier(self.cell_types[294912 + right])
     }
     machine carrier(kind: i32) {
         self.difference.carrier = kind;
@@ -481,7 +481,7 @@ machine OmegaScalarCompiler::difference_unsigned_limit(
     @mutable self, state: i32, before: i32, left: i32, right: i32, low: i32, high: i32, guard: i32, truth: i32
 ) -> i32 {
     return (high == 0) && (low >= 0) && (omega_difference_fits(low) == 1) &&
-        (omega_unsigned_width(self.cell_types[98304 + left]) > 0) &&
+        (omega_unsigned_width(self.cell_types[294912 + left]) > 0) &&
         (self.prove_difference(state, before, right, left, 0, guard, truth) == 1) &&
         (self.prove_difference(state, before, left, right, low, guard, truth) == 1);
 }
@@ -526,9 +526,9 @@ machine OmegaScalarCompiler::difference_aliases(@mutable self, state: i32) -> i3
         }
     }
     machine inspect(atom: i32, root: i32) {
-        transition (root >= 65536) && (root < 81920) && (self.difference.fields[atom] < 0) &&
+        transition (root >= 262144) && (root < 278528) && (self.difference.fields[atom] < 0) &&
             (self.difference.offsets[atom] == 0) {
-            true -> local(atom, self.parser.local_data_statements[root - 65536])
+            true -> local(atom, self.parser.local_data_statements[root - 262144])
             _ -> next(atom + 1)
         }
     }

@@ -3,8 +3,8 @@
 // compacted units are consumed before another unit reuses them.
 data OmegaTerminalLoanUses {
     first_invocation: i32;
-    unknown: [i32; 32768];
-    forwarded: [i32; 65536];
+    unknown: [i32; 65536];
+    forwarded: [i32; 262144];
 }
 
 machine OmegaScalarCompiler::clear_terminal_loan_uses(@mutable self, state: i32) {
@@ -35,7 +35,7 @@ machine OmegaScalarCompiler::note_terminal_loan_source(@mutable self, state: i32
         }
     }
     machine reference(slot: i32) {
-        transition self.parameter_types[slot] / 100000 {
+        transition self.parameter_types[slot] / 1000000 {
             4 -> record(slot)
             5 -> record(slot)
             _ -> unknown()
@@ -59,7 +59,7 @@ machine OmegaScalarCompiler::finish_local_transfers(@mutable self, first: i32) {
     machine inspect(index: i32, row: OmegaStateInvocation) {
         transition (row.retains_caller == 1) && (row.caller != row.target) &&
             (self.state_owners[row.caller] == self.state_owners[row.target]) &&
-            (self.state_types[row.target] < 400000) {
+            (self.state_types[row.target] < 4000000) {
             true -> arguments(index, row, 0)
             _ -> edge(index + 1)
         }
@@ -71,7 +71,7 @@ machine OmegaScalarCompiler::finish_local_transfers(@mutable self, first: i32) {
         }
     }
     machine parameter(index: i32, row: OmegaStateInvocation, offset: i32, slot: i32) {
-        transition self.parameter_types[slot] >= 400000 {
+        transition self.parameter_types[slot] >= 4000000 {
             true -> reference(index, row, offset, slot, self.parser.call_arguments[row.first_argument + offset])
             _ -> arguments(index, row, offset + 1)
         }
@@ -91,7 +91,7 @@ machine OmegaScalarCompiler::finish_local_transfers(@mutable self, first: i32) {
         }
     }
     machine local(index: i32, row: OmegaStateInvocation, offset: i32, slot: i32, place: i32) {
-        transition (self.place_roots[place] >= 65536) && (self.place_roots[place] < 81920) &&
+        transition (self.place_roots[place] >= 262144) && (self.place_roots[place] < 278528) &&
             (self.place_indirect[place] == 0) && (self.terminal_loans.unknown[row.target] == 0) && (self.terminal_loans.forwarded[slot] == 0) {
             true -> arguments(index, row, offset + 1)
             _ -> edge(index + 1)
@@ -175,7 +175,7 @@ machine OmegaScalarCompiler::independent_transfer_operand(
     machine binding(slot: i32) {
         let start: i32 = self.state_first_parameter(state);
         return ((slot >= start) && (slot < start + self.state_parameter_count(state))) ||
-            ((slot >= 65536) && (slot < 81920) &&
+            ((slot >= 262144) && (slot < 278528) &&
              ((self.cell_types[slot] == 1) || (omega_unsigned_width(self.cell_types[slot]) > 0)));
     }
 }

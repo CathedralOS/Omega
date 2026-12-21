@@ -850,7 +850,7 @@ machine OmegaScalarCompiler::check_console_read(
     @mutable self, source: @[u8], owner: i32, state_index: i32, call: OmegaCallExpressionSyntax, expected: i32
 ) -> i32 {
     transition (call.argument_count == 0) && (self.console_byte_read >= 0) &&
-        (expected == 100000 + self.console_byte_read) {
+        (expected == 1000000 + self.console_byte_read) {
         true -> ack()
         _ -> rejected(call.start)
     }
@@ -876,7 +876,7 @@ machine OmegaScalarCompiler::check_console_read_stdin_bytes(
     call: OmegaCallExpressionSyntax, expected: i32
 ) -> i32 {
     transition (call.argument_count == 1) && (self.console_io_result >= 0) &&
-        (expected == 100000 + self.console_io_result) {
+        (expected == 1000000 + self.console_io_result) {
         true -> ack()
         _ -> rejected(call.start)
     }
@@ -946,7 +946,7 @@ machine OmegaScalarCompiler::check_console_write_stdout_bytes(
     call: OmegaCallExpressionSyntax, expected: i32
 ) -> i32 {
     transition (call.argument_count == 1) && (self.console_io_result >= 0) &&
-        (expected == 100000 + self.console_io_result) {
+        (expected == 1000000 + self.console_io_result) {
         true -> ack()
         _ -> rejected(call.start)
     }

@@ -1,0 +1,17 @@
+data Item {
+    value: u8;
+}
+
+machine read_ref(item: @Item, bytes: @[u8]) -> u8 {
+    transition bytes.length >= 2u64 {
+        true -> bytes[bytes.length],
+        _ -> item.value
+    }
+}
+
+machine main() -> u8 {
+    mutable item: Item;
+    item.value = 42u8;
+    let buf: [u8; 2] = [1u8, 2u8];
+    read_ref(@item, @buf[..])
+}

@@ -1,0 +1,2 @@
+pr800_caps_ok	exit	42
+pr800_caps_bad	refuse	2	0	machine read_ref

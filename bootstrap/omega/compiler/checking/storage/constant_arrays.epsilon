@@ -4,7 +4,7 @@ data OmegaConstantImage {
     length: i32;
     address: i32;
     shape_count: i32;
-    offsets: [i32; 16384];
+    offsets: [i32; 49152];
     bytes: [u8; 16777212];
 }
 
@@ -506,7 +506,7 @@ machine OmegaScalarCompiler::eval_record_const_definition(
         let row: OmegaConstSyntax = self.parser.consts[index];
         self.diagnostic_offset = row.start;
         let kind: i32 = self.const_types[index];
-        let data_id: i32 = kind - 100000;
+        let data_id: i32 = kind - 1000000;
         transition (data_id >= 0) && (data_id < self.parser.data_count) &&
             (self.parser.data_items[data_id].static_parameter_count == 0) &&
             (self.type_copy(source, kind) == 1) &&
@@ -585,7 +585,7 @@ machine OmegaScalarCompiler::write_constant_record_value(
 ) -> i32 {
     transition (depth > 0) && (expression >= 0) && (data_id >= 0) && (data_id < self.parser.data_count) &&
         (self.parser.data_items[data_id].static_parameter_count == 0) &&
-        (self.type_copy(source, 100000 + data_id) == 1) &&
+        (self.type_copy(source, 1000000 + data_id) == 1) &&
         (self.has_known_layout(data_id) == 1) && (self.data_sizes[data_id] > 0) {
         true -> dispatch(self.parser.expressions[expression])
         _ -> unsupported(self.diagnostic_offset)
@@ -695,7 +695,7 @@ machine OmegaScalarCompiler::write_constant_record_value(
         }
     }
     machine copy_const_check(node: OmegaExpressionSyntax, target: i32) {
-        transition self.const_types[target] == 100000 + data_id {
+        transition self.const_types[target] == 1000000 + data_id {
             true -> copy_const_bytes(target)
             _ -> rejected(self.parser.members[node.payload0].start)
         }
@@ -711,7 +711,7 @@ machine OmegaScalarCompiler::write_constant_record_value(
         }
     }
     machine case_value(node: OmegaExpressionSyntax, kind: i32) {
-        transition kind == 100000 + data_id {
+        transition kind == 1000000 + data_id {
             true -> case_nullary(self.parser.members[node.payload0 + 1])
             _ -> case_mismatch(node, kind)
         }
@@ -783,8 +783,8 @@ machine OmegaScalarCompiler::write_constant_field_value(
         return 1;
     }
     machine compound(kind: i32) {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> self.write_constant_record_value(source, kind - 100000, expression, at, depth)
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> self.write_constant_record_value(source, kind - 1000000, expression, at, depth)
             _ -> array_check(kind, self.fixed_array_row(kind))
         }
     }
@@ -931,9 +931,9 @@ machine OmegaScalarCompiler::resolve_const_field_chain(
         }
     }
     machine step(const_idx: i32, cursor: i32, limit: i32, current: i32, offset: i32) {
-        transition (current >= 100000) && (current < 104096) &&
-            (self.parser.data_items[current - 100000].case_count == 0) {
-            true -> lookup_field(const_idx, cursor, limit, current - 100000, offset, self.parser.members[cursor])
+        transition (current >= 1000000) && (current < 1016384) &&
+            (self.parser.data_items[current - 1000000].case_count == 0) {
+            true -> lookup_field(const_idx, cursor, limit, current - 1000000, offset, self.parser.members[cursor])
             _ -> 0 - cursor - 2
         }
     }

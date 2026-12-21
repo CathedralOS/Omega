@@ -75,7 +75,7 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         }
     }
     machine fixed_array_shape(index: i32, row: OmegaTypeAliasSyntax, element: i32, count: i32) {
-        transition (element > 0) && (element != 2) && (element < 104096) && (count >= 0) {
+        transition (element > 0) && (element != 2) && (element < 1016384) && (count >= 0) {
             true -> fixed_array_find(index, row, element, count, 0)
             _ -> unsupported(row.start)
         }
@@ -212,7 +212,7 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
     }
     machine nominal(index: i32, policy: i32, selected: i32) {
         transition (policy == 0) && (self.parser.data_items[selected].static_parameter_count == 0) {
-            true -> bound(index, 100000 + selected)
+            true -> bound(index, 1000000 + selected)
             _ -> unsupported(self.declaration_name(OmegaDeclarationKind::Alias, index).start)
         }
     }
@@ -540,15 +540,15 @@ machine OmegaScalarCompiler::record_application(
         }
     }
     machine specialized(carrier: i32, array_kind: i32) {
-        transition carrier >= 100000 {
-            true -> layout(carrier - 100000, array_kind)
+        transition carrier >= 1000000 {
+            true -> layout(carrier - 1000000, array_kind)
             _ -> 0
         }
     }
     machine layout(slot: i32, array_kind: i32) {
         self.field_types[self.parser.data_items[slot].first_field] = array_kind;
         transition self.layout_data(source, slot) {
-            1 -> 100000 + slot
+            1 -> 1000000 + slot
             _ -> 0
         }
     }
@@ -718,7 +718,7 @@ machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8]
     }
     machine visible(ref: OmegaTypeReferenceSyntax, selected: i32) {
         transition (expose == 0) || (self.declaration_public(OmegaDeclarationKind::Domain, selected) == 1) {
-            true -> named(ref, 110000 * (selected + 1))
+            true -> named(ref, 120000 * (selected + 1))
             _ -> -1
         }
     }
@@ -821,7 +821,7 @@ machine OmegaScalarCompiler::verified_application(@mutable self, item: OmegaReco
     machine qualified(domain: OmegaExtentDomain) {
         transition domain {
             OmegaExtentDomain::Range{owner, base, length} -> (owner == item.declaration) &&
-                (self.borrow_only_extent(100000 + owner) > 0)
+                (self.borrow_only_extent(1000000 + owner) > 0)
             _ -> 0
         }
     }
@@ -839,14 +839,14 @@ machine OmegaScalarCompiler::intern_record_application(@mutable self, owner: i32
     }
     machine compare(slot: i32, item: OmegaRecordApplication) {
         transition (owner == item.declaration) && (first == item.first) && (second == item.second) {
-            true -> 100000 + slot
+            true -> 1000000 + slot
             _ -> find(slot + 1)
         }
     }
     machine room(slot: i32) {
         // Negative second arguments denote positive array lengths. Reserve
         // one field from the end, leaving the source and payload rows intact.
-        transition (slot < 4096) && ((second >= 0) || (self.parser.data_field_count < 16384 - self.application_count)) {
+        transition (slot < 16384) && ((second >= 0) || (self.parser.data_field_count < 16384 - self.application_count)) {
             true -> install(slot)
             _ -> 0
         }
@@ -878,7 +878,7 @@ machine OmegaScalarCompiler::intern_record_application(@mutable self, owner: i32
     }
     machine finish(slot: i32) {
         self.application_count = self.application_count + 1;
-        return 100000 + slot;
+        return 1000000 + slot;
     }
 }
 

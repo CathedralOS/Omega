@@ -16,9 +16,9 @@ data OmegaInvocationWalk {
 }
 
 data OmegaInvocationCycles {
-    vertices: [OmegaInvocationVertex; 32768];
-    active: [i32; 32768];
-    walk: [OmegaInvocationWalk; 32768];
+    vertices: [OmegaInvocationVertex; 65536];
+    active: [i32; 65536];
+    walk: [OmegaInvocationWalk; 65536];
     next_discovery: i32;
     active_count: i32;
     equal_edges: i32;

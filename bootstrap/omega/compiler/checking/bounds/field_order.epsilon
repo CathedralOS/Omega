@@ -131,9 +131,9 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
         }
     }
     machine direct_place_local(root: i32) {
-        transition (root >= 65536) && (root < 81920) && (self.place_offsets[right] == 0) &&
+        transition (root >= 262144) && (root < 278528) && (self.place_offsets[right] == 0) &&
             (self.place_fields[right] < 0) && (self.stable_bound_argument(state, left) == 1) {
-            true -> direct_place_local_init(root - 65536, self.parser.local_data_statements[root - 65536])
+            true -> direct_place_local_init(root - 262144, self.parser.local_data_statements[root - 262144])
             _ -> 0
         }
     }
@@ -490,7 +490,7 @@ machine OmegaScalarCompiler::prove_local_or_call_field_pair_order(
         }
     }
     machine local_stmt(base: i32, cursor: i32, active_edge: i32, lidx: i32, lrow: OmegaLocalDataStatementSyntax) {
-        transition (root == 65536 + lidx) && (self.enclosing_match_edges[base + cursor] == active_edge) {
+        transition (root == 262144 + lidx) && (self.enclosing_match_edges[base + cursor] == active_edge) {
             true -> local_decl(cursor, lrow)
             _ -> local_init_call(base, cursor, active_edge, lrow)
         }
@@ -541,7 +541,7 @@ machine OmegaScalarCompiler::prove_local_or_call_field_pair_order(
         transition (lfield >= 0) && (rfield >= 0) &&
             (loff == self.field_offsets[lfield]) && (roff == self.field_offsets[rfield]) &&
             (self.derived_order_depth < 4) {
-            true -> local_decl_pair_run(root - 65536, init_expr)
+            true -> local_decl_pair_run(root - 262144, init_expr)
             _ -> 0
         }
     }
@@ -658,7 +658,7 @@ machine OmegaScalarCompiler::call_establishes_field_pair(
 
 machine OmegaScalarCompiler::entry_field_pair_order(@mutable self, state: i32, before: i32,
     lroot: i32, loff: i32, lfield: i32, rroot: i32, roff: i32, rfield: i32, strict: i32) -> i32 {
-    transition (lroot >= 0) && (lroot < 65536) && (rroot >= 0) && (rroot < 65536) &&
+    transition (lroot >= 0) && (lroot < 262144) && (rroot >= 0) && (rroot < 262144) &&
         (self.preserve_entry_place(state, before, lroot, loff) == 1) &&
         (self.preserve_entry_place(state, before, rroot, roff) == 1) {
         true -> scan(0)
@@ -817,7 +817,7 @@ machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], s
         }
     }
     machine preserved(need: i32, index: i32) {
-        transition (index < 65536) && (root < 65536) &&
+        transition (index < 262144) && (root < 262144) &&
             (self.preserve_entry_place(state, before, index, 0) == 1) &&
             (self.preserve_entry_place(state, before, root, offset) == 1) {
             true -> required_strength(need, index)
@@ -903,10 +903,10 @@ machine OmegaScalarCompiler::scalar_matches_preserved_field(
     machine local_snapshot(expr: i32, lroot: i32) {
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
         transition (self.place_indirect[expr] == 0) && (self.place_fields[expr] < 0) &&
-            (self.place_offsets[expr] == 0) && (lroot >= 65536) &&
+            (self.place_offsets[expr] == 0) && (lroot >= 262144) &&
             (self.immutable_integer_cell(state, lroot, self.place_types[expr]) == 1) &&
             (before > 0) && (before < body.statement_count) {
-            true -> step(lroot - 65536, body.first_statement, before - 1,
+            true -> step(lroot - 262144, body.first_statement, before - 1,
                 self.enclosing_match_edges[body.first_statement + before])
             _ -> 0
         }
@@ -1055,7 +1055,7 @@ machine OmegaScalarCompiler::prove_field_scalar_order(
         }
     }
     machine preserved(lroot: i32, loff: i32, rcell: i32) {
-        transition (lroot < 65536) && (rcell < 65536) &&
+        transition (lroot < 262144) && (rcell < 262144) &&
             (self.preserve_entry_place(state, before, lroot, loff) == 1) &&
             (self.preserve_entry_place(state, before, rcell, 0) == 1) {
             true -> row(lroot, loff, rcell, 0)
@@ -1115,8 +1115,8 @@ machine OmegaScalarCompiler::guard_scalar_field(@mutable self, value: i32, root:
         _ -> direct()
     }
     machine widened(inner: i32) {
-        let width: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
-        transition (width > 0) && (omega_unsigned_width(self.cell_types[98304 + value]) >= width) {
+        let width: i32 = omega_unsigned_width(self.cell_types[294912 + inner]);
+        transition (width > 0) && (omega_unsigned_width(self.cell_types[294912 + value]) >= width) {
             true -> self.guard_scalar_field(inner, root, offset, field)
             _ -> 0
         }
@@ -1144,8 +1144,8 @@ machine OmegaScalarCompiler::unsigned_place_read(@mutable self, expression: i32)
         }
     }
     machine cast(value: i32) {
-        let width: i32 = omega_unsigned_width(self.cell_types[98304 + value]);
-        transition (width > 0) && (omega_unsigned_width(self.cell_types[98304 + expression]) >= width) {
+        let width: i32 = omega_unsigned_width(self.cell_types[294912 + value]);
+        transition (width > 0) && (omega_unsigned_width(self.cell_types[294912 + expression]) >= width) {
             true -> self.unsigned_place_read(value)
             _ -> -1
         }
@@ -1417,14 +1417,14 @@ machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) ->
         }
     }
     machine parameter() {
-        transition (root >= 0) && (root < 65536) {
+        transition (root >= 0) && (root < 262144) {
             true -> carrier(self.parameter_types[root])
             _ -> local_slice()
         }
     }
     machine local_slice() {
-        transition (root >= 65536) && (root < 81920) &&
-            (self.parser.local_data_statements[root - 65536].is_mutable == 0) {
+        transition (root >= 262144) && (root < 278528) &&
+            (self.parser.local_data_statements[root - 262144].is_mutable == 0) {
             true -> local_kind(self.cell_types[root])
             _ -> -1
         }
@@ -1442,8 +1442,8 @@ machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) ->
         }
     }
     machine carrier(kind: i32) {
-        transition (((kind >= 400000) && (kind < 404096)) ||
-            ((kind >= 100000) && (kind < 400000))) &&
+        transition (((kind >= 4000000) && (kind < 4016384)) ||
+            ((kind >= 1000000) && (kind < 4000000))) &&
             (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
             true -> snapshot(self.immutable_value_source(value))
             _ -> slice_carrier(kind)
@@ -1452,7 +1452,7 @@ machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) ->
     machine slice_carrier(kind: i32) {
         transition (omega_slice_element(kind) > 0) &&
             ((self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) ||
-             (kind / 100000 == 5)) {
+             (kind / 1000000 == 5)) {
             true -> slice_snapshot(self.immutable_value_source(value))
             _ -> scalar_carrier(kind)
         }
@@ -1520,9 +1520,9 @@ machine OmegaScalarCompiler::post_match_join_place_order_unfold(
     @mutable self, state: i32, before: i32, a: i32, b: i32, depth: i32
 ) -> i32 {
     let ra: i32 = self.place_roots[a];
-    transition (depth > 0) && (ra >= 65536) && (ra < 81920) && (self.place_offsets[a] == 0) &&
+    transition (depth > 0) && (ra >= 262144) && (ra < 278528) && (self.place_offsets[a] == 0) &&
         (self.place_fields[a] < 0) && (self.place_indirect[a] == 0) {
-        true -> unfold_a(ra - 65536, self.parser.local_data_statements[ra - 65536])
+        true -> unfold_a(ra - 262144, self.parser.local_data_statements[ra - 262144])
         _ -> try_b()
     }
     machine unfold_a(lslot: i32, decl: OmegaLocalDataStatementSyntax) {
@@ -1543,9 +1543,9 @@ machine OmegaScalarCompiler::post_match_join_place_order_unfold(
     }
     machine try_b() {
         let rb: i32 = self.place_roots[b];
-        transition (depth > 0) && (rb >= 65536) && (rb < 81920) && (self.place_offsets[b] == 0) &&
+        transition (depth > 0) && (rb >= 262144) && (rb < 278528) && (self.place_offsets[b] == 0) &&
             (self.place_fields[b] < 0) && (self.place_indirect[b] == 0) {
-            true -> unfold_b(rb - 65536, self.parser.local_data_statements[rb - 65536])
+            true -> unfold_b(rb - 262144, self.parser.local_data_statements[rb - 262144])
             _ -> self.post_match_join_place_order_at(state, before, a, b)
         }
     }
@@ -1782,7 +1782,7 @@ machine OmegaScalarCompiler::prove_expr_field_order(
         }
     }
     machine sub_start(brow: OmegaBinaryExpressionSyntax) {
-        transition (depth > 0) && (omega_unsigned_width(self.cell_types[98304 + expr]) > 0) {
+        transition (depth > 0) && (omega_unsigned_width(self.cell_types[294912 + expr]) > 0) {
             true -> sub_check(brow, self.interval_literal(brow.right))
             _ -> literal_or_shifted()
         }
@@ -1830,9 +1830,9 @@ machine OmegaScalarCompiler::prove_expr_field_order(
     machine place_local() {
         transition (depth > 0) && (self.place_offsets[expr] == 0) && (self.place_fields[expr] < 0) &&
             (self.place_indirect[expr] == 0) && (self.index_plans[expr].schema == 0) &&
-            (self.place_roots[expr] >= 65536) && (self.place_roots[expr] < 81920) {
-            true -> place_local_decl(self.place_roots[expr] - 65536,
-                self.parser.local_data_statements[self.place_roots[expr] - 65536])
+            (self.place_roots[expr] >= 262144) && (self.place_roots[expr] < 278528) {
+            true -> place_local_decl(self.place_roots[expr] - 262144,
+                self.parser.local_data_statements[self.place_roots[expr] - 262144])
             _ -> 0
         }
     }
@@ -2130,10 +2130,10 @@ machine OmegaScalarCompiler::guard_local_field_order_cond(
     }
     machine pair_b_local(b: i32, edge_strict: i32) {
         let mroot: i32 = self.place_roots[b];
-        transition (mroot >= 65536) && (mroot < 81920) && (self.place_offsets[b] == 0) &&
+        transition (mroot >= 262144) && (mroot < 278528) && (self.place_offsets[b] == 0) &&
             (self.place_fields[b] < 0) && (self.place_indirect[b] == 0) &&
             (self.index_plans[b].schema == 0) && (self.place_types[b] == self.field_types[field]) {
-            true -> pair_mid(mroot - 65536, edge_strict, self.parser.local_data_statements[mroot - 65536])
+            true -> pair_mid(mroot - 262144, edge_strict, self.parser.local_data_statements[mroot - 262144])
             _ -> 0
         }
     }

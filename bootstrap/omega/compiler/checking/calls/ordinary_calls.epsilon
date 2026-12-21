@@ -122,7 +122,7 @@ machine OmegaScalarCompiler::call_borrows_local(@mutable self, first: i32, count
         }
     }
     machine root(index: i32, slot: i32) {
-        transition (slot >= 65536) && (slot < 81920) {
+        transition (slot >= 262144) && (slot < 278528) {
             true -> 1
             _ -> next(index + 1)
         }

@@ -3,14 +3,14 @@
 // No endpoint is evaluated twice and no call parameter is overwritten early.
 machine OmegaScalarCompiler::emit_slice_subrange(@mutable self, expression: i32) -> i32 {
     let range: OmegaSliceSubrange = self.slice_subranges[expression];
-    let cell: i32 = self.cell_address(98304 + expression);
+    let cell: i32 = self.cell_address(294912 + expression);
     transition range.backing {
         OmegaSliceBacking::Descriptor{slot} -> incoming(range, cell, slot)
         OmegaSliceBacking::Array{place, extent} -> array(range, cell, place, extent)
         OmegaSliceBacking::Constant{image, extent} -> constant(range, cell, image, extent)
     }
     machine incoming(range: OmegaSliceSubrange, cell: i32, slot: i32) {
-        transition (self.emit_value_load(slot) == 1) && (self.emit_value_store(98304 + expression) == 1) {
+        transition (self.emit_value_load(slot) == 1) && (self.emit_value_store(294912 + expression) == 1) {
             true -> start(range, cell)
             _ -> 0
         }
@@ -43,7 +43,7 @@ machine OmegaScalarCompiler::emit_slice_subrange(@mutable self, expression: i32)
         transition range.end < 0 { true -> omitted_end(cell) _ -> save_start(range, cell) }
     }
     machine omitted_end(cell: i32) {
-        transition (self.tape.emit_rr(2, 2, 0) == 1) && (self.emit_slice_subrange_pointer(cell, self.cell_types[98304 + expression]) == 1) &&
+        transition (self.tape.emit_rr(2, 2, 0) == 1) && (self.emit_slice_subrange_pointer(cell, self.cell_types[294912 + expression]) == 1) &&
             (self.emit_cell_address(0, cell + 8) == 1) && (self.tape.emit_rr(10, 0, 0) == 1) &&
             (self.tape.emit_rr(4, 0, 2) == 1) {
             true -> finish(cell)
@@ -52,7 +52,7 @@ machine OmegaScalarCompiler::emit_slice_subrange(@mutable self, expression: i32)
     }
     machine save_start(range: OmegaSliceSubrange, cell: i32) {
         transition (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
-            (self.emit_slice_subrange_pointer(cell, self.cell_types[98304 + expression]) == 1) && (self.emit_value(range.end) == 1) &&
+            (self.emit_slice_subrange_pointer(cell, self.cell_types[294912 + expression]) == 1) && (self.emit_value(range.end) == 1) &&
             (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(10, 1, 1) == 1) &&
             (self.tape.emit_rr(4, 0, 1) == 1) {
             true -> finish(cell)
@@ -79,8 +79,8 @@ machine OmegaScalarCompiler::emit_slice_subrange_pointer(@mutable self, cell: i3
 // word points into the original array and the second holds the live length.
 machine OmegaScalarCompiler::emit_slice_range(@mutable self, expression: i32) -> i32 {
     let range: OmegaSliceRange = self.slice_ranges[expression];
-    let cell: i32 = self.cell_address(98304 + expression);
-    let stride: i32 = self.slice_element_stride(self.cell_types[98304 + expression]);
+    let cell: i32 = self.cell_address(294912 + expression);
+    let stride: i32 = self.slice_element_stride(self.cell_types[294912 + expression]);
     transition (stride >= 0) && (range.constant_image >= 0) {
         true -> finish(range, cell, stride, self.emit_constant_address(range.constant_image))
         _ -> place_base(range, cell, stride)
@@ -119,7 +119,7 @@ machine OmegaScalarCompiler::emit_slice_address(@mutable self, slot: i32, index:
 // Aggregate and opaque elements travel by address until copied into their
 // destination. An opaque element may be a packed byte or several words.
 machine OmegaScalarCompiler::emit_slice_element(@mutable self, element: i32) -> i32 {
-    transition (element >= 100000) || (element == omega_copy_element()) {
+    transition (element >= 1000000) || (element == omega_copy_element()) {
         true -> 1
         _ -> self.tape.emit_rr(omega_scalar_load_opcode(element), 0, 0)
     }
@@ -241,15 +241,15 @@ machine OmegaScalarCompiler::emit_quoted_image(@mutable self, source: @[u8]) -> 
 machine OmegaScalarCompiler::slice_element_stride(@mutable self, kind: i32) -> i32 {
     let element: i32 = omega_slice_element(kind);
     transition omega_row_element(element) {
-        1 -> row(self.construction.arrays[element - 200000 - 16384])
+        1 -> row(self.construction.arrays[element - 2000000 - 16384])
         _ -> ordinary(element)
     }
     machine row(shape: OmegaConstructionArray) {
         return omega_array_storage_size(shape.count, omega_scalar_stride(shape.element));
     }
     machine ordinary(element: i32) {
-        transition element >= 100000 {
-            true -> self.record_layout_size(element - 100000, -1)
+        transition element >= 1000000 {
+            true -> self.record_layout_size(element - 1000000, -1)
             _ -> scalar(element)
         }
     }

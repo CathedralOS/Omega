@@ -56,7 +56,7 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
     machine argument(offset: i32) {
         let slot: i32 = first_argument + offset;
         transition (self.emit_value(self.parser.call_arguments[slot]) == 1) &&
-            ((offset == staged) || (self.emit_value_store(81920 + slot) == 1)) {
+            ((offset == staged) || (self.emit_value_store(278528 + slot) == 1)) {
             true -> evaluate(offset + 1)
             _ -> 0
         }
@@ -90,7 +90,7 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
     // Only self transfers can run inside these bodies and preserve r197.
     machine transfer(offset: i32, base: i32, stride: i32) {
         transition offset < staged {
-            true -> parameter(offset, base, stride, 81920 + first_argument + offset)
+            true -> parameter(offset, base, stride, 278528 + first_argument + offset)
             _ -> ready(base, stride)
         }
     }

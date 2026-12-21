@@ -9,9 +9,9 @@ data OmegaOrderVisit {
 }
 
 data OmegaEntryOrderSearch {
-    heads: [i32; 65536];
+    heads: [i32; 262144];
     links: [i32; 32768];
-    seen: [i32; 65536];
+    seen: [i32; 262144];
     pending: [OmegaOrderVisit; 32768];
     read: i32;
     count: i32;

@@ -854,7 +854,7 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(@mutable self) -> i32 {
 
     machine check_length() {
         transition (self.length > 0) && (self.length <= 16777212) &&
-            (self.literal_span_count >= 0) && (self.literal_span_count <= 512) {
+            (self.literal_span_count >= 0) && (self.literal_span_count <= 2048) {
             true -> clear_starts(0)
             _ -> invalid_length()
         }
@@ -962,7 +962,7 @@ machine AlphaTapeBuffer::validate_structure(@mutable self) -> i32 {
 // including the jumps that guard literal spans, against the final bytes.
 machine AlphaTapeBuffer::validate_partition_targets(@mutable self) -> i32 {
     transition (self.length > 0) && (self.length <= 16777212) &&
-        (self.literal_span_count >= 0) && (self.literal_span_count <= 512) {
+        (self.literal_span_count >= 0) && (self.literal_span_count <= 2048) {
         true -> literal(0)
         _ -> invalid_instruction(0, self.length)
     }
@@ -1083,7 +1083,7 @@ machine AlphaTapeBuffer::finalize(@mutable self) -> i32 {
 // Place checked literal bytes behind a direct jump. Finalization uses these
 // bounds to distinguish instruction starts from embedded data.
 machine AlphaTapeBuffer::begin_literal_span(@mutable self, size: i32) -> i32 {
-    transition self.literal_span_count < 512 {
+    transition self.literal_span_count < 2048 {
         true -> reserve_span()
         _ -> self.fail_internal(self.literal_span_count)
     }

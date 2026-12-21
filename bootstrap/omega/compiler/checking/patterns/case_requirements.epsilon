@@ -208,8 +208,8 @@ machine OmegaScalarCompiler::case_endpoint_field(
 }
 
 machine OmegaScalarCompiler::inhabited_sum(@mutable self, kind: i32) -> i32 {
-    transition (kind >= 100000) && (kind - 100000 < self.parser.data_count) {
-        true -> sum(kind - 100000)
+    transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count) {
+        true -> sum(kind - 1000000)
         _ -> 0
     }
     machine sum(declaration: i32) {
@@ -246,8 +246,8 @@ machine OmegaScalarCompiler::check_case_subject(
         }
     }
     machine local() {
-        transition (self.place_types[subject] == kind) && (self.place_roots[subject] >= 65536) &&
-            (self.place_roots[subject] < 81920) && (self.place_fields[subject] < 0) {
+        transition (self.place_types[subject] == kind) && (self.place_roots[subject] >= 262144) &&
+            (self.place_roots[subject] < 278528) && (self.place_fields[subject] < 0) {
             true -> available()
             _ -> value()
         }
@@ -259,7 +259,7 @@ machine OmegaScalarCompiler::check_case_subject(
         self.value_states[subject] = state_index;
         self.value_befores[subject] = before;
         self.value_kinds[subject] = OmegaCheckedValueKind::Place;
-        return self.require_cell(source, state_index, 98304 + subject, kind);
+        return self.require_cell(source, state_index, 294912 + subject, kind);
     }
     machine value() { return self.check_value(source, owner, state_index, before, subject, kind); }
 }

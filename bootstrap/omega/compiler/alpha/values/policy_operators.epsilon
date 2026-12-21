@@ -18,7 +18,7 @@ machine OmegaScalarCompiler::emit_wrapping_primitive(@mutable self, expression: 
     }
     machine shift() {
         let width: i32 = self.value_payloads[expression];
-        transition (self.emit_shift_residue(width, self.cell_types[98304 + row.right]) == 1) &&
+        transition (self.emit_shift_residue(width, self.cell_types[294912 + row.right]) == 1) &&
             (self.emit_word_helper(row.operator) == 1) { true -> narrow(width) _ -> 0 }
     }
     machine result(opcode: i32) {
@@ -75,7 +75,7 @@ machine OmegaScalarCompiler::emit_shift_residue(@mutable self, width: i32, count
 machine OmegaScalarCompiler::emit_saturating_primitive(@mutable self, expression: i32,
     row: OmegaBinaryExpressionSyntax) -> i32 {
     transition self.emit_word_operands(expression, row) {
-        1 -> dispatch_sign(omega_signed_width(self.cell_types[98304 + expression]))
+        1 -> dispatch_sign(omega_signed_width(self.cell_types[294912 + expression]))
         _ -> 0
     }
     machine dispatch_sign(signed_width: i32) {

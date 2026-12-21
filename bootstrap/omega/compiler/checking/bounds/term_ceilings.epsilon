@@ -2,7 +2,7 @@
 // an exact unsigned expression over formals, retained across source units.
 machine OmegaScalarCompiler::decode_term_ceiling(@mutable self, source: @[u8], state: i32,
     expression: i32, limit: OmegaExpressionSyntax, strict: i32, start: i32) -> i32 {
-    transition (strict < 2) && (self.bound_total < 16384) { true -> scan(32) _ -> unsupported() }
+    transition (strict < 2) && (self.bound_total < 65536) { true -> scan(32) _ -> unsupported() }
     machine scan(width: i32) {
         self.scan_integer(source, limit, width);
         transition (self.literal_status == 1) && (self.literal_high == 0) && (self.literal_value >= strict) {
@@ -177,12 +177,12 @@ machine OmegaScalarCompiler::prove_cancel_sub_add_ceiling(
     @mutable self, source: @[u8], state: i32, before: i32,
     sub_arg: i32, add_arg: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32
 ) -> i32 {
-    transition (sub_arg >= 0) && (omega_unsigned_width(self.cell_types[98304 + sub_arg]) > 0) {
+    transition (sub_arg >= 0) && (omega_unsigned_width(self.cell_types[294912 + sub_arg]) > 0) {
         true -> sub_kind(sub_arg, 1, 4)
         _ -> 0
     }
     machine sub_kind(expr: i32, direct: i32, depth: i32) {
-        transition (expr >= 0) && (depth >= 0) && (omega_unsigned_width(self.cell_types[98304 + expr]) > 0) {
+        transition (expr >= 0) && (depth >= 0) && (omega_unsigned_width(self.cell_types[294912 + expr]) > 0) {
             true -> sub_node(expr, direct, depth)
             _ -> 0
         }
@@ -204,8 +204,8 @@ machine OmegaScalarCompiler::prove_cancel_sub_add_ceiling(
         }
     }
     machine sub_cast(expr: i32, direct: i32, depth: i32, inner: i32) {
-        let outer_w: i32 = omega_unsigned_width(self.cell_types[98304 + expr]);
-        let inner_w: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
+        let outer_w: i32 = omega_unsigned_width(self.cell_types[294912 + expr]);
+        let inner_w: i32 = omega_unsigned_width(self.cell_types[294912 + inner]);
         transition (inner >= 0) && (outer_w > 0) && (inner_w > 0) && (outer_w >= inner_w) {
             true -> sub_kind(inner, direct, depth - 1)
             _ -> 0
@@ -222,7 +222,7 @@ machine OmegaScalarCompiler::prove_cancel_sub_add_ceiling(
             ((self.stable_predicate(state, srow.left) == 1) && (self.stable_predicate(state, srow.right) == 1)) ||
             ((direct == 1) &&
              (self.stable_predicate(state, srow.right) == 1) &&
-             (omega_carrier_fits_ceiling(omega_unsigned_width(self.cell_types[98304 + srow.left]), maximum, cap_high) == 1)) {
+             (omega_carrier_fits_ceiling(omega_unsigned_width(self.cell_types[294912 + srow.left]), maximum, cap_high) == 1)) {
             true -> match_add(srow, add_arg)
             _ -> 0
         }
@@ -242,8 +242,8 @@ machine OmegaScalarCompiler::prove_cancel_sub_add_ceiling(
         }
     }
     machine check_add_cast(srow: OmegaBinaryExpressionSyntax, cand: i32, inner: i32) {
-        transition (inner >= 0) && (omega_unsigned_width(self.cell_types[98304 + cand]) > 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + inner]) > 0) &&
+        transition (inner >= 0) && (omega_unsigned_width(self.cell_types[294912 + cand]) > 0) &&
+            (omega_unsigned_width(self.cell_types[294912 + inner]) > 0) &&
             ((self.same_unsigned_value(srow.right, inner) == 1) ||
              (self.same_sum_operand(state, srow.right, inner) == 1) ||
              (self.same_unsigned_or_place(srow.right, inner) == 1)) {
@@ -327,7 +327,7 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
         }
     }
     machine cast() {
-        transition omega_unsigned_width(self.cell_types[98304 + expression]) > 0 {
+        transition omega_unsigned_width(self.cell_types[294912 + expression]) > 0 {
             true -> self.checked_unsigned_ceiling(state, before, self.value_payloads[expression], depth + 1)
             _ -> -1
         }
@@ -357,7 +357,7 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
         }
     }
     machine subtract_ceiling(row: OmegaBinaryExpressionSyntax) {
-        transition omega_unsigned_width(self.cell_types[98304 + expression]) > 0 {
+        transition omega_unsigned_width(self.cell_types[294912 + expression]) > 0 {
             true -> subtract_cap(row, self.checked_unsigned_ceiling(state, before, row.left, depth + 1))
             _ -> -1
         }
@@ -381,13 +381,13 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
         }
     }
     machine formal(slot: i32) {
-        transition (slot >= 0) && (slot < 65536) {
+        transition (slot >= 0) && (slot < 262144) {
             true -> bounds(slot, 0, -1, 0, -1)
             _ -> subword_formal(self.place_roots[expression], self.place_types[expression])
         }
     }
     machine subword_formal(root: i32, kind: i32) {
-        transition (root >= 0) && (root < 65536) && (omega_unsigned_width(kind) > 0) &&
+        transition (root >= 0) && (root < 262144) && (omega_unsigned_width(kind) > 0) &&
             (self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0) &&
             (self.place_indirect[expression] == 0) && (self.immutable_integer_cell(state, root, kind) == 1) {
             true -> bounds(root, 0, -1, 0, -1)
@@ -395,9 +395,9 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
         }
     }
     machine local_place(root: i32) {
-        transition (root >= 65536) && (root < 81920) && (self.place_fields[expression] < 0) &&
+        transition (root >= 262144) && (root < 278528) && (self.place_fields[expression] < 0) &&
             (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) {
-            true -> local_init(root - 65536, self.parser.local_data_statements[root - 65536])
+            true -> local_init(root - 262144, self.parser.local_data_statements[root - 262144])
             _ -> -1
         }
     }
@@ -408,7 +408,7 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
         }
     }
     machine match_ceiling(row: OmegaExpressionSyntax) {
-        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) && (row.payload1 >= 0) {
+        transition (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) && (row.payload1 >= 0) {
             true -> match_arm(row, row.payload0, -1)
             _ -> -1
         }
