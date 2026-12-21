@@ -374,6 +374,33 @@ fn renaming_preserves_local_storage_subjects_and_swaps_values_simultaneously() {
 }
 
 #[test]
+fn parallel_fit_preserves_the_ordered_budget_across_competing_choices() {
+    let choice = |start: u64, width: u64| {
+        Proposition::Disjunction(
+            (start..start + width)
+                .map(|raw| Proposition::Atom(semantic_vocabulary::PropositionId::new(raw).unwrap()))
+                .collect(),
+        )
+    };
+    let mut choices = vec![choice(1, 2000), choice(3000, 1200), choice(5000, 1200)];
+    for offset in 0..10 {
+        choices.push(choice(7000 + offset * 500, 450));
+    }
+    let input = Proposition::Conjunction(choices);
+    let fit = |workers| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| super::inference::fit_inferred_predicate(None, input.clone()))
+    };
+    let expected = connective(
+        vec![choice(1, 2000), choice(3000, 1200), choice(7000, 450)],
+        true,
+    );
+    assert_eq!(fit(1), expected);
+    assert_eq!(fit(4), expected);
+}
+
+#[test]
 fn fit_inferred_predicate_drops_oversized_disjunction_and_keeps_common_facts() {
     use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 

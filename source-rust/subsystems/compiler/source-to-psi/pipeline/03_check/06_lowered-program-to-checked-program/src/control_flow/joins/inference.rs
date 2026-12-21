@@ -527,10 +527,47 @@ pub(crate) fn fit_inferred_predicate(
         }
         selected
     };
-    for disj in disjunctions {
-        kept.push(disj);
-        if !slice_fits(&kept) {
-            kept.pop();
+    // With a reused argument, each preceding join can contribute a
+    // separate tree. Once the retained prefix fills the budget, almost
+    // every remaining tree fails against that same prefix. Check a batch
+    // against the frozen prefix and release rejected trees on the workers.
+    // A success must still fit after earlier successes in the batch.
+    let mut pending_choices = disjunctions.into_iter();
+    for choice in pending_choices.by_ref() {
+        kept.push(choice);
+        if slice_fits(&kept) {
+            break;
+        }
+        kept.pop();
+    }
+    if pending_choices.len() >= 8 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        let prefix = kept.len();
+        let possible: Vec<_> = pending_choices
+            .collect::<Vec<_>>()
+            .into_par_iter()
+            .filter(|choice| {
+                proof_admission::check_predicate_evaluation_size(
+                    base.into_iter()
+                        .chain(kept.iter())
+                        .chain(std::iter::once(choice))
+                        .chain(slack.iter()),
+                )
+                .is_ok()
+            })
+            .collect();
+        for choice in possible {
+            kept.push(choice);
+            if kept.len() > prefix + 1 && !slice_fits(&kept) {
+                kept.pop();
+            }
+        }
+    } else {
+        for choice in pending_choices {
+            kept.push(choice);
+            if !slice_fits(&kept) {
+                kept.pop();
+            }
         }
     }
     // Verify exact final size and depth after wrapping in `Conjunction`.
