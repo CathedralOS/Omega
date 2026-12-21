@@ -11,9 +11,9 @@ use semantic_vocabulary::{
 };
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue, TerminalStorageContents,
+    TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
+    TerminalEffectResult, TerminalImportAdapter, TerminalImportSignature, TerminalProgram,
+    TerminalScalarValue, TerminalStorageContents,
 };
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
@@ -199,14 +199,12 @@ impl TerminalEffectHandler for CIntegerWordImport {
         }
     }
 
-    handle_effect_requires_dispatch!("a C int function requires exact typed result dispatch");
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage) = memory.into_buffers()?;
         let invalid = super::super::refusal(
             "C int function arguments do not match the expected integer signature",
         );

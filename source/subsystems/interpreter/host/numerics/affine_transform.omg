@@ -263,7 +263,7 @@ public machine admit_affine_transform(
     }
 }
 
-// Mirrors `AffineTransformImport::handle_effect_result` (`affine_transform.rs:67-109`).
+// Mirrors `AffineTransformImport::handle_effect`.
 public machine handle_affine_transform_effect(
     adapter: AffineTransformImport,
     effect_input: AffineEffectInput

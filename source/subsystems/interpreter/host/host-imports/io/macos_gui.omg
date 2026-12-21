@@ -852,7 +852,7 @@ machine check_slot_zero(
     }
 }
 
-// Mirrors `MacosGuiImport::handle_effect_with_buffers` pre-dispatch host/storage/operand validation.
+// Mirrors `MacosGuiImport::handle_effect` pre-dispatch host/storage/operand validation.
 public machine validate_macos_gui_execution_call(
     is_macos_host: bool8,
     operation: u8,

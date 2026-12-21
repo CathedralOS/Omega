@@ -13,10 +13,10 @@ use semantic_vocabulary::{
 use std::rc::Rc;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalInvocationScalar, TerminalOriginalScalarBackings,
-    TerminalOriginalStorageRequest, TerminalProgram, TerminalScalarBacking, TerminalScalarValue,
+    TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
+    TerminalImportAdapter, TerminalImportSignature, TerminalInvocationScalar,
+    TerminalOriginalScalarBackings, TerminalOriginalStorageRequest, TerminalProgram,
+    TerminalScalarBacking, TerminalScalarValue,
 };
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
@@ -172,14 +172,12 @@ impl TerminalEffectHandler for CStringLengthImport {
         Ok(vec![vec![backing]])
     }
 
-    handle_effect_requires_dispatch!("strlen needs captured storage and typed completion");
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, buffers) = memory.into_buffers()?;
         let invalid = super::super::refusal(
             "strlen invocation differs from its admitted storage/ABI contract",
         );

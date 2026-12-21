@@ -51,9 +51,7 @@ pub use storage_observation::{
 use semantic_vocabulary::BoundaryMachineId;
 use terminal_work::ExecutionMeter;
 
-use crate::boundary::effects::byte_buffers::TerminalBoundaryByteBuffer;
 use crate::boundary::effects::results::TerminalEffectResult;
-use crate::boundary::effects::storage_inputs::TerminalBoundaryStorageBuffer;
 use crate::boundary::effects::{TerminalEffect, TerminalEffectHandler, TerminalEffectRejection};
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::results::TerminalExecutionStatus;
@@ -1051,43 +1049,12 @@ impl TerminalEffectHandler for ImportDispatch<'_, '_> {
             .is_some_and(|binding| binding.adapter.uses_wasm_guest_memory(boundary))
     }
 
-    fn handle_effect_with_wasm_memory(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        guest_memory: &mut dyn crate::TerminalGuestMemory,
+        memory: crate::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        self.adapter_for(effect)?
-            .handle_effect_with_wasm_memory(effect, guest_memory)
-    }
-
-    fn handle_effect_with_buffers(
-        &mut self,
-        effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
-    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        self.adapter_for(effect)?
-            .handle_effect_with_buffers(effect, byte_buffers, storage_buffers)
-    }
-
-    fn handle_effect(&mut self, effect: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
-        self.adapter_for(effect)?.handle_effect(effect)
-    }
-
-    fn handle_effect_with_byte_buffers(
-        &mut self,
-        effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        self.adapter_for(effect)?
-            .handle_effect_with_byte_buffers(effect, byte_buffers)
-    }
-
-    fn handle_effect_result(
-        &mut self,
-        effect: &TerminalEffect,
-    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        self.adapter_for(effect)?.handle_effect_result(effect)
+        self.adapter_for(effect)?.handle_effect(effect, memory)
     }
 }
 

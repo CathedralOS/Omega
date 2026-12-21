@@ -7,9 +7,9 @@ use std::rc::Rc;
 use language_core::sealed_intrinsics::WasmOperation;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalScalarValue, TerminalStorageContents,
+    TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
+    TerminalEffectResult, TerminalImportAdapter, TerminalImportSignature, TerminalScalarValue,
+    TerminalStorageContents,
 };
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryMachineResult};
 
@@ -158,18 +158,12 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
         }
     }
 
-    fn handle_effect(&mut self, _effect: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
-        Err(TerminalEffectRejection::new(
-            "wasm intrinsic requires typed dispatch",
-        ))
-    }
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage) = memory.into_buffers()?;
         if !byte_buffers.is_empty() {
             return Err(TerminalEffectRejection::new(
                 "wasm intrinsic expects no byte buffers",
@@ -795,7 +789,10 @@ mod tests {
         };
         assert!(
             import
-                .handle_effect_with_buffers(&wrong_boundary_effect, &mut [], &mut [])
+                .handle_effect(
+                    &wrong_boundary_effect,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
 
@@ -820,7 +817,10 @@ mod tests {
             result: BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into()),
         };
         let bytes_error = import
-            .handle_effect_with_buffers(&non_null_bytes_effect, &mut [], &mut [])
+            .handle_effect(
+                &non_null_bytes_effect,
+                terminal_interpreter::TerminalEffectMemory::empty(),
+            )
             .unwrap_err();
         assert!(
             format!("{bytes_error:?}").contains("byte sequence"),
@@ -846,7 +846,10 @@ mod tests {
             result: BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into()),
         };
         let storage_error = import
-            .handle_effect_with_buffers(&none_bytes_effect, &mut [], &mut [])
+            .handle_effect(
+                &none_bytes_effect,
+                terminal_interpreter::TerminalEffectMemory::empty(),
+            )
             .unwrap_err();
         assert!(
             format!("{storage_error:?}").contains("structural word argument"),
@@ -882,7 +885,10 @@ mod tests {
         };
         assert!(
             grow_import
-                .handle_effect_with_buffers(&wrong_carrier_effect, &mut [], &mut [])
+                .handle_effect(
+                    &wrong_carrier_effect,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
     }

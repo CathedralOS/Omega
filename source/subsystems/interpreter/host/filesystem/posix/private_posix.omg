@@ -641,7 +641,7 @@ public machine select_private_posix_import(
     select_confined_posix_import(policy, target_profile, |fs_core|::TARGET_OTHER, object_or_install_name, symbol_name, version_name)
 }
 
-// Mirrors `ConfinedPosixLibcImport::handle_effect_with_buffers` dispatch gating:
+// Mirrors `ConfinedPosixLibcImport::handle_effect` dispatch gating:
 // requires the invocation-scoped `posix_errno` cell, permits Linux `realpath`
 // and `__errno_location` for private or mapped Linux hosts, and restricts all
 // Darwin operations to private namespaces.

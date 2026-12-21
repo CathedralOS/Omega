@@ -12,7 +12,11 @@ use terminal_work::WorkMeter;
 struct NoEffects;
 
 impl TerminalEffectHandler for NoEffects {
-    fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+    fn handle_effect(
+        &mut self,
+        _: &TerminalEffect,
+        _: crate::TerminalEffectMemory<'_>,
+    ) -> Result<crate::TerminalEffectResult, TerminalEffectRejection> {
         panic!("unexpected effect in unit call")
     }
 }

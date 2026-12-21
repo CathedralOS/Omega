@@ -581,12 +581,6 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         Ok(false)
     }
 
-    fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
-        Err(TerminalEffectRejection::new(
-            "Build requests require result-aware dispatch",
-        ))
-    }
-
     fn storage_requirements(
         &self,
         boundary: semantic_vocabulary::BoundaryMachineId,
@@ -609,32 +603,36 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         }
     }
 
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        bytes: &mut [terminal_interpreter::TerminalBoundaryByteBuffer],
-        storage: &mut [terminal_interpreter::TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (bytes, storage) = memory.into_buffers()?;
         crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
-        let action = self
+        let refuse = TerminalEffectRejection::new;
+        let TerminalEffect::BoundaryCall {
+            arguments,
+            structural_arguments,
+            byte_sequence_arguments,
+            result,
+            ..
+        } = effect
+        else {
+            return Err(refuse("not a Build request effect"));
+        };
+        let call = self
             .host
             .calls
             .iter()
             .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
-            .map(|call| call.action);
-        if action == Some(Operation::LaunchProgram) {
+            .ok_or_else(|| refuse("Build request has no source-issued protocol call"))?;
+        if call.action == Operation::LaunchProgram {
             if !bytes.is_empty() {
                 return Err(TerminalEffectRejection::new(
                     "program arguments may only borrow immutable byte views",
                 ));
             }
-            let TerminalEffect::BoundaryCall {
-                byte_sequence_arguments,
-                ..
-            } = effect
-            else {
-                return Err(TerminalEffectRejection::new("not a Build request effect"));
-            };
             let path = byte_sequence_arguments
                 .first()
                 .and_then(Option::as_deref)
@@ -647,20 +645,10 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 .run(path, storage, &self.host.filesystem)
                 .map_err(TerminalEffectRejection::new);
         }
-        if action == Some(Operation::DelegateProgram) {
-            let refuse = TerminalEffectRejection::new;
+        if call.action == Operation::DelegateProgram {
             if !bytes.is_empty() {
                 return Err(refuse("program delegation paths must be immutable"));
             }
-            let TerminalEffect::BoundaryCall {
-                arguments,
-                structural_arguments,
-                result,
-                ..
-            } = effect
-            else {
-                return Err(refuse("not a Build request effect"));
-            };
             if !arguments.is_empty()
                 || structural_arguments.len() != 3
                 || structural_arguments.first() != Some(&self.host.original)
@@ -696,7 +684,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             }
             return Ok(TerminalEffectResult::Structural(marker));
         }
-        if action == Some(Operation::ReceiveDatagram) {
+        if call.action == Operation::ReceiveDatagram {
             let [buffer] = bytes else {
                 return Err(TerminalEffectRejection::new(
                     "datagram receive needs one writable byte window",
@@ -717,31 +705,6 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 "unexpected storage in a Build request",
             ));
         }
-        self.handle_effect_result(effect)
-    }
-
-    fn handle_effect_result(
-        &mut self,
-        effect: &TerminalEffect,
-    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
-        let refuse = TerminalEffectRejection::new;
-        let TerminalEffect::BoundaryCall {
-            arguments,
-            structural_arguments,
-            byte_sequence_arguments,
-            result,
-            ..
-        } = effect
-        else {
-            return Err(refuse("not a Build request effect"));
-        };
-        let call = self
-            .host
-            .calls
-            .iter()
-            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
-            .ok_or_else(|| refuse("Build request has no source-issued protocol call"))?;
         if call.action == Operation::SendDatagram {
             let ([], [_], [Some(bytes)], terminal_psi::BoundaryMachineResult::Scalar(result)) = (
                 arguments.as_slice(),

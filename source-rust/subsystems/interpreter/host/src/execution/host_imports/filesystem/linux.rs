@@ -523,10 +523,6 @@ enum Staged<'layout> {
 }
 
 impl TerminalEffectHandler for LinuxFilesystemImport {
-    handle_effect_requires_dispatch!(
-        "Linux filesystem entry requires authenticated buffer dispatch"
-    );
-
     fn storage_requirements(
         &self,
         boundary: semantic_vocabulary::BoundaryMachineId,
@@ -542,12 +538,12 @@ impl TerminalEffectHandler for LinuxFilesystemImport {
         }
     }
 
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        bytes: &mut [TerminalBoundaryByteBuffer],
-        buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (bytes, buffers) = memory.into_buffers()?;
         let invalid =
             || rejection("Linux filesystem invocation differs from its admitted signature");
         self.authority.map_err(rejection)?;

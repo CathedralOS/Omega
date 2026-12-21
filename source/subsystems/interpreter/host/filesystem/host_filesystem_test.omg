@@ -951,7 +951,7 @@ public machine test_confined_mapped_posix_admission_and_errno_cell()
     );
     require_true(priv_darwin_rp.matched && priv_darwin_rp.operation == |fs_priv|::PRIVATE_POSIX_OP_REALPATH_DARWIN);
 
-    // Dispatch gating mirrors `ConfinedPosixLibcImport::handle_effect_with_buffers`.
+    // Dispatch gating mirrors `ConfinedPosixLibcImport::handle_effect`.
     require_true(|fs_priv|::can_dispatch_confined_posix_op(mapped_policy, |fs_core|::TARGET_LINUX_X64, |fs_priv|::PRIVATE_POSIX_OP_ERRNO));
     require_true(|fs_priv|::can_dispatch_confined_posix_op(mapped_policy, |fs_core|::TARGET_LINUX_ARM64, |fs_priv|::PRIVATE_POSIX_OP_REALPATH_LINUX));
     require_true(!|fs_priv|::can_dispatch_confined_posix_op(mapped_policy, |fs_core|::TARGET_MACOS_ARM64, |fs_priv|::PRIVATE_POSIX_OP_REALPATH_LINUX));

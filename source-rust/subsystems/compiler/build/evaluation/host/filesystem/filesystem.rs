@@ -352,26 +352,12 @@ impl TerminalEffectHandler for FilesystemAdapter {
         }
     }
 
-    fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
-        Err(TerminalEffectRejection::new(
-            "Build filesystem requires result-aware dispatch",
-        ))
-    }
-
-    fn handle_effect_result(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        self.dispatch(effect, &mut [], &[])
-            .map_err(TerminalEffectRejection::new)
-    }
-
-    fn handle_effect_with_buffers(
-        &mut self,
-        effect: &TerminalEffect,
-        buffers: &mut [TerminalBoundaryByteBuffer],
-        storage: &mut [terminal_interpreter::TerminalBoundaryStorageBuffer],
-    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (buffers, storage) = memory.into_buffers()?;
         self.dispatch(effect, buffers, storage)
             .map_err(TerminalEffectRejection::new)
     }

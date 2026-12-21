@@ -191,7 +191,11 @@ fn a_token_free_poll_can_run_on_zero_initialized_supplied_storage() {
         fn handle_effect(
             &mut self,
             _: &terminal_interpreter::TerminalEffect,
-        ) -> Result<(), terminal_interpreter::TerminalEffectRejection> {
+            _: terminal_interpreter::TerminalEffectMemory<'_>,
+        ) -> Result<
+            terminal_interpreter::TerminalEffectResult,
+            terminal_interpreter::TerminalEffectRejection,
+        > {
             panic!("a private atomic load must not request a host effect")
         }
     }

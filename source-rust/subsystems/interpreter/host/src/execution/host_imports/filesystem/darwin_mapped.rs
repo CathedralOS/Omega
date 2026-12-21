@@ -13,14 +13,15 @@ use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 use target::TargetProfile;
 use target_vocabulary::NormalizedForeignCallBinding;
 #[cfg(target_os = "macos")]
+use terminal_interpreter::TerminalBoundaryStorageBuffer;
+#[cfg(target_os = "macos")]
 use terminal_interpreter::{
     TerminalAggregateValue, TerminalReferencePayload, TerminalReferenceResult,
     TerminalReferenceScalarBacking, TerminalScalarBacking, TerminalScalarValue,
 };
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram,
+    TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
+    TerminalImportAdapter, TerminalImportSignature, TerminalProgram,
 };
 use terminal_psi::BoundaryMachineDeclaration;
 #[cfg(target_os = "macos")]
@@ -607,16 +608,12 @@ impl TerminalEffectHandler for DarwinFilesystemImport {
         }
     }
 
-    handle_effect_requires_dispatch!(
-        "Darwin mapped filesystem entry requires authenticated buffer dispatch"
-    );
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        bytes: &mut [TerminalBoundaryByteBuffer],
-        buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (bytes, buffers) = memory.into_buffers()?;
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (effect, bytes, buffers);

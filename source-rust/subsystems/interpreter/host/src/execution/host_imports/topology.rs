@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use target::{ForeignLocatorCandidate, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+    TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
+    TerminalEffectResult, TerminalImportAdapter, TerminalImportSignature, TerminalProgram,
+    TerminalScalarValue,
 };
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
@@ -636,16 +636,12 @@ impl TerminalEffectHandler for SystemTopologyImport {
         }
     }
 
-    handle_effect_requires_dispatch!(
-        "CPU topology / QoS import requires authenticated buffer dispatch"
-    );
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         let invalid =
             super::refusal("CPU topology / QoS arguments do not match the expected signature");
         let call = super::call_operands(effect, invalid)?;
@@ -1186,23 +1182,28 @@ mod tests {
         // Positive: admitted _SC_NPROCESSORS_ONLN (58) succeeds.
         assert!(
             handler
-                .handle_effect_with_buffers(&make_effect(58, Vec::new()), &mut [], &mut [])
+                .handle_effect(
+                    &make_effect(58, Vec::new()),
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_ok()
         );
         // Negative: out-of-range i32 value rejected by `admits`.
         assert!(
             handler
-                .handle_effect_with_buffers(
+                .handle_effect(
                     &make_effect(i128::from(i32::MAX) + 1, Vec::new()),
-                    &mut [],
-                    &mut [],
+                    terminal_interpreter::TerminalEffectMemory::empty()
                 )
                 .is_err()
         );
         // Negative: unexpected byte_sequence_arguments rejected.
         assert!(
             handler
-                .handle_effect_with_buffers(&make_effect(58, vec![None]), &mut [], &mut [])
+                .handle_effect(
+                    &make_effect(58, vec![None]),
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
     }

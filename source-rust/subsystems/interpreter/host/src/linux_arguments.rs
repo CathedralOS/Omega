@@ -285,16 +285,12 @@ struct LinuxArgumentsImportAdapter {
 }
 
 impl TerminalEffectHandler for LinuxArgumentsImportAdapter {
-    fn handle_effect(&mut self, _effect: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
-        Err(TerminalEffectRejection::new(
-            "ProcessArguments requires a value-returning effect",
-        ))
-    }
-
-    fn handle_effect_result(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        memory.require_empty()?;
         self.args.handle_boundary_call(
             &self.expected_root,
             self.count_boundary,

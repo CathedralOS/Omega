@@ -16,9 +16,9 @@ use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerVa
 use target::{ForeignLocatorCandidate, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+    TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
+    TerminalEffectResult, TerminalImportAdapter, TerminalImportSignature, TerminalProgram,
+    TerminalScalarValue,
 };
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, ByteSequenceCarrier,
@@ -399,14 +399,12 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
         }
     }
 
-    handle_effect_requires_dispatch!("Windows stdio import requires authenticated buffer dispatch");
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         let invalid =
             super::super::refusal("Windows stdio operands differ from the installed contract");
         let call = super::super::call_operands(effect, invalid)?;
@@ -854,7 +852,7 @@ mod tests {
         };
         assert!(
             adapter
-                .handle_effect_with_buffers(&effect, &mut [], &mut [])
+                .handle_effect(&effect, terminal_interpreter::TerminalEffectMemory::empty())
                 .is_err()
         );
         let (stdout, stderr) = output.snapshot().unwrap();

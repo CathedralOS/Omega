@@ -5,10 +5,8 @@
 // scalar, or structural loans (via `byte_buffers`, `scalar_loans`, and
 // `storage_inputs`), validate `scalar_requires` (via `boundary_predicates`),
 // and dispatch a `TerminalEffect` to the host's `TerminalEffectHandler`. The
-// handler trait layers default fallbacks from `handle_effect_with_buffers` down
-// to `handle_effect_with_byte_buffers`, `handle_effect_result`, and finally
-// `handle_effect`, rejecting any call that supplies buffers or structural
-// results the handler does not implement.
+// handler receives either staged byte and storage loans or a guest memory view.
+// Each invocation produces one explicit result or rejection.
 //
 // On return, we check normal responses against `scalar_ensures` and
 // `normal_qualifications`, validate crash causes against `crash_outcome`, and
@@ -105,6 +103,57 @@ pub trait TerminalGuestMemory {
     fn write_bytes(&mut self, address: u64, bytes: &[u8]) -> Result<bool, TerminalEffectRejection>;
 }
 
+/// Memory made available for the duration of one host effect. A Wasm
+/// linear-memory view and staged boundary loans are mutually exclusive.
+pub enum TerminalEffectMemory<'a> {
+    Buffers {
+        bytes: &'a mut [TerminalBoundaryByteBuffer],
+        storage: &'a mut [TerminalBoundaryStorageBuffer],
+    },
+    Wasm(&'a mut dyn TerminalGuestMemory),
+}
+
+impl<'a> TerminalEffectMemory<'a> {
+    pub fn empty() -> Self {
+        Self::Buffers {
+            bytes: &mut [],
+            storage: &mut [],
+        }
+    }
+
+    pub fn into_buffers(
+        self,
+    ) -> Result<
+        (
+            &'a mut [TerminalBoundaryByteBuffer],
+            &'a mut [TerminalBoundaryStorageBuffer],
+        ),
+        TerminalEffectRejection,
+    > {
+        match self {
+            Self::Buffers { bytes, storage } => Ok((bytes, storage)),
+            Self::Wasm(_) => Err(TerminalEffectRejection::new(
+                "handler does not accept guest linear memory",
+            )),
+        }
+    }
+
+    pub fn require_empty(self) -> Result<(), TerminalEffectRejection> {
+        let (bytes, storage) = self.into_buffers()?;
+        if !storage.is_empty() {
+            return Err(TerminalEffectRejection::new(
+                "handler does not support boundary storage loans",
+            ));
+        }
+        if !bytes.is_empty() {
+            return Err(TerminalEffectRejection::new(
+                "handler does not support mutable boundary byte buffers",
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub trait TerminalEffectHandler {
     /// Requests cancellation of an operation whose guest was discarded.
     /// Returns `Settled` only once the provider confirms it can no longer
@@ -179,61 +228,11 @@ pub trait TerminalEffectHandler {
         false
     }
 
-    fn handle_effect(&mut self, effect: &TerminalEffect) -> Result<(), TerminalEffectRejection>;
-
-    fn handle_effect_with_wasm_memory(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        _guest_memory: &mut dyn TerminalGuestMemory,
-    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        self.handle_effect_result(effect)
-    }
-
-    fn handle_effect_with_buffers(
-        &mut self,
-        effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
-    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        if !storage_buffers.is_empty() {
-            return Err(TerminalEffectRejection::new(
-                "handler does not support boundary storage loans",
-            ));
-        }
-        self.handle_effect_with_byte_buffers(effect, byte_buffers)
-    }
-
-    fn handle_effect_with_byte_buffers(
-        &mut self,
-        effect: &TerminalEffect,
-        buffers: &mut [TerminalBoundaryByteBuffer],
-    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        if !buffers.is_empty() {
-            return Err(TerminalEffectRejection::new(
-                "handler does not support mutable boundary byte buffers",
-            ));
-        }
-        self.handle_effect_result(effect)
-    }
-
-    fn handle_effect_result(
-        &mut self,
-        effect: &TerminalEffect,
-    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        if matches!(
-            effect,
-            TerminalEffect::BoundaryCall {
-                result: BoundaryMachineResult::Structural(_),
-                ..
-            }
-        ) {
-            return Err(TerminalEffectRejection::new(
-                "handler does not supply structural boundary results",
-            ));
-        }
-        self.handle_effect(effect)?;
-        Ok(TerminalEffectResult::Unit)
-    }
+        memory: TerminalEffectMemory<'_>,
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

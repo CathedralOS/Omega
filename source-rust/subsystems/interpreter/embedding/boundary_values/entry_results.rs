@@ -301,7 +301,12 @@ pub(crate) mod tests {
 
     struct NoEffects;
     impl TerminalEffectHandler for NoEffects {
-        fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+        fn handle_effect(
+            &mut self,
+            _: &TerminalEffect,
+            memory: crate::TerminalEffectMemory<'_>,
+        ) -> Result<crate::TerminalEffectResult, TerminalEffectRejection> {
+            memory.require_empty()?;
             Err(TerminalEffectRejection::new("unexpected effect"))
         }
     }

@@ -934,7 +934,7 @@ public machine admit_linux_filesystem_import(
     }
 }
 
-// Mirrors `LinuxFilesystemImport::handle_effect_with_buffers` scalar operand
+// Mirrors `LinuxFilesystemImport::handle_effect` scalar operand
 // validation (i32 bounds on Directory/Descriptor, zero check on NullAddress)
 // and `LinuxFilesystemImport::result` carrier admission check.
 public machine validate_linux_scalar_operand(

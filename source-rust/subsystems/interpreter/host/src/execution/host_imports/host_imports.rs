@@ -44,17 +44,6 @@ macro_rules! import_signature_via_clone {
     };
 }
 
-macro_rules! handle_effect_requires_dispatch {
-    ($message:literal) => {
-        handle_effect_requires_dispatch!(TerminalEffectRejection::new($message));
-    };
-    ($rejection:expr) => {
-        fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
-            Err($rejection)
-        }
-    };
-}
-
 #[path = "clock/clock.rs"]
 pub(super) mod clock;
 mod embedding;

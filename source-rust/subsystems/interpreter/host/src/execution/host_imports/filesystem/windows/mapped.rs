@@ -14,10 +14,11 @@ use semantic_vocabulary::{
 #[cfg(windows)]
 use target::TargetProfile;
 use target_vocabulary::NormalizedForeignCallBinding;
+#[cfg(windows)]
+use terminal_interpreter::TerminalBoundaryStorageBuffer;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+    TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
+    TerminalImportAdapter, TerminalImportSignature, TerminalProgram, TerminalScalarValue,
 };
 #[cfg(windows)]
 use terminal_interpreter::{
@@ -529,7 +530,7 @@ pub(in super::super::super) struct WindowsFilesystemImport {
     #[cfg(windows)]
     open_relative_fields: Option<OpenRelativeFields>, // Resolved once at admission for `NtOpenFile` object-attributes decoding.
     #[cfg(windows)]
-    pending_open_relative: Option<PendingOpenRelative>, // Stashed by `prepare_original_storage` and consumed in `handle_effect_with_buffers`.
+    pending_open_relative: Option<PendingOpenRelative>, // Stashed by `prepare_original_storage` and consumed in `handle_effect`.
     context: FilesystemContext,
 }
 
@@ -679,10 +680,6 @@ impl TerminalImportAdapter for WindowsFilesystemImport {
 }
 
 impl TerminalEffectHandler for WindowsFilesystemImport {
-    handle_effect_requires_dispatch!(
-        "Windows filesystem entry requires authenticated buffer dispatch"
-    );
-
     fn storage_requirements(
         &self,
         boundary: semantic_vocabulary::BoundaryMachineId,
@@ -735,12 +732,12 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
         Ok(backings)
     }
 
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        bytes: &mut [TerminalBoundaryByteBuffer],
-        buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (bytes, buffers) = memory.into_buffers()?;
         #[cfg(not(windows))]
         {
             let _ = (effect, bytes, buffers);

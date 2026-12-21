@@ -8,9 +8,8 @@ use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerVa
 use target::TargetProfile;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+    TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
+    TerminalImportAdapter, TerminalImportSignature, TerminalProgram, TerminalScalarValue,
 };
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryParameterKind};
 
@@ -226,14 +225,12 @@ impl TerminalImportAdapter for VirtualMemoryImport {
 }
 
 impl TerminalEffectHandler for VirtualMemoryImport {
-    handle_effect_requires_dispatch!("virtual-memory operation requires exact typed dispatch");
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage) = memory.into_buffers()?;
         let invalid = refusal("virtual-memory arguments differ from OS ABI contract");
         let call = call_operands(effect, invalid)?;
         if *call.boundary != self.boundary
@@ -561,7 +558,10 @@ mod tests {
             value: IntegerValue::Signed(addr),
             ..
         }) = linux_mmap
-            .handle_effect_with_buffers(&mmap_effect, &mut [], &mut [])
+            .handle_effect(
+                &mmap_effect,
+                terminal_interpreter::TerminalEffectMemory::empty(),
+            )
             .unwrap()
         else {
             panic!("expected signed address");
@@ -579,7 +579,7 @@ mod tests {
                 value: IntegerValue::Signed(rc),
                 ..
             }) = linux_munmap
-                .handle_effect_with_buffers(&eff, &mut [], &mut [])
+                .handle_effect(&eff, terminal_interpreter::TerminalEffectMemory::empty())
                 .unwrap()
             else {
                 panic!("expected signed status");
@@ -597,7 +597,7 @@ mod tests {
                 value: IntegerValue::Signed(rc),
                 ..
             }) = darwin_munmap
-                .handle_effect_with_buffers(&eff, &mut [], &mut [])
+                .handle_effect(&eff, terminal_interpreter::TerminalEffectMemory::empty())
                 .unwrap()
             else {
                 panic!("expected signed status");
@@ -612,7 +612,10 @@ mod tests {
         );
         assert!(
             linux_munmap
-                .handle_effect_with_buffers(&partial_eff, &mut [], &mut [])
+                .handle_effect(
+                    &partial_eff,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
 
@@ -625,7 +628,10 @@ mod tests {
             value: IntegerValue::Signed(rc),
             ..
         }) = win_free
-            .handle_effect_with_buffers(&null_free, &mut [], &mut [])
+            .handle_effect(
+                &null_free,
+                terminal_interpreter::TerminalEffectMemory::empty(),
+            )
             .unwrap()
         else {
             panic!("expected signed BOOL");
@@ -639,7 +645,10 @@ mod tests {
         );
         assert!(
             linux_munmap
-                .handle_effect_with_buffers(&extra_eff, &mut [], &mut [])
+                .handle_effect(
+                    &extra_eff,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
         let wrong_type_eff = call_effect(
@@ -648,7 +657,10 @@ mod tests {
         );
         assert!(
             linux_munmap
-                .handle_effect_with_buffers(&wrong_type_eff, &mut [], &mut [])
+                .handle_effect(
+                    &wrong_type_eff,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
 
@@ -662,7 +674,10 @@ mod tests {
         }
         assert!(
             linux_munmap
-                .handle_effect_with_buffers(&wrong_boundary_eff, &mut [], &mut [])
+                .handle_effect(
+                    &wrong_boundary_eff,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
         let mut extra_bytes_eff = call_effect(
@@ -678,7 +693,10 @@ mod tests {
         }
         assert!(
             linux_munmap
-                .handle_effect_with_buffers(&extra_bytes_eff, &mut [], &mut [])
+                .handle_effect(
+                    &extra_bytes_eff,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
 
@@ -691,7 +709,7 @@ mod tests {
             value: IntegerValue::Signed(rc),
             ..
         }) = linux_munmap
-            .handle_effect_with_buffers(&ok_eff, &mut [], &mut [])
+            .handle_effect(&ok_eff, terminal_interpreter::TerminalEffectMemory::empty())
             .unwrap()
         else {
             panic!("expected signed status");
@@ -699,7 +717,7 @@ mod tests {
         assert_eq!(rc, 0);
         assert!(
             linux_munmap
-                .handle_effect_with_buffers(&ok_eff, &mut [], &mut [])
+                .handle_effect(&ok_eff, terminal_interpreter::TerminalEffectMemory::empty())
                 .is_err()
         );
     }

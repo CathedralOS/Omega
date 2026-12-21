@@ -485,8 +485,14 @@ in their suspended owner's frame while callees, successors, and stored
 references borrow them without copying. Stricter host checks apply only when an
 external adapter receives a payload buffer.
 
-`TerminalEffectHandler::storage_arguments` requests structural arguments, and
-`handle_effect_with_buffers` delivers `TerminalBoundaryStorageBuffer` values
+`TerminalEffectHandler::handle_effect` receives the effect and a
+`TerminalEffectMemory` view for the duration of the call. It returns one
+`TerminalEffectResult` or a rejection. Port writes require `Unit`. Scalar-only
+handlers call `require_empty` to reject staged loans and guest memory.
+Wasm imports receive `Wasm` only when no loans are staged.
+
+`TerminalEffectHandler::storage_requirements` requests structural arguments.
+`TerminalEffectMemory::Buffers` delivers `TerminalBoundaryStorageBuffer` values
 (primitive endpoint or complete active aggregate, carrying argument index and
 access mode without exposing internal handles) beside byte buffers. Mutable
 replacements stage typed contents; shared borrows cannot replace them. The core
@@ -527,8 +533,8 @@ An initialized bounded byte field can supply an unqualified mutable boundary
 parameter (retaining referent, path, and capacity without making bounded storage
 interchangeable with views) and can pass into Unit helpers as a mutable byte
 view on admitted field-only paths without copying.
-`TerminalEffectHandler::handle_effect_with_byte_buffers` receives pre-call bytes
-and writable buffers: `TerminalBoundaryByteBuffer::bytes_mut` edits in place
+The effect carries pre-call bytes. The accompanying `Buffers` view carries
+writable buffers. `TerminalBoundaryByteBuffer::bytes_mut` edits in place
 without resizing or exposing unused capacity, while `replace` works only on
 whole bounded owners (rejecting ordinary views even at equal length). Loans,
 extents, and responses validate before commit; traces log pre-call bytes and

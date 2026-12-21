@@ -376,7 +376,8 @@ mod instance_containment_tests {
             fn handle_effect(
                 &mut self,
                 _: &crate::TerminalEffect,
-            ) -> Result<(), crate::TerminalEffectRejection> {
+                _: crate::TerminalEffectMemory<'_>,
+            ) -> Result<crate::TerminalEffectResult, crate::TerminalEffectRejection> {
                 panic!("closed program requested a host effect")
             }
         }

@@ -605,17 +605,16 @@ impl terminal_interpreter::TerminalEffectHandler for WasmImportAdapter<'_> {
         boundary == self.boundary
     }
 
-    fn handle_effect(&mut self, _effect: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
-        Err(TerminalEffectRejection::new(
-            "wasm import requires guest memory dispatch",
-        ))
-    }
-
-    fn handle_effect_with_wasm_memory(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        guest_memory: &mut dyn TerminalGuestMemory,
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
+        let terminal_interpreter::TerminalEffectMemory::Wasm(guest_memory) = memory else {
+            return Err(TerminalEffectRejection::new(
+                "wasm import requires guest memory dispatch",
+            ));
+        };
         let TerminalEffect::BoundaryCall {
             site,
             arguments,
@@ -1295,9 +1294,25 @@ mod tests {
             completion_receipts: Vec::new(),
             result: result.clone(),
         };
+        assert!(
+            adapter
+                .handle_effect(
+                    &ok_effect,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
+                .is_err()
+        );
+        assert!(
+            terminal_interpreter::TerminalEffectMemory::Wasm(&mut memory)
+                .into_buffers()
+                .is_err()
+        );
         assert_eq!(
             adapter
-                .handle_effect_with_wasm_memory(&ok_effect, &mut memory)
+                .handle_effect(
+                    &ok_effect,
+                    terminal_interpreter::TerminalEffectMemory::Wasm(&mut memory)
+                )
                 .unwrap(),
             u32_result(1).unwrap()
         );
@@ -1316,7 +1331,10 @@ mod tests {
         };
         assert!(
             adapter
-                .handle_effect_with_wasm_memory(&extra_arg_effect, &mut memory)
+                .handle_effect(
+                    &extra_arg_effect,
+                    terminal_interpreter::TerminalEffectMemory::Wasm(&mut memory)
+                )
                 .is_err()
         );
 
@@ -1331,7 +1349,10 @@ mod tests {
         };
         assert!(
             adapter
-                .handle_effect_with_wasm_memory(&wrong_boundary_effect, &mut memory)
+                .handle_effect(
+                    &wrong_boundary_effect,
+                    terminal_interpreter::TerminalEffectMemory::Wasm(&mut memory)
+                )
                 .is_err()
         );
     }

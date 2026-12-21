@@ -23,10 +23,10 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 use terminal_interpreter::{
-    TerminalAggregateValue, TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer,
-    TerminalBoundaryStorageValue, TerminalCallStorageRequirements, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue, TerminalStorageContents,
+    TerminalAggregateValue, TerminalBoundaryStorageBuffer, TerminalBoundaryStorageValue,
+    TerminalCallStorageRequirements, TerminalEffect, TerminalEffectHandler,
+    TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter, TerminalImportSignature,
+    TerminalProgram, TerminalScalarValue, TerminalStorageContents,
 };
 use terminal_psi::{BoundaryMachineDeclaration, StructuralAccess};
 use terminal_semantics::{CapturedRunResultShape, HostedProgramLauncherShape, RunResultShape};
@@ -1332,14 +1332,12 @@ impl TerminalEffectHandler for ProgramLauncherImport {
         }
     }
 
-    handle_effect_requires_dispatch!("ProgramLauncher requires authenticated buffer dispatch");
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         let invalid =
             super::refusal("ProgramLauncher arguments do not match its declared signature");
         let call = super::call_operands(effect, invalid)?;

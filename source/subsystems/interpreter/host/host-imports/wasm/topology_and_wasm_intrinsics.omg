@@ -967,7 +967,7 @@ public machine wasm_intrinsic_serves_contained_execution(
     alloc_charged && (!has_clock || clock_serves_contained)
 }
 
-// Mirrors `WasmIntrinsicImport::handle_effect_with_buffers` + `read_storage_word`.
+// Mirrors `WasmIntrinsicImport::handle_effect` + `read_storage_word`.
 public machine validate_wasm_intrinsic_effect_buffers(
     kind: u8,
     byte_buffer_count: u64,

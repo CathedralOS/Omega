@@ -51,11 +51,12 @@ impl IntegerDivisionImport {
 import_signature_via_clone!(IntegerDivisionImport, contained: |_adapter| true);
 
 impl TerminalEffectHandler for IntegerDivisionImport {
-    handle_effect_requires_dispatch!("lldiv requires result-aware dispatch");
-    fn handle_effect_result(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        memory.require_empty()?;
         let invalid = super::super::refusal(
             "lldiv arguments or return type do not match the expected signature",
         );

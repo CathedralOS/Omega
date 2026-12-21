@@ -461,7 +461,7 @@ public machine c_integer_word_requires_argument_zero_storage(
     adapter.has_payload_envelope
 }
 
-// Mirrors `CIntegerWordImport::handle_effect_with_buffers` (`c_integer_word.rs:200-272`).
+// Mirrors `CIntegerWordImport::handle_effect`.
 public machine handle_c_integer_word_effect(
     adapter: CIntegerWordImport,
     effect_input: CIntegerWordEffectInput
