@@ -15,6 +15,7 @@ pub enum SelectedInstructionOptimizationError {
     PreAllocation(OptimizedPreAllocationCustodyError),
     StructuralRewrite(StructuralRewriteError),
     InvariantViolation(selected_instructions::SelectedFunctionInvariantError),
+    SimdLowering(crate::simd_lowering_verifier::SimdLoweringViolation),
     UnsupportedComposition,
 }
 
@@ -50,6 +51,7 @@ impl std::fmt::Display for SelectedInstructionOptimizationError {
             | Self::PreAllocation(_)
             | Self::StructuralRewrite(_)
             | Self::InvariantViolation(_)
+            | Self::SimdLowering(_)
             | Self::UnsupportedComposition => {
                 return write!(
                     formatter,
@@ -102,6 +104,7 @@ impl SelectedInstructionOptimizationError {
             | Self::PreAllocation(_)
             | Self::StructuralRewrite(_)
             | Self::InvariantViolation(_)
+            | Self::SimdLowering(_)
             | Self::UnsupportedComposition => None,
         }
     }

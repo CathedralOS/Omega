@@ -208,6 +208,19 @@ fn promotes_deinterleave3_to_interleave4_rgb_without_stack_round_trip() {
         keys.return_i64,
     );
     let out = validate_selected_program(&env, NativeTarget::linux_arm64(), func);
+    simd_lowering_verifier::verify_simd_lowering(
+        &out,
+        NativeTarget::linux_arm64(),
+        simd_lowering_verifier::SimdLoweringRequest {
+            machine: out.machine,
+            required_bits: 128,
+            proof: simd_lowering_verifier::SimdProof::Neon {
+                features: target::Aarch64FeatureSet::BASELINE_AARCH64,
+                allow_composition: false,
+            },
+        },
+    )
+    .unwrap();
     let kinds: Vec<_> = out.blocks[0].instructions.iter().map(|i| i.kind).collect();
     assert!(
         kinds.contains(&SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs),

@@ -281,3 +281,14 @@ Plan instruction counts and graph visit counts have different denominators. A fu
 The `DAG absent` line partitions input operation IDs missing from the output. A machine may have no visits (`unvisited`). Otherwise, an ID may appear in no visit (`never_seen`), appear only in earlier visits (`earlier_visit`), or appear in the final visit. The recorder assigns visit serials before optimization. Replay compares them within each machine even when trace lines arrive out of order.
 
 In that final visit, `final_excluded` counts IDs found only outside graph regions and `final_mixed` counts IDs found both inside and outside. For IDs found only inside regions, `final_empty` requires every region carrying the ID to report an explicit empty graph rewritten to zero bytes. The rest count as `final_other`. Replay checks that these seven counts plus surviving IDs equal the entire input population. These categories locate the last recorded references. Proving why a value became unnecessary still requires evidence from the rewrite that removed it.
+
+## Strict SIMD validation
+
+Use `optimize_selected_instructions_strict` with a `SimdLoweringRequest`
+for each explicit SIMD machine or proved-width kernel. Supply the machine ID,
+proved features and required width even when selection emitted no packed
+operations. The validator checks reachable instructions before the stage
+publishes its result. A scalar memory cycle, missing machine or insufficient
+packed width stops publication. Only a declared NEON composition permits a
+wide request to use 128-bit parts in the same block. The check remains opt-in for
+ordinary optimization while lowering gaps remain.
