@@ -218,19 +218,16 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        let bytes = self.byte_sequence_values.require(&place)?.immutable()?;
-        let length = u64::try_from(bytes.len()).map_err(|_| malformed())?;
+        let home = ByteOwnerHome::Frame {
+            depth: self.call_stack.current(),
+            machine: self.current_machine,
+            place,
+        };
+        let length = u64::try_from(self.byte_owner_bytes(&home)?.len()).map_err(|_| malformed())?;
         if length > capacity {
             return Err(malformed());
         }
-        Ok((
-            MutableByteSequenceStorage::Owned(ByteOwnerHome::Frame {
-                depth: self.call_stack.current(),
-                machine: self.current_machine,
-                place,
-            }),
-            length,
-        ))
+        Ok((MutableByteSequenceStorage::Owned(home), length))
     }
 
     pub(crate) fn byte_sequence_length(
@@ -239,10 +236,8 @@ impl TerminalExecution<'_> {
     ) -> Result<u64, TerminalInterpretError> {
         match crate::engine::custody::verified_structural_place(&self.byte_sequence_values, source)?
         {
-            ByteSequenceBinding::Immutable(view) => {
-                u64::try_from(view.len()).map_err(|_| malformed())
-            }
-            binding @ ByteSequenceBinding::Representation(_) => {
+            binding @ (ByteSequenceBinding::Immutable(_)
+            | ByteSequenceBinding::Representation(_)) => {
                 self.byte_descriptor_length(binding, self.structural_value(source)?)
             }
             ByteSequenceBinding::MutableField { .. }
@@ -588,9 +583,10 @@ mod tests {
             .byte_sequence_values
             .insert(
                 destination,
-                ByteSequenceBinding::Immutable(ByteSequenceView::new(
-                    ByteSequenceStorage::copy(b"abcd", None).unwrap(),
-                )),
+                ByteSequenceBinding::Immutable(
+                    ByteSequenceView::new(ByteSequenceStorage::copy(b"abcd", None).unwrap())
+                        .with_descriptor_home(args[0].clone()),
+                ),
             )
             .unwrap();
         let index_id = ValueId::new(1).unwrap();

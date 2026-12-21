@@ -187,7 +187,7 @@ impl TerminalExecution<'_> {
                         descriptor_home: None,
                     }
                 } else {
-                    ByteSequenceBinding::Immutable(bytes.clone())
+                    ByteSequenceBinding::Immutable(bytes.clone().with_descriptor_home(root.clone()))
                 };
                 if self.byte_sequence_values.contains_key(&parameter.place)
                     || descriptors.insert(parameter.place, binding)?.is_some()

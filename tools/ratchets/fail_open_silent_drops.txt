@@ -190,7 +190,6 @@
 1 source-rust/subsystems/interpreter/instructions/structural/establishment.rs
 1 source-rust/subsystems/interpreter/instructions/terminators/block_bindings/block_bindings.rs
 2 source-rust/subsystems/interpreter/instructions/vm.rs
-1 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences.rs
 2 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/binding.rs
 2 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/write.rs
 1 source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/execution.rs

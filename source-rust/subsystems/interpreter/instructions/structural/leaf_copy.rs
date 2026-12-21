@@ -38,28 +38,12 @@ impl TerminalExecution<'_> {
             {
                 return Err(malformed());
             }
-            let bytes = bytes.clone();
-            let mut cursor = self.local_structural_identities.cursor();
-            let copied = TerminalStructuralValue::minted(
-                self.local_structural_identities
-                    .allocate_staged(&mut cursor)?,
+            self.publish_immutable_bytes(
+                result.place,
                 result.structural_type,
                 result.qualifications.clone(),
-            );
-            let mut byte_row = RuntimeRows::from_rows(
-                self.account.as_ref(),
-                [(
-                    result.place,
-                    ByteSequenceBinding::Immutable(bytes.owned_snapshot()),
-                )],
+                bytes.owned_snapshot(),
             )?;
-            let mut result_row =
-                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied)])?;
-            self.byte_sequence_values.validate_append(&byte_row)?;
-            self.structural_values.validate_append(&result_row)?;
-            self.byte_sequence_values.append(&mut byte_row)?;
-            self.structural_values.append(&mut result_row)?;
-            self.local_structural_identities.commit_cursor(cursor);
             return Ok(OperationFlow::Advance);
         }
         let types = self.structural_types();

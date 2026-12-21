@@ -97,7 +97,7 @@ impl TerminalExecution<'_> {
                 self.invalidate_stored_provenance(&field.parent);
             }
             MutableByteSequenceStorage::Owned(home) => {
-                *self.byte_owner_bytes_mut(&home)? = bytes.owned_snapshot();
+                self.byte_owner_bytes_mut(&home)?.replace_contents(bytes);
             }
             MutableByteSequenceStorage::Array { .. }
             | MutableByteSequenceStorage::Representation(_) => return Err(malformed()),
@@ -187,13 +187,40 @@ mod tests {
         .unwrap();
         // Populate the owned byte bindings as they would be at a store in a callee.
         for (place, bytes) in [(destination, b"old"), (source, b"new")] {
-            let view = ByteSequenceView::new(ByteSequenceStorage::copy(bytes, None).unwrap());
+            let view = ByteSequenceView::new(ByteSequenceStorage::copy(bytes, None).unwrap())
+                .with_descriptor_home(execution.structural_value(place).unwrap().clone());
             execution
                 .byte_sequence_values
                 .insert(place, ByteSequenceBinding::Immutable(view))
                 .unwrap();
         }
         execution
+    }
+
+    #[test]
+    fn byte_owner_rejects_detached_and_foreign_views() {
+        let destination = PlaceId::new(1).unwrap();
+        let source = PlaceId::new(2).unwrap();
+        let mut execution = owned_bytes(destination, source);
+        let foreign = execution
+            .byte_sequence_values
+            .require(&source)
+            .unwrap()
+            .immutable()
+            .unwrap()
+            .clone();
+        for view in [foreign.owned_snapshot(), foreign] {
+            execution
+                .byte_sequence_values
+                .insert(destination, ByteSequenceBinding::Immutable(view))
+                .unwrap();
+            assert!(execution.byte_sequence_length(destination).is_err());
+            assert!(
+                execution
+                    .mutable_byte_sequence_storage(destination)
+                    .is_err()
+            );
+        }
     }
 
     #[test]
@@ -246,6 +273,10 @@ mod tests {
                 .unwrap()
                 .immutable()
                 .unwrap();
+            assert!(
+                stored.matches_descriptor_home(execution.structural_value(destination).unwrap())
+            );
+            assert_eq!(execution.byte_sequence_length(destination).unwrap(), 3);
             assert_eq!(stored.bytes(), if accepted { b"new" } else { b"old" });
         }
     }

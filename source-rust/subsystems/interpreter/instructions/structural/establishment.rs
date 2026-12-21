@@ -719,7 +719,7 @@ impl TerminalExecution<'_> {
                 || !previous.path.is_empty()
                 || previous.qualifications != *qualifications
                 || self.byte_sequence_values.get(&destination).is_none_or(
-                    |binding| !matches!(binding.immutable(), Ok(view) if view.bytes() == bytes),
+                    |binding| !matches!(binding.immutable(), Ok(view) if view.matches_descriptor_home(previous) && view.bytes() == bytes),
                 )
             {
                 return Err(malformed());
@@ -728,33 +728,12 @@ impl TerminalExecution<'_> {
             if self.byte_sequence_values.contains_key(&destination) {
                 return Err(malformed());
             }
-            let mut cursor = self.local_structural_identities.cursor();
-            let mut byte_row = RuntimeRows::from_rows(
-                self.account.as_ref(),
-                [(
-                    destination,
-                    ByteSequenceBinding::Immutable(ByteSequenceView::new(
-                        ByteSequenceStorage::copy(bytes, self.account.as_ref())?,
-                    )),
-                )],
+            self.publish_immutable_bytes(
+                destination,
+                *structural_type,
+                qualifications.clone(),
+                ByteSequenceView::new(ByteSequenceStorage::copy(bytes, self.account.as_ref())?),
             )?;
-            let mut value_row = RuntimeRows::from_rows(
-                self.account.as_ref(),
-                [(
-                    destination,
-                    TerminalStructuralValue::minted(
-                        self.local_structural_identities
-                            .allocate_staged(&mut cursor)?,
-                        *structural_type,
-                        qualifications.clone(),
-                    ),
-                )],
-            )?;
-            self.byte_sequence_values.validate_append(&byte_row)?;
-            self.structural_values.validate_append(&value_row)?;
-            self.byte_sequence_values.append(&mut byte_row)?;
-            self.structural_values.append(&mut value_row)?;
-            self.local_structural_identities.commit_cursor(cursor);
         }
         Ok(OperationFlow::Advance)
     }

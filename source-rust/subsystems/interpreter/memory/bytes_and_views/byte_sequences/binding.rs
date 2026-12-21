@@ -1348,26 +1348,24 @@ impl TerminalExecution<'_> {
                     ));
             }
         };
-        let (machine, values) = crate::storage_primitives::frame_fields!(
+        let (machine, values, structural_values) = crate::storage_primitives::frame_fields!(
             self,
-            *depth => current_machine, byte_sequence_values
+            *depth => current_machine, byte_sequence_values, structural_values
         );
-        if *machine != *expected_machine {
+        let bytes = values.get(place).ok_or(malformed())?.immutable()?;
+        let value = structural_values.get(place).ok_or(malformed())?;
+        if *machine != *expected_machine || !bytes.matches_descriptor_home(value) {
             return Err(malformed());
         }
-        values.get(place).ok_or(malformed())?.immutable()
+        Ok(bytes)
     }
 
     pub(crate) fn byte_owner_bytes_mut(
         &mut self,
         home: &ByteOwnerHome,
     ) -> Result<&mut ByteSequenceView, TerminalInterpretError> {
-        let (depth, expected_machine, place) = match home {
-            ByteOwnerHome::Frame {
-                depth,
-                machine,
-                place,
-            } => (depth, machine, place),
+        let (depth, place) = match home {
+            ByteOwnerHome::Frame { depth, place, .. } => (depth, place),
             ByteOwnerHome::Storage(home) => {
                 if !self.structural_byte_storage.contains_key(home) {
                     return Err(malformed());
@@ -1378,22 +1376,13 @@ impl TerminalExecution<'_> {
             .ok_or(TerminalInterpretError::UnsupportedSemanticVariant("bounded byte owner requires its mutable byte-sequence storage representation"));
             }
         };
-        let (machine, values, structural_values) = crate::storage_primitives::frame_fields!(
-            self,
-            *depth => current_machine, byte_sequence_values, structural_values
-        );
-        if *machine != *expected_machine
-            || !matches!(values.get(place), Some(ByteSequenceBinding::Immutable(_)))
-        {
-            return Err(malformed());
-        }
-        let changed = structural_values
-            .get(place)
-            .map(crate::boundary::values::StructuralRuntimePlace::from);
-        if let Some(changed) = changed {
-            self.require_guest_storage_mutation(&changed)?;
-            self.invalidate_stored_provenance(&changed);
-        }
+        let owner = self
+            .byte_owner_bytes(home)?
+            .descriptor_home()
+            .ok_or(malformed())?;
+        let changed = crate::boundary::values::StructuralRuntimePlace::from(owner);
+        self.require_guest_storage_mutation(&changed)?;
+        self.invalidate_stored_provenance(&changed);
         let values = frame_field_mut!(self, *depth, byte_sequence_values);
         match values.get_mut(place) {
             Some(ByteSequenceBinding::Immutable(bytes)) => Ok(bytes),

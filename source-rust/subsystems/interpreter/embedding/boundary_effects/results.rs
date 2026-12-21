@@ -498,31 +498,12 @@ impl TerminalExecution<'_> {
                     return Err(malformed());
                 }
                 let bytes = bytes.0.into_account(self.account.as_ref())?;
-                let mut cursor = self.local_structural_identities.cursor();
-                let value = TerminalStructuralValue::minted(
-                    self.local_structural_identities
-                        .allocate_staged(&mut cursor)?,
+                self.publish_immutable_bytes(
+                    declaration.place,
                     declaration.structural_type,
                     Vec::new(),
-                );
-                let mut staged_bytes = crate::storage::runtime_rows::RuntimeRows::from_rows(
-                    self.account.as_ref(),
-                    [(
-                        declaration.place,
-                        crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
-                            bytes,
-                        ),
-                    )],
+                    bytes,
                 )?;
-                let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
-                    self.account.as_ref(),
-                    [(declaration.place, value)],
-                )?;
-                self.byte_sequence_values.validate_append(&staged_bytes)?;
-                self.structural_values.validate_append(&staged_value)?;
-                self.byte_sequence_values.append(&mut staged_bytes)?;
-                self.structural_values.append(&mut staged_value)?;
-                self.local_structural_identities.commit_cursor(cursor);
                 self.track_affine_result(declaration);
             }
             (OperationResult::Unit, BoundaryMachineResult::Unit, TerminalEffectResult::Unit) => {}
