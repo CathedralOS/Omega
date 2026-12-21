@@ -8164,6 +8164,51 @@ public machine main(
 }
 
 #[test]
+fn resolved_field_domains_are_checked_at_the_initializer() {
+    for (result, constructor) in [("Line", "Line"), ("Rows", "Rows::Filled")] {
+        for (initializer, mismatch) in [
+            ("supply()", Some("no domain")),
+            ("supply() as Cell + Other", Some("`Cell::Other`")),
+            (
+                "supply() as Cell + Recorded + Other",
+                Some("`Cell::Recorded` and `Cell::Other`"),
+            ),
+            ("supply() as Cell + Recorded", None),
+        ] {
+            let source = format!(
+                "data Cell {{ count: u64; }}
+                 domain Cell::Recorded;
+                 domain Cell::Other;
+                 data Line {{ cell: Cell in Recorded; }}
+                 data Rows {{ case Filled(cell: Cell in Recorded); case Empty; }}
+                 machine supply() -> Cell {{ Cell {{ count: 42 }} }}
+                 public machine main() {{
+                     let value: {result} = {constructor} {{ cell: {initializer} }};
+                 }}"
+            );
+            let checked = check_additive_pipeline(&source);
+            let Some(carried) = mismatch else {
+                checked.expect("a matching domain must initialize the field");
+                continue;
+            };
+            // A cast entry is sourced at its operator. Otherwise the
+            // diagnostic belongs to the call that produced the value.
+            let expected_offset = source
+                .rfind('+')
+                .unwrap_or_else(|| source.rfind(initializer).unwrap());
+            let errors = checked.err().expect("field domains must match exactly");
+            assert!(
+                matches!(&errors[..], [error]
+                if error.message.contains(&format!("carries {carried} and the field it initializes declares `Cell::Recorded`"))
+                    && error.source_span.is_some_and(|origin|
+                        origin.span.start == expected_offset && origin.span.end > origin.span.start)),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn destructured_record_field_keeps_its_declared_domain() {
     let source =
         include_str!("../../tests/fixtures/domains/pass/destructured_record_field/main.omg");

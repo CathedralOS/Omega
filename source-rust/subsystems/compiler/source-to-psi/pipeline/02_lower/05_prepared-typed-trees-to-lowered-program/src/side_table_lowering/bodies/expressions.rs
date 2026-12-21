@@ -4,6 +4,58 @@
 use super::*;
 
 impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
+    fn finish_literal_field(
+        &mut self,
+        field: ExpressionHandle,
+        value: &mut Expression,
+        expected: ValueType,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        if let Some(actual) = value.result
+            && let Some(mut detail) = self.context.const_argument_mismatch(expected, actual)
+        {
+            if let Some(local_name) = self.scope.slot_names().last() {
+                detail.push_str(&format!(
+                    " while initializing `{}::entry::{local_name}`",
+                    self.names.machine
+                ));
+            }
+            return Err(crate::reject(self.machine_id, value.source, detail));
+        }
+        if !self.coerce_reference_field_value(value, expected, source)
+            && value.result != Some(expected)
+        {
+            self.coerce_literal_expression(field, value, expected);
+        }
+
+        // Compare whole-value domains once both carriers are concrete. Package
+        // witnesses and projected memberships are checked on the lowered form.
+        if let ValueType::Record(required_record, required, _) = expected
+            && let Some(ValueType::Record(actual_record, actual, _)) = value.result
+            && required_record == actual_record
+            && required.domains != actual.domains
+        {
+            let describe = |domains: crate::body::DomainSet| {
+                if domains.is_empty() {
+                    "no domain".to_owned()
+                } else {
+                    self.context.format_domain_set(domains, "value")
+                }
+            };
+            return Err(crate::reject(
+                self.machine_id,
+                self.origin_for_expression(field),
+                format!(
+                    "this value's type carries {} and the field it initializes declares {} while reading the body of `{}`",
+                    describe(actual.domains),
+                    describe(required.domains),
+                    self.names.machine,
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn lower_expression_into(
         &mut self,
         handle: ExpressionHandle,
@@ -1911,28 +1963,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             false,
                         )?;
                         if let Some(Some(expected_ty)) = case_field_types.get(field_index) {
-                            if let Some(actual_ty) = value.result
-                                && let Some(mut detail) = self
-                                    .context
-                                    .const_argument_mismatch(*expected_ty, actual_ty)
-                            {
-                                if let Some(local_name) = self.scope.slot_names().last() {
-                                    detail.push_str(&format!(
-                                        " while initializing `{}::entry::{local_name}`",
-                                        self.names.machine
-                                    ));
-                                }
-                                return Err(crate::reject(self.machine_id, value.source, detail));
-                            }
-                            if !self.coerce_reference_field_value(&mut value, *expected_ty, source)
-                                && value.result != Some(*expected_ty)
-                            {
-                                self.coerce_literal_expression(
-                                    field.value,
-                                    &mut value,
-                                    *expected_ty,
-                                );
-                            }
+                            self.finish_literal_field(
+                                field.value,
+                                &mut value,
+                                *expected_ty,
+                                source,
+                            )?;
                         }
                         fields.push((field_index, value));
                     }
@@ -2184,28 +2220,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             &value,
                         )?;
                         if let Some(Some(expected_ty)) = record_field_types.get(field_index) {
-                            if let Some(actual_ty) = value.result
-                                && let Some(mut detail) = self
-                                    .context
-                                    .const_argument_mismatch(*expected_ty, actual_ty)
-                            {
-                                if let Some(local_name) = self.scope.slot_names().last() {
-                                    detail.push_str(&format!(
-                                        " while initializing `{}::entry::{local_name}`",
-                                        self.names.machine
-                                    ));
-                                }
-                                return Err(crate::reject(self.machine_id, value.source, detail));
-                            }
-                            if !self.coerce_reference_field_value(&mut value, *expected_ty, source)
-                                && value.result != Some(*expected_ty)
-                            {
-                                self.coerce_literal_expression(
-                                    field.value,
-                                    &mut value,
-                                    *expected_ty,
-                                );
-                            }
+                            self.finish_literal_field(
+                                field.value,
+                                &mut value,
+                                *expected_ty,
+                                source,
+                            )?;
                         }
                         fields.push((field_index, value));
                     }
