@@ -112,8 +112,15 @@ mod private_callback_placements {
         storage_size: u64,
         storage_alignment: u64,
     ) -> Result<Vec<(u64, u64)>, String> {
-        if pointer_size == 0 || pointer_size > 8 || !pointer_alignment.is_power_of_two() {
+        if pointer_size == 0
+            || pointer_size > 8
+            || !pointer_alignment.is_power_of_two()
+            || !pointer_size.is_multiple_of(pointer_alignment)
+        {
             return Err("private callback source has invalid target pointer geometry".into());
+        }
+        if !storage_alignment.is_power_of_two() {
+            return Err("private callback storage alignment is not a power of two".into());
         }
         let source_bits = pointer_size * 8;
         if let [LayoutPlacementReport::At { offset }] = placements {
@@ -381,6 +388,28 @@ mod private_callback_placements {
                 .is_err()
             );
             assert!(validate_private_callback_placements(&[], 8, 8, 16, 8).is_err());
+            assert!(
+                validate_private_callback_placements(
+                    &[LayoutPlacementReport::At { offset: 0 }],
+                    8,
+                    8,
+                    16,
+                    12
+                )
+                .is_err()
+            );
+            assert!(validate_private_callback_placements(&split_gate(), 8, 8, 16, 0).is_err());
+            assert!(validate_private_callback_placements(&split_gate(), 8, 8, 16, 6).is_err());
+            assert!(
+                validate_private_callback_placements(
+                    &[LayoutPlacementReport::At { offset: 0 }],
+                    6,
+                    4,
+                    16,
+                    8
+                )
+                .is_err()
+            );
         }
     }
 }

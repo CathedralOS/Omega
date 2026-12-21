@@ -115,7 +115,7 @@ pub fn conventional_record_geometry(
 }
 
 fn valid_alignment(alignment: u64) -> Result<(), AggregateGeometryError> {
-    if alignment == 0 {
+    if !alignment.is_power_of_two() {
         Err(AggregateGeometryError::ZeroAlignment)
     } else {
         Ok(())
@@ -124,20 +124,48 @@ fn valid_alignment(alignment: u64) -> Result<(), AggregateGeometryError> {
 
 fn align_up(value: u64, alignment: u64) -> Result<u64, AggregateGeometryError> {
     valid_alignment(alignment)?;
-    // Power-of-two alignments avoid integer division/remainder via bitmasking.
-    if alignment.is_power_of_two() {
-        let mask = alignment - 1;
-        return value
-            .checked_add(mask)
-            .map(|rounded| rounded & !mask)
-            .ok_or(AggregateGeometryError::SizeOverflow);
-    }
-    let remainder = value % alignment;
-    if remainder == 0 {
-        Ok(value)
-    } else {
-        value
-            .checked_add(alignment - remainder)
-            .ok_or(AggregateGeometryError::SizeOverflow)
+    let mask = alignment - 1;
+    value
+        .checked_add(mask)
+        .map(|rounded| rounded & !mask)
+        .ok_or(AggregateGeometryError::SizeOverflow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packing_rejects_zero_and_non_power_of_two_alignments() {
+        let valid = StorageGeometry {
+            byte_size: 4,
+            byte_alignment: 4,
+        };
+        for bad_align in [0u64, 3u64, 6u64] {
+            let bad = StorageGeometry {
+                byte_size: 4,
+                byte_alignment: bad_align,
+            };
+            assert_eq!(
+                conventional_record_geometry([valid, bad]),
+                Err(AggregateGeometryError::ZeroAlignment)
+            );
+            assert_eq!(
+                conventional_sum_geometry(bad, [], [[valid]]),
+                Err(AggregateGeometryError::ZeroAlignment)
+            );
+            assert_eq!(
+                conventional_sum_geometry(valid, [bad], [[valid]]),
+                Err(AggregateGeometryError::ZeroAlignment)
+            );
+            assert_eq!(
+                conventional_sum_geometry(valid, [], [[bad]]),
+                Err(AggregateGeometryError::ZeroAlignment)
+            );
+            assert_eq!(
+                zero_sentinel_sum_geometry(bad),
+                Err(AggregateGeometryError::ZeroAlignment)
+            );
+        }
     }
 }

@@ -319,14 +319,51 @@ fn sorted_entries(layout: &LayoutPlanReport) -> Vec<&LayoutFieldEntryReport> {
     entries
 }
 
+fn compare_canonical_placements(
+    left: &[LayoutPlacementReport],
+    right: &[LayoutPlacementReport],
+) -> std::cmp::Ordering {
+    left.len().cmp(&right.len()).then_with(|| {
+        let mut left_buf = Vec::new();
+        let left_sorted: &[LayoutPlacementReport] =
+            if left.len() <= 1 || left.is_sorted_by_key(layout_placement_sort_key) {
+                left
+            } else {
+                left_buf.extend(left.iter().copied());
+                left_buf.sort_unstable_by_key(layout_placement_sort_key);
+                left_buf.as_slice()
+            };
+        let mut right_buf = Vec::new();
+        let right_sorted: &[LayoutPlacementReport] =
+            if right.len() <= 1 || right.is_sorted_by_key(layout_placement_sort_key) {
+                right
+            } else {
+                right_buf.extend(right.iter().copied());
+                right_buf.sort_unstable_by_key(layout_placement_sort_key);
+                right_buf.as_slice()
+            };
+        left_sorted
+            .iter()
+            .map(layout_placement_sort_key)
+            .cmp(right_sorted.iter().map(layout_placement_sort_key))
+    })
+}
+
 fn compare_callback_demands<SlotApplication>(
     left: &PrivateCallbackLayoutDemandReport<SlotApplication>,
     right: &PrivateCallbackLayoutDemandReport<SlotApplication>,
 ) -> std::cmp::Ordering {
-    left.slot_identity.cmp(&right.slot_identity).then_with(|| {
-        left.callback_requirement_identity
-            .cmp(&right.callback_requirement_identity)
-    })
+    left.slot_identity
+        .cmp(&right.slot_identity)
+        .then_with(|| {
+            left.callback_requirement_identity
+                .cmp(&right.callback_requirement_identity)
+        })
+        .then_with(|| {
+            left.layout_subject_identity
+                .cmp(&right.layout_subject_identity)
+        })
+        .then_with(|| compare_canonical_placements(&left.placements, &right.placements))
 }
 
 fn hash_callback_demand<SlotApplication>(
@@ -590,6 +627,42 @@ mod tests {
         );
         assert_ne!(native_fp, 0);
         assert_ne!(native_fp, plan_fp);
+
+        // Demands sharing `(slot_identity, callback_requirement_identity)` still produce
+        // identical fingerprints regardless of input order.
+        let tied_a = PrivateCallbackLayoutDemandReport {
+            slot_application: (),
+            slot_identity: "shared_slot".into(),
+            layout_subject_identity: "subj_a".into(),
+            callback_requirement_identity: "shared_req".into(),
+            placements: vec![LayoutPlacementReport::At { offset: 8 }],
+        };
+        let tied_b = PrivateCallbackLayoutDemandReport {
+            slot_application: (),
+            slot_identity: "shared_slot".into(),
+            layout_subject_identity: "subj_b".into(),
+            callback_requirement_identity: "shared_req".into(),
+            placements: vec![LayoutPlacementReport::At { offset: 0 }],
+        };
+        let tied_c = PrivateCallbackLayoutDemandReport {
+            slot_application: (),
+            slot_identity: "shared_slot".into(),
+            layout_subject_identity: "subj_a".into(),
+            callback_requirement_identity: "shared_req".into(),
+            placements: vec![LayoutPlacementReport::At { offset: 0 }],
+        };
+        let tied_order_1 = NativeLayoutPlanReport {
+            layout: native_a.layout.clone(),
+            private_callback_demands: vec![tied_a.clone(), tied_b.clone(), tied_c.clone()],
+        };
+        let tied_order_2 = NativeLayoutPlanReport {
+            layout: native_a.layout,
+            private_callback_demands: vec![tied_b, tied_c, tied_a],
+        };
+        assert_eq!(
+            normalized_native_layout_plan_report_fingerprint(&tied_order_1),
+            normalized_native_layout_plan_report_fingerprint(&tied_order_2)
+        );
     }
 
     #[test]
