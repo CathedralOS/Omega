@@ -22,6 +22,7 @@ pub(crate) struct FunctionSelectionTransport {
 
 pub(crate) struct SelectedFunctionBundle {
     pub(crate) function: SelectedFunction,
+    pub(crate) local_wide_features: Vec<target::X86FeatureSet>,
     pub(crate) transport: FunctionSelectionTransport,
 }
 

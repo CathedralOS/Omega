@@ -248,8 +248,7 @@ fn bmi2_releases_cl_and_allows_either_input_to_be_the_result_without_writing_fla
     }
 }
 
-#[test]
-fn bmi1_requires_a_guarantee_or_a_dominating_probe() {
+fn guarded_diamond(feature: Feature) -> SelectedFunction {
     let target = NativeTarget::linux_x64();
     let environment = register_environment::baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
@@ -280,9 +279,7 @@ fn bmi1_requires_a_guarantee_or_a_dominating_probe() {
             row(
                 0,
                 Kind::RegisterAccess {
-                    operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(
-                        Feature::Bmi1,
-                    )),
+                    operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(feature)),
                 },
                 keys.cpu_feature_probe.unwrap(),
                 &[probe],
@@ -335,6 +332,84 @@ fn bmi1_requires_a_guarantee_or_a_dominating_probe() {
             terminator,
         });
     }
+    function
+}
+
+#[test]
+fn shifts_and_byte_loops_require_their_own_probe_and_stop_at_the_join() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let plan = selected_instructions::test_support::placeholder_plan(1);
+    for feature in [
+        Feature::Bmi2,
+        Feature::Avx2,
+        Feature::Avx512bw,
+        Feature::Avx,
+    ] {
+        let mut function = guarded_diamond(feature);
+        for block in function.blocks.iter_mut().skip(1) {
+            let registers = [
+                VirtualRegisterId(0),
+                VirtualRegisterId(1),
+                VirtualRegisterId(2),
+                VirtualRegisterId(3),
+                VirtualRegisterId(4),
+            ];
+            block.instructions = [
+                (Kind::WrappingShiftRightU64, keys.shift_i64),
+                (Kind::CopyBytes, keys.copy_bytes.unwrap()),
+                (Kind::ZeroBytes, keys.zero_bytes.unwrap()),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (kind, key))| {
+                instruction(
+                    SelectedInstructionId(10 * block.id.0 + index as u32),
+                    kind,
+                    environment.constraint(key).unwrap(),
+                    &registers,
+                )
+            })
+            .collect();
+        }
+        let functions = std::slice::from_mut(&mut function);
+        promote_avx_byte_loops(functions, Some(&plan.contracts), &environment, &keys);
+        promote_bmi2_shifts(functions, Some(&plan.contracts), &environment, &keys);
+        for block in function.blocks.iter().skip(1) {
+            let guarded = block.id == SelectedBlockId(1);
+            let vector = guarded && matches!(feature, Feature::Avx2 | Feature::Avx512bw);
+            let rows = &block.instructions;
+            assert_eq!(
+                matches!(rows[0].kind, Kind::Bmi2WrappingShiftI64 { .. }),
+                guarded && feature == Feature::Bmi2
+            );
+            assert_eq!(
+                rows[1].kind,
+                if vector {
+                    Kind::VectorCopyBytes
+                } else {
+                    Kind::CopyBytes
+                }
+            );
+            assert_eq!(
+                rows[2].kind,
+                if vector {
+                    Kind::VectorZeroBytes
+                } else {
+                    Kind::ZeroBytes
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn bmi1_requires_a_guarantee_or_a_dominating_probe() {
+    let target = NativeTarget::linux_x64();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let function = guarded_diamond(Feature::Bmi1);
     for feature in [Feature::Sse2, Feature::Bmi2, Feature::Bmi1] {
         let mut plan = selected_instructions::test_support::placeholder_plan(1);
         let input = Arc::make_mut(&mut plan);

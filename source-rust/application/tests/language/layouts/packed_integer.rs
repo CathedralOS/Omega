@@ -150,6 +150,8 @@ fn counted_integer_maps_follow_x86_deployment() {
                 ]
             };
             for &mnemonic in expected {
+                // AVX releases the destructive SSE tie on the uniform shift,
+                // while the narrowed result still occupies an XMM register.
                 let register = if wide && mnemonic != "vpsllw" {
                     "ymm"
                 } else {
@@ -8790,8 +8792,7 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
             sha_instructions.as_slice(),
         ),
     ] {
-        let deployed_project = |deployment: &str| {
-            let scratch = project_source(source);
+        let set_deployment = |scratch: &TemporaryDirectory, deployment: &str| {
             let build_path = scratch.path().join("build.omg");
             let build = fs::read_to_string(&build_path).unwrap().replacen(
                 "    Build::bind(",
@@ -8801,6 +8802,10 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
                 1,
             );
             fs::write(build_path, build).unwrap();
+        };
+        let deployed_project = |deployment: &str| {
+            let scratch = project_source(source);
+            set_deployment(&scratch, deployment);
             scratch
         };
 
@@ -8823,20 +8828,27 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
             .unwrap()
             .replace(&hardware.to_string_lossy().replace('\\', "/"), "hardware");
         fs::write(path, build).unwrap();
-        for (scratch, expected, compare_baseline) in [
-            (project_source(source), &[][..], true),
-            (deployed_project(unrelated_deployment), &[][..], true),
-            (unrecognized, &[][..], false),
-            (deployed_project(deployment), expected_instructions, false),
+        // Hold the source path fixed for the byte comparison. Different
+        // project roots can change function order and relative call offsets.
+        let baseline = project_source(source);
+        let accelerated = deployed_project(deployment);
+        for (scratch, expected, change_deployment) in [
+            (&baseline, &[][..], None),
+            (&baseline, &[][..], Some(unrelated_deployment)),
+            (&unrecognized, &[][..], None),
+            (&accelerated, expected_instructions, None),
         ] {
+            if let Some(feature) = change_deployment {
+                set_deployment(scratch, feature);
+            }
             let (output, report) = observations::run(
-                &scratch,
+                scratch,
                 &["build", "--target", "linux_x86_64"],
                 &["build.omg"],
             );
             assert!(output.status.success(), "{report}");
             let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
-            if compare_baseline {
+            if scratch.path() == baseline.path() {
                 let code = disassembly
                     .split_once("Disassembly of section .data:")
                     .unwrap()
@@ -9707,6 +9719,111 @@ public machine main() crashes? Trap {
         &["build.omg"],
     );
     assert!(output.status.success(), "{report}");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn runtime_feature_listing(source: &str, selected: &[&str]) -> String {
+    let scratch = selected_project_source(source, selected);
+    let build_path = scratch.path().join("build.omg");
+    let (output, report) = observations::run(
+        &scratch,
+        &["build", "--target", "linux_x86_64"],
+        &["build.omg"],
+    );
+    assert!(output.status.success(), "{report}");
+    let listing = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+    let build = fs::read_to_string(&build_path).unwrap().replacen(
+        "    Build::bind(",
+        "    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind(",
+        1,
+    );
+    fs::write(build_path, build).unwrap();
+    let (output, report) = observations::run(
+        &scratch,
+        &["build", "--target", "linux_x86_64", "--compare-tests"],
+        &["build.omg"],
+    );
+    assert!(
+        output.status.success() && report.contains("native/Psi comparison agrees"),
+        "{report}"
+    );
+    listing
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn runtime_feature_shift_and_byte_loops_match_psi() {
+    let source = include_str!("../../fixtures/cpu_features/positive/shift_and_bytes/main.omg");
+    // A second call from the false edge invalidates the callee entry proof.
+    let mixed = source
+        .replacen("false -> {}", "false -> shift(3u64, 5u64)", 1)
+        .replacen("false -> {}", "false -> bytes()", 1);
+    let unguarded = source
+        .replace("    check_shift();", "    shift(3u64, 5u64);")
+        .replace("    check_bytes();", "    bytes();");
+    for (input, guarded) in [
+        (source, true),
+        (mixed.as_str(), false),
+        (unguarded.as_str(), false),
+    ] {
+        let listing = runtime_feature_listing(input, &["SelectedPackedVectorPromotion"]);
+        for (mnemonic, operand) in [
+            ("shlx", ""),
+            ("vmovdqu", "ymm0,YMMWORD"),
+            ("vpxor", "xmm0,xmm0,xmm0"),
+        ] {
+            assert_eq!(
+                listing
+                    .lines()
+                    .any(|line| line.contains(mnemonic) && line.contains(operand)),
+                guarded,
+                "{mnemonic}: {listing}"
+            );
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn runtime_feature_wide_float_and_dot_match_psi() {
+    let source = include_str!("../../fixtures/simd/positive/wide_fp32_and_byte_dot/main.omg");
+    // The first operations are in the probe successor itself. The accumulator
+    // loops below them are separate recursive callees with guarded entries.
+    let (prefix, body) = source.split_once("    let accumulator:").unwrap();
+    let (operations, suffix) = body.split_once("    machine done()").unwrap();
+    for (feature, wide_float, wide_dot) in [
+        ("Avx2", false, false),
+        ("Avx512f", true, false),
+        ("Avx512bw", true, false),
+        ("Avx512Vnni", true, true),
+    ] {
+        let guarded = format!(
+            r#"use {{omega}}/language/core/hardware/x86_64.omg as x86;
+{prefix}
+    transition |x86|::cpu_supports(|x86|::Feature::{feature}) {{
+        true -> {{
+            let accumulator:{operations}
+        }},
+        false -> {{}}
+    }}
+    machine done(){suffix}"#
+        );
+        let listing = runtime_feature_listing(&guarded, &[]);
+        for (mnemonic, expected) in [
+            ("vaddps", wide_float),
+            ("vmulps", wide_float),
+            ("vfmadd231ps", wide_float),
+            ("vpdpbusd", wide_dot),
+        ] {
+            assert_eq!(
+                listing
+                    .lines()
+                    .any(|line| line.contains(mnemonic) && line.contains("zmm")),
+                expected,
+                "{feature}: {mnemonic}"
+            );
+        }
+    }
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

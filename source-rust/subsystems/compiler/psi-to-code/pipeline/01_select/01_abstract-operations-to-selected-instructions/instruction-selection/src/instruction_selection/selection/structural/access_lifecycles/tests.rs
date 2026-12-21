@@ -73,6 +73,7 @@ pub(crate) fn with_builder(
         scaled_loads: false,
         allow_vector128_copy: true,
         x86_deployment_features: target::X86FeatureSet::EMPTY,
+        wide_features: target::X86FeatureSet::EMPTY,
         vnni_encoding: None,
         crypto_rounds: &[],
         x86_aes_ni: false,

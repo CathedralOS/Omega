@@ -199,14 +199,9 @@ pub(super) fn emit_int256(
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
-    let wide_dot_product = matches!(
-        &row.kind,
-        LegalizedScalarInstructionKind::PackedIntegerTernary {
-            operation: Tern::UsdotAddU8I8x64ToI32x16,
-            ..
-        }
-    );
-    let vector_bytes = if wide_dot_product
+    let wide_feature =
+        crate::instruction_selection::selection::scalar_graph::wide_x86_feature(&row.kind);
+    let vector_bytes = if wide_feature.is_some()
         || matches!(row.kind, LegalizedScalarInstructionKind::PackedIntegerBinary {operation, ..} if binary_input_bytes(operation) == 64)
     {
         64
@@ -457,11 +452,7 @@ pub(super) fn emit_int256(
     // Prefer a single 512-bit ZMM VNNI instruction for 64-byte dot-accumulate when
     // the target advertises AVX-512 VNNI; otherwise fall through to 32-byte AVX2 or
     // 16-byte chunked loops.
-    if wide_dot_product
-        && builder
-            .x86_deployment_features
-            .contains(target::X86TargetFeature::Avx512Vnni)
-    {
+    if wide_feature.is_some_and(|feature| builder.wide_features.contains(feature)) {
         return super::packed_f32x8::emit_zmm_operation(
             builder,
             row,

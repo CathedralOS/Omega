@@ -62,15 +62,8 @@ pub(crate) fn build_plan(
     .with_auto_vectorization(legalized.allow_auto_vectorize)
     .with_proved_value_ranges(target.proved_value_ranges.clone())
     .with_entry_exclusions(external_entries, legalized.callable_invocations());
-    // In a dispatching module the caller may be the only place where the
-    // feature is tested. Wait for the selected call graph before committing
-    // those loops to a narrower ISA.
-    let dispatch = legalized.allow_auto_vectorize
-        && legalized.allow_opportunistic_vector_registers
-        && target.target.architecture == target::Architecture::X86_64
-        && !legalized
-            .x86_deployment_features
-            .contains(target::X86TargetFeature::Avx512bw)
+    // Explicit wide operations also need caller proofs when loop vectorization is off.
+    let dispatch = target.target.architecture == target::Architecture::X86_64
         && target.scalar_functions.iter().any(|function| {
             function.blocks.iter().any(|block| {
                 block.instructions.iter().any(|row| {
@@ -90,7 +83,10 @@ pub(crate) fn build_plan(
             })
         });
     let mut selection = *legalized;
-    selection.allow_auto_vectorize &= !dispatch;
+    let defer_loops = dispatch
+        && legalized.allow_auto_vectorize
+        && legalized.allow_opportunistic_vector_registers;
+    selection.allow_auto_vectorize &= !defer_loops;
     let mut bundles = if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2
     {
         use worker_budget::prelude::*;
@@ -128,6 +124,7 @@ pub(crate) fn build_plan(
                         environment,
                         &backings,
                         &selection,
+                        None,
                         normalize_entry_integers,
                     )
                 },
@@ -135,7 +132,7 @@ pub(crate) fn build_plan(
             .collect::<Result<Vec<_>, _>>()?
     } else {
         let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
-            backings_index,
+            std::sync::Arc::clone(&backings_index),
             &native_geometry,
         );
         target
@@ -156,12 +153,77 @@ pub(crate) fn build_plan(
                     environment,
                     &backings,
                     &selection,
+                    None,
                     normalize_entry_integers,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?
     };
     bundles.sort_unstable_by_key(|bundle| bundle.function.machine);
+    let mut entries = Vec::new();
+    if dispatch {
+        use selected_instruction_analyses::feature_availability::compute_x86_entry_feature;
+        use target::X86TargetFeature::{Avx512Vnni, Avx512bw, Avx512f};
+        let functions: Vec<_> = bundles.iter().map(|bundle| &bundle.function).collect();
+        entries.resize(
+            functions.len(),
+            legalized.x86_deployment_features.with_implied(),
+        );
+        for feature in [Avx512f, Avx512bw, Avx512Vnni] {
+            let proven = compute_x86_entry_feature(&functions, &base_contracts, feature);
+            for (entry, established) in entries.iter_mut().zip(proven) {
+                if established {
+                    *entry = entry.with(feature);
+                }
+            }
+        }
+        let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
+            backings_index,
+            &native_geometry,
+        );
+        // Rebuild the complete bundle before refining ranges. A different register
+        // width changes scratch registers, instruction identities and projections.
+        for (index, source) in target.scalar_functions.iter().enumerate() {
+            let position = bundles
+                .binary_search_by_key(&source.machine, |bundle| bundle.function.machine)
+                .map_err(|_| SelectedInstructionError::custody())?;
+            let proof = scalar_graph::WideFeatures {
+                entry: entries[position],
+                blocks: &bundles[position].local_wide_features,
+            };
+            let deployment = legalized.x86_deployment_features.with_implied();
+            if !source
+                .blocks
+                .iter()
+                .enumerate()
+                .any(|(source_index, block)| {
+                    let features = proof.at(source_index);
+                    features != deployment
+                        && block.instructions.iter().any(|row| {
+                            scalar_graph::wide_x86_feature(&row.kind).is_some_and(|feature| {
+                                !deployment.contains(feature) && features.contains(feature)
+                            })
+                        })
+                })
+            {
+                continue;
+            }
+            let (declarations, inputs) = source.native_layout_inputs();
+            bundles[position] = scalar_graph::build_with_environment(
+                index,
+                source,
+                native_geometry
+                    .get(declarations, inputs)
+                    .ok_or_else(SelectedInstructionError::custody)?,
+                constraints,
+                environment,
+                &backings,
+                &selection,
+                Some(proof),
+                base_contracts.requires_entry_integer_normalization(source.machine),
+            )?;
+        }
+    }
     caller_ranges::refine(&mut bundles, &base_contracts, legalized, environment);
     let mut selected_value_ranges = Vec::new();
     let mut functions = Vec::with_capacity(bundles.len());
@@ -171,20 +233,11 @@ pub(crate) fn build_plan(
         }
         functions.push(bundle.function);
     }
-    if dispatch {
-        use selected_instruction_analyses::feature_availability::compute_x86_entry_feature;
-        use target::X86TargetFeature::{Avx512bw, Avx512f};
-        let foundation = compute_x86_entry_feature(&functions, &base_contracts, Avx512f);
-        let byte_word = compute_x86_entry_feature(&functions, &base_contracts, Avx512bw);
+    if defer_loops {
         let mut changed = Vec::new();
-        for ((function, foundation), byte_word) in
-            functions.iter_mut().zip(foundation).zip(byte_word)
-        {
+        for (function, entry) in functions.iter_mut().zip(entries) {
             let mut input = *legalized;
-            if foundation {
-                let feature = if byte_word { Avx512bw } else { Avx512f };
-                input.x86_deployment_features = input.x86_deployment_features.with(feature);
-            }
+            input.x86_deployment_features = entry;
             let original_blocks = function.blocks.len();
             scalar_graph::vectorize_selected_loops(function, &input, constraints, environment)?;
             // A vector loop adds blocks and invalidates the old scalar range projection.

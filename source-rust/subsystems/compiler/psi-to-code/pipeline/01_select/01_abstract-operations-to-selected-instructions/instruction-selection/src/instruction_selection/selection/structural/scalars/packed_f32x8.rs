@@ -163,16 +163,9 @@ pub(super) fn emit_f32x8(
     };
     use terminal_semantics::PackedFloatRole;
 
-    let wide = matches!(
-        &row.kind,
-        LegalizedScalarInstructionKind::PackedFloatBinary {
-            operation: Bin::AddF32x16 | Bin::MulF32x16,
-            ..
-        } | LegalizedScalarInstructionKind::PackedFloatTernary {
-            operation: Tern::FmaF32x16,
-            ..
-        }
-    );
+    let wide_feature =
+        crate::instruction_selection::selection::scalar_graph::wide_x86_feature(&row.kind);
+    let wide = wide_feature.is_some();
     let vector_bytes = if wide { 64u32 } else { 32 };
     let geometry = source.geometry();
     #[allow(
@@ -377,11 +370,7 @@ pub(super) fn emit_f32x8(
         result_shape.alignment,
     );
     let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
-    if wide
-        && builder
-            .x86_deployment_features
-            .contains(target::X86TargetFeature::Avx512f)
-    {
+    if wide_feature.is_some_and(|feature| builder.wide_features.contains(feature)) {
         use selected_instructions::MachineSemanticKind as Semantic;
         #[allow(
             clippy::wildcard_enum_match_arm,

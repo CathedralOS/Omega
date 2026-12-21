@@ -258,8 +258,66 @@ pub(crate) fn promote_and_simplify_with_contracts(
     Ok(())
 }
 
+/// Visit only blocks where every incoming path establishes the feature.
+/// Compute call-site proofs before mutating the selected functions.
+fn for_each_proven_x86_block(
+    functions: &mut [SelectedFunction],
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    feature: target::X86TargetFeature,
+    mut promote: impl FnMut(&mut selected_instructions::SelectedBlock),
+) {
+    use crate::selected_rewrites::loop_optimization::LoopFeatureAvailability;
+    use selected_instruction_analyses::feature_availability::{
+        analyze_feature_availability, compute_x86_entry_feature,
+    };
+    let Some(contracts) = contracts else { return };
+    if environment.target().architecture != target::Architecture::X86_64 {
+        return;
+    }
+    let probes = |row: &SelectedInstruction| {
+        matches!(
+            row.kind,
+            SelectedInstructionKind::RegisterAccess {
+                operation: selected_instructions::RegisterOperation::CpuFeatureProbe(
+                    target::CpuFeature::X86_64(probed)
+                )
+            } if target::X86FeatureSet::from_feature(probed).with_implied().contains(feature)
+        )
+    };
+    if !contracts
+        .x86_deployment_features()
+        .with_implied()
+        .contains(feature)
+        && !functions
+            .iter()
+            .any(|function| function.instructions().any(probes))
+    {
+        return;
+    }
+    let entries = compute_x86_entry_feature(functions, contracts, feature);
+    let policies = LoopFeatureAvailability::target_policies(environment, Some(contracts));
+    for (function, entry) in functions.iter_mut().zip(entries) {
+        if is_checked_assembly_function(Some(contracts), function.machine)
+            || (!entry && !function.instructions().any(probes))
+        {
+            continue;
+        }
+        let facts = (!entry).then(|| analyze_feature_availability(function, policies));
+        for block in &mut function.blocks {
+            if entry
+                || facts
+                    .as_ref()
+                    .is_some_and(|facts| facts.x86_features_at_block(block.id).contains(feature))
+            {
+                promote(block);
+            }
+        }
+    }
+}
+
 /// Upgrade surviving variable 64-bit shifts to 3-operand zero-clobber BMI2
-/// `shlx`/`shrx`/`sarx` on x86-64 deployments that guarantee `Feature::Bmi2`.
+/// `shlx`/`shrx`/`sarx` where BMI2 is proved.
 /// Runs after all scalar immediate/strength-reduction passes so constant-count
 /// shifts still fold to immediate shifts first.
 fn promote_bmi2_shifts(
@@ -268,24 +326,18 @@ fn promote_bmi2_shifts(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
 ) {
-    if environment.target().architecture != target::Architecture::X86_64
-        || !contracts.is_some_and(|contracts| {
-            contracts
-                .x86_deployment_features()
-                .with_implied()
-                .contains(target::X86TargetFeature::Bmi2)
-        })
-    {
-        return;
-    }
     // The x86 add constraint describes the untied GPR use/use/def shape
     // shared with LEA. Flag effects belong to the selected operation.
     let Some(shift_row) = environment.constraint(keys.add_i64) else {
         return;
     };
     use selected_instructions::instructions::Bmi2ShiftDirection as Dir;
-    for func in functions {
-        for block in &mut func.blocks {
+    for_each_proven_x86_block(
+        functions,
+        contracts,
+        environment,
+        target::X86TargetFeature::Bmi2,
+        |block| {
             for inst in &mut block.instructions {
                 #[allow(
                     clippy::wildcard_enum_match_arm,
@@ -346,11 +398,11 @@ fn promote_bmi2_shifts(
                     inst.clobbers.clone_from(&shift_row.clobbers);
                 }
             }
-        }
-    }
+        },
+    );
 }
 
-/// Upgrade surviving scalar byte-copy and zero-fill loops on AVX2 deployments.
+/// Upgrade surviving scalar byte-copy and zero-fill loops where AVX2 is proved.
 /// The x86 register catalog also lists YMM forms for SSE-only deployments.
 /// Runs only inside `promote_and_simplify`
 /// (which is gated on `allows_opportunistic_vector_registers()` and
@@ -362,14 +414,6 @@ fn promote_avx_byte_loops(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
 ) {
-    if !contracts.is_some_and(|contracts| {
-        contracts
-            .x86_deployment_features()
-            .with_implied()
-            .contains(target::X86TargetFeature::Avx2)
-    }) {
-        return;
-    }
     let (Some(vector_copy_key), Some(vector_zero_key)) =
         (keys.vector_copy_bytes, keys.vector_zero_bytes)
     else {
@@ -381,11 +425,12 @@ fn promote_avx_byte_loops(
     ) else {
         return;
     };
-    for func in functions {
-        if is_checked_assembly_function(contracts, func.machine) {
-            continue;
-        }
-        for block in &mut func.blocks {
+    for_each_proven_x86_block(
+        functions,
+        contracts,
+        environment,
+        target::X86TargetFeature::Avx2,
+        |block| {
             for inst in &mut block.instructions {
                 if inst.kind == SelectedInstructionKind::CopyBytes {
                     inst.kind = SelectedInstructionKind::VectorCopyBytes;
@@ -401,8 +446,8 @@ fn promote_avx_byte_loops(
                     inst.clobbers = vector_zero_row.clobbers.clone();
                 }
             }
-        }
-    }
+        },
+    );
 }
 
 #[derive(Clone, Copy)]
