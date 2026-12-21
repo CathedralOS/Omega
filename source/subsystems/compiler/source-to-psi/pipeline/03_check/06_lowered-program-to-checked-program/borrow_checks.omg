@@ -114,9 +114,17 @@ machine register_and_check_borrow(
                 true -> {
                     let target_slot: u64 = (target_val - 1u32) as u64;
                     let root_local: u32 = workspace.val_origin_local[target_slot];
-                    match root_local == |lpir|::LOCAL_NONE || ((root_local - 1u32) as u64) >= |lpir|::MAX_LOWERED_LOCALS {
-                        true -> {},
-                        false -> {
+                    transition {
+                        root_local == |lpir|::LOCAL_NONE -> {
+                            match |s6_loans|::access_is_exclusive(ref_access) {
+                                true ->
+                                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, root_local),
+                                false -> {}
+                            };
+                        },
+                        ((root_local - 1u32) as u64) >= |lpir|::MAX_LOWERED_LOCALS ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, root_local),
+                        _ -> {
                             let local_slot: u64 = (root_local - 1u32) as u64;
                             match |s6_loans|::access_is_exclusive(ref_access) && !program.locals[local_slot].is_mutable && !workspace.val_projection_writable[target_slot] {
                                 true ->
@@ -201,7 +209,7 @@ machine register_and_check_borrow(
                                 }
                             };
                         }
-                    };
+                    }
                 }
             };
         }

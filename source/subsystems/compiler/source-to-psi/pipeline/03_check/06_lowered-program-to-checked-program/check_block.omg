@@ -147,7 +147,7 @@ machine check_block(
                             match |cverdict|::is_ok(verdict) && blk.term_val_a > 0u32 && ((blk.term_val_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                                 true -> {
                                     let ret_val_ty: u32 = program.insts[(blk.term_val_a - 1u32) as u64].type_id;
-                                    match ret_val_ty != |tside|::TYPE_NONE && !|tside|::types_compatible(@typed.pool, return_type, ret_val_ty) {
+                                    match ret_val_ty == |tside|::TYPE_NONE || !|tside|::types_compatible(@typed.pool, return_type, ret_val_ty) {
                                         true ->
                                             |cverdict|::record_refusal(
                                                 verdict,
@@ -204,7 +204,7 @@ machine check_block(
                     match |cverdict|::is_ok(verdict) && blk.term_val_a > 0u32 && ((blk.term_val_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                         true -> {
                             let cond_ty: u32 = program.insts[(blk.term_val_a - 1u32) as u64].type_id;
-                            match cond_ty != |tside|::TYPE_NONE && !|tside|::is_boolean_type(@typed.pool, cond_ty) {
+                            match cond_ty == |tside|::TYPE_NONE || !|tside|::is_boolean_type(@typed.pool, cond_ty) {
                                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_id, 0u32, cond_ty),
                                 false -> {}
                             };

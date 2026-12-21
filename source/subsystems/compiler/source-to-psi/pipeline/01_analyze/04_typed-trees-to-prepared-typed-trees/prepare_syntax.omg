@@ -4722,7 +4722,7 @@ machine drain_with_initializers(
                                                     push_dispatch(@tables.statements.dispatches, handle, stack, prepared),
                                                 |flow|::StatementNode::Transition { value } ->
                                                     push_exit(@tables.statements, value.guard, value.target, stack, prepared),
-                                                _ -> {}
+                                                |flow|::StatementNode::AuthoredAssembly { .. } -> {}
                                             };
                                         }
                                     };
