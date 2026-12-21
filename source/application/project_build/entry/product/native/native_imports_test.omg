@@ -169,7 +169,8 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     terminates?
     crashes? Trap {
     // The Linux poll binding from source/library/system/build.omg.
-    let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse time/platforms/linux/x86_64/clock_native.omg as linux_x86_64_wait;\nmachine configure_time_host(builder: @mutable BuildPlan) {}\nmachine configure_clock(\n    builder: @mutable BuildPlan\n) {\n    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });\n}";
+    let pool: @[u8] = |declarations|::clock_build();
+    let text: @[u8] = @pool[2..];
     mutable input: Page;
     page(
         @mutable input,
