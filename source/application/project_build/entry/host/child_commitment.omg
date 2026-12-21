@@ -26,9 +26,9 @@ public data Result [copy] {
 public data Scratch {
     files: [|custody|::SourceFile; |selected|::SRC_MAX_FILES];
     records: [|units|::ConsumedSourceUnitRow; |selected|::SRC_MAX_FILES];
-    segments: [|units|::SegmentSpan; 4096];
-    starts: [u64; 128];
-    lengths: [u64; 128];
+    segments: [|units|::SegmentSpan; |units|::MAX_SOURCE_SEGMENTS];
+    starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+    lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     encoder: |dde|::DomainDigestEncoder;
 }
 

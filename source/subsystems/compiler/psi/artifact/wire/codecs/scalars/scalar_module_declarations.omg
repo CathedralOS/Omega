@@ -537,9 +537,9 @@ public data GraphMachine [copy] {
 
 // Before entry selection, declarations and proof ordinals index the entire
 // ModuleCatalogTables.machines inventory, including installed helpers.
-const CATALOG_MACHINE_CAPACITY: u64 = 512;
-// The catalog admits up to 512 machine rows and 512 boundary rows.
-const CATALOG_DECLARATION_CAPACITY: u64 = 1024;
+const CATALOG_MACHINE_CAPACITY: u64 = |catalog|::MAX_MACHINES;
+// Machine and boundary declarations share the identity scratch.
+const CATALOG_DECLARATION_CAPACITY: u64 = CATALOG_MACHINE_CAPACITY + CATALOG_MACHINE_CAPACITY;
 
 public data ProviderBody [copy] {
     crash_mask: u8;
@@ -735,7 +735,7 @@ public machine bind_program_graph(
 data Selection {
     count: u64;
     // Only the reachable machines must fit the scalar program.
-    queue: [u64; 128];
+    queue: [u64; CATALOG_MACHINE_CAPACITY];
     seen: [bool; CATALOG_MACHINE_CAPACITY];
 }
 

@@ -176,7 +176,7 @@ machine validate_all_machines(
         true -> true,
         _ -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[m_idx];
-            let ranges_ok: bool = spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block && spec.block_count <= 512u64
+            let ranges_ok: bool = spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block && spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE
                 && spec.first_service_reach <= input.machine_service_id_count && spec.service_reach_count <= input.machine_service_id_count - spec.first_service_reach
                 && spec.first_synchronous_entry <= input.machine_service_id_count && spec.synchronous_entry_count <= input.machine_service_id_count - spec.first_synchronous_entry
                 && spec.synchronous_entry_count <= |canon|::CANONICAL_MAX_SERVICES && spec.service_reach_count <= |canon|::CANONICAL_MAX_SERVICES

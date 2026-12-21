@@ -17,9 +17,11 @@ use {wire}/hashes/digest_encoder.omg as digest;
 
 // Keep in the child workspace. The compiler's canonical inventory adds
 // the root directory to the member rows from bundled_input::Batch.
+const MAX_INVENTORY: u64 = |bundle|::MAX_MEMBERS + 1u64;
+
 public data Workspace {
-    entries: [|capture|::CapturedMetadataRow; 4096];
-    inventory: [|capture|::CapturedMetadataRow; 4097];
+    entries: [|capture|::CapturedMetadataRow; |bundle|::MAX_MEMBERS];
+    inventory: [|capture|::CapturedMetadataRow; MAX_INVENTORY];
     member_tree: |tree|::TreeIdentity;
     encoder: |digest|::DomainDigestEncoder;
 }

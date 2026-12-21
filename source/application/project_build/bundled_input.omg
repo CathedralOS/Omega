@@ -15,6 +15,8 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {wire}/record_views.omg as views;
 use {backend_target}/target_profile.omg as targets;
 
+public const MAX_MEMBERS: u64 = 4096u64;
+
 public data Source [copy] {
     // Original receiver ordinal, independent of this batch's storage index.
     slot: u64;
@@ -35,7 +37,7 @@ public data Workspace {
     library: |toolchain|::Snapshot;
     audit: |packages|::PackageAuditScratch;
     bytes: [u8; 8388608];
-    catalog: [|catalog|::Entry; 4096];
+    catalog: [|catalog|::Entry; MAX_MEMBERS];
     batch: Batch;
 }
 
@@ -65,7 +67,7 @@ public machine lookup<'library>(
 }
 
 public data Batch {
-    members: [|member|::Entry; 4096];
+    members: [|member|::Entry; MAX_MEMBERS];
     sources: [Source; |publish|::CANONICAL_MAX_STRUCT_OPS];
     count: u64;
     used: u64;
@@ -234,7 +236,7 @@ machine stage(
         _ -> {
             let identity: u64 = host.issued[request].marker.opaque_identity;
             let kind: u64 = host.issued[request].marker.structural_type;
-            let limits: |member|::Limits = |member|::Limits { entries: 4096, bytes: 268435456, depth: 64 };
+            let limits: |member|::Limits = |member|::Limits { entries: MAX_MEMBERS, bytes: 268435456, depth: 64 };
             let acquired: |bundled|::Acquisition = |bundled|::acquire(
                 host,
                 identity,

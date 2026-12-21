@@ -41,7 +41,7 @@ public data ScalarProgram {
     entry: |prefix|::CallableEntry;
     contract: |providers|::ProgramEntryContractRow;
     count: u64;
-    machines: [MachineSummary; 128];
+    machines: [MachineSummary; |catalog|::MAX_MACHINES];
 }
 
 public data Inspection {
@@ -99,7 +99,7 @@ machine read_owned(
     native_admission: bool
 ) -> Inspection {
     mutable scratch: InspectionWorkspace;
-    mutable ids: [|prefix|::IdentitySlot; 8192];
+    mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     match inspect_program(bytes, limits, target, parameters, operations, arguments, native_admission, @mutable ids[..], @mutable scratch) {
         InspectionStatus::Program -> Inspection::Program { summary: move scratch.summary },
         InspectionStatus::RecordRefusal { reason } -> Inspection::RecordRefusal { reason: reason },
@@ -253,7 +253,7 @@ machine close_scalar(
         false -> |providers|::ProgramEntryContractRow { .. }
     };
     let root: u64 = contract.entry;
-    mutable bindings: [|scope|::ProviderBody; 512];
+    mutable bindings: [|scope|::ProviderBody; |catalog|::MAX_MACHINES];
     let installed: u64 = match native_admission && target.length != 0 && module.counts.boundary_machine_count != 0 {
         true -> module.counts.boundary_machine_count,
         false -> 0
@@ -644,7 +644,7 @@ machine linked_heads(
                     transition {
                         id == 0 -> linked_heads(graph, reach, summary, params, owner, remaining - 1),
                         index >= summary.count || index >= graph.rows.length || index >= summary.machines.length -> false,
-                        graph.rows[index].decl.may_block || graph.rows[index].decl.envelope_terminates || !reaches_machine(reach.rows[index], owner) -> false,
+                        graph.rows[index].decl.may_block || graph.rows[index].decl.envelope_terminates || !reaches_machine(@reach.rows[index], owner) -> false,
                         _ -> {
                             let callee: MachineSummary = summary.machines[index];
                             let first: u64 = callee.first_parameter;
@@ -754,7 +754,7 @@ machine check_calls(
                         target >= graph.count || target >= summary.machines.length -> false,
                         _ -> {
                             let callee: MachineSummary = summary.machines[target];
-                            let recursive: bool = reaches_machine(reach.rows[target], source);
+                            let recursive: bool = reaches_machine(@reach.rows[target], source);
                             let row: |scope|::GraphMachine = graph.rows[source];
                             let site: u64 = row.first_call +| ordinal;
                             let covered: bool = !runtime && ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
@@ -897,28 +897,23 @@ machine link_result(
 
 // A direct call is recursive exactly when its target can reach the caller.
 // A DFS back edge alone would miss the other calls in the same cycle.
-// Two words cover the scalar catalog's 128 machine indices.
 data CallTargets [copy] {
-    low: u64;
-    high: u64;
+    words: [u64; |catalog|::MACHINE_WORDS];
 }
 
 data Reachability {
     loans: |inputs|::LoanLinks;
     heads: [u64; |scalar|::MAX_BLOCKS];
-    rows: [CallTargets; 128];
-    formals: [|callbacks|::Formal; 128];
+    rows: [CallTargets; |catalog|::MAX_MACHINES];
+    formals: [|callbacks|::Formal; |catalog|::MAX_MACHINES];
 }
 
 machine reaches_machine(
-    row: CallTargets,
+    row: @CallTargets,
     target: u64
 ) -> bool {
-    let bits: u64 = match target < 64 {
-        true -> row.low,
-        _ -> row.high
-    };
-    (bits & (1u64 <<% target)) != 0
+    let word: u64 = target / 64u64;
+    word < row.words.length && (row.words[word] & (1u64 <<% target)) != 0
 }
 
 machine call_rows(
@@ -929,11 +924,11 @@ machine call_rows(
     descriptors: @[|callables|::MachineDescriptorRow],
     index: u64
 ) -> bool
-    requires index <= 128
-    terminates by 128 - index {
+    requires index <= |catalog|::MAX_MACHINES
+    terminates by |catalog|::MAX_MACHINES - index {
     transition {
         index == graph.count -> close_paths(reach, graph.count, 0),
-        index >= 128 || index >= summary.machines.length -> false,
+        index >= |catalog|::MAX_MACHINES || index >= summary.machines.length -> false,
         _ -> {
             let row: |scope|::GraphMachine = graph.rows[index];
             let body: |scalar|::ScalarBodyResult = summary.machines[index].body;
@@ -968,9 +963,9 @@ machine call_rows(
             _ -> {
                 let target: u64 = |scope|::machine_index(graph, heads[base]);
                 transition {
-                    target >= graph.count || target >= 128 || reaches_machine(CallTargets { low: targets.low, high: targets.high }, target) -> false,
+                    target >= graph.count || target >= |catalog|::MAX_MACHINES || reaches_machine(targets, target) -> false,
+                    !add_target(targets, target) -> false,
                     _ -> {
-                        add_target(targets, target);
                         folded(graph, heads, targets, base + 1, remaining - 1)
                     }
                 }
@@ -981,15 +976,14 @@ machine call_rows(
     machine add_target(
         targets: @mutable CallTargets,
         target: u64
-    ) {
-        let bit: u64 = 1u64 <<% target;
-        match target < 64 {
+    ) -> bool {
+        let word: u64 = target / 64u64;
+        transition word < targets.words.length {
             true -> {
-                targets.low = targets.low | bit;
+                targets.words[word] = targets.words[word] | (1u64 <<% target);
+                true
             },
-            _ -> {
-                targets.high = targets.high | bit;
-            }
+            false -> false
         }
     }
 
@@ -1036,14 +1030,14 @@ machine call_rows(
                         };
                         let target: u64 = |scope|::machine_index(graph, callee);
                         transition {
-                            callee == 0 || target >= graph.count || target >= graph.rows.length || target >= 128 -> false,
+                            callee == 0 || target >= graph.count || target >= graph.rows.length || target >= |catalog|::MAX_MACHINES -> false,
                             runtime && graph.rows[target].decl.invoked_parameter != 0 -> false,
                             row.decl.envelope_terminates && !graph.rows[target].decl.envelope_terminates -> false,
                             !runtime && (ordinal >= row.call_count || site >= graph.sites.length || graph.sites[site].callee != callee) -> false,
                             graph.rows[target].decl.may_block && (runtime || !row.decl.may_block) -> false,
                             !runtime && site < graph.sites.length && graph.sites[site].may_block != graph.rows[target].decl.may_block -> false,
+                            !add_target(targets, target) -> false,
                             _ -> {
-                                add_target(targets, target);
                                 ops[index].callee = callee;
                                 calls(
                                     graph,
@@ -1067,6 +1061,22 @@ machine call_rows(
     }
 }
 
+machine merge_targets(
+    targets: @mutable CallTargets,
+    via: @CallTargets,
+    word: u64
+)
+    requires word <= |catalog|::MACHINE_WORDS
+    terminates by |catalog|::MACHINE_WORDS - word {
+    transition word < |catalog|::MACHINE_WORDS {
+        true -> {
+            targets.words[word] = targets.words[word] | via.words[word];
+            merge_targets(targets, via, word + 1)
+        },
+        false -> {}
+    }
+}
+
 // Warshall's algorithm. After pivot k each row contains all paths whose
 // intermediate vertices are in 0..=k. No implicit zero-length paths.
 machine close_paths(
@@ -1074,11 +1084,11 @@ machine close_paths(
     count: u64,
     pivot: u64
 ) -> bool
-    requires pivot <= 128
-    terminates by 128 - pivot {
+    requires pivot <= |catalog|::MAX_MACHINES
+    terminates by |catalog|::MAX_MACHINES - pivot {
     transition {
         pivot == count -> true,
-        pivot >= 128 || count > 128 -> false,
+        pivot >= |catalog|::MAX_MACHINES || count > |catalog|::MAX_MACHINES -> false,
         _ -> {
             let via: CallTargets = reach.rows[pivot];
             extend(reach, count, pivot, via, 0);
@@ -1093,14 +1103,14 @@ machine close_paths(
         via: CallTargets,
         index: u64
     )
-        requires index <= 128, count <= 128
-        terminates by 128 - index {
+        requires index <= |catalog|::MAX_MACHINES, count <= |catalog|::MAX_MACHINES
+        terminates by |catalog|::MAX_MACHINES - index {
         transition index < count {
             true -> {
                 let row: CallTargets = reach.rows[index];
-                match reaches_machine(row, pivot) {
+                match reaches_machine(@row, pivot) {
                     true -> {
-                        reach.rows[index] = CallTargets { low: row.low | via.low, high: row.high | via.high };
+                        merge_targets(@mutable reach.rows[index], @via, 0);
                     },
                     _ -> {}
                 };

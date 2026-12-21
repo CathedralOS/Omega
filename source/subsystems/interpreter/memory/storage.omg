@@ -11,6 +11,7 @@ use {interpreter_byte_sequences}/access/storage.omg as bs_store;
 use {interpreter_byte_sequences}/access/write.omg as bs_write;
 use {interpreter_host_imports}/io/numerics_and_io.omg as host_io;
 use {interpreter_storage_access}/storage_access.omg as sa_check;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
@@ -18,7 +19,7 @@ use {terminal_work}/meter.omg;
 use instructions/values.omg as vals;
 use record_requests.omg as requests;
 
-public const MAX_MACHINES_INDEXED: u64 = 512u64;
+public const MAX_MACHINES_INDEXED: u64 = |catalog|::MAX_MACHINES;
 public const MAX_BLOCKS_INDEXED: u64 = 8192u64;
 public const MAX_CALL_DEPTH: u64 = 128u64;
 public const MAX_SCALAR_SLOTS: u64 = 16384u64;
@@ -34,8 +35,8 @@ public const MAX_BYTE_ARENA: u64 = 524288u64;
 public const MAX_OUT_BUF: u64 = 16384u64;
 public const MAX_PATH_DEPTH: u64 = 8u64;
 public const MAX_TMP_ARGS: u64 = 64u64;
-public const MAX_FIELD_MAP: u64 = 3072u64;
-public const MAX_ARRAY_MAP: u64 = 768u64;
+public const MAX_FIELD_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS;
+public const MAX_ARRAY_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_TYPES;
 
 public const PLACE_EMPTY: u8 = 0u8;
 public const PLACE_HOME: u8 = 1u8;
@@ -57,7 +58,7 @@ public data PathKey [copy] {
     // One byte per segment. A scalar keeps large arrays of bindings eligible
     // for Psi's repeated zero initialization instead of creating byte buffers.
     tags: u64;
-    ids: [u64; 8];
+    ids: [u64; MAX_PATH_DEPTH];
 }
 
 public data ArrayShape [copy] {
@@ -206,11 +207,11 @@ public data InterpreterState {
 
     // Only the prefix installed for this launch may redirect boundary calls.
     provider_count: u64;
-    provider_machines: [u64; 512];
-    machine_block_starts: [u64; 512];
-    machine_block_counts: [u64; 512];
-    block_ids: [u64; 8192];
-    block_offsets: [u64; 8192];
+    provider_machines: [u64; MAX_MACHINES_INDEXED];
+    machine_block_starts: [u64; MAX_MACHINES_INDEXED];
+    machine_block_counts: [u64; MAX_MACHINES_INDEXED];
+    block_ids: [u64; MAX_BLOCKS_INDEXED];
+    block_offsets: [u64; MAX_BLOCKS_INDEXED];
     block_total: u64;
 
     zero_shapes: [ZeroShape; |catalog|::MAX_STRUCTURAL_TYPES];
@@ -230,21 +231,21 @@ public data InterpreterState {
     array_shapes: [ArrayShape; MAX_ARRAY_MAP];
     array_map_count: u64;
 
-    frames: [CallFrame; 128];
+    frames: [CallFrame; MAX_CALL_DEPTH];
     frame_depth: u64;
 
-    scalar_ids: [u64; 16384];
-    scalar_vals: [|vals|::ScalarVal; 16384];
+    scalar_ids: [u64; MAX_SCALAR_SLOTS];
+    scalar_vals: [|vals|::ScalarVal; MAX_SCALAR_SLOTS];
     scalar_top: u64;
 
-    place_ids: [u64; 4096];
-    place_bindings: [PlaceBinding; 4096];
+    place_ids: [u64; MAX_PLACE_SLOTS];
+    place_bindings: [PlaceBinding; MAX_PLACE_SLOTS];
     place_top: u64;
 
     cells: [LeafCell; MAX_LEAF_CELLS];
     cell_count: u64;
 
-    cases: [CaseCell; 2048];
+    cases: [CaseCell; MAX_CASE_CELLS];
     case_count: u64;
 
     byte_fields: [ByteFieldCell; MAX_BYTE_FIELDS];
@@ -252,17 +253,17 @@ public data InterpreterState {
     // Nonzero only for a retained immutable element sequence supplied at entry.
     initial_sequence_root: u64;
 
-    byte_arena: [u8; 524288];
+    byte_arena: [u8; MAX_BYTE_ARENA];
     byte_arena_used: u64;
 
-    out_buf: [u8; 16384];
+    out_buf: [u8; MAX_OUT_BUF];
     out_len: u64;
     stdout_bytes_written: u64;
     stderr_bytes_written: u64;
 
-    tmp_scalars: [|vals|::ScalarVal; 64];
-    tmp_places: [PlaceBinding; 64];
-    tmp_ids: [u64; 64];
+    tmp_scalars: [|vals|::ScalarVal; MAX_TMP_ARGS];
+    tmp_places: [PlaceBinding; MAX_TMP_ARGS];
+    tmp_ids: [u64; MAX_TMP_ARGS];
 
     work: |meter|::WorkMeter;
     next_root_id: u64;

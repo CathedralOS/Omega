@@ -217,8 +217,8 @@ machine same_entry(
     product: @|symbols|::ResolvedSyntaxSideTable
 ) -> bool {
     mutable path: [u8; 4096];
-    mutable starts: [u64; 128];
-    mutable lengths: [u64; 128];
+    mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+    mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     let name: |custody|::LogicalFilenameResult = |custody|::logical_filename($file, pool, @mutable path[..], @mutable starts[..], @mutable lengths[..]);
     transition {
         name.status != |custody|::CUSTODY_OK || name.written == 0 || name.written > path.length -> false,

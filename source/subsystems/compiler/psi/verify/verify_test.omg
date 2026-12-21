@@ -47,6 +47,12 @@ public data VerifyTestFn = machine(buffers: @mutable VerifyTestBuffers) crashes?
 public machine with_verify_test_buffers<const Test: VerifyTestFn>()
     crashes? Trap {
     mutable buffers: VerifyTestBuffers;
+    require_true(buffers.workspace.state.inspection.summary.machines.length >= |canonical_publish|::CANONICAL_MAX_MACHINES);
+    require_true(buffers.workspace.state.inspection.graph.rows.length >= |canonical_publish|::CANONICAL_MAX_MACHINES);
+    require_true(buffers.workspace.ids.length >= |canonical_publish|::CANONICAL_MAX_IDENTITIES);
+    require_true(buffers.workspace.state.scalar_operations.length >= buffers.publish_input.ops.length);
+    require_true(buffers.workspace.state.scalar_parameters.length >= |canonical_publish|::CANONICAL_MAX_PARAMS);
+    require_true(buffers.workspace.state.scalar_arguments.length >= buffers.publish_input.args.length);
     Test(@mutable buffers);
 }
 

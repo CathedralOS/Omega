@@ -44,7 +44,29 @@ public machine test_index_last_published_field(
     satisfies InitialScalarFieldTests::run
     terminates?
     crashes? Trap {
-    let last: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS - 1;
+    let fields: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS;
+    let types: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_TYPES;
+    let machines: u64 = |publish|::CANONICAL_MAX_MACHINES;
+    check(bufs.vm.field_owner_types.length >= fields);
+    check(bufs.vm.field_case_ids.length >= fields);
+    check(bufs.vm.field_zeros.length >= fields);
+    check(bufs.vm.field_shared_byte_types.length >= fields);
+    check(bufs.vm.field_ids.length >= fields);
+    check(bufs.vm.field_identities.length >= fields);
+    check(bufs.vm.field_target_types.length >= fields);
+    check(bufs.vm.field_widths.length >= fields);
+    check(bufs.vm.field_layouts.length >= fields);
+    check(bufs.vm.array_shapes.length >= types);
+    check(bufs.vm.array_type_ids.length >= types);
+    check(bufs.vm.zero_shapes.length >= types);
+    check(bufs.tables.structural_types.length >= types);
+    check(bufs.vm.machine_block_counts.length >= machines);
+    check(bufs.vm.machine_block_starts.length >= machines);
+    check(bufs.tables.machines.length >= machines);
+    check(bufs.tables.callable_descriptors.length >= machines);
+    check(bufs.tables.boundary_machines.length >= |publish|::CANONICAL_MAX_BOUNDARY_MACHINES);
+    check(bufs.vm.provider_machines.length >= |publish|::CANONICAL_MAX_BOUNDARY_MACHINES);
+    let last: u64 = fields - 1;
     bufs.vm.field_map_count = last;
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 4, 7, 0, |storage|::plain_layout()));
     check(bufs.vm.field_map_count == last + 1 && last < bufs.vm.field_ids.length && bufs.vm.field_ids[last] == 4);

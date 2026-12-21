@@ -201,6 +201,9 @@ public data SemanticModuleResult [copy] {
 
 // Execution indexes one zero-initialization shape per decoded type.
 public const MAX_STRUCTURAL_TYPES: u64 = 768;
+public const MACHINE_WORDS: u64 = 8;
+public const MAX_MACHINES: u64 = MACHINE_WORDS * 64u64;
+public const MAX_CALLING_POLICY_REQUESTS: u64 = 256;
 
 public data ModuleCatalogTables {
     scalar_invariants: [|proof_crash|::InvariantSpan; 512];
@@ -225,26 +228,26 @@ public data ModuleCatalogTables {
     access_lifecycle_plans: [|access_calling|::AccessLifecyclePlanRow; 256];
     access_view_inputs: [|access_calling|::AccessViewInputRow; 256];
     reborrow_restored_call_uses: [|access_calling|::ReborrowRestoredCallUseRow; 256];
-    boundary_machines: [|access_calling|::BoundaryMachineRow; 512];
-    calling_signatures: [|access_calling|::CallingSignatureRow; 512];
-    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 512];
-    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 256];
+    boundary_machines: [|access_calling|::BoundaryMachineRow; MAX_MACHINES];
+    calling_signatures: [|access_calling|::CallingSignatureRow; MAX_MACHINES];
+    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; MAX_MACHINES];
+    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; MAX_CALLING_POLICY_REQUESTS];
     service_schemas: [|provider_schema|::ServiceSchemaRow; 256];
     program_entry_contracts: [|provider_schema|::ProgramEntryContractRow; 64];
     provider_selections: [|provider_schema|::ProviderSelectionRow; 512];
     provider_exports: [|provider_schema|::ProviderExportRow; 512];
     opaque_representations: [|provider_schema|::OpaqueRepresentationRow; 256];
-    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 512];
+    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; MAX_MACHINES];
     external_providers: [|provider_schema|::ExternalProviderRow; 512];
     provider_candidates: [|provider_schema|::ProviderCandidateRow; 512];
     provider_instance_requirements: [|provider_schema|::ProviderInstanceRequirementsRow; 512];
-    callable_contracts: [|callable_contract|::CallableContractRow; 512];
-    callable_descriptors: [|callable_contract|::MachineDescriptorRow; 512];
-    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; 512];
-    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 512];
-    declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 512];
-    declaration_contracts: [|callable_contract|::MachineContractSummary; 512];
-    machines: [MachineEntryRow; 512];
+    callable_contracts: [|callable_contract|::CallableContractRow; MAX_MACHINES];
+    callable_descriptors: [|callable_contract|::MachineDescriptorRow; MAX_MACHINES];
+    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; MAX_MACHINES];
+    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; MAX_MACHINES];
+    declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; MAX_MACHINES];
+    declaration_contracts: [|callable_contract|::MachineContractSummary; MAX_MACHINES];
+    machines: [MachineEntryRow; MAX_MACHINES];
     target_layout_applications: [|layouts|::TargetLayoutApplicationRow; 512];
     native_layouts: [|layouts|::NativeLayoutRecordRow; MAX_STRUCTURAL_TYPES];
 }
@@ -820,7 +823,7 @@ machine structural_catalog_error(
     scratch: @mutable [u64]
 ) -> u8 {
     // One index per structural type and referent slot in ModuleCatalogTables.
-    mutable names: [u64; 768];
+    mutable names: [u64; MAX_STRUCTURAL_TYPES];
     transition {
         type_count > tables.structural_types.length || type_count > names.length -> SECTION_STRUCTURAL_TYPES,
         referent_count > tables.structural_referents.length || referent_count > names.length - type_count -> SECTION_STRUCTURAL_REFERENTS,
@@ -1099,7 +1102,7 @@ public machine decode_module_catalog_with_sites(
                     let structural_offset: u64 = prelude_result.next;
                     // Stage 3: structural_types (line 194)
                     // Reuse the type ID slots for the following type and referent name check.
-                    mutable structural_scratch: [u64; 768];
+                    mutable structural_scratch: [u64; MAX_STRUCTURAL_TYPES];
                     let structural_result: |structural|::CatalogResult = |structural|::decode_structural_catalog(
                         bytes,
                         structural_offset,

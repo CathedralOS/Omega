@@ -22,11 +22,9 @@ public const BRIDGE_ERR_UNSUPPORTED_SHAPE: u32 = |admitted_bridge|::BRIDGE_ERR_U
 public const BRIDGE_ERR_UNSUPPORTED_OP: u32 = |admitted_bridge|::BRIDGE_ERR_UNSUPPORTED_OP;
 public const BRIDGE_ERR_UNSUPPORTED_PROFILE: u32 = |admitted_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE;
 
-const OP_CAPACITY: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
-
 public data PsiartCanonicalNativeWorkspace {
     parameters: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
-    operations: [|scalar_body|::ScalarOperation; OP_CAPACITY];
+    operations: [|scalar_body|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
     arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     pipeline_workspace: |driver|::CanonicalNativeWorkspace;

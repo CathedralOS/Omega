@@ -51,6 +51,9 @@ public data CanonicalPsiartTestBufs {
 }
 
 public trait PublishCanonicalPsiartTests {
+    machine capacities()
+        crashes? Trap;
+
     machine call_arguments()
         crashes? Trap;
 
@@ -11663,4 +11666,18 @@ public machine test_fixed_array_layout_only_accepts_supported_element_carriers()
     let malformed: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_POLICY_INTEGER, |typed_table|::TYPE_F64, 1, 0);
     let invalid: u32 = |typed_table|::intern_array(@mutable typed.pool, malformed, extent);
     require_ok(|storage_types|::declare(@resolved, @typed, @program, invalid, false, @mutable map, @mutable input) in |storage_types|::Declaration::Unsupported);
+}
+
+public machine test_publication_workspace_covers_canonical_tables()
+    satisfies PublishCanonicalPsiartTests::capacities
+    crashes? Trap {
+    mutable bufs: CanonicalPsiartTestBufs;
+    require_ok(bufs.workspace.callers.length >= |canonical_publish|::CANONICAL_MAX_MACHINES);
+    require_ok(bufs.workspace.changed_homes.length >= |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
+    require_ok(bufs.workspace.join_moved.length >= |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
+    require_ok(bufs.workspace.input.ops.length >= |canonical_publish|::CANONICAL_MAX_OPS);
+    require_ok(bufs.workspace.input.args.length >= |canonical_publish|::CANONICAL_MAX_ARGS);
+    require_ok(bufs.workspace.input.name_pool.length >= |canonical_publish|::CANONICAL_MAX_NAMES);
+    require_ok(bufs.workspace.input.structural_types.length >= |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES);
+    require_ok(bufs.workspace.input.structural_fields.length >= |canonical_publish|::CANONICAL_MAX_STRUCTURAL_FIELDS);
 }

@@ -526,8 +526,8 @@ public machine validate_attached_publication(
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
     mutable entry: [u32; 256];
-    mutable calling: [u32; 256];
-    mutable known: [u64; 512];
+    mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    mutable known: [u64; |catalog|::MAX_MACHINES];
     validate_attached_publication_with_scratch(metadata, counts, tables, @mutable entry[..], @mutable calling[..], @mutable known[..])
 }
 

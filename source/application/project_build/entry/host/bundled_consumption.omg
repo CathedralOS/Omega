@@ -19,7 +19,7 @@ use {wire}/record_views.omg as views;
 // These limits bound retained coordinates, independent of the number of
 // files that can be resolved and typed together in one frontend batch.
 const CAPACITY: u64 = 1024;
-const SEGMENTS: u64 = 4096;
+const SEGMENTS: u64 = |sp|::MAX_SOURCE_SEGMENTS;
 
 public data Start [copy] {
     case Invalid;
@@ -117,8 +117,8 @@ machine append(
                 |views|::FieldSpan { offset: 0, length: path.length },
                 @mutable work.names[base..]
             );
-            mutable starts: [u64; 64];
-            mutable lengths: [u64; 64];
+            mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+            mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
             let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(
                 @path[skip..],
                 base + skip,

@@ -96,6 +96,8 @@ public data PublishedNativeBinding [copy] {
     binding: |lowered_ir|::NativeBinding;
 }
 
+public const BLOCK_BYTE_VALUE_CAPACITY: u64 = 256u64;
+
 public data CanonicalPsiPublishWorkspace {
     application_target: u32;
     published_native_bindings: [PublishedNativeBinding; |lowered_ir|::MAX_NATIVE_BINDINGS];
@@ -111,7 +113,7 @@ public data CanonicalPsiPublishWorkspace {
     callers: [|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES];
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
-    block_byte_values: [u64; 256];
+    block_byte_values: [u64; BLOCK_BYTE_VALUE_CAPACITY];
     value_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_INSTS];
     last_storage_use: [u32; |lowered_ir|::MAX_LOWERED_LOCALS];
     needs_value: [bool; |lowered_ir|::MAX_LOWERED_INSTS];

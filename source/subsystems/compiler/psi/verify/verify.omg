@@ -11,6 +11,7 @@ use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/inspection/inspection_records.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
@@ -20,7 +21,7 @@ use {control_graph}/control_graph.omg;
 use refusals.omg;
 
 public data PsiVerifyWorkspace {
-    ids: [|semantic_prefix|::IdentitySlot; 8192];
+    ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     state: VerificationState;
 }
 
@@ -29,8 +30,8 @@ public data PsiVerifyWorkspace {
 public data VerificationState {
     digest: |digest_encoder|::DomainDigestEncoder;
     inspection: |scalar_inspection|::InspectionWorkspace;
-    scalar_parameters: [|scalar_body|::ScalarValue; 1024];
-    scalar_operations: [|scalar_body|::ScalarOperation; 2048];
+    scalar_parameters: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
+    scalar_operations: [|scalar_body|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
     scalar_arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
 }
 
@@ -475,7 +476,7 @@ machine collect_machine_ids(
     ids: @mutable [u64],
     index: u64
 )
-    requires index <= ids.length && ids.length <= 128u64
+    requires index <= ids.length && ids.length <= |catalog|::MAX_MACHINES
     terminates by ids.length - index {
     transition index < ids.length {
         true -> {
@@ -630,20 +631,22 @@ machine audit_machine_cfg(
     }
 }
 
+const MACHINE_HANDLES: u64 = |catalog|::MAX_MACHINES + 1u64;
+
 machine audit_all_machines(
     program: @|scalar_inspection|::ScalarProgram,
     operations: @[|scalar_body|::ScalarOperation],
     native_admission: bool
 ) -> BodyAudit {
-    transition program.count > 128u64 {
+    transition program.count > |catalog|::MAX_MACHINES {
         true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported },
         false -> {
             // Index the inspected machines once. Sparse IDs use the sorted
             // table when the dense handle window is empty.
-            mutable ids: [u64; 128];
-            mutable by_id: [|slots|::MachineSlotEntry; 128];
+            mutable ids: [u64; |catalog|::MAX_MACHINES];
+            mutable by_id: [|slots|::MachineSlotEntry; |catalog|::MAX_MACHINES];
             // Canonical machine IDs start at one. Reserve handle zero too.
-            mutable handles: [u32; 129];
+            mutable handles: [u32; MACHINE_HANDLES];
             collect_machine_ids(program, @mutable ids[..program.count], 0u64);
             let index: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..program.count], @mutable by_id[..], @mutable handles[..]);
             transition index.status != |slots|::BUILD_OK || index.count != program.count {
@@ -675,7 +678,7 @@ machine audit_all_machines(
         total_operations: u64,
         native_admission: bool
     ) -> BodyAudit
-        requires machine_count <= 128u64
+        requires machine_count <= |catalog|::MAX_MACHINES
         requires machine_index <= machine_count
         terminates by machine_count - machine_index {
         transition machine_index == machine_count {

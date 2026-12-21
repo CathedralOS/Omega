@@ -985,8 +985,15 @@ machine retained_call(
                 |exprs|::ExpressionNode::Call { value } -> value.callee.arena_index as u64,
                 _ -> 0u64
             };
-            transition head > 0 && head <= page.binding.occurrence_count && page.binding.occurrence_start < table.occurrence_symbols.length && head <= table.occurrence_symbols.length - page.binding.occurrence_start
-                    && table.occurrence_symbols[page.binding.occurrence_start + (head - 1)] == target && page.types.expr_types[index] == |typed|::TYPE_BOOL {
+            let matches: bool = match head > 0 && head <= page.binding.occurrence_count && page.binding.occurrence_start < table.occurrence_symbols.length
+                    && head <= table.occurrence_symbols.length - page.binding.occurrence_start {
+                true -> {
+                    let slot: u64 = page.binding.occurrence_start + (head - 1);
+                    slot < table.occurrence_symbols.length && table.occurrence_symbols[slot] == target && page.types.expr_types[index] == |typed|::TYPE_BOOL
+                },
+                false -> false
+            };
+            transition matches {
                 true -> true,
                 false -> retained_call(table, page, target, index + 1)
             }

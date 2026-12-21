@@ -334,13 +334,13 @@ machine validate_strict_edges_cut_all_cycles(
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block
     requires input.
-    blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+    blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE
     requires spec.first_ranked_component <= input.ranked_component_count
     requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
     requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
     requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS {
-    mutable indegree: [u16; 512];
-    mutable peeled: [bool; 512];
+    mutable indegree: [u16; |scalar|::MAX_BLOCKS_PER_MACHINE];
+    mutable peeled: [bool; |scalar|::MAX_BLOCKS_PER_MACHINE];
     init_kahn(@mutable indegree[..], @mutable peeled[..], spec.block_count);
     match build_indegrees(input, spec, @mutable indegree[..], 0u64) {
         false -> false,
@@ -376,7 +376,7 @@ machine validate_strict_edges_cut_all_cycles(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indegree.length
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES {
@@ -410,7 +410,7 @@ machine validate_strict_edges_cut_all_cycles(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indegree.length
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
@@ -437,7 +437,7 @@ machine validate_strict_edges_cut_all_cycles(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indegree.length
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
@@ -500,7 +500,7 @@ machine validate_strict_edges_cut_all_cycles(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indegree.length
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES {
@@ -533,7 +533,7 @@ machine validate_strict_edges_cut_all_cycles(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indegree.length
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
@@ -575,7 +575,7 @@ machine validate_strict_edges_cut_all_cycles(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length, spec.block_count <= peeled.length
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indegree.length, spec.block_count <= peeled.length
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES

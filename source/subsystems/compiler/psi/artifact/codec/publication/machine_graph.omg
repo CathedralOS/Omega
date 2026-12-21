@@ -406,8 +406,8 @@ machine classify_machine_cfg(
             |scalar|::classify_blocks(@input.blocks, @body)
         },
         false -> {
-            transition spec.block_count > 0u64 && spec.block_count <= 512u64 && input.blocks.count <= |scalar|::MAX_BLOCKS && spec.first_block <= input.blocks.count
-                    && spec.block_count <= input.blocks.count - spec.first_block && input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
+            transition spec.block_count > 0u64 && spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE && input.blocks.count <= |scalar|::MAX_BLOCKS
+                    && spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block && input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
                     && input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS {
                 false -> invalid,
                 true -> {
@@ -416,8 +416,8 @@ machine classify_machine_cfg(
                     transition ids_ok && entry_slot < spec.block_count {
                         false -> invalid,
                         true -> {
-                            mutable indeg: [u16; 512];
-                            mutable peeled: [bool; 512];
+                            mutable indeg: [u16; |scalar|::MAX_BLOCKS_PER_MACHINE];
+                            mutable peeled: [bool; |scalar|::MAX_BLOCKS_PER_MACHINE];
                             init_arrays(@mutable indeg[..], @mutable peeled[..], spec.block_count);
                             match build_cfg_indegrees(input, spec, @mutable indeg[..], 0u64) {
                                 false -> invalid,
@@ -484,7 +484,7 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length {
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length {
         let t: u64 = find_machine_block_by_id_top(input, spec.first_block, spec.block_count, dst, 0u64);
         match t < spec.block_count && t < indeg.length && indeg[t] < 65535u16 {
             false -> false,
@@ -509,7 +509,7 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length
         terminates by cnt_cs - offset {
         transition offset == cnt_cs {
             true -> true,
@@ -533,7 +533,7 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length
         requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
         terminates by spec.block_count - idx {
         transition idx == spec.block_count {
@@ -584,7 +584,7 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length {
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length {
         let t: u64 = find_machine_block_by_id_top(input, spec.first_block, spec.block_count, dst, 0u64);
         match t < spec.block_count && t < indeg.length && indeg[t] > 0u16 {
             true -> {
@@ -608,7 +608,7 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length
         terminates by cnt_cs - offset {
         transition offset < cnt_cs {
             true -> {
@@ -647,7 +647,7 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length, spec.block_count <= peeled.length
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length, spec.block_count <= peeled.length
         requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
         terminates by remaining {
         transition remaining == 0u64 {

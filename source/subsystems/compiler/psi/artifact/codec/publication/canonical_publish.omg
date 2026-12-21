@@ -8,6 +8,7 @@ and `PSIOEVD\0` evidence header, then wraps them in a `PSIART\0\0` v4 envelope
 using the existing Omega wire and codec encoders.
 */
 
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
 use publication/program_interfaces.omg as interfaces;
@@ -85,7 +86,7 @@ public const CANONICAL_MAX_CONTRACT_ENSURES: u64 = 256u64;
 // The system Build uses 125 distinct import width triples. Each needs
 // two sum declarations, seven cases and thirteen fields, plus shared
 // byte arrays and the remaining program types.
-public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = 768u64;
+public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = |catalog|::MAX_STRUCTURAL_TYPES;
 public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 3072u64;
 public const CANONICAL_MAX_RECORD_FIELDS: u64 = 128u64;
 public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 1536u64;
@@ -99,7 +100,7 @@ public const CANONICAL_MAX_ROOT_REACH: u64 = 32u64;
 // The system Build has 125 distinct import width triples. A closed
 // native commit declares an activation, a target and an owned locator.
 // Reserve the formal spans for every declaration independently of calls.
-public const CANONICAL_MAX_BOUNDARY_MACHINES: u64 = 512u64;
+public const CANONICAL_MAX_BOUNDARY_MACHINES: u64 = |catalog|::MAX_MACHINES;
 public const CANONICAL_MAX_BOUNDARY_PARAM_ORDER: u64 = 1536u64;
 public const CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS: u64 = 512u64;
 public const CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS: u64 = 1024u64;
