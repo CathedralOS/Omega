@@ -25,6 +25,8 @@ use {omega_record_storage}/writer.omg as record_writer;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_requirements.omg as requirements;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/terms/integer_types.omg;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
@@ -87,6 +89,7 @@ public const CANONICAL_MAX_CONTRACT_ENSURES: u64 = 256u64;
 // two sum declarations, seven cases and thirteen fields, plus shared
 // byte arrays and the remaining program types.
 public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = |catalog|::MAX_STRUCTURAL_TYPES;
+public const CANONICAL_MAX_STRUCTURAL_REQUIREMENT_BYTES: u64 = 65536;
 public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 3072u64;
 public const CANONICAL_MAX_RECORD_FIELDS: u64 = 128u64;
 public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 1536u64;
@@ -591,6 +594,58 @@ public machine push_contract_ensure(
     }
 }
 
+// Sparse in declaration order. Each end delimits one nonempty, counted
+// List<Proposition> in the shared byte pool, including the count. Keeping
+// the whole list preserves clause order and per-proposition row handles.
+public data StructuralRequirementList [copy] {
+    owner: u64;
+    end: u64;
+}
+
+// The producer supplies checked propositions. This validates only their
+// framing, using the same path capacity as the module catalog.
+machine framed_requirements(
+    bytes: @[u8]
+) -> bool {
+    mutable reader: |decl_wire|::WireReader = |decl_wire|::reader_new();
+    mutable scratch: [|paths|::CanonicalStructuralSegment; 256];
+    let list: |requirements|::ReadRequirements = |requirements|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch[..]);
+    list.status == |decl_err|::CODEC_OK && list.end == bytes.length
+}
+
+public machine push_structural_requirements(
+    input: @mutable CanonicalPublishInput,
+    owner: u64,
+    bytes: @[u8]
+) -> bool {
+    let count: u64 = input.requirement_list_count;
+    transition {
+        owner == 0 || count >= input.requirement_lists.length -> false,
+        count != 0 && input.requirement_lists[count - 1].owner >= owner -> false,
+        _ -> {
+            let start: u64 = match count == 0 {
+                true -> 0,
+                false -> input.requirement_lists[count - 1].end
+            };
+            transition {
+                start > input.requirement_bytes.length || bytes.length > input.requirement_bytes.length - start -> false,
+                !framed_requirements(bytes) -> false,
+                _ -> {
+                    let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable input.requirement_bytes[..], start, bytes);
+                    transition written.ok {
+                        false -> false,
+                        true -> {
+                            input.requirement_lists[count] = StructuralRequirementList { owner: owner, end: written.next_pos };
+                            input.requirement_list_count = count + 1;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public data CanonicalPublishInput {
     candidate_count: u64;
     candidates: [|candidates|::Candidate; |candidates|::CAPACITY];
@@ -611,6 +666,9 @@ public data CanonicalPublishInput {
     layouts: |target_records|::Layouts;
     structural_type_count: u64;
     structural_types: [PublishedStructuralTypeSpec; CANONICAL_MAX_STRUCTURAL_TYPES];
+    requirement_list_count: u64;
+    requirement_lists: [StructuralRequirementList; CANONICAL_MAX_STRUCTURAL_TYPES];
+    requirement_bytes: [u8; CANONICAL_MAX_STRUCTURAL_REQUIREMENT_BYTES];
     structural_field_count: u64;
     structural_fields: [PublishedStructuralField; CANONICAL_MAX_STRUCTURAL_FIELDS];
     structural_case_count: u64;
@@ -868,6 +926,7 @@ public machine reset_publish_input(
     input.layouts.retired_count = 0;
     input.layouts.fragment_count = 0;
     input.structural_type_count = 0u64;
+    input.requirement_list_count = 0;
     input.structural_field_count = 0u64;
     input.structural_case_count = 0u64;
     input.structural_referent_count = 0u64;
