@@ -8,6 +8,7 @@ public const LIVE_ERR_UNSUPPORTED_USE_DEF: u32 = 1u32;
 public const LIVE_ERR_UNSUPPORTED_TIED_OPERAND: u32 = 2u32;
 public const LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER: u32 = 3u32;
 public const LIVE_ERR_FUNCTION_MISMATCH: u32 = 4u32;
+public const LIVE_ERR_SHORT_SCRATCH: u32 = 5u32;
 
 public const MAX_LIVENESS_BLOCKS: u64 = 65536u64;
 public const MAX_TRACKED_VREG_BITS: u32 = 64u32;
@@ -518,22 +519,13 @@ machine validate_operand_constraints_loop(
     terminates by op_count - idx {
     transition (idx >= op_count) {
         true -> {
-            let reg_cap: u64 = match regs_scratch.length <= comps_scratch.length {
-                true -> regs_scratch.length,
-                false -> comps_scratch.length
-            };
-            let counts: |tr|::TiedTableCounts = |tr|::build_tied_registers(
-                out_edges,
-                edge_len,
-                out_early_defs,
-                early_len,
-                @mutable regs_scratch[0u64..reg_cap],
-                @mutable comps_scratch[0u64..reg_cap]
-            );
-            transition (counts.edge_len > out_edges.length || counts.reg_len > reg_cap || (edge_len > 0u64 && counts.reg_len == 0u64)) {
-                true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
-                false ->
-                    check_early_clobber_ties_loop(operands, op_count, out_edges, counts.edge_len, @regs_scratch[..], @comps_scratch[..], counts.reg_len, 0u64)
+            transition |tr|::build_tied_registers(out_edges, edge_len, out_early_defs, early_len, regs_scratch, comps_scratch) {
+                |tr|::TiedTable::ShortScratch -> LIVE_ERR_SHORT_SCRATCH,
+                |tr|::TiedTable::Complete { edge_len as ties, reg_len as registers } ->
+                    match ties <= out_edges.length && registers <= regs_scratch.length && registers <= comps_scratch.length {
+                        true -> check_early_clobber_ties_loop(operands, op_count, out_edges, ties, @regs_scratch[..], @comps_scratch[..], registers, 0),
+                        false -> LIVE_ERR_SHORT_SCRATCH
+                    }
             }
         },
         false -> {
@@ -550,11 +542,11 @@ machine validate_operand_constraints_loop(
                                     let u: ConstraintOperand = operands[use_idx];
                                     let bad_tie: bool8 = op.access != OP_ACCESS_DEF || u.access != OP_ACCESS_USE || op.operand_ordinal <= u.operand_ordinal
                                         || op.virtual_register == u.virtual_register || op.class_id != u.class_id || u.has_tied_to;
-                                    transition (bad_tie || edge_len >= out_edges.length) {
+                                    transition (bad_tie) {
                                         true -> LIVE_ERR_UNSUPPORTED_TIED_OPERAND,
                                         false -> {
-                                            transition (op.early_clobber && early_len >= out_early_defs.length) {
-                                                true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
+                                            transition edge_len >= out_edges.length || (op.early_clobber && early_len >= out_early_defs.length) {
+                                                true -> LIVE_ERR_SHORT_SCRATCH,
                                                 false -> {
                                                     out_edges[edge_len] = |tr|::TiedEdge { source: u.virtual_register, definition: op.virtual_register };
                                                     let next_early: u64 = match op.early_clobber {
@@ -660,11 +652,8 @@ machine check_early_clobber_ties_loop(
     }
 }
 
-// Validates tied-operand and early-clobber constraints using caller-provided
-// scratch slices, lifting the legacy 16-tied-edge / 32-tied-register stack cap.
-// Fails closed with LIVE_ERR_UNSUPPORTED_TIED_OPERAND or LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER
-// when scratch capacity is exceeded.
-public machine reject_unsupported_constraints_with_scratch(
+// Keep scratch exhaustion separate from unsupported machine constraints.
+public machine reject_unsupported_constraints(
     operands: @[ConstraintOperand],
     op_count: u64,
     tied_edges_scratch: @mutable [|tr|::TiedEdge],
@@ -674,18 +663,6 @@ public machine reject_unsupported_constraints_with_scratch(
 ) -> u32
     requires op_count <= operands.length {
     validate_operand_constraints_loop(operands, op_count, 0u64, 0u64, 0u64, tied_edges_scratch, early_defs_scratch, regs_scratch, comps_scratch)
-}
-
-public machine reject_unsupported_constraints(
-    operands: @[ConstraintOperand],
-    op_count: u64
-) -> u32
-    requires op_count <= operands.length {
-    mutable tied_edges: [|tr|::TiedEdge; 16];
-    mutable early_defs: [u32; 16];
-    mutable regs: [u32; 32];
-    mutable comps: [|tr|::TiedComponent; 32];
-    reject_unsupported_constraints_with_scratch(operands, op_count, @mutable tied_edges[..], @mutable early_defs[..], @mutable regs[..], @mutable comps[..])
 }
 
 machine find_sorted_high_unit_span(

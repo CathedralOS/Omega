@@ -2,7 +2,7 @@
 // mirroring `source-rust/.../selected-instructions/analyses/src/lib.rs`.
 //
 // Directory map:
-// - `dataflow/dataflow.omg`: core CFG liveness, reachability, effects, register writes, tied regs, work budgets
+// - `dataflow/`: core CFG liveness, reachability, effects, register writes, tied regs, work budgets
 // - `auto_vectorize/auto_vectorize.omg`: loop vectorization model, disjointness, widening, saturating, reduction, abs_diff, unroll cost
 // - `simd_cost.omg`: shared target SIMD profile and vector-width cost model
 // - `admission/`, `live-ranges/`, `liveness-flow/`, `precolored/`, `recovery/`: independent analysis subpackages

@@ -12,9 +12,9 @@ public data TiedComponent [copy] {
     early_definitions: u64;
 }
 
-public data TiedTableCounts [copy] {
-    edge_len: u64;
-    reg_len: u64;
+public data TiedTable [copy] {
+    case Complete(edge_len: u64, reg_len: u64);
+    case ShortScratch;
 }
 
 machine edge_less(
@@ -341,26 +341,19 @@ machine find_edge_loop(
 
 machine collect_edge_regs_loop(
     edges: @[TiedEdge],
-    edge_len: u64,
-    idx: u64,
-    out_len: u64,
+    end: u64,
+    index: u64,
     regs: @mutable [u32]
-) -> u64
-    requires edge_len <= edges.length && idx <= edge_len && out_len <= regs.length
-    terminates by edge_len - idx {
-    transition (idx >= edge_len) {
-        true -> out_len,
-        false -> {
-            let e: TiedEdge = edges[idx];
-            transition (regs.length < 2u64 || out_len > regs.length - 2u64) {
-                true -> 18446744073709551615u64,
-                false -> {
-                    regs[out_len] = e.source;
-                    regs[out_len + 1u64] = e.definition;
-                    collect_edge_regs_loop(edges, edge_len, idx + 1u64, out_len + 2u64, regs)
-                }
-            }
-        }
+)
+    requires index <= end && end <= edges.length && end <= regs.length && end <= regs.length - end
+    terminates by end - index {
+    transition index < end {
+        true -> {
+            regs[index] = edges[index].source;
+            regs[end + index] = edges[index].definition;
+            collect_edge_regs_loop(edges, end, index + 1, regs)
+        },
+        false -> {}
     }
 }
 
@@ -636,6 +629,8 @@ machine count_early_defs_loop(
     }
 }
 
+// Each distinct edge needs two endpoint slots for sorting. Components
+// are allocated only for the distinct registers after deduplication.
 public machine build_tied_registers(
     edges: @mutable [TiedEdge],
     edge_count: u64,
@@ -643,10 +638,10 @@ public machine build_tied_registers(
     early_count: u64,
     regs: @mutable [u32],
     comps: @mutable [TiedComponent]
-) -> TiedTableCounts
-    requires edge_count <= edges.length && early_count <= early_defs.length && regs.length == comps.length {
+) -> TiedTable
+    requires edge_count <= edges.length && early_count <= early_defs.length {
     transition (edge_count == 0u64) {
-        true -> TiedTableCounts { edge_len: 0u64, reg_len: 0u64 },
+        true -> TiedTable::Complete { edge_len: 0, reg_len: 0 },
         false -> {
             let unique_edges: u64 = match edge_count <= 1u64 {
                 true -> edge_count,
@@ -655,30 +650,22 @@ public machine build_tied_registers(
                     dedup_edges_loop(edges, edge_count, 1u64, 1u64)
                 }
             };
-            transition (unique_edges > edges.length) {
-                true -> TiedTableCounts { edge_len: 0u64, reg_len: 0u64 },
-                false -> {
-                    let raw_regs: u64 = collect_edge_regs_loop(edges, unique_edges, 0u64, 0u64, regs);
-                    transition (raw_regs == 0u64 || raw_regs > regs.length) {
-                        true -> TiedTableCounts { edge_len: 0u64, reg_len: 0u64 },
-                        false -> {
-                            let unique_regs: u64 = match raw_regs <= 1u64 {
-                                true -> raw_regs,
-                                false -> {
-                                    sort_u32_heapsort(regs, raw_regs);
-                                    dedup_u32_loop(regs, raw_regs, 1u64, 1u64)
-                                }
-                            };
-                            transition (unique_regs > regs.length) {
-                                true -> TiedTableCounts { edge_len: 0u64, reg_len: 0u64 },
-                                false -> {
-                                    init_components_loop(comps, unique_regs, 0u64);
-                                    union_edges_loop(edges, unique_edges, regs, unique_regs, 0u64, comps);
-                                    flatten_roots_loop(comps, unique_regs, 0u64);
-                                    count_early_defs_loop(early_defs, early_count, regs, unique_regs, 0u64, comps);
-                                    TiedTableCounts { edge_len: unique_edges, reg_len: unique_regs }
-                                }
-                            }
+            transition {
+                unique_edges == 0 || unique_edges > edges.length || unique_edges > regs.length || unique_edges > regs.length - unique_edges ->
+                    TiedTable::ShortScratch,
+                _ -> {
+                    let raw_regs: u64 = unique_edges + unique_edges;
+                    collect_edge_regs_loop(edges, unique_edges, 0, regs);
+                    sort_u32_heapsort(regs, raw_regs);
+                    let unique_regs: u64 = dedup_u32_loop(regs, raw_regs, 1, 1);
+                    transition unique_regs <= regs.length && unique_regs <= comps.length {
+                        false -> TiedTable::ShortScratch,
+                        true -> {
+                            init_components_loop(comps, unique_regs, 0);
+                            union_edges_loop(edges, unique_edges, regs, unique_regs, 0, comps);
+                            flatten_roots_loop(comps, unique_regs, 0);
+                            count_early_defs_loop(early_defs, early_count, regs, unique_regs, 0, comps);
+                            TiedTable::Complete { edge_len: unique_edges, reg_len: unique_regs }
                         }
                     }
                 }
