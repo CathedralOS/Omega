@@ -17,7 +17,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 // expression worklist with the expressions they schedule.
 const EXPR_WORKLIST_CAP: u64 = 512u64;
 const EXPR_WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 3u64 + |flow|::STATEMENT_CAPACITY * 2u64 + |exprs|::MATCH_ARM_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY * 2;
-const LOCAL_TYPE_CAPACITY: u64 = 64u64;
+const LOCAL_TYPE_CAPACITY: u64 = 512u64;
 
 const WORK_STMT: u8 = 1u8;
 const WORK_EXPR_EXPAND: u8 = 2u8;
