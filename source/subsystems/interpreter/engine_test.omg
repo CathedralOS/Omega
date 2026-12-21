@@ -5477,6 +5477,31 @@ public machine test_record_function_binds_owned_context(
                     crash Trap;
                 }
             };
+            // A gated input cannot use defaults. A typed writer runs after
+            // the VM reset and before either owned argument is copied.
+            bufs.tables.structural_types[1].header.shape.declares_requires = true;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            summary.sections.semantic_len = length;
+            require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, 31, 32, @mutable bufs.vm));
+            require_ok(bufs.vm.field_map_count > 0 && bufs.vm.next_root_id == 0 && bufs.vm.frame_depth == 0);
+            require_ok(|eng|::run_record_value(semantic, 0, @bufs.tables, @mutable bufs.vm) in |eng|::RunEvent::NoTargetEntry);
+            require_ok(bufs.vm.prepared_record.machine_id == 0 && bufs.vm.entry_result in |st|::EntryResult::Absent);
+            require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, 31, 32, @mutable bufs.vm));
+            let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
+            let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
+            require_ok(|st|::append_initial_scalar(@mutable bufs.vm, root, path, |vals|::u64_val(73)));
+            require_ok(|eng|::run_record_value(semantic, root, @bufs.tables, @mutable bufs.vm) in |eng|::RunEvent::CompleteNonUnit);
+            match bufs.vm.entry_result {
+                |st|::EntryResult::Structural { binding } -> {
+                    let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
+                    let staged: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, binding.root_id, field);
+                    require_ok(staged.found && staged.val.lo == 73);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            bufs.tables.structural_types[1].header.shape.declares_requires = false;
             bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
             let empty: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
@@ -5536,7 +5561,8 @@ public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
             require_ok(done.event in |eng|::RunEvent::CompleteNonUnit && bufs.vm.scalar_top == 0 && bufs.vm.frame_depth == 0);
             require_ok(
                 match bufs.vm.entry_result {
-                    |st|::EntryResult::Scalar { value } -> value.tag == |vals|::VAL_BOOL && value.lo == 1 && value.width_bits == 1,
+                    |st|::EntryResult::Scalar { value } ->
+                        value.tag == |vals|::VAL_BOOL && value.lo == 1 && value.width_bits == |places|::boolean_width(scalar_bool_type()),
                     _ -> false
                 }
             );
