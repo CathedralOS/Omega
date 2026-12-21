@@ -89,7 +89,7 @@ machine right() -> u64 ensures result == 6u64 {{ size::<Second<6>>() }}"
             "Second<6>, 5",
             "binds `N` to 6 but its explicit argument is 5",
         ),
-        ("bool", "type predicate does not hold"),
+        ("bool8", "type predicate does not hold"),
     ] {
         let rejected = format!("{declaration}\nmachine bad() -> u64 {{ size::<{arguments}>() }}");
         let (out, report) = program::invoke(&rejected, &["--check"]);
@@ -287,14 +287,14 @@ machine main() {
             r"
 use {omega}/language/core/numeric/integer.omg;
 domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
-machine bad(x: bool in NonZero) -> bool in NonZero { x }",
+machine bad(x: bool8 in NonZero) -> bool8 in NonZero { x }",
             "an ineligible carrier application is rejected, not an empty domain",
         ),
         (
             r"
 use {omega}/language/core/numeric/integer.omg;
 domain<T> T::NonZero requires self != 0 && |integer|::is_integer::<T>();
-machine bad(x: bool in NonZero) -> bool in NonZero { x }",
+machine bad(x: bool8 in NonZero) -> bool8 in NonZero { x }",
             "an ineligible carrier application is rejected, not an empty domain",
         ),
         (
@@ -375,7 +375,7 @@ machine keep(x: i32 in SignedOne) -> i32 in SignedOne { x }",
     // A non-carrier-family predicate does not unlock arithmetic over `T`.
     let (out, report) = program::invoke(
         r"
-machine fake_int<T>() -> bool { true }
+machine fake_int<T>() -> bool8 { true }
 domain<T> T::Bad requires fake_int::<T>() && self != 0;
 machine keep(x: u32 in Bad) -> u32 in Bad { x }",
         &["--check"],
@@ -389,18 +389,18 @@ fn ordinary_value_calls_and_generic_carrier_family_definitions() {
         r"
 use {omega}/language/core/numeric/integer.omg;
 
-machine is_negative<T>(x: T) -> bool
+machine is_negative<T>(x: T) -> bool8
 requires |integer|::is_signed_integer::<T>() {
     x < 0
 }
 
-machine is_nonzero<T>(x: T) -> bool
+machine is_nonzero<T>(x: T) -> bool8
 requires |integer|::is_integer::<T>() {
     x != 0
 }
 
 machine main() crashes? Trap {
-    let ok: bool =
+    let ok: bool8 =
         |integer|::is_integer::<u8>()
         && !|integer|::is_signed_integer::<u8>()
         && |integer|::is_unsigned_integer::<u8>()
@@ -415,7 +415,7 @@ machine main() crashes? Trap {
         && |integer|::is_integer::<u>()
         && |integer|::is_unsigned_integer::<u>()
         && !|integer|::is_fixed_width_integer::<u>()
-        && !|integer|::is_integer::<bool>()
+        && !|integer|::is_integer::<bool8>()
         && !|integer|::is_integer::<f64>()
         && is_negative::<i8>(-1i8)
         && !is_negative::<i13>(0i13)
@@ -447,9 +447,9 @@ machine bad_add<T>(x: T) -> T requires |integer|::is_integer::<T>() {
         r"
 domain u::Pos requires self != 0;
 
-machine nonzero_u(x: u) -> bool { x != 0 }
-machine nonzero_i(x: i) -> bool { x != 0 }
-machine lt_i(x: i) -> bool { x < 0 }
+machine nonzero_u(x: u) -> bool8 { x != 0 }
+machine nonzero_i(x: i) -> bool8 { x != 0 }
+machine lt_i(x: i) -> bool8 { x < 0 }
 machine pos_u(x: u) -> u in Pos requires x != 0 { x as +Pos }",
         &["--check"],
     );
@@ -478,7 +478,7 @@ fn const_expressions_closed_by_machine_specialization_settle_widths_extents_and_
         r"
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
 
-machine direct(x: u<bits::<bool>()>) -> u<bits::<bool>()> { x }
+machine direct(x: u<bits::<bool8>()>) -> u<bits::<bool8>()> { x }
 machine keep<T>(x: u<bits::<T>()>) -> u<bits::<T>()> { x }
 machine first_byte<T>(bytes: [u8; bits::<T>()]) -> u8 { bytes[0u64] }
 
@@ -495,13 +495,13 @@ machine head_arr<T>(wrapped: Arr<T>) -> u8 { wrapped.bytes[0u64] }
 
 machine main() crashes? Trap {
     let a: u13 = direct(5u13);
-    let b: u13 = keep::<bool>(5u13);
+    let b: u13 = keep::<bool8>(5u13);
     let arr: [u8; 13] = [7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let c: u8 = first_byte::<bool>(arr);
-    let boxed: Box<bool> = Box::<bool> { value: 9u13 };
-    let d: u13 = unbox::<bool>(boxed);
-    let wrapped: Arr<bool> = Arr::<bool> { bytes: arr };
-    let e: u8 = head_arr::<bool>(wrapped);
+    let c: u8 = first_byte::<bool8>(arr);
+    let boxed: Box<bool8> = Box::<bool8> { value: 9u13 };
+    let d: u13 = unbox::<bool8>(boxed);
+    let wrapped: Arr<bool8> = Arr::<bool8> { bytes: arr };
+    let e: u8 = head_arr::<bool8>(wrapped);
     match a == 5u13 && b == 5u13 && c == 7u8 && d == 9u13 && e == 7u8 {
         true -> {},
         false -> { crash Trap; },
@@ -513,25 +513,25 @@ machine main() crashes? Trap {
     // and generic record field.
     for case in [
         r"
-machine flag<T>() -> bool { true }
+machine flag<T>() -> bool8 { true }
 machine keep<T>(x: u<flag::<T>()>) -> u<flag::<T>()> { x }
-machine main() { let _: u13 = keep::<bool>(5u13); }",
+machine main() { let _: u13 = keep::<bool8>(5u13); }",
         r"
-machine flag<T>() -> bool { true }
+machine flag<T>() -> bool8 { true }
 data Box<T> { value: u<flag::<T>()>; }
-machine main() { let _: Box<bool> = Box::<bool> { value: 1u1 }; }",
+machine main() { let _: Box<bool8> = Box::<bool8> { value: 1u1 }; }",
     ] {
         assert_refusal(
             case,
-            &["const argument for `width` of `u`", "`bool`", "`u64`"],
+            &["const argument for `width` of `u`", "`bool8`", "`u64`"],
         );
     }
 
     assert_refusal(
         r"
-machine flag<T>() -> bool { true }
+machine flag<T>() -> bool8 { true }
 machine first_byte<T>(bytes: [u8; flag::<T>()]) -> u8 { bytes[0u64] }
-machine main() { let arr: [u8; 1] = [7u8]; let _: u8 = first_byte::<bool>(arr); }",
+machine main() { let arr: [u8; 1] = [7u8]; let _: u8 = first_byte::<bool8>(arr); }",
         &["a fixed-array extent requires an integer, found `bool`"],
     );
 
@@ -541,11 +541,11 @@ machine main() { let arr: [u8; 1] = [7u8]; let _: u8 = first_byte::<bool>(arr); 
         r"
 machine zero<T>() -> u64 ensures result == 0u64 { 0u64 }
 machine keep<T>(x: u<zero::<T>()>) -> u<zero::<T>()> { x }
-machine main() { let _: u1 = keep::<bool>(0u1); }",
+machine main() { let _: u1 = keep::<bool8>(0u1); }",
         r"
 machine zero<T>() -> u64 ensures result == 0u64 { 0u64 }
 data Box<T> { value: u<zero::<T>()>; }
-machine main() { let _: Box<bool> = Box::<bool> { value: 0u1 }; }",
+machine main() { let _: Box<bool8> = Box::<bool8> { value: 0u1 }; }",
     ] {
         assert_refusal(case, &["positive u64"]);
     }
@@ -553,7 +553,7 @@ machine main() { let _: Box<bool> = Box::<bool> { value: 0u1 }; }",
         r"
 machine unproved<T>() -> u64 { 13u64 }
 machine keep<T>(x: u<unproved::<T>()>) -> u<unproved::<T>()> { x }
-machine main() { let _: u13 = keep::<bool>(5u13); }",
+machine main() { let _: u13 = keep::<bool8>(5u13); }",
         &["is positive"],
     );
 
@@ -564,21 +564,21 @@ machine main() { let _: u13 = keep::<bool>(5u13); }",
         r"
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
 machine keep<T>(x: u<bits::<T>()>) -> u<bits::<T>()> { x }
-machine main() { let _: u13 = keep::<bool>(5u12); }",
+machine main() { let _: u13 = keep::<bool8>(5u12); }",
         scalar_mismatch,
     );
     assert_refusal(
         r"
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
 machine first_byte<T>(bytes: [u8; bits::<T>()]) -> u8 { bytes[0u64] }
-machine main() { let arr: [u8; 12] = [7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]; let _: u8 = first_byte::<bool>(arr); }",
+machine main() { let arr: [u8; 12] = [7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]; let _: u8 = first_byte::<bool8>(arr); }",
         &["expects an array with 13 elements but the supplied array has 12"],
     );
     assert_refusal(
         r"
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
 data Box<T> { value: u<bits::<T>()>; }
-machine main() { let _: Box<bool> = Box::<bool> { value: 5u12 }; }",
+machine main() { let _: Box<bool8> = Box::<bool8> { value: 5u12 }; }",
         scalar_mismatch,
     );
 }
@@ -637,7 +637,7 @@ machine main() crashes? Trap {
     let expected_max_i257: i257 =
         115792089237316195423570985008687907853269984665640564039457584007913129639935i257;
 
-    let ok: bool =
+    let ok: bool8 =
         |integer|::width_bits::<u1>() == 1u64
         && |integer|::width_bits::<i1>() == 1u64
         && |integer|::width_bits::<u8>() == 8u64
@@ -697,7 +697,7 @@ machine main() { let _: PosByte = |integer|::min::<PosByte>(); }",
             r"
 use {omega}/language/core/numeric/integer.omg;
 domain i13::NonZero requires self != 0i13;
-machine main() { let _: bool = |integer|::is_signed::<i13 in NonZero>(); }",
+machine main() { let _: bool8 = |integer|::is_signed::<i13 in NonZero>(); }",
         ),
         (
             "unbounded u on width_bits",
@@ -712,16 +712,16 @@ use {omega}/language/core/numeric/integer.omg;
 machine main() { let _: i = |integer|::max::<i>(); }",
         ),
         (
-            "bool on width_bits",
+            "bool8 on width_bits",
             r"
 use {omega}/language/core/numeric/integer.omg;
-machine main() { let _: u64 = |integer|::width_bits::<bool>(); }",
+machine main() { let _: u64 = |integer|::width_bits::<bool8>(); }",
         ),
         (
             "f64 on is_signed",
             r"
 use {omega}/language/core/numeric/integer.omg;
-machine main() { let _: bool = |integer|::is_signed::<f64>(); }",
+machine main() { let _: bool8 = |integer|::is_signed::<f64>(); }",
         ),
         (
             "nominal record on width_bits",

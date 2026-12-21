@@ -1,17 +1,17 @@
 data Flag { case On; case Off; }
-data Marker { retired: bool; }
+data Marker { retired: bool8; }
 data MarkedFlag<'m> dropped by retire_flag { flag: Flag; marker: @'m mutable Marker; }
 
 machine retire_flag<'m>(subject: MarkedFlag<'m>) {
     let { flag as _, marker } = move subject;
     marker.retired = true;
 }
-machine marked_flag<'m>(marker: @'m mutable Marker, first: bool) -> MarkedFlag<'m> {
+machine marked_flag<'m>(marker: @'m mutable Marker, first: bool8) -> MarkedFlag<'m> {
     let flag: Flag = match first { true -> Flag::On, false -> Flag::Off };
     MarkedFlag { flag: flag, marker: move marker }
 }
 
-machine score(first: bool, second: bool) -> u32 {
+machine score(first: bool8, second: bool8) -> u32 {
     mutable outer: Marker = Marker { retired: false };
     mutable inner: Marker = Marker { retired: false };
     let selected: u32 = match (marked_flag(@mutable outer, first).flag, marked_flag(@mutable inner, second).flag) {

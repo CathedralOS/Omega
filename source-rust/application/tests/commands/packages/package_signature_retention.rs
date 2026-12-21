@@ -132,7 +132,7 @@ fn retains_richer_member_types_and_rejects_invalid_contract_twin() {
             ("build.omg", PACKAGE_BUILD),
             (
                 "main.omg",
-                r#"data Callback<Value> = machine(argument: @Value, count: u64) -> bool reaches none requires count <= 64;
+                r#"data Callback<Value> = machine(argument: @Value, count: u64) -> bool8 reaches none requires count <= 64;
 data Holder<'view> { value: @'view u64; }
 boundary trait Bytes {
     machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T reaches none requires Count > 0;
@@ -145,7 +145,7 @@ machine check<'view>(holder: Holder<'view>, slice: @[u8], count: u64) -> u64
 {
     let observed: u64 = $holder.value;
     let len: u64 = slice.length;
-    let _: bool = observed == len;
+    let _: bool8 = observed == len;
     count
 }"#,
             ),
@@ -270,7 +270,7 @@ public data BorrowedSlice<'reason> {
     text: @'reason [u8] in Path;
 }
 public trait Policy {
-    machine allow() -> bool;
+    machine allow() -> bool8;
 }
 public trait Tagged<const Selected: Policy> {}"#,
             ),

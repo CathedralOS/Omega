@@ -1,9 +1,9 @@
 // Expected exit: 0
-machine forward<const Count: u64>(pick: bool) -> u64
+machine forward<const Count: u64>(pick: bool8) -> u64
 requires Count > 0u64
 {
     first(pick)
-    machine first(pick: bool) -> u64 {
+    machine first(pick: bool8) -> u64 {
         transition pick { true -> second(), false -> 0u64 }
     }
     machine second() -> u64 { Count }

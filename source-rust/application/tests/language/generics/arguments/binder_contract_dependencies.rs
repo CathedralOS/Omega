@@ -21,7 +21,7 @@ suspends? blocks? {
     suspends? blocks? Second(mid)
 }
 
-machine choose<const Left: Step, const Right: Step>(pick_left: bool, value: u32) -> u32
+machine choose<const Left: Step, const Right: Step>(pick_left: bool8, value: u32) -> u32
 suspends? blocks? {
     transition pick_left {
         true -> suspends? blocks? run_left(value),
@@ -488,7 +488,7 @@ reaches none crashes? Trap crashes? Abort {
 }
 
 public machine crash_choose<const Left: OpenStep, const Right: OpenStep>(
-    pick_left: bool,
+    pick_left: bool8,
     value: u32
 ) -> u32
 reaches none crashes? Trap crashes? Abort {
@@ -853,7 +853,7 @@ reaches none {
 }
 
 public machine term_choose<const Left: SilentStep, const Right: SilentStep>(
-    pick_left: bool,
+    pick_left: bool8,
     value: u32
 ) -> u32
 reaches none {
@@ -1111,7 +1111,7 @@ reaches none
 }
 
 public machine choose_rel<const Left: Nondecreasing, const Right: Nondecreasing>(
-    pick_left: bool,
+    pick_left: bool8,
     x: u64
 ) -> u64
 requires x < 100u64
@@ -1261,7 +1261,7 @@ public data Nondecreasing = machine(value: u64) -> u64
     reaches none
 ;
 
-public machine bad_runtime<const F: Nondecreasing>(x: u64) -> bool
+public machine bad_runtime<const F: Nondecreasing>(x: u64) -> bool8
 requires x < 100u64
 reaches none
  {
@@ -1277,7 +1277,7 @@ reaches none
 }
 
 machine main() reaches none {
-    let b: bool = bad_runtime::<inc>(4u64);
+    let b: bool8 = bad_runtime::<inc>(4u64);
 }
 "#;
     let (output, report) = program::invoke(runtime_use, &["--check"]);

@@ -1,6 +1,6 @@
 // Expected exit: 0
 machine choose(
-    flag: bool,
+    flag: bool8,
     index: u64,
     x: i64,
     y: i64

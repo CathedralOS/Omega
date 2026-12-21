@@ -27,12 +27,12 @@ public machine main()
         true -> {
             mutable pixels: [u32; 12288];
             pixels[0] = 0x118844;
-            let first: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
-            let second: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
-            let busy: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let first: bool8 = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let second: bool8 = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let busy: bool8 = |api|::WindowHost::present(@mutable window, @pixels[..]);
             let resized: bool8 = blocks? |api|::WindowHost::wait(@window) && blocks? resize_and_present(@mutable window);
-            let ready: bool = resized && blocks? receive_layout(@mutable window, 100);
-            let correct: bool = ready && blocks? input_test(@mutable window) && first && second && (window.backend != 1 || !busy);
+            let ready: bool8 = resized && blocks? receive_layout(@mutable window, 100);
+            let correct: bool8 = ready && blocks? input_test(@mutable window) && first && second && (window.backend != 1 || !busy);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 {
                 true -> {},
@@ -84,7 +84,7 @@ machine reuse(
 // Exercise protocol decoding with the keymap supplied by the compositor.
 machine input_test(
     window: @mutable |api|::Window
-) -> bool
+) -> bool8
     blocks?
     terminates? {
     mutable words: [u32; 1024];
@@ -92,24 +92,24 @@ machine input_test(
     words[1] = 0x140001;
     words[3] = 7;
     |seat|::keyboard_event(window, @mutable event, @words);
-    let focused: bool = event.kind == |input|::FOCUS && event.input.focused;
+    let focused: bool8 = event.kind == |input|::FOCUS && event.input.focused;
     words[1] = 0x180003;
     words[3] = 0xFFFF_FFFE;
     words[4] = 30;
     words[5] = 1;
     |seat|::keyboard_event(window, @mutable event, @words);
-    let key: bool = event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed && event.input.timestamp_ms == 0xFFFF_FFFE;
+    let key: bool8 = event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed && event.input.timestamp_ms == 0xFFFF_FFFE;
     // Reuse the event to verify the pending text carries the key time.
     event.input.timestamp_ms = 13;
     event.input.repeated = true;
-    let text: bool = blocks? |api|::WindowHost::wait(window) && |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::TEXT
+    let text: bool8 = blocks? |api|::WindowHost::wait(window) && |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::TEXT
         && event.input.scalar != 0 && !event.input.repeated && event.input.timestamp_ms == 0xFFFF_FFFE;
     words[1] = 0x180000;
     words[3] = 7;
     words[4] = 3200;
     words[5] = 4352;
     |seat|::pointer(window, @mutable event, @words);
-    let motion: bool = event.kind == |input|::MOTION && event.input.timestamp_ms == 0 && !event.input.motion_buttons.left && event.input.horizontal == 12.5
+    let motion: bool8 = event.kind == |input|::MOTION && event.input.timestamp_ms == 0 && !event.input.motion_buttons.left && event.input.horizontal == 12.5
         && event.input.vertical == 17.0;
     words[1] = 0x180003;
     words[3] = 5;
@@ -117,14 +117,14 @@ machine input_test(
     words[4] = 272;
     words[5] = 1;
     |seat|::pointer(window, @mutable event, @words);
-    let click: bool = event.kind == |input|::BUTTON && event.input.timestamp_ms == 5 && event.input.click_count == 0 && event.input.pressed && event.input.button == 1;
-    let buttons: bool = |api|::DragCapture::begin(window) && drag_buttons(window, @mutable event, @mutable words);
+    let click: bool8 = event.kind == |input|::BUTTON && event.input.timestamp_ms == 5 && event.input.click_count == 0 && event.input.pressed && event.input.button == 1;
+    let buttons: bool8 = |api|::DragCapture::begin(window) && drag_buttons(window, @mutable event, @mutable words);
     words[1] = 0x140004;
     words[2] = 71;
     words[3] = 0;
     words[4] = 0xFFFFFF00;
     |seat|::pointer(window, @mutable event, @words);
-    let positioned: bool = match event.input.scroll_position {
+    let positioned: bool8 = match event.input.scroll_position {
         |input|::ScrollPosition::Client { x, y } -> x == 12.5 && y == 17.0,
         |input|::ScrollPosition::Unavailable -> false
     };
@@ -138,20 +138,20 @@ machine drag_buttons(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event,
     words: @mutable [u32; 1024]
-) -> bool {
+) -> bool8 {
     words[1] = 0x180003;
     words[4] = 273;
     words[5] = 1;
     |seat|::pointer(window, event, words);
-    let chord: bool = motion_has(window, event, words, true, true);
+    let chord: bool8 = motion_has(window, event, words, true, true);
     words[1] = 0x180003;
     words[4] = 272;
     words[5] = 0;
     |seat|::pointer(window, event, words);
-    let released: bool = motion_has(window, event, words, false, true);
+    let released: bool8 = motion_has(window, event, words, false, true);
     words[1] = 0x100001;
     |seat|::pointer(window, event, words);
-    let lost: bool = event.kind == |input|::CAPTURE_LOST && !window.input.drag_capture && !|api|::DragCapture::begin(window);
+    let lost: bool8 = event.kind == |input|::CAPTURE_LOST && !window.input.drag_capture && !|api|::DragCapture::begin(window);
     words[1] = 0x180000;
     words[3] = 7;
     words[4] = 3200;
@@ -163,9 +163,9 @@ machine drag_buttons(
         window: @mutable |api|::Window,
         event: @mutable |api|::Event,
         words: @mutable [u32; 1024],
-        left: bool,
-        right: bool
-    ) -> bool {
+        left: bool8,
+        right: bool8
+    ) -> bool8 {
         words[1] = 0x140002;
         words[2] = 42;
         words[3] = 3200;
@@ -178,7 +178,7 @@ machine drag_buttons(
 machine receive_layout(
     window: @mutable |api|::Window,
     remaining: u32
-) -> bool
+) -> bool8
     blocks?
     terminates? {
     mutable event: |api|::Event;

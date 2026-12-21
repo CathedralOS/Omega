@@ -181,12 +181,12 @@ fn a_missing_or_changed_dependency_is_refused_in_the_consumer() {
         scratch.path(),
         "retyped",
         CONSUMER_BUILD,
-        "public machine value() -> bool {\n    true\n}\n",
+        "public machine value() -> bool8 {\n    true\n}\n",
     );
     assert!(!ok, "{report}");
     assert!(
         report.contains(
-            "this value has scalar carrier `bool` but the machine's result requires `i32`"
+            "this value has scalar carrier `bool8` but the machine's result requires `i32`"
         ) && report.contains("main.omg:4:5"),
         "{report}"
     );

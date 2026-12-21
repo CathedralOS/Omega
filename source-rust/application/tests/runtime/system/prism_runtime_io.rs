@@ -270,21 +270,21 @@ machine release(buffer: Buffer)
     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run(move buffer.storage);
     |vm|::VirtualMemoryHost::deallocate(move retired);
 }
-machine transfer(dst: @mutable [u8], src: @Buffer) -> bool {
+machine transfer(dst: @mutable [u8], src: @Buffer) -> bool8 {
     let view: @[u8] = |run|::Run::as_slice(@src.storage);
     transition view.length > 0u64 && dst.length > 0u64 {
         true -> { dst[0u64] = view[0u64]; (true) },
         _ -> (false)
     }
 }
-machine grow(buffer: Buffer) -> bool
+machine grow(buffer: Buffer) -> bool8
     reaches |vm|::OsPageMemory
 {
     transition allocate() {
         Result::Present { buffer as replacement } -> {
             mutable larger: Buffer = move replacement;
             touch(|run|::Run::as_mut_slice(@mutable larger.storage));
-            let copied: bool = transfer(|run|::Run::as_mut_slice(@mutable larger.storage), @buffer);
+            let copied: bool8 = transfer(|run|::Run::as_mut_slice(@mutable larger.storage), @buffer);
             release(move buffer);
             release(move larger);
             (copied)
@@ -409,7 +409,7 @@ use {omega}/language/core/authority/process_authority.omg as process;
 
 public domain<T> T::PagePlacement;
 
-machine check_zeroed(bytes: @[u8], i: u64, n: u64) -> bool
+machine check_zeroed(bytes: @[u8], i: u64, n: u64) -> bool8
 requires n <= bytes.length, i <= n
 terminates by n - i
 reaches none {
@@ -417,7 +417,7 @@ reaches none {
         true -> step(bytes, i, n),
         false -> true
     }
-    machine step(bytes: @[u8], i: u64, n: u64) -> bool
+    machine step(bytes: @[u8], i: u64, n: u64) -> bool8
     requires n <= bytes.length, i < n
     terminates by n - i
     reaches none {
@@ -446,7 +446,7 @@ reaches none {
     machine done() reaches none {}
 }
 
-machine verify_pattern(bytes: @[u8], i: u64, n: u64) -> bool
+machine verify_pattern(bytes: @[u8], i: u64, n: u64) -> bool8
 requires n <= bytes.length, i <= n
 terminates by n - i
 reaches none {
@@ -454,7 +454,7 @@ reaches none {
         true -> check_one(bytes, i, n),
         false -> true
     }
-    machine check_one(bytes: @[u8], i: u64, n: u64) -> bool
+    machine check_one(bytes: @[u8], i: u64, n: u64) -> bool8
     requires n <= bytes.length, i < n
     terminates by n - i
     reaches none {
@@ -491,7 +491,7 @@ crashes? Trap {
         alloc_real(false);
     }
 
-    machine alloc_real(zero_refused: bool)
+    machine alloc_real(zero_refused: bool8)
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap {
         let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |vm|::allocate(8192u64);
@@ -500,7 +500,7 @@ crashes? Trap {
 
     machine run_with_storage(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
-        zero_refused: bool
+        zero_refused: bool8
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap {
@@ -518,7 +518,7 @@ crashes? Trap {
 
     machine exercise(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
-        zero_refused: bool
+        zero_refused: bool8
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap {
@@ -526,17 +526,17 @@ crashes? Trap {
         mutable byte_run: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> =
             |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
         let ro_init: @[u8] = |run|::Run::as_slice(@byte_run);
-        let len_ok: bool = ro_init.length == byte_run.count && ro_init.length == orig_len;
-        let zero_ok: bool = check_zeroed(ro_init, 0u64, orig_len);
+        let len_ok: bool8 = ro_init.length == byte_run.count && ro_init.length == orig_len;
+        let zero_ok: bool8 = check_zeroed(ro_init, 0u64, orig_len);
         let rw: @mutable [u8] = |run|::Run::as_mut_slice(@mutable byte_run);
         fill_pattern(rw, 0u64, orig_len);
         let ro_after: @[u8] = |run|::Run::as_slice(@byte_run);
-        let first_ok: bool = ro_after.length > 0u64 && ro_after[0u64] == 3u8;
-        let pat_ok: bool = verify_pattern(ro_after, 0u64, orig_len);
+        let first_ok: bool8 = ro_after.length > 0u64 && ro_after[0u64] == 3u8;
+        let pat_ok: bool8 = verify_pattern(ro_after, 0u64, orig_len);
 
         let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
             |run|::Run::retire_byte_run(move byte_run);
-        let retire_ok: bool = retired.length == orig_len;
+        let retire_ok: bool8 = retired.length == orig_len;
         |vm|::VirtualMemoryHost::deallocate(move retired);
 
         transition zero_refused && len_ok && zero_ok && first_ok && pat_ok && retire_ok {
@@ -1364,7 +1364,7 @@ crashes? Trap crashes? Abort {
     mutable state: |pool_state|::WorkerPoolState;
     |pool|::initialize(@mutable state);
     |pool|::store_slot_arg(@state, 0u64, 2u64, 99u64);
-    let slot_ok: bool = |pool|::load_slot_arg(@state, 0u64, 2u64) == 99u64;
+    let slot_ok: bool8 = |pool|::load_slot_arg(@state, 0u64, 2u64) == 99u64;
 
     let job1: |pool_state|::SharedBufferJob = |pool_state|::SharedBufferJob {
         worker_count: 1u64,
@@ -1374,14 +1374,14 @@ crashes? Trap crashes? Abort {
     };
     |pool|::parallel_for_ranges_inline(@state, job1);
     // Sum of (i + 1) for i in 0..100 = 100 * 101 / 2 = 5050.
-    let inline_ok: bool = state.shared_accumulator.load(Receive) == 5050u64;
+    let inline_ok: bool8 = state.shared_accumulator.load(Receive) == 5050u64;
 
     // 2. Test static equal worker partitioning (`partition_for_worker`).
     let p0: |pool_state|::WorkerRange = |pool_state|::partition_for_worker(10u64, 4u64, 0u64);
     let p1: |pool_state|::WorkerRange = |pool_state|::partition_for_worker(10u64, 4u64, 1u64);
     let p2: |pool_state|::WorkerRange = |pool_state|::partition_for_worker(10u64, 4u64, 2u64);
     let p3: |pool_state|::WorkerRange = |pool_state|::partition_for_worker(10u64, 4u64, 3u64);
-    let part_ok: bool = p0.start == 0u64 && p0.end == 3u64
+    let part_ok: bool8 = p0.start == 0u64 && p0.end == 3u64
         && p1.start == 3u64 && p1.end == 6u64
         && p2.start == 6u64 && p2.end == 8u64
         && p3.start == 8u64 && p3.end == 10u64;
@@ -1400,7 +1400,7 @@ crashes? Trap crashes? Abort {
     let sum4: u64 = state4.shared_accumulator.load(Receive);
     blocks? |pool|::shutdown_and_join(@state4, move handles);
     // Sum of 0..1000 = 999 * 1000 / 2 = 499500.
-    let multi_ok: bool = sum4 == 499500u64;
+    let multi_ok: bool8 = sum4 == 499500u64;
 
     // Verify `scoped_parallel_for_ranges` handles both `--threads 1` and `--threads 4`.
     blocks? |pool|::scoped_parallel_for_ranges(1u64, 64u64, 16u64, 0u64);
@@ -1823,11 +1823,11 @@ crashes? Trap crashes? Abort {
         let big_len: u64 = big_ext.length;
         mutable big_run: |run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState> =
             |run|::Run::initialize_zeroed::<BigState in PagePlacement, BigState>(move big_ext);
-        let fit_ok: bool = check_big(@big_run);
-        let mut_ok: bool = mutate_and_verify(@mutable big_run);
+        let fit_ok: bool8 = check_big(@big_run);
+        let mut_ok: bool8 = mutate_and_verify(@mutable big_run);
         let retired_big: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
             |run|::Run::retire_plain::<BigState in PagePlacement, BigState>(move big_run);
-        let big_retire_ok: bool = retired_big.length == big_len;
+        let big_retire_ok: bool8 = retired_big.length == big_len;
         |vm|::VirtualMemoryHost::deallocate(move retired_big);
 
         // Undersized 4 KiB extent cannot hold a >32 KiB BigState -> count == 0.
@@ -1840,13 +1840,13 @@ crashes? Trap crashes? Abort {
 
     machine with_small(
         small_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
-        prior_ok: bool
+        prior_ok: bool8
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap crashes? Abort {
         let small_run: |run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState> =
             |run|::Run::initialize_zeroed::<BigState in PagePlacement, BigState>(move small_ext);
-        let small_ok: bool = small_run.count == 0u64;
+        let small_ok: bool8 = small_run.count == 0u64;
         let retired_small: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
             |run|::Run::retire_plain::<BigState in PagePlacement, BigState>(move small_run);
         |vm|::VirtualMemoryHost::deallocate(move retired_small);
@@ -1859,7 +1859,7 @@ crashes? Trap crashes? Abort {
 
     machine check_big(
         r: @|run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState>
-    ) -> bool reaches none {
+    ) -> bool8 reaches none {
         let ro0: @[BigState] = |run|::Run::as_slice(r);
         transition ro0.length == 1u64 {
             true -> verify_zeroed(ro0),
@@ -1867,7 +1867,7 @@ crashes? Trap crashes? Abort {
         }
     }
 
-    machine verify_zeroed(ro0: @[BigState]) -> bool
+    machine verify_zeroed(ro0: @[BigState]) -> bool8
     requires ro0.length == 1u64
     reaches none {
         ro0[0].tag == 0u64 && ro0[0].words[0] == 0u64 && ro0[0].words[4095] == 0u64
@@ -1875,7 +1875,7 @@ crashes? Trap crashes? Abort {
 
     machine mutate_and_verify(
         r: @mutable |run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState>
-    ) -> bool reaches none {
+    ) -> bool8 reaches none {
         let rw: @mutable [BigState] = |run|::Run::as_mut_slice(r);
         transition rw.length == 1u64 {
             true -> exercise_mut(rw),
@@ -1883,7 +1883,7 @@ crashes? Trap crashes? Abort {
         }
     }
 
-    machine exercise_mut(rw: @mutable [BigState]) -> bool
+    machine exercise_mut(rw: @mutable [BigState]) -> bool8
     requires rw.length == 1u64
     reaches none {
         rw[0].tag = 42u64;
@@ -1897,8 +1897,8 @@ crashes? Trap crashes? Abort {
         state.words[4095] = 999u64;
     }
 
-    machine verify_ref(state: @BigState) -> bool reaches none {
-        let mode_ok: bool = match state.mode {
+    machine verify_ref(state: @BigState) -> bool8 reaches none {
+        let mode_ok: bool8 = match state.mode {
             Mode::Running { code } -> code == 7u64,
             _ -> false
         };

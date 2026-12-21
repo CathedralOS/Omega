@@ -33,7 +33,7 @@ fn an_unbounded_successor_still_requires_an_overflow_proof() {
 fn a_local_width_supplies_the_carrier_for_inferred_operands() {
     program::assert_silent_return(
         r"
-machine local<const A: u64, const B: u64>() -> bool
+machine local<const A: u64, const B: u64>() -> bool8
 requires A > 0u64 && B > 1u64 {
     let x: u<A> = 0;
     let y: i<B> = 0;

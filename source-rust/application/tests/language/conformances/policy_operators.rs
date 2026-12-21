@@ -189,7 +189,7 @@ machine main() crashes? Trap {
     let t_div: u32 in |numeric_policy|::Trapping = ta / tb;
     let t_rem: u32 in |numeric_policy|::Trapping = ta % 30u32;
 
-    let ok: bool =
+    let ok: bool8 =
         w_add_both == 4u8
         && 4u8 == w_add_right
         && w_add_both == w_add_left
@@ -323,7 +323,7 @@ machine mixed(
 
     // Non-fixed-width carriers reject as ineligible domain applications.
     for (carrier, expected) in [
-        ("bool", "an ineligible carrier application is rejected"),
+        ("bool8", "an ineligible carrier application is rejected"),
         ("f64", "an ineligible carrier application is rejected"),
         ("u", "an ineligible carrier application is rejected"),
     ] {
@@ -411,7 +411,7 @@ machine main() crashes? Trap {
     let ti_sum: i13 in |numeric_policy|::Trapping = ti_a + 234i13;
     let ti_div: i13 in |numeric_policy|::Trapping = ti_a / 25i13;
 
-    let ok: bool =
+    let ok: bool8 =
         wu_add == 3u13
         && wu_sub == 7u13
         && wu_mul == 1808u13

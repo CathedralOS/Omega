@@ -198,7 +198,7 @@ public PackedBePolicy<Value> satisfies |layout|::Layout<Value> {
     }
 }
 
-machine plan_packed(schema: |layout|::Schema, big_endian: bool) -> |layout|::LayoutPlan
+machine plan_packed(schema: |layout|::Schema, big_endian: bool8) -> |layout|::LayoutPlan
     reaches none
 {
     mutable entries: [|layout|::FieldEntry; 64];
@@ -230,7 +230,7 @@ machine emit_byte_fragments(
     base_offset: u64,
     byte_size: u64,
     byte_pos: u64,
-    big_endian: bool
+    big_endian: bool8
 ) -> |layout|::LayoutPlan
     reaches none
     terminates by byte_size - byte_pos
@@ -267,7 +267,7 @@ machine pack_fields(
     field_index: u64,
     entry_index: u64,
     byte_offset: u64,
-    big_endian: bool,
+    big_endian: bool8,
     remaining_steps: u64
 ) -> |layout|::LayoutPlan
     reaches none
@@ -285,7 +285,7 @@ machine pack_fields(
         field_index: u64,
         entry_index: u64,
         byte_offset: u64,
-        big_endian: bool,
+        big_endian: bool8,
         remaining_steps: u64
     ) -> |layout|::LayoutPlan
         terminates by remaining_steps
@@ -545,7 +545,7 @@ public machine main()
     emit_u64_hex("nat_size", nat_size);
     emit_u64_hex("nat_align", nat_align);
 
-    let geometry_ok: bool =
+    let geometry_ok: bool8 =
         inner_le_size == 15u64 && inner_le_align == 1u64
         && inner_be_size == 15u64 && inner_be_align == 1u64
         && odd_size == 21u64 && odd_align == 1u64
@@ -596,7 +596,7 @@ public machine main()
     emit_u64_hex("odd_at_seven", odd_record.at_seven as u64);
     emit_u64_hex("odd_at_thirteen", odd_record.at_thirteen);
 
-    let odd_ok: bool =
+    let odd_ok: bool8 =
         odd_record.at_one == 0xBEEFu16
         && odd_record.at_three == 0xCAFEu16
         && odd_record.at_five == 0x4321u16
@@ -627,7 +627,7 @@ public machine main()
     c_container.ratio_f32 = -12.5f32;
     c_container.ratio_f64 = 3.141592653589793f64;
     c_container.footer_u64 = 0x1122334455667788u64;
-    let c_cont_ok: bool =
+    let c_cont_ok: bool8 =
         c_container.header == 0x7Eu8
         && c_container.packed_child.unaligned_u64 == 0x0123456789ABCDEFu64
         && c_container.footer_u64 == 0x1122334455667788u64;
@@ -775,7 +775,7 @@ machine test_zero_init_c_record()
     emit_u64_hex("c_pad_partial_first", partial_zero.first_byte as u64);
     emit_u64_hex("c_pad_partial_med", partial_zero.medium_word as u64);
 
-    let fields_ok: bool =
+    let fields_ok: bool8 =
         tight_full_zero.first_wide == 0u64
         && tight_full_zero.first_mid == 0u32
         && tight_full_zero.second_mid == 0u32
@@ -828,7 +828,7 @@ machine test_zero_init_gapped_record()
             ..
         }};
 
-    let ok: bool =
+    let ok: bool8 =
         packed_full_zero.short_value == 0u16
         && packed_full_zero.wide_value == 0u64
         && packed_full_zero.medium_value == 0u32
@@ -864,12 +864,12 @@ machine test_zero_init_nested_natural()
         ..
     }};
 
-    let status_is_idle: bool = full_zero.nested.status in Status::Idle;
-    let partial_status_is_idle: bool = partial_zero.nested.status in Status::Idle;
+    let status_is_idle: bool8 = full_zero.nested.status in Status::Idle;
+    let partial_status_is_idle: bool8 = partial_zero.nested.status in Status::Idle;
     emit_u64_hex("nat_partial_big_id", partial_zero.nested.big_id);
     emit_u64_hex("nat_full_big_id", full_zero.nested.big_id);
 
-    let ok: bool =
+    let ok: bool8 =
         full_zero.lead == 0u8
         && full_zero.nested.flag == 0u8
         && full_zero.nested.big_id == 0u64
@@ -1194,12 +1194,12 @@ public machine main()
     let packed_be_bytes: @[u8; 15] = @packed_be_header as @[u8; 15];
     emit_hex_bytes("packed_be_hdr", @packed_be_bytes[..]);
 
-    let le_ok: bool =
+    let le_ok: bool8 =
         read_le_1 == 0x11223344u32
         && read_le_5 == 0x55667788u32
         && read_le_13 == 0x0123456789ABCDEFu64;
 
-    let be_ok: bool =
+    let be_ok: bool8 =
         decoded_header.version == original_header.version
         && decoded_header.port == original_header.port
         && decoded_header.sequence == original_header.sequence

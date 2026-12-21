@@ -25,11 +25,11 @@ public machine main()
     let restored: |layout|::AtomicCompareExchangeOutcome<u128> = |atomic|::compare_exchange_u128(@tagged.resident, second, returned_payload);
     let stale: |layout|::AtomicCompareExchangeOutcome<u128> = |atomic|::compare_exchange_u128(@tagged.resident, first, 0u128);
     let remains: |layout|::AtomicCompareExchangeOutcome<u128> = |atomic|::compare_exchange_u128(@tagged.resident, returned_payload, returned_payload);
-    let initial_succeeded: bool = exchanged(initial);
-    let changed_succeeded: bool = exchanged(changed);
-    let restored_succeeded: bool = exchanged(restored);
-    let remains_succeeded: bool = exchanged(remains);
-    let stale_rejected: bool = match stale {
+    let initial_succeeded: bool8 = exchanged(initial);
+    let changed_succeeded: bool8 = exchanged(changed);
+    let restored_succeeded: bool8 = exchanged(restored);
+    let remains_succeeded: bool8 = exchanged(remains);
+    let stale_rejected: bool8 = match stale {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> observed == returned_payload
     };
@@ -48,8 +48,8 @@ public machine main()
 
 machine exchanged(
     outcome: |layout|::AtomicCompareExchangeOutcome<u128>
-) -> bool {
-    let succeeded: bool = match outcome {
+) -> bool8 {
+    let succeeded: bool8 = match outcome {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false
     };

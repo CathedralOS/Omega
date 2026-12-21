@@ -150,11 +150,11 @@ blocks? terminates?
     }
     machine count_stream(context: @mutable Main, opened: |filesystem|::ReadDir) blocks? terminates? {
         mutable directory: |filesystem|::ReadDir = move opened;
-        let complete: bool = blocks? scan(@mutable directory, 4200);
+        let complete: bool8 = blocks? scan(@mutable directory, 4200);
         let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close_dir(move directory);
         transition closed { |filesystem|::UnitResult::Ok -> blocks? counted(context, complete), _ -> done(14) }
     }
-    machine scan(directory: @mutable |filesystem|::ReadDir, remaining: u64) -> bool blocks? terminates? {
+    machine scan(directory: @mutable |filesystem|::ReadDir, remaining: u64) -> bool8 blocks? terminates? {
         let result: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(directory);
         transition result {
             |filesystem|::DirEntryResult::Ok { entry } -> blocks? file(directory, remaining, entry),
@@ -162,35 +162,35 @@ blocks? terminates?
             _ -> false
         }
     }
-    machine file(directory: @mutable |filesystem|::ReadDir, remaining: u64, entry: |filesystem|::DirEntry) -> bool blocks? terminates? {
+    machine file(directory: @mutable |filesystem|::ReadDir, remaining: u64, entry: |filesystem|::DirEntry) -> bool8 blocks? terminates? {
         transition remaining > 0 && entry.is_file {
             true -> blocks? scan(directory, remaining - 1),
             false -> false
         }
     }
-    machine counted(context: @mutable Main, complete: bool) blocks? terminates? {
+    machine counted(context: @mutable Main, complete: bool8) blocks? terminates? {
         transition complete { true -> blocks? remove_wide(context), false -> done(14) }
     }
     machine remove_wide(context: @mutable Main) blocks? terminates? {
         let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove_dir_all("omega_fs_rules_wide" as + |paths|::Path);
-        let present: bool = blocks? |filesystem|::Filesystem::exists("omega_fs_rules_wide" as + |paths|::Path);
+        let present: bool8 = blocks? |filesystem|::Filesystem::exists("omega_fs_rules_wide" as + |paths|::Path);
         transition removed {
             |filesystem|::UnitResult::Ok -> blocks? wide_gone(context, present),
             _ -> done(13)
         }
     }
-    machine wide_gone(context: @mutable Main, present: bool) blocks? terminates? {
+    machine wide_gone(context: @mutable Main, present: bool8) blocks? terminates? {
         transition present { true -> done(13), false -> blocks? drain(context) }
     }
     machine drain(context: @mutable Main) blocks? terminates? {
         let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove_dir_all("omega_fs_rules" as + |paths|::Path);
-        let present: bool = blocks? |filesystem|::Filesystem::exists("omega_fs_rules" as + |paths|::Path);
+        let present: bool8 = blocks? |filesystem|::Filesystem::exists("omega_fs_rules" as + |paths|::Path);
         transition removed {
             |filesystem|::UnitResult::Ok -> drained(present),
             _ -> done(12)
         }
     }
-    machine drained(present: bool) {
+    machine drained(present: bool8) {
         transition present { true -> done(12), false -> done(42) }
     }
 

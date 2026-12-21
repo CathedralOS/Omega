@@ -27,7 +27,7 @@ machine main() suspends? crashes? Trap {
         },
         |activation|::ActivationClaimAttempt::Rejected -> 0u8
     };
-    let rejected: bool = match |activation|::Activation::try_claim::<8>(9) {
+    let rejected: bool8 = match |activation|::Activation::try_claim::<8>(9) {
         |activation|::ActivationClaimAttempt::Rejected -> true,
         |activation|::ActivationClaimAttempt::Established { claim } -> {
             |activation|::ActivationClaim::release(claim);

@@ -6,11 +6,11 @@ machine widen(value: f32 in Reading) -> f64 requires true {
     value as -Reading as f64
 }
 
-machine finite(value: f32 in Reading, expected: f64) -> bool requires true {
+machine finite(value: f32 in Reading, expected: f64) -> bool8 requires true {
     widen(value) == expected
 }
 
-machine probe() -> bool requires true {
+machine probe() -> bool8 requires true {
     let zero: f32 = 0.0f32;
     let positive: f64 = widen(zero as +Reading);
     let negative: f64 = widen((-0.0f32) as +Reading);

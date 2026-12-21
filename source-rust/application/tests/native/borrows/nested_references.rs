@@ -102,7 +102,7 @@ machine first(bytes: @[u8]) -> u8 {
     }
 }
 
-machine find(table: @mutable Table, index: u64) -> bool
+machine find(table: @mutable Table, index: u64) -> bool8
     terminates by (index, 2u64) -> |nat|::Nat::BoundedDistance
 {
     transition index < 2 {
@@ -110,7 +110,7 @@ machine find(table: @mutable Table, index: u64) -> bool
             let row: @Row = @table.rows[index];
             let bytes: @[u8] = label(row);
             EDIT
-            let ok: bool = first(bytes) == 71;
+            let ok: bool8 = first(bytes) == 71;
             transition ok {
                 true -> (true),
                 false -> find(table, index + 1)
@@ -455,7 +455,7 @@ machine load<'a>(location: address, replacement: @'a u8) -> u8 {
     let restored: @'a u8 = $view;
     $restored
 }
-machine inspect<'a>(source: @'a u8, replacement: @'a u8) -> bool {
+machine inspect<'a>(source: @'a u8, replacement: @'a u8) -> bool8 {
     mutable slot: @'a u8 = source;
     let loaded: u8 = load(address_of(@slot), replacement);
     loaded == 31u8 && $slot == 31u8 && $source == 19u8 && $replacement == 31u8
@@ -688,7 +688,7 @@ fn sibling_windows_of_a_returned_view_release_independently() {
     let body = r#"
 machine trim(text: @[u8]) -> @[u8] { @text[0..text.length] }
 
-machine parse(raw: @[u8], colon: u64) -> bool {
+machine parse(raw: @[u8], colon: u64) -> bool8 {
     let text: @[u8] = trim(raw);
     transition colon > 0 && colon < text.length {
         true -> typed(ARGUMENTS),
@@ -696,7 +696,7 @@ machine parse(raw: @[u8], colon: u64) -> bool {
     }
 }
 
-machine typed(name: @[u8], value: @[u8]) -> bool {
+machine typed(name: @[u8], value: @[u8]) -> bool8 {
     name.length == 1 && value.length == 1 && name[0] == 65 && value[0] == 66
 }
 
@@ -716,7 +716,7 @@ machine main() crashes? Trap {
     let nested = r#"
 machine trim(text: @[u8]) -> @[u8] { @text[0..text.length] }
 
-machine typed(name: @[u8], value: @[u8]) -> bool {
+machine typed(name: @[u8], value: @[u8]) -> bool8 {
     name.length == 1 && value.length == 1 && name[0] == 65 && value[0] == 66
 }
 
@@ -750,11 +750,11 @@ machine main() crashes? Trap {
 fn a_literal_fallback_keeps_the_incoming_view_loan_at_calls() {
     let direct = Program::new(
         r#"
-machine pair(name: @[u8], layout: @[u8]) -> bool {
+machine pair(name: @[u8], layout: @[u8]) -> bool8 {
     name.length == 1 && name[0] == 65 && layout.length == 0
 }
 
-machine check(name: @[u8], layout: @[u8], first: bool, second: bool) -> bool {
+machine check(name: @[u8], layout: @[u8], first: bool8, second: bool8) -> bool8 {
     let left: @[u8] = match first { true -> name, false -> "A" };
     let right: @[u8] = match second { true -> layout, false -> "" };
     pair(left, right)
@@ -774,7 +774,7 @@ machine main() crashes? Trap {
     let relay = r#"
 machine relay(text: @[u8]) -> @[u8] { text }
 
-machine choose(text: @[u8], present: bool) -> @[u8] {
+machine choose(text: @[u8], present: bool8) -> @[u8] {
     let selected: @[u8] = match present { true -> text, false -> "none" };
     relay(selected)
 }
@@ -805,14 +805,14 @@ fn a_returned_view_and_a_literal_keep_the_selected_borrow_live() {
         r#"
 machine view(bytes: @[u8; 2]) -> @[u8] { @bytes[0..1] }
 
-machine matches(value: @[u8], present: bool) -> bool {
+machine matches(value: @[u8], present: bool8) -> bool8 {
     transition present {
         true -> (value.length == 1 && value[0] == 65),
         false -> (value.length == 0)
     }
 }
 
-machine check(bytes: @[u8; 2], present: bool) -> bool {
+machine check(bytes: @[u8; 2], present: bool8) -> bool8 {
     let slice: @[u8] = view(bytes);
     let chosen: @[u8] = match present { true -> slice, false -> "" };
     matches(chosen, present)
@@ -833,14 +833,14 @@ machine main() crashes? Trap {
     let local = r#"
 machine view(bytes: @[u8; 2]) -> @[u8] { @bytes[0..1] }
 
-machine matches(value: @[u8], present: bool) -> bool {
+machine matches(value: @[u8], present: bool8) -> bool8 {
     transition present {
         true -> (value.length == 1 && value[0] == 65),
         false -> (value.length == 0)
     }
 }
 
-machine check(present: bool) -> bool {
+machine check(present: bool8) -> bool8 {
     mutable bytes: [u8; 2] = [65, 66];
     let slice: @[u8] = view(@bytes);
     let chosen: @[u8] = match present { true -> slice, false -> "" };

@@ -80,7 +80,7 @@ const TYPING_INFERRED_PROGRAM: &str = "\
 domain u32::Metres requires self > 0;
 data Pair [copy] { left: u8; right: u8; }
 
-machine flag() -> bool { true }
+machine flag() -> bool8 { true }
 
 const first = second;
 const second = flag();
@@ -91,7 +91,7 @@ const pair = Pair { left: 1, right: 2 };
 const bytes = [1u8, 2, 3];
 
 machine main() crashes? Trap {
-    let ok: bool = first;
+    let ok: bool8 = first;
     let total: u8 = mask + flipped + pair.left + pair.right + bytes[0u64] + bytes[1u64] + bytes[2u64];
     let distance: u32 in Metres = span;
     let raw: u32 = distance as -Metres;
@@ -128,7 +128,7 @@ machine raw() -> u32 { DISTANCE as -Metres }";
 
 #[test]
 fn later_use_cannot_change_an_inferred_constant_type() {
-    let twin = TYPING_INFERRED_PROGRAM.replace("let ok: bool = first;", "let ok: u8 = first;");
+    let twin = TYPING_INFERRED_PROGRAM.replace("let ok: bool8 = first;", "let ok: u8 = first;");
     assert_ne!(twin, TYPING_INFERRED_PROGRAM);
     let (output, report) = invoke(&twin, &["--check"]);
     assert!(!output.status.success(), "{report}");

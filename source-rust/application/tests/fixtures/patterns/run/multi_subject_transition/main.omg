@@ -9,7 +9,7 @@ machine choose(left: @Choice, right: @Choice) -> u64 {
     machine answer(v: u64) -> u64 { v }
 }
 
-machine take(bits: @mutable u64) -> bool {
+machine take(bits: @mutable u64) -> bool8 {
     let old: u64 = $bits;
     $bits = old >> 1u64;
     (old & 1u64) == 1u64

@@ -9,7 +9,7 @@ machine main() reaches Service { let seen: u64 = Service::value(); }
 ";
 
 const HELPER: &str =
-    "machine configure<const Flag: bool, const Tag: u64>(builder: @mutable BuildPlan)
+    "machine configure<const Flag: bool8, const Tag: u64>(builder: @mutable BuildPlan)
 requires Tag == 17u64
 {
     Build::select_provider::<|app|::Service, |app|::Provider>(builder, linux_x86_64);

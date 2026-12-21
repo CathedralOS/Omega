@@ -57,7 +57,7 @@ machine payload_after_match(outer: @mutable Outer, token: @Token) -> u32 {
     }
 }
 data Key [copy] { case A; case B; }
-machine == pattern_key_equal(left: Key, right: Key) -> bool { false }
+machine == pattern_key_equal(left: Key, right: Key) -> bool8 { false }
 data EqualToken [copy] { case Held(key: Key); case Other; }
 machine declared_field_equality(token: @EqualToken) -> u32 {
     match token { EqualToken::Held { key: Key::A } -> 99, _ -> 7 }

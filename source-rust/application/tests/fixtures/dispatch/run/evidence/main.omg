@@ -15,7 +15,7 @@ Ranks satisfies Rank<Pair<u8>> {
 machine inspect<Item, const Source: Read<Item>>(item: @Item) -> u64 {
     Source::read(item)
 }
-machine verify(operations: @Measure<Pair<u8>>, item: @Pair<u8>) -> bool {
+machine verify(operations: @Measure<Pair<u8>>, item: @Pair<u8>) -> bool8 {
     operations.read(item) == 37 && operations.rank(item) == 73
 }
 machine main() crashes? Trap {

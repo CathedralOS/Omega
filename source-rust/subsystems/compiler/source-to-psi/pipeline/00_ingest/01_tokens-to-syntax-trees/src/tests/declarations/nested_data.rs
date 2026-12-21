@@ -424,7 +424,7 @@ fn nested_types_receive_only_the_parameters_their_identity_owns() {
         }
         data Frame<n: u64> {
             n: u64;
-            data Marker { tag: bool; }
+            data Marker { tag: bool8; }
         }",
     );
     let nested = data(&parsed, "Packet::Payload");
@@ -457,7 +457,7 @@ fn nested_types_receive_only_the_parameters_their_identity_owns() {
 fn a_nested_declaration_retains_enclosing_static_parameters_even_when_unused() {
     let syntax = crate::tests::parse_source(
         "data Envelope<T> {
-        body: data Body { tag: bool; };
+        body: data Body { tag: bool8; };
         data Reader<U> { a: T; b: U; }
     }
     data Packet<'a, some S> { data Payload<U> { value: @'a U; } }",

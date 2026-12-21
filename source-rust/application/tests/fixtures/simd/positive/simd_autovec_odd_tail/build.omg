@@ -33,8 +33,8 @@ machine configure(
     builder: @mutable BuildPlan,
     x86_feature: |x86|::Feature,
     x86_policy: CpuFeaturePolicy,
-    enable_fma: bool,
-    enable_arm_dotprod: bool
+    enable_fma: bool8,
+    enable_arm_dotprod: bool8
 ) {
     builder.product = BuildProduct::Application { name: "simd_autovec_odd_tail" };
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));

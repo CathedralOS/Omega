@@ -9,12 +9,12 @@ use {system}/filesystem/filesystem_host.omg as paths;
 machine exercise(
     listener: @|net|::ListenerSocket,
     path: @[u8] in |paths|::Path
-) -> bool
+) -> bool8
     blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkServe + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |files|::FilesystemMetadataQuery + |files|::FilesystemNamespaceMutation {
     transition blocks? |streams|::LocalStreams::connect(path) {
         |net|::FlowOutcome::Ok { flow } -> {
-            let passed: bool = match blocks? |net|::NetworkService::accept_flow(listener) {
+            let passed: bool8 = match blocks? |net|::NetworkService::accept_flow(listener) {
                 |net|::FlowOutcome::Ok { flow as server } -> blocks? transfer(@flow, server),
                 _ -> false
             };
@@ -28,15 +28,15 @@ machine exercise(
 machine transfer(
     client: @|net|::ConnectedFlow,
     server: |net|::ConnectedFlow
-) -> bool
+) -> bool8
     blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkServe + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |files|::FilesystemMetadataQuery + |files|::FilesystemNamespaceMutation {
-    let sent: bool = match blocks? |net|::NetworkService::send_flow(client, "K") {
+    let sent: bool8 = match blocks? |net|::NetworkService::send_flow(client, "K") {
         |net|::TransferOutcome::Ok { count } -> count == 1,
         _ -> false
     };
     mutable received: [u8; 1];
-    let arrived: bool = match sent {
+    let arrived: bool8 = match sent {
         true ->
             match blocks? |net|::NetworkService::receive_flow(@server, @mutable received[..], 1) {
                 |net|::TransferOutcome::Ok { count } -> count == 1,
@@ -52,7 +52,7 @@ public machine main()
     blocks?
     reaches |proc_exit|::ProcessExit + |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkServe + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |files|::FilesystemMetadataQuery + |files|::FilesystemNamespaceMutation {
     let path: @[u8] in |paths|::Path = "omega-local-stream-beyond-ip-address-size.sock" as + |paths|::Path;
-    let invalid: bool = match blocks? |streams|::LocalStreams::connect("overlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlong" as + |paths|::Path) {
+    let invalid: bool8 = match blocks? |streams|::LocalStreams::connect("overlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlongoverlong" as + |paths|::Path) {
         |net|::FlowOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::InvalidInput,
         |net|::FlowOutcome::Ok { flow } -> {
             _ = blocks? |net|::NetworkService::close_flow(flow);
@@ -60,9 +60,9 @@ public machine main()
         }
     };
     let listened: |net|::ListenerOutcome = blocks? |streams|::LocalStreams::listen(path, 1);
-    let passed: bool = match listened {
+    let passed: bool8 = match listened {
         |net|::ListenerOutcome::Ok { listener } -> {
-            let worked: bool = blocks? exercise(@listener, path);
+            let worked: bool8 = blocks? exercise(@listener, path);
             _ = blocks? |net|::NetworkService::close_listener(listener);
             let removed: |fs|::UnitResult = blocks? |fs|::Filesystem::remove(path);
             worked && (removed in |fs|::UnitResult::Ok)

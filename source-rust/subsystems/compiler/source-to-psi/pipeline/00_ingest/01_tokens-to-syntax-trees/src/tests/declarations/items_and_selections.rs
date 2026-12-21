@@ -398,9 +398,9 @@ fn tuple_components_own_their_static_arguments_and_delimiters() {
     use syntax_trees::expression::MatchPattern;
 
     let parsed = crate::tests::parse_source(
-        "machine pick(pair: @Duo<u64, bool>, flag: bool) {
+        "machine pick(pair: @Duo<u64, bool8>, flag: bool8) {
             transition (pair, flag) {
-                (Duo::<u64, bool> { first, second as _ }, true,) if first == 1u64 -> {},
+                (Duo::<u64, bool8> { first, second as _ }, true,) if first == 1u64 -> {},
                 (false, true) if flag -> {},
                 _ -> {},
             }
@@ -476,7 +476,7 @@ fn copying_a_dispatch_keeps_nested_subject_rows_separate() {
 
 #[test]
 fn copying_a_dispatch_preserves_wildcard_positions_and_structural_bindings() {
-    let source = "data Pair { v: u32; } machine inspect(first: Pair, second: bool) -> u32 {
+    let source = "data Pair { v: u32; } machine inspect(first: Pair, second: bool8) -> u32 {
         transition (first, second) { (Pair { v }, _) if v > 0u32 -> {}, (_, false) -> 7u32 }
     }";
     let parsed = crate::tests::parse_source(source);
@@ -567,7 +567,7 @@ fn boolean_transition_targets_are_literals_without_parentheses() {
         ("(false)", false),
         ("(true)", true),
     ] {
-        let source = format!("machine value() -> bool {{ transition {{ _ -> {spelling} }} }}");
+        let source = format!("machine value() -> bool8 {{ transition {{ _ -> {spelling} }} }}");
         let parsed = crate::tests::parse_source(&source);
         let machine = crate::tests::root_machine_unwrap(&parsed);
         let state = parsed
@@ -1336,8 +1336,8 @@ fn array_literal_retains_its_complete_authored_source_span() {
 #[test]
 fn parses_type_and_integer_const_mathematical_arguments() {
     let source = r#"
-        let indexed<T, const N: i32>(): bool = true;
-        let selected(): bool = indexed::<i32, 7>();
+        let indexed<T, const N: i32>(): bool8 = true;
+        let selected(): bool8 = indexed::<i32, 7>();
     "#;
     let parsed = crate::tests::parse_source(source);
     let call = parsed
@@ -1387,7 +1387,7 @@ fn parses_type_and_integer_const_mathematical_arguments() {
 #[test]
 fn proposition_declarations_reject_runtime_or_ambiguous_body_shapes() {
     for source in [
-        "proposition bad(value: i32) -> bool;",
+        "proposition bad(value: i32) -> bool8;",
         "proposition bad(value: i32) { Evidence; OtherEvidence; }",
         "proposition bad(value: i32) { value }",
     ] {

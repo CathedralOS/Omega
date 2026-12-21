@@ -7,7 +7,7 @@ data Outcome {
 }
 machine attempt(
     item: Item,
-    keep: bool
+    keep: bool8
 ) -> Outcome {
     transition keep {
         true -> Outcome::Kept { item: item },
@@ -16,7 +16,7 @@ machine attempt(
 }
 machine restore(
     slot: @mutable Item,
-    keep: bool
+    keep: bool8
 ) {
     let outcome: Outcome = attempt($slot, keep);
     $slot = match outcome {
@@ -25,7 +25,7 @@ machine restore(
     };
 }
 machine main(
-) -> bool {
+) -> bool8 {
     mutable slot: Item = Item { value: 7 };
     restore(@mutable slot, true);
     restore(@mutable slot, false);

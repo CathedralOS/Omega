@@ -7,13 +7,13 @@ requires left.length > 1 requires left.length < 1000 requires right.length < 100
     chosen.length + right.length
 }
 
-machine pick<'a>(flag: bool, left: @'a mutable [u32], right: @'a mutable [u32]) -> u64 {
+machine pick<'a>(flag: bool8, left: @'a mutable [u32], right: @'a mutable [u32]) -> u64 {
     let chosen: @'a mutable [u32] = match flag { true -> left, false -> right, };
     chosen.length
 }
 
 machine store_joined_explicit<'a>(
-    flag: bool,
+    flag: bool8,
     left: @'a mutable [u32],
     right: @'a mutable [u32],
     value: u32
@@ -25,7 +25,7 @@ requires left.length > 1 requires right.length > 1 {
 }
 
 machine store_joined_anonymous(
-    flag: bool,
+    flag: bool8,
     left: @mutable [u32],
     right: @mutable [u32],
     value: u32

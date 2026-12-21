@@ -529,7 +529,7 @@ machine main() crashes? Trap {
         &[("main.omg", source), ("expected_native_exit.txt", "0")],
     );
     declared_exit::assert_declared_exit(fixture.path(), "main.omg");
-    for declaration in ["u32 = 13u32", "bool = true"] {
+    for declaration in ["u32 = 13u32", "bool8 = true"] {
         let wrong = source.replace("u64 = 13u64", declaration);
         let fixture = project::stage("invalid-width", &[("main.omg", &wrong)]);
         let (output, report) = check(fixture.path(), "main.omg");

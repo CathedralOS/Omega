@@ -222,8 +222,8 @@ machine main() crashes? Trap {
     let doubled: SizedBuf<u32, 6u64> = double_buf::<3u64>(SizedBuf::<u32, 3u64> { items: [2u32, 5u32, 9u32] });
     let trimmed: SizedBuf<u32, 3u64> = drop_last::<4u64>(grown);
 
-    let ok_grown: bool = trimmed.items[0] == 2u32 && trimmed.items[1] == 5u32 && trimmed.items[2] == 9u32;
-    let ok_doubled: bool = doubled.items[0] == 2u32
+    let ok_grown: bool8 = trimmed.items[0] == 2u32 && trimmed.items[1] == 5u32 && trimmed.items[2] == 9u32;
+    let ok_doubled: bool8 = doubled.items[0] == 2u32
         && doubled.items[2] == 9u32
         && doubled.items[3] == 4u32
         && doubled.items[4] == 10u32
@@ -339,7 +339,7 @@ data Buffer<T, const N: u64> {
     count: u64;
 }
 
-machine check_array_size<T, const N: u64>() -> bool
+machine check_array_size<T, const N: u64>() -> bool8
 requires N > 0u64 && N <= 16u64 {
     size_of::<[T; N]>() == size_of::<T>() *% N
         && align_of::<[T; N]>() == align_of::<T>()
@@ -350,17 +350,17 @@ requires N > 0u64 && N <= 16u64 {
     size_of::<Buffer<T, N>>() +% align_of::<Buffer<T, N>>()
 }
 
-machine check_plus_one_layout<T, const N: u64>() -> bool
+machine check_plus_one_layout<T, const N: u64>() -> bool8
 requires N > 0u64 && N <= 16u64 {
     size_of::<[T; N + 1u64]>() == size_of::<[T; N]>() +% size_of::<T>()
 }
 
 machine main() crashes? Trap {
-    let ok_u8: bool = check_array_size::<u8, 7u64>() && check_plus_one_layout::<u8, 7u64>();
-    let ok_u16: bool = check_array_size::<u16, 5u64>() && check_plus_one_layout::<u16, 5u64>();
-    let ok_u32: bool = check_array_size::<u32, 4u64>() && check_plus_one_layout::<u32, 4u64>();
-    let ok_u64: bool = check_array_size::<u64, 3u64>() && check_plus_one_layout::<u64, 3u64>();
-    let ok_pair: bool = check_array_size::<Pair<u8, u64>, 3u64>()
+    let ok_u8: bool8 = check_array_size::<u8, 7u64>() && check_plus_one_layout::<u8, 7u64>();
+    let ok_u16: bool8 = check_array_size::<u16, 5u64>() && check_plus_one_layout::<u16, 5u64>();
+    let ok_u32: bool8 = check_array_size::<u32, 4u64>() && check_plus_one_layout::<u32, 4u64>();
+    let ok_u64: bool8 = check_array_size::<u64, 3u64>() && check_plus_one_layout::<u64, 3u64>();
+    let ok_pair: bool8 = check_array_size::<Pair<u8, u64>, 3u64>()
         && align_of::<Pair<u8, u64>>() == 8u64
         && size_of::<Pair<u8, u64>>() == 16u64;
 

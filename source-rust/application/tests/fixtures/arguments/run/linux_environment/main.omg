@@ -2,7 +2,7 @@ use {system}/arguments/arguments.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 machine require(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

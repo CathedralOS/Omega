@@ -27,6 +27,6 @@ machine encode(
 }
 
 machine main(
-) -> bool {
+) -> bool8 {
     encode(9u64) == 10u64
 }

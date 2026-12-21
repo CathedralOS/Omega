@@ -12,7 +12,7 @@ machine read_socket(state: @mutable Socket) -> u8 reaches none {
     transition state.byte == 41u8 { true -> 42u8, false -> 0u8 }
 }
 
-machine read_pair(left: @mutable Reader<some S>, right: @mutable Reader) -> bool {
+machine read_pair(left: @mutable Reader<some S>, right: @mutable Reader) -> bool8 {
     let read: Read<S> = left.read;
     let first: u8 = (read)(left.state);
     let second: u8 = (right.read)(right.state);

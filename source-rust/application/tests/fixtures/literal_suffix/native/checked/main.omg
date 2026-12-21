@@ -1,7 +1,7 @@
-machine verify(bytes: @[u8]) -> bool {
+machine verify(bytes: @[u8]) -> bool8 {
     bytes.length == 3 && bytes[0] == 98 && bytes[2] == 100
 }
-machine suffix(offset: u64) -> bool {
+machine suffix(offset: u64) -> bool8 {
     let bytes: @[u8] = "abcd";
     transition {
         offset >= bytes.length -> false,

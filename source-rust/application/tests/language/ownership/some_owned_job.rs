@@ -219,7 +219,7 @@ machine make_pair_job(storage: u64, provider: u64) -> Job reaches none {
     Job { owner: Owner { storage: storage, provider: provider }, run: run_pair, cancel: cancel_pair }
 }
 
-machine execute_job(job: Job, should_run: bool) -> u64 reaches none {
+machine execute_job(job: Job, should_run: bool8) -> u64 reaches none {
     let { owner, run, cancel } = move job;
     transition should_run {
         true -> (run)(move owner),

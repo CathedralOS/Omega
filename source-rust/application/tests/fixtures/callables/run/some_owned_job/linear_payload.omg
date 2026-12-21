@@ -34,7 +34,7 @@ machine main() crashes? Trap {
     let receipt: Receipt = complete(17, 173);
     let { returned } = move receipt;
     let { storage, provider } = move returned;
-    let answer: bool = storage == 17 && provider == 173;
+    let answer: bool8 = storage == 17 && provider == 173;
     transition answer { true -> good(), false -> bad() }
     machine good() {}
     machine bad() crashes Trap { crash Trap; }

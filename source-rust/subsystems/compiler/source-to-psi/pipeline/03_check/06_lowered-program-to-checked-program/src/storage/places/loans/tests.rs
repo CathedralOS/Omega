@@ -143,7 +143,7 @@ public machine entry(row: @mutable Row) -> u64
 fn joined_byte_view_keeps_the_index_captured_at_a_call_terminator() {
     let source = r#"
 data Row { bytes: [u8; 2]; length: u64; }
-machine prefix(row: @Row, flag: bool) -> @[u8] {
+machine prefix(row: @Row, flag: bool8) -> @[u8] {
     transition flag && row.length <= 2 {
         true -> (@row.bytes[0..row.length]),
         false -> "inner"
@@ -152,7 +152,7 @@ machine prefix(row: @Row, flag: bool) -> @[u8] {
 machine measure(bytes: @[u8]) -> u64 {
     bytes.length
 }
-machine entry(rows: @mutable [Row], index: u64, flag: bool) -> u64 {
+machine entry(rows: @mutable [Row], index: u64, flag: bool8) -> u64 {
     let selected: @[u8] = match index < rows.length {
         true -> prefix(@rows[index], flag),
         false -> "outer"
@@ -281,7 +281,7 @@ requires bytes.length >= 2u64
 {
     bytes[0]
 }
-machine entry(flag: bool) -> u8 {
+machine entry(flag: bool8) -> u8 {
     let view: @[u8] = match flag {
         true -> "alpha",
         false -> "beta"
@@ -346,12 +346,12 @@ machine entry() -> i32 {
 
     // Negative twin 2: writable recast from a non-total source (`bool`).
     let non_total_source = r#"
-machine corrupt_flag(flag: @mutable bool) {
+machine corrupt_flag(flag: @mutable bool8) {
     let raw: @mutable u8 = flag as @mutable u8;
     $raw = 2u8;
 }
 machine entry() {
-    mutable flag: bool = true;
+    mutable flag: bool8 = true;
     corrupt_flag(@mutable flag);
 }
 "#;
@@ -770,7 +770,7 @@ machine measure(bytes: @[u8]) -> u64 {
 machine entry(
     primary: @mutable Table,
     secondary: @mutable Table,
-    choose_primary: bool,
+    choose_primary: bool8,
     outer: u64,
     inner: u64,
     cut: u64
@@ -818,7 +818,7 @@ data Row {
     length: u64;
 }
 
-machine row_prefix(row: @Row, flag: bool) -> @[u8] {
+machine row_prefix(row: @Row, flag: bool8) -> @[u8] {
     transition flag && row.length <= 8u64 {
         true -> (@row.bytes[0..row.length]),
         false -> "inner"
@@ -832,8 +832,8 @@ machine measure(bytes: @[u8]) -> u64 {
 machine entry(
     left: @mutable [Row],
     right: @mutable [Row],
-    use_left: bool,
-    flag: bool,
+    use_left: bool8,
+    flag: bool8,
     index: u64,
     cut: u64
 ) -> u64

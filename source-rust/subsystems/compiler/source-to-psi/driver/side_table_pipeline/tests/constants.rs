@@ -135,7 +135,7 @@ fn constant_results_keep_the_declared_carrier_and_native_layout_boundary() {
 fn constant_crash_coverage_tracks_only_demanded_calls() {
     let source = "machine fail() -> u64 crashes? Trap { crash Trap; }
         const WIDTH: u64 = match true { true -> fail(), _ -> 4u64 };
-        machine main() -> bool { WIDTH == 4u64 }";
+        machine main() -> bool8 { WIDTH == 4u64 }";
     let errors = super::publish_additive_portable_for_entry(source, "main", false)
         .expect_err("reject a reachable crash");
     assert!(

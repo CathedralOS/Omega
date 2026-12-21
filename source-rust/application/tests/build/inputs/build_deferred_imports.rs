@@ -103,13 +103,13 @@ fn a_product_registration_cannot_supply_an_import_to_its_build() {
 #[test]
 fn a_shared_file_resolves_only_the_imports_needed_by_the_selected_stage() {
     let shared = r#"use future.omg as future;
-public machine prepare() -> bool { true }
+public machine prepare() -> bool8 { true }
 public machine read_future() -> i32 { |future|::value() }
 "#;
     let positive_build = r#"use main.omg as app;
 use shared.omg as shared;
 machine build(builder: @mutable BuildPlan) {
-    let ready: bool = |shared|::prepare();
+    let ready: bool8 = |shared|::prepare();
     builder.product = BuildProduct::Application { name: "shared_stage" };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }

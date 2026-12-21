@@ -129,11 +129,11 @@ machine encode(value: u8) -> u8 in WireByte {
 machine encode(value: u8) -> u8 in OtherByte {
     value as u8 +OtherByte
 }
-machine is_valid<T>(value: T) -> bool {
+machine is_valid<T>(value: T) -> bool8 {
     true
 }
 machine main() {
-    let ok: bool = is_valid(encode(10u8));
+    let ok: bool8 = is_valid(encode(10u8));
     _ = ok;
 }
 "#;

@@ -69,7 +69,7 @@ machine fence_producer<'s>(r: CellsRef<'s>) -> u8 {
 }
 
 machine fence_consumer<'s>(r: CellsRef<'s>) -> u8 {
-    let seen: bool = r.cells.published.load(NoOrdering);
+    let seen: bool8 = r.cells.published.load(NoOrdering);
     |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);
     let val: u64 = r.cells.payload.load(NoOrdering);
     |atomic|::fence(|fence_ordering|::FenceOrdering::ReceivePublish);
@@ -108,16 +108,16 @@ public machine main() blocks? crashes? Abort crashes? Trap terminates? {
     mutable c: Cells;
     // AtomicBool: store, swap, compare_exchange, compare_exchange_once
     c.b.store(false, Publish);
-    let b0: bool = c.b.swap(true, ReceivePublish);
-    let b_cas: |layout|::AtomicCompareExchangeOutcome<bool> =
+    let b0: bool8 = c.b.swap(true, ReceivePublish);
+    let b_cas: |layout|::AtomicCompareExchangeOutcome<bool8> =
         c.b.compare_exchange(true, false, GlobalOrder, Receive);
-    let b_cas_ok: bool = match b_cas {
+    let b_cas_ok: bool8 = match b_cas {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false,
     };
-    let b_once: |layout|::AtomicCompareExchangeOnceOutcome<bool> =
+    let b_once: |layout|::AtomicCompareExchangeOnceOutcome<bool8> =
         c.b.compare_exchange_once(false, true, ReceivePublish, Receive);
-    let b_once_ok: bool = match b_once {
+    let b_once_ok: bool8 = match b_once {
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> false,
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> true,
@@ -164,7 +164,7 @@ public machine main() blocks? crashes? Abort crashes? Trap terminates? {
     mutable s2: [u8; 65536];
     let pair: u8 = blocks? run_fence_pair(@c, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 
-    let all_ok: bool = !b0 && b_cas_ok && b_once_ok
+    let all_ok: bool8 = !b0 && b_cas_ok && b_once_ok
         && u8_prev == 5u8 && u8_now == 8u8
         && u16_prev == 100u16 && u16_now == 103u16
         && u32_prev == 40u32 && u32_now == 30u32
@@ -241,7 +241,7 @@ public machine main() blocks? crashes? Abort crashes? Trap terminates? {
 public machine main() {
     mutable b: AtomicBool;
     b.store(false, Publish);
-    let _: bool = b.fetch_add(true, ReceivePublish);
+    let _: bool8 = b.fetch_add(true, ReceivePublish);
 }
 "#;
     let bad_load_order = r#"
@@ -502,13 +502,13 @@ machine main() crashes? Trap {
     mutable b: Box128;
     let first: |layout|::AtomicCompareExchangeOutcome<u128> =
         |a128|::compare_exchange_u128(@b.cell, 0u128, 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210u128);
-    let ok1: bool = match first {
+    let ok1: bool8 = match first {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false,
     };
     let second: |layout|::AtomicCompareExchangeOutcome<u128> =
         b.cell.compare_exchange(0u128, 1u128, GlobalOrder, GlobalOrder);
-    let ok2: bool = match second {
+    let ok2: bool8 = match second {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } ->
             observed == 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210u128,

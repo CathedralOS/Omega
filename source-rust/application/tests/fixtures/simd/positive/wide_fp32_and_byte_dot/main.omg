@@ -173,9 +173,9 @@ public machine main()
     let sum: |simd|::Lanes<f32, 16> = |f32x16|::add(@product, @negative_one);
     let two: |simd|::Lanes<f32, 16> = |f32x16|::splat(2.0f32);
     let three: |simd|::Lanes<f32, 16> = |f32x16|::splat(3.0f32);
-    let float_correct: bool = accumulate_float(5u64, @two, @three, negative_one, product, |f32x16|::splat(2.0f32), |f32x16|::splat(3.0f32));
-    let dot_correct: bool = accumulate_bytes(3u64, @unsigned_bytes, @signed_bytes, accumulator, dot);
-    let correct: bool = float_correct && dot_correct && dot.values[0] == -2147354109i32 && dot.values[1] == 2147353088i32 && dot.values[2] == -7248i32
+    let float_correct: bool8 = accumulate_float(5u64, @two, @three, negative_one, product, |f32x16|::splat(2.0f32), |f32x16|::splat(3.0f32));
+    let dot_correct: bool8 = accumulate_bytes(3u64, @unsigned_bytes, @signed_bytes, accumulator, dot);
+    let correct: bool8 = float_correct && dot_correct && dot.values[0] == -2147354109i32 && dot.values[1] == 2147353088i32 && dot.values[2] == -7248i32
         && dot.values[3] == 1569i32 && dot.values[4] == -19694i32 && dot.values[5] == -16253i32 && dot.values[6] == -9868i32 && dot.values[7] == -22043i32
         && dot.values[8] == 22230i32 && dot.values[9] == -15801i32 && dot.values[10] == 13368i32 && dot.values[11] == 169i32 && dot.values[12] == -9830i32
         && dot.values[13] == -757i32 && dot.values[14] == -20996i32 && dot.values[15] == 10093i32 && |float|::to_bits(fused.values[0]) == 2826960896u32
@@ -202,7 +202,7 @@ machine accumulate_float(
     second: |simd|::Lanes<f32, 16>,
     third: |simd|::Lanes<f32, 16>,
     fourth: |simd|::Lanes<f32, 16>
-) -> bool
+) -> bool8
     crashes? Trap
     terminates by remaining
 {
@@ -215,7 +215,7 @@ machine accumulate_float(
             accumulate_float(remaining - 1u64, left, right, next_first, next_second, next_third, next_fourth)
         },
         false -> {
-            let correct: bool = |float|::to_bits(first.values[0]) == |float|::to_bits(29.0f32) && |float|::to_bits(second.values[7]) == |float|::to_bits(21.0f32)
+            let correct: bool8 = |float|::to_bits(first.values[0]) == |float|::to_bits(29.0f32) && |float|::to_bits(second.values[7]) == |float|::to_bits(21.0f32)
                 && |float|::to_bits(third.values[8]) == |float|::to_bits(47.0f32) && |float|::to_bits(fourth.values[15]) == |float|::to_bits(33.0f32);
             correct
         }
@@ -228,7 +228,7 @@ machine accumulate_bytes(
     signed_bytes: @[i8; 64],
     first: |simd|::Lanes<i32, 16>,
     second: |simd|::Lanes<i32, 16>
-) -> bool
+) -> bool8
     crashes? Trap
     terminates by remaining
 {
@@ -239,7 +239,7 @@ machine accumulate_bytes(
             accumulate_bytes(remaining - 1u64, unsigned_bytes, signed_bytes, next_first, next_second)
         },
         false -> {
-            let correct: bool = first.values[2] == -21748i32 && first.values[15] == 30249i32 && second.values[2] == -28998i32 && second.values[15] == 40327i32;
+            let correct: bool8 = first.values[2] == -21748i32 && first.values[15] == 30249i32 && second.values[2] == -28998i32 && second.values[15] == 40327i32;
             correct
         }
     }

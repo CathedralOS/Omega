@@ -1,4 +1,4 @@
-machine valid(value: u64) -> bool reaches none { value <= 2u64 }
+machine valid(value: u64) -> bool8 reaches none { value <= 2u64 }
 public data Index [copy] requires valid(value) { value: u64; }
 const Index::SELECTED: Index = Index { value: 3u64 };
 machine make() -> Index { Index { value: 2u64 } }

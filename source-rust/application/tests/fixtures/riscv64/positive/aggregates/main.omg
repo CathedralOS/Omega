@@ -92,7 +92,7 @@ machine shape_score(
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
 {

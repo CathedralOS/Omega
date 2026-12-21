@@ -1,9 +1,9 @@
 data Choice<Element> [copy]
     requires ((self in Choice::Number) && Element == u32)
-        || ((self in Choice::Flag) && Element == bool)
+        || ((self in Choice::Flag) && Element == bool8)
 {
     case Number(payload: u32);
-    case Flag(payload: bool);
+    case Flag(payload: bool8);
 }
 machine extract<Element>(choice: Choice<Element>) -> Element requires Element == u32 {
     match choice { Choice::Number { payload } -> payload }

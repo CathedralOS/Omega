@@ -39,7 +39,7 @@ fn retired_capability_entry_names_the_boundary_provider_migration() {
 
     let current = r#"
         capability Current {
-            entry /* gap */ : bool;
+            entry /* gap */ : bool8;
             state inspect() {
                 requires true;
             }
@@ -64,7 +64,7 @@ fn capability_states_keep_their_own_contracts_and_member_boundaries() {
         "requires true /* gap */ ensures true",
     ] {
         let source = format!(
-            "capability Current {{ state read() {first_state} state write() requires true; entry: bool; }}"
+            "capability Current {{ state read() {first_state} state write() requires true; entry: bool8; }}"
         );
         let syntax = crate::tests::parse_source(&source);
         let Some(Item::Capability(capability)) = syntax.root_items().next() else {
@@ -89,7 +89,7 @@ fn capability_states_keep_their_own_contracts_and_member_boundaries() {
         assert!(matches!(requires.kind, CapabilityContractKind::Requires));
         assert_eq!(field.name.as_str(&syntax), "entry");
     }
-    for tail in ["state write()", "entry: bool;", ""] {
+    for tail in ["state write()", "entry: bool8;", ""] {
         let source = format!("capability Current {{ state read() {{ requires true; {tail}");
         let error = crate::tests::parse_error(&source);
         assert!(
@@ -370,8 +370,8 @@ fn parses_plain_and_boundary_traits() {
 fn parses_trait_owned_fixed_operator_requirements() {
     let source = r#"
         trait Ranked<T> {
-            machine < compare(left: T, right: T) -> bool;
-            machine equivalent(left: T, right: T) -> bool;
+            machine < compare(left: T, right: T) -> bool8;
+            machine equivalent(left: T, right: T) -> bool8;
         }
     "#;
     let parsed = crate::tests::parse_source(source);
@@ -389,8 +389,8 @@ fn parses_trait_owned_fixed_operator_requirements() {
 #[test]
 fn rejects_retired_operator_introducer_on_trait_requirements() {
     for source in [
-        "trait Ranked<T> { operator < compare(left: T, right: T) -> bool; }",
-        "trait Ranked<T> { operator equivalent(left: T, right: T) -> bool; }",
+        "trait Ranked<T> { operator < compare(left: T, right: T) -> bool8; }",
+        "trait Ranked<T> { operator equivalent(left: T, right: T) -> bool8; }",
     ] {
         let error = crate::tests::parse_error(source);
         crate::tests::expect_error(&error, "the `operator` introducer is retired");
@@ -676,7 +676,7 @@ fn parses_guarded_crash_buckets_on_machines_and_requirements() {
         }
 
         trait Fallible {
-            machine run(flag: bool)
+            machine run(flag: bool8)
             crashes Abort
                 flag;
         }
@@ -782,7 +782,7 @@ fn parses_fixed_operator_tokens_on_machine_declarations() {
         machine [..] Slice::range(items: Slice, start: u64, end: u64) -> Slice {
             items
         }
-        boundary machine == Vec2::equal(left: Vec2, right: Vec2) -> bool;
+        boundary machine == Vec2::equal(left: Vec2, right: Vec2) -> bool8;
         machine - subtract(left: u64, right: u64) -> u64 {
             left
         }
@@ -909,7 +909,7 @@ fn rejects_retired_provider_item_and_operator_clause() {
 #[test]
 fn rejects_unknown_or_multiple_fixed_operator_tokens() {
     for source in [
-        "machine && both(left: bool, right: bool) -> bool { left }",
+        "machine && both(left: bool8, right: bool8) -> bool8 { left }",
         "machine + - ambiguous(left: i32, right: i32) -> i32 { left }",
     ] {
         let tokens = Lexer::new(source)
@@ -1005,7 +1005,7 @@ fn parses_installation_bound_reach_on_bodyless_boundary_requirement() {
 #[test]
 fn rejects_retired_standalone_boundary_requirement() {
     for source in [
-        "public boundary requirement InterruptAcknowledgement::complete<T>(acknowledgement: T) -> bool reaches <= MachineControl;",
+        "public boundary requirement InterruptAcknowledgement::complete<T>(acknowledgement: T) -> bool8 reaches <= MachineControl;",
         "boundary requirement Task::finish(task: u64);",
         "boundary requirement Package::operation() {}",
         "boundary requirement Package::operation() satisfies Contract::operation;",
@@ -1181,7 +1181,7 @@ fn rejects_ambiguous_and_duplicate_outcome_specific_ensures_surfaces() {
 #[test]
 fn rejects_named_contract_with_multiple_propositions() {
     let source = r#"
-        let carries(value: i32): bool = value > 0;
+        let carries(value: i32): bool8 = value > 0;
         machine invalid(value: i32)
         ensures proof: carries(value), carries(value)
         {
@@ -1195,7 +1195,7 @@ fn rejects_named_contract_with_multiple_propositions() {
 fn preserves_bodyless_guarantee_selectors_without_requires_evidence() {
     let source = r#"
         trait Evidence { machine witness(); }
-        let ready(): bool = true;
+        let ready(): bool8 = true;
         trait Worker {
             machine relay()
             requires ready()
@@ -1289,9 +1289,9 @@ fn parses_nested_machine_requires() {
 #[test]
 fn parses_unguarded_crash_bucket_on_a_bodyless_machine_head() {
     let source = r#"
-        boundary machine == Float::equal(left: f32, right: f32) -> bool crashes Trap;
+        boundary machine == Float::equal(left: f32, right: f32) -> bool8 crashes Trap;
 
-        machine compare(left: f32, right: f32) -> bool crashes Abort {
+        machine compare(left: f32, right: f32) -> bool8 crashes Abort {
             left == right
         }
     "#;
@@ -1335,7 +1335,7 @@ fn bare_bodyless_machine_signature_parses_and_bodyless_satisfies_without_via_rej
 #[test]
 fn contextual_clause_names_retain_their_first_contract_proposition() {
     let parsed = crate::tests::parse_source(
-        r#"machine check(blocks: i64, suspends: bool)
+        r#"machine check(blocks: i64, suspends: bool8)
             requires blocks >= 0
             requires suspends
             blocks

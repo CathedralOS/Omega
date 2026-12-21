@@ -27,7 +27,7 @@ fn selected_names_retain_exact_paths_and_skip_application_arguments() {
 
     let source = trees
         .text
-        .retain(Arc::from("Envelope::<u32>::Body::<bool>::Value"));
+        .retain(Arc::from("Envelope::<u32>::Body::<bool8>::Value"));
     let selected = |start, end, member| StaticMachineArgument {
         path: Box::new([Identifier::source_backed(
             source,

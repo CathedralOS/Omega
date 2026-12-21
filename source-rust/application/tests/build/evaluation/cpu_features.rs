@@ -38,7 +38,7 @@ machine main() {
     for marker in ["suspends", "blocks", "suspends?", "blocks?"] {
         let marked = format!(
             r#"use {{omega}}/language/core/hardware/aarch64.omg as chip;
-machine main() {{ let observed: bool = {marker} |chip|::cpu_supports(|chip|::Feature::DotProd); }}"#
+machine main() {{ let observed: bool8 = {marker} |chip|::cpu_supports(|chip|::Feature::DotProd); }}"#
         );
         let (ok, report) = project::check(
             "feature-waiting",
@@ -67,7 +67,7 @@ machine main() {{ let observed: bool = {marker} |chip|::cpu_supports(|chip|::Fea
                 (
                     "other.omg",
                     "public data Feature [copy] { case DotProd; }
-public machine cpu_supports(feature: Feature) -> bool { false }",
+public machine cpu_supports(feature: Feature) -> bool8 { false }",
                 ),
             ],
             &["--check", "build.omg"],

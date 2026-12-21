@@ -17,11 +17,11 @@ machine main() { aligned(8u64); }
 "#;
     let boundary = r#"
 public boundary trait Transfer {
-    machine copy(source: @[u8], target: @mutable [u8]) -> bool
+    machine copy(source: @[u8], target: @mutable [u8]) -> bool8
     requires source.length == target.length && source.length % 4u64 == 0u64
     terminates? reaches none;
 }
-machine copy_span(source: @[u8], target: @mutable [u8]) -> bool
+machine copy_span(source: @[u8], target: @mutable [u8]) -> bool8
 requires source.length == target.length && source.length % 4u64 == 0u64
 terminates? reaches none {
     Transfer::copy(source, target)
@@ -224,7 +224,7 @@ ensures
     a / b
 }
 
-machine assert_true(ok: bool)
+machine assert_true(ok: bool8)
 requires ok
 {}
 

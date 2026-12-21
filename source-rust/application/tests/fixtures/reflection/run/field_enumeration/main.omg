@@ -1,15 +1,15 @@
 use {omega}/language/core/types/reflect.omg;
 use {omega}/language/core/types/option.omg;
 
-data Account { #8 active: bool; #3 balance: u32; }
-data Ledger<Balance> { #8 active: bool; #3 balance: Balance; }
+data Account { #8 active: bool8; #3 balance: u32; }
+data Ledger<Balance> { #8 active: bool8; #3 balance: Balance; }
 
-machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
+machine equal_bytes(left: @[u8], right: @[u8]) -> bool8 {
     transition left.length == right.length {
         true -> scan(left, right),
         false -> false
     }
-    machine scan(left: @[u8], right: @[u8]) -> bool
+    machine scan(left: @[u8], right: @[u8]) -> bool8
     requires left.length == right.length
     terminates by left -> Slice::Length {
         transition left.length > 0u64 {
@@ -17,7 +17,7 @@ machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
             false -> true
         }
     }
-    machine item(left: @[u8], right: @[u8]) -> bool
+    machine item(left: @[u8], right: @[u8]) -> bool8
     requires left.length == right.length && left.length > 0u64
     terminates by left -> Slice::Length {
         transition left[0u64] == right[0u64] {
@@ -26,13 +26,13 @@ machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
         }
     }
 }
-machine require_true(value: bool) crashes? Trap {
+machine require_true(value: bool8) crashes? Trap {
     transition value { true -> done(), false -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }
 
-machine same_field(left: @|reflect|::FieldInfo, right: @|reflect|::FieldInfo) -> bool {
+machine same_field(left: @|reflect|::FieldInfo, right: @|reflect|::FieldInfo) -> bool8 {
     equal_bytes(left.member_identity, right.member_identity)
         && equal_bytes(left.case_identity, right.case_identity)
         && equal_bytes(left.owner_identity, right.owner_identity)
@@ -90,7 +90,7 @@ machine optional_value<Payload>() -> |reflect|::FieldInfo crashes? Trap {
     |reflect|::field(|option|::Optional::<Payload>::Some::value)
 }
 
-machine case_of(value: |option|::Optional<u32>) -> bool {
+machine case_of(value: |option|::Optional<u32>) -> bool8 {
     value in |option|::Optional::None
 }
 
@@ -127,10 +127,10 @@ machine main() crashes? Trap {
     let integers: |reflect|::TypeSchema = ledger_schema::<u32>();
     let integer_fields: |reflect|::FieldCollection = |reflect|::fields_from_schema(@integers);
     check_account(@integer_fields, @selected);
-    let flags: |reflect|::TypeSchema = ledger_schema::<bool>();
+    let flags: |reflect|::TypeSchema = ledger_schema::<bool8>();
     let flag_fields: |reflect|::FieldCollection = |reflect|::fields_from_schema(@flags);
-    let flag_balance: |reflect|::FieldInfo = |reflect|::field(Ledger::<bool>::balance);
-    let generic_flag_field: |reflect|::FieldInfo = ledger_balance::<bool>();
+    let flag_balance: |reflect|::FieldInfo = |reflect|::field(Ledger::<bool8>::balance);
+    let generic_flag_field: |reflect|::FieldInfo = ledger_balance::<bool8>();
     require_true(same_field(@generic_flag_field, @flag_balance));
     check_account(@flag_fields, @generic_flag_field);
     let payload: |reflect|::FieldInfo = optional_value::<u32>();
@@ -139,9 +139,9 @@ machine main() crashes? Trap {
     let some: |reflect|::CaseInfo = optional_some::<u32>();
     let none: |reflect|::CaseInfo = |reflect|::case_of(|option|::Optional::<u32>::None);
     require_true(case_of(|option|::Optional::<u32>::None));
-    let other: |reflect|::CaseInfo = optional_some::<bool>();
+    let other: |reflect|::CaseInfo = optional_some::<bool8>();
     check_cases(@some, @none, @other, @payload);
-    let direct_flags: |reflect|::FieldCollection = ledger_fields::<bool>();
+    let direct_flags: |reflect|::FieldCollection = ledger_fields::<bool8>();
     check_account(@direct_flags, @flag_balance);
     require_true(!equal_bytes(flag_balance.owner_application, selected.owner_application));
     require_true(!equal_bytes(flag_balance.qualified_type, selected.qualified_type));

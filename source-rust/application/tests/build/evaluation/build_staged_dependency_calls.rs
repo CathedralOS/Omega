@@ -52,7 +52,7 @@ machine register<'storage>(builder: @mutable BuildPlan<'storage>, request: Depen
 machine needs_seven(value: i32)
 requires value == 7
 {{ }}
-machine choose_amount(flag: bool) -> i32
+machine choose_amount(flag: bool8) -> i32
 ensures result >= 7 && result <= 9
 {{ match flag {{ true -> 9, _ -> 7 }} }}
 machine needs_range(value: i32) requires value >= 7 && value <= 9 {{ }}
@@ -152,7 +152,7 @@ fn an_anonymous_build_selects_its_own_constant() {
     let target = target::TargetProfile::host_if_supported().expect("a hosted test target");
     let build = format!(
         r#"use main.omg as app;
-const CHOSEN: bool = false;
+const CHOSEN: bool8 = false;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "constant_custody" }};
     builder.tests.disabled = CHOSEN;
@@ -449,7 +449,7 @@ machine build(builder: @mutable BuildPlan) suspends? {{
 #[test]
 fn resumed_calls_use_proved_relations_between_the_captured_locals() {
     let helpers = "machine next(n: i32) -> i32 requires n <= 9 ensures result > n { n + 1 }
-machine require_related(a: i32, b: i32, larger: i32, flag: bool, second: bool, enabled: bool)
+machine require_related(a: i32, b: i32, larger: i32, flag: bool8, second: bool8, enabled: bool8)
 requires a == b && a < larger && flag == second && enabled { }";
     // Both flags happen to be false at run time. Only copying the original
     // result establishes equality for every possible input.
@@ -462,9 +462,9 @@ requires a == b && a < larger && flag == second && enabled { }";
         ),
     ] {
         let before = format!(
-            "    let flag: bool = builder.optimizations.human_report != 0u8;
-    let second: bool = flag;
-    let enabled: bool = true;
+            "    let flag: bool8 = builder.optimizations.human_report != 0u8;
+    let second: bool8 = flag;
+    let enabled: bool8 = true;
     let amount: i32 = choose_amount(!builder.tests.disabled);
     let expected: i32 = {other};
     let larger: i32 = next(amount);"
@@ -489,7 +489,7 @@ machine build(builder: @mutable BuildPlan) suspends? {{
     suspends? Build::prepare_dependency(builder, registered);
     Build::bind(builder, {target}::ProgramEntry, |app|::main);
 }}
-machine choose_amount(flag: bool) -> i32 ensures result >= 7 && result <= 9 {{
+machine choose_amount(flag: bool8) -> i32 ensures result >= 7 && result <= 9 {{
     match flag {{ true -> 9, _ -> 7 }}
 }}
 {helpers}
@@ -712,7 +712,7 @@ machine build(builder: @mutable BuildPlan) suspends? {
     machine finish(builder: @mutable BuildPlan) { Build::bind(builder, HOST::ProgramEntry, |app|::main); }
     machine wrong(builder: @mutable BuildPlan) { builder.product = BuildProduct::Unselected; }
 }
-machine ready(builder: @mutable BuildPlan, item: DependencyRegistration) -> bool suspends? {
+machine ready(builder: @mutable BuildPlan, item: DependencyRegistration) -> bool8 suspends? {
     suspends? Build::prepare_dependency(builder, item);
     |counts|::value() == 7
 }
@@ -721,7 +721,7 @@ machine ready(builder: @mutable BuildPlan, item: DependencyRegistration) -> bool
     let direct = build.replace("SUBJECT", &format!("transition {call}"));
     let bound = build.replace(
         "SUBJECT",
-        &format!("let ready_now: bool = {call};\n    transition ready_now"),
+        &format!("let ready_now: bool8 = {call};\n    transition ready_now"),
     );
     // The second subject can only be evaluated after the first one returns.
     let pair = build
@@ -930,10 +930,10 @@ machine build(builder: @mutable BuildPlan) suspends? {
     require_small(measured);
     Build::bind(builder, HOST::ProgramEntry, |app|::main);
 }
-machine pick(flag: bool) -> i32 ensures result >= 7 && result <= 9 { match flag { true -> 7, _ -> 9 } }
+machine pick(flag: bool8) -> i32 ensures result >= 7 && result <= 9 { match flag { true -> 7, _ -> 9 } }
 machine increment(value: i32) -> i32 requires value <= 9 ensures result == value + 1 { value + 1 }
 machine require_step(start: i32, after: i32) requires start <= 9 && after == start + 1 {}
-machine reading(flag: bool) -> f64 ensures result >= 0.0 && result <= 0.5 { match flag { true -> 0.25, _ -> 0.5 } }
+machine reading(flag: bool8) -> f64 ensures result >= 0.0 && result <= 0.5 { match flag { true -> 0.25, _ -> 0.5 } }
 machine require_small(x: f64) requires x >= 0.0 && x <= 0.5 {}
 "#.replace("HOST", target.target_name());
     for command in ["run", "build"] {
@@ -970,7 +970,7 @@ fn only_the_selected_transition_arm_waits_for_its_dependency() {
     let target = target::TargetProfile::host_if_supported().expect("hosted test target");
     let build = r#"use main.omg as app;
 use counts.omg as counts;
-const CHOSEN: bool = FLAG;
+const CHOSEN: bool8 = FLAG;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "conditional" };
@@ -1048,7 +1048,7 @@ fn an_open_reader_and_writer_keep_their_cursor_and_staged_bytes_across_preparati
     let reader: |fs|::File = extract_file(opened);
     mutable first: [u8; 1] = [0u8];
     let first_read: |fs|::IoResult = blocks? |fs|::read(reader, @mutable first[..], 1u64);
-    let saw_first: bool = read_is_one(first_read) && first[0] == 112u8;
+    let saw_first: bool8 = read_is_one(first_read) && first[0] == 112u8;
     let promised: RequiredOutput = Build::require_artifact(builder, "joined.txt");
     let output: BuildPath = Build::output_path(builder, "joined.txt");
     _ = blocks? |fs|::write_all("joined.txt", "machine joined() -> i32 { 7i32 }");"#;
@@ -1056,7 +1056,7 @@ fn an_open_reader_and_writer_keep_their_cursor_and_staged_bytes_across_preparati
     mutable second: [u8; 1] = [0u8];
     let second_read: |fs|::IoResult = blocks? |fs|::read(reader, @mutable second[..], 1u64);
     _ = blocks? |fs|::close(reader);
-    let ready: bool = selected == 7 && saw_first && read_is_one(second_read) && second[0] == 117u8;
+    let ready: bool8 = selected == 7 && saw_first && read_is_one(second_read) && second[0] == 117u8;
     let completion: OutputCompletion = Build::complete_artifact(builder, promised, output);
     transition completion {
         OutputCompletion::Sealed { receipt } -> checked(builder, ready),
@@ -1071,7 +1071,7 @@ fn an_open_reader_and_writer_keep_their_cursor_and_staged_bytes_across_preparati
     machine invalid_file() -> |fs|::File {
         |fs|::File { handle: 0u64 }
     }
-    machine read_is_one(result: |fs|::IoResult) -> bool {
+    machine read_is_one(result: |fs|::IoResult) -> bool8 {
         transition result {
             |fs|::IoResult::Ok { count } -> (count == 1u64),
             |fs|::IoResult::Error { kind } -> false
@@ -1080,7 +1080,7 @@ fn an_open_reader_and_writer_keep_their_cursor_and_staged_bytes_across_preparati
     machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
         Build::fail_artifact(builder, obligation, "staged bytes did not settle");
     }
-    machine checked(builder: @mutable BuildPlan, ready: bool) {
+    machine checked(builder: @mutable BuildPlan, ready: bool8) {
         transition ready {
             true -> carried(builder), _ -> wrong(builder)
         }
@@ -1787,7 +1787,7 @@ machine dead_helper() -> u32 { 7u32 }
 machine island_a() -> u32 { island_b() }
 machine island_b() -> u32 { 3u32 }
 
-machine contract_only(x: u32) -> bool { x > 0u32 }
+machine contract_only(x: u32) -> bool8 { x > 0u32 }
 machine guarded(x: u32) -> u32 requires contract_only(x) { x }
 
 machine helper_for_public() -> u32 { 9u32 }

@@ -6,7 +6,7 @@ data Palette {
     signed_words: [i32; 4];
 }
 
-machine probe(t: @Palette, index: u64) -> bool {
+machine probe(t: @Palette, index: u64) -> bool8 {
     let slot: u64 = index % 4;
     let h: u16 = t.halves[slot];
     let w: u32 = t.words[slot];
@@ -28,8 +28,8 @@ machine entry_start() crashes? Trap {
         wide: [200u64, 201u64, 202u64, 18446744073709551615u64],
         signed_words: [3i32, 7i32, 11i32, -17i32]
     };
-    let a: bool = probe(@table, 18446744073709551615u64);
-    let b: bool = probe(@table, 6);
+    let a: bool8 = probe(@table, 18446744073709551615u64);
+    let b: bool8 = probe(@table, 6);
     let s: i64 = signed_mod(-7);
     let v: u64 = general_mod(9, 5);
     let z: u64 = one(18446744073709551615u64);

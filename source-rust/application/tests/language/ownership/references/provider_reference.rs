@@ -86,9 +86,9 @@ machine main() reaches Source + Sink invokes Source invokes Sink crashes? Trap {
             r#"
 data Pair { left: i32; right: i32; }
 boundary trait Source { machine cell() -> @Pair reaches none; }
-machine matches(pair: @Pair) -> bool { pair.left == 37i32 && pair.right == 91i32 }
+machine matches(pair: @Pair) -> bool8 { pair.left == 37i32 && pair.right == 91i32 }
 machine main() reaches Source invokes Source crashes? Trap {
-    let observed: bool = matches(Source::cell());
+    let observed: bool8 = matches(Source::cell());
     transition observed { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }

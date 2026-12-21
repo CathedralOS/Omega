@@ -15,7 +15,7 @@ fn neither_selector_requirements_nor_aliasing_rank_a_retry() {
     for (parameter_type, comparison, first, other, yes, no) in [
         ("u32", "choose == 7", "choose == 7", "choose != 7", "7", "8"),
         (
-            "bool",
+            "bool8",
             "choose",
             "choose == true",
             "choose == false",
@@ -28,7 +28,7 @@ fn neither_selector_requirements_nor_aliasing_rank_a_retry() {
             .replace("choose == 7", comparison)
             .replace(
                 "choose != 7",
-                if parameter_type == "bool" {
+                if parameter_type == "bool8" {
                     "!choose"
                 } else {
                     "choose != 7"

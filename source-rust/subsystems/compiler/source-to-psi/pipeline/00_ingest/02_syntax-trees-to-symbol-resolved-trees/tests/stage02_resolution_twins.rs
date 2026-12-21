@@ -85,12 +85,12 @@ machine inspect(reader: @Reader<some State>) {
 #[test]
 fn nested_qualified_type_alias_resolves_under_owner_and_refuses_unknown_member() {
     let positive = r#"
-data Flag { value: bool; }
+data Flag { value: bool8; }
 data Worker<some S> {
     task: Task<S>;
-    data Task<T> = machine(x: @T) -> bool reaches none;
+    data Task<T> = machine(x: @T) -> bool8 reaches none;
 }
-machine invoke(task: Worker::Task<Flag>, x: @Flag) -> bool { (task)(x) }
+machine invoke(task: Worker::Task<Flag>, x: @Flag) -> bool8 { (task)(x) }
 "#;
     assert!(
         resolve_source(positive).is_empty(),

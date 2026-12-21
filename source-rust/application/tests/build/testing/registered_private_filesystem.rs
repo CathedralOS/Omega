@@ -1029,46 +1029,46 @@ machine build(builder: @mutable BuildPlan) {{
 "#
         );
         const KIT_MAIN: &str = r#"public data VirtualFs [copy] {
-    created: bool;
+    created: bool8;
     stored: u8;
 }
 
 public boundary trait DelegatedFs {
-    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none;
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool8 reaches none;
     machine read_byte(fs: @VirtualFs) -> u8 reaches none;
 }
 
 public DefaultFs satisfies DelegatedFs {
-    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none {
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool8 reaches none {
         let _unused: u8 = byte;
-        let _flag: bool = fs.created;
+        let _flag: bool8 = fs.created;
         false
     }
     machine read_byte(fs: @VirtualFs) -> u8 reaches none {
-        let _flag: bool = fs.created;
+        let _flag: bool8 = fs.created;
         11u8
     }
 }
 
 public ApplicationFs satisfies DelegatedFs {
-    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none {
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool8 reaches none {
         let _unused: u8 = byte;
-        let _flag: bool = fs.created;
+        let _flag: bool8 = fs.created;
         false
     }
     machine read_byte(fs: @VirtualFs) -> u8 reaches none {
-        let _flag: bool = fs.created;
+        let _flag: bool8 = fs.created;
         99u8
     }
 }
 
 public TestPrivateFs satisfies DelegatedFs {
-    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none {
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool8 reaches none {
         transition fs.created {
             true -> false,
             false -> create(fs, byte)
         }
-        machine create(fs: @mutable VirtualFs, value: u8) -> bool {
+        machine create(fs: @mutable VirtualFs, value: u8) -> bool8 {
             fs.created = true;
             fs.stored = value;
             true
@@ -1110,8 +1110,8 @@ machine second_file() satisfies Checks::file crashes? Trap {
 
 machine write_and_delegate(value: u8) reaches none crashes? Trap {
     mutable fs: |fs_kit|::VirtualFs = |fs_kit|::VirtualFs { created: false, stored: 0u8 };
-    let created: bool = |fs_kit|::DelegatedFs::create_exclusive_and_write(@mutable fs, value);
-    let duplicate: bool = |fs_kit|::DelegatedFs::create_exclusive_and_write(@mutable fs, 0u8);
+    let created: bool8 = |fs_kit|::DelegatedFs::create_exclusive_and_write(@mutable fs, value);
+    let duplicate: bool8 = |fs_kit|::DelegatedFs::create_exclusive_and_write(@mutable fs, 0u8);
     transition created && !duplicate {
         true -> child_observe(@fs, value),
         false -> failed()

@@ -148,7 +148,7 @@ machine build(builder: @mutable BuildPlan) {
     for (answer, name) in [(true, "shared"), (false, "alternate")] {
         fs::write(
             library.join("selected.omg"),
-            format!("public machine original() -> bool {{ {answer} }}"),
+            format!("public machine original() -> bool8 {{ {answer} }}"),
         )
         .unwrap();
         let products = open_products(
@@ -404,7 +404,7 @@ machine build(builder: @mutable BuildPlan) {
     );
     fs::write(
         library.join("selected.omg"),
-        "public machine original() -> bool { true }",
+        "public machine original() -> bool8 { true }",
     )
     .unwrap();
     let target = TargetProfile::host_if_supported().unwrap();

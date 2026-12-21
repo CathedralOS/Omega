@@ -4,10 +4,10 @@ requires T == u32 || T == u64
 {
     transition T == u32 { true -> (37u32), _ -> (73u64) }
 }
-machine below32(value: u32) -> bool
+machine below32(value: u32) -> bool8
 ensures result == (value < threshold::<u32>())
 { value < threshold::<u32>() }
-machine below64(value: u64) -> bool
+machine below64(value: u64) -> bool8
 ensures result == (value < threshold::<u64>())
 { value < threshold::<u64>() }
 machine main() crashes? Trap {

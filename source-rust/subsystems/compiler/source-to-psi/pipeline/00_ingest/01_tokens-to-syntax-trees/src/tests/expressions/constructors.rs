@@ -116,7 +116,7 @@ fn nested_literals_keep_fields_qualifiers_and_omissions_local() {
 fn an_applied_constructor_keeps_the_arguments_on_each_named_owner() {
     use syntax_trees::types::TypeReferenceNode;
 
-    let source = "const V: T = Envelope::<u32>::Body::<bool>::Value { value: true };";
+    let source = "const V: T = Envelope::<u32>::Body::<bool8>::Value { value: true };";
     let parsed = crate::tests::parse_source(source);
     let literal = parsed
         .expressions
@@ -136,7 +136,7 @@ fn an_applied_constructor_keeps_the_arguments_on_each_named_owner() {
     let span = literal.constructor_name.source_span().span;
     assert_eq!(
         &source[span.start..span.end],
-        "Envelope::<u32>::Body::<bool>::Value"
+        "Envelope::<u32>::Body::<bool8>::Value"
     );
     let TypeReferenceNode::ConstructorCarrier(path) = parsed
         .type_references
@@ -145,7 +145,7 @@ fn an_applied_constructor_keeps_the_arguments_on_each_named_owner() {
         panic!("an applied literal retains its entire scoped selection");
     };
     let mut segment = path.as_ref();
-    for (name, argument) in [("Envelope", "u32"), ("Body", "bool")] {
+    for (name, argument) in [("Envelope", "u32"), ("Body", "bool8")] {
         assert_eq!(segment.path[0].as_str(&parsed), name);
         let application = segment.application.as_ref().unwrap();
         assert_eq!(application.arguments[0].path[0].as_str(&parsed), argument);
@@ -164,7 +164,7 @@ fn an_applied_pattern_retains_each_selected_member_and_the_full_span() {
     use syntax_trees::types::TypeReferenceNode;
 
     let source = "machine inspect(input: T) -> u8 {
-        match input { Envelope::<u32>::Body::<bool>::Value { item } -> item, _ -> 0 }
+        match input { Envelope::<u32>::Body::<bool8>::Value { item } -> item, _ -> 0 }
     }";
     let parsed = crate::tests::parse_source(source);
     let table = &parsed.expressions;
@@ -226,6 +226,6 @@ fn an_applied_pattern_retains_each_selected_member_and_the_full_span() {
     let span = name.source_span().span;
     assert_eq!(
         &source[span.start..span.end],
-        "Envelope::<u32>::Body::<bool>::Value"
+        "Envelope::<u32>::Body::<bool8>::Value"
     );
 }

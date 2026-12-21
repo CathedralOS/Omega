@@ -164,7 +164,7 @@ fn sender(marker: &str) -> String {
     format!(
         r#"use {{omega}}/build/network.omg as network;
 machine build(builder: @mutable BuildPlan) blocks? {{
-    let sent: bool = blocks? send_marker();
+    let sent: bool8 = blocks? send_marker();
     transition sent {{
         true -> success(builder),
         false -> refused(builder)
@@ -172,7 +172,7 @@ machine build(builder: @mutable BuildPlan) blocks? {{
     machine success(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: "{marker}" }}; }}
     machine refused(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: "send_failed" }}; }}
 }}
-machine send_marker() -> bool blocks? {{ blocks? |network|::send("{marker}") }}"#
+machine send_marker() -> bool8 blocks? {{ blocks? |network|::send("{marker}") }}"#
     )
 }
 
@@ -476,13 +476,13 @@ use {omega}/language/core/sandbox/datagram.omg as datagram;
 
 machine build(builder: @mutable BuildPlan) blocks? {
     mutable bytes: [u8; 5] = [10u8, 11u8, 12u8, 13u8, 14u8];
-    let sent: bool = blocks? |network|::send("query");
+    let sent: bool8 = blocks? |network|::send("query");
     let outcome: |datagram|::ReceiveResult = blocks? |network|::receive_reply(@mutable bytes[1..4]);
     transition outcome {
         |datagram|::ReceiveResult::Received { count } -> inspect(builder, sent, count, @bytes),
         _ -> failed(builder)
     }
-    machine inspect(builder: @mutable BuildPlan, sent: bool, count: u64, bytes: @[u8; 5]) {
+    machine inspect(builder: @mutable BuildPlan, sent: bool8, count: u64, bytes: @[u8; 5]) {
         transition sent && count == 2u64 && bytes[0] == 10u8 && bytes[1] == 79u8 && bytes[2] == 75u8 && bytes[3] == 13u8 && bytes[4] == 14u8 {
             true -> passed(builder),
             false -> failed(builder)
@@ -655,12 +655,12 @@ machine build(builder: @mutable BuildPlan) {
             r#"
 use {omega}/language/core/sandbox/datagram.omg as datagram;
 public RecordedFailure satisfies |datagram|::Datagram {
-    machine send(bytes: @[u8]) -> bool {
+    machine send(bytes: @[u8]) -> bool8 {
         transition 0u64 < bytes.length {
             true -> reply(bytes, 0u64),
             false -> true
         }
-        machine reply(bytes: @[u8], index: u64) -> bool
+        machine reply(bytes: @[u8], index: u64) -> bool8
         requires index < bytes.length
         {
             bytes.length != 1u64 || bytes[index] != 82u8
@@ -691,13 +691,13 @@ machine build(builder: @mutable BuildPlan) suspends? blocks? {
     suspends? Build::await_provider::<|datagram|::Datagram, |recording|::RecordedFailure>(builder);
     suspends? Build::await_provider::<|datagram|::DatagramReplies, |recording|::RecordedReply>(builder);
     mutable payload: [u8; 3] = [88u8, 82u8, 89u8];
-    let sent: bool = blocks? |network|::send(@payload[1..2]);
+    let sent: bool8 = blocks? |network|::send(@payload[1..2]);
     let received: |datagram|::ReceiveResult = blocks? |network|::receive_reply(@mutable payload[1..2]);
     transition received {
         |datagram|::ReceiveResult::Received { count } -> inspect(builder, sent, count, @payload),
         _ -> unexpected(builder)
     }
-    machine inspect(builder: @mutable BuildPlan, sent: bool, count: u64, bytes: @[u8; 3]) {
+    machine inspect(builder: @mutable BuildPlan, sent: bool8, count: u64, bytes: @[u8; 3]) {
         transition !sent && count == 1u64 && bytes[0] == 88u8 && bytes[1] == 83u8 && bytes[2] == 89u8 {
             true -> recorded(builder),
             false -> unexpected(builder)

@@ -7,14 +7,14 @@ machine fill(status: @mutable Status, fd: u64) -> u64 {
     fd
 }
 
-machine inspect(handle: @mutable Handle) -> bool {
+machine inspect(handle: @mutable Handle) -> bool8 {
     let fd: u64 = fill(@mutable handle.status, handle.status.mode);
     fd == 5 && handle.status.size == 40
 }
 
 machine main() crashes? Trap {
     mutable handle: Handle = Handle { fd: 3, status: Status { size: 0, mode: 5 } };
-    let filled: bool = inspect(@mutable handle);
+    let filled: bool8 = inspect(@mutable handle);
     transition filled {
         true -> good(),
         false -> bad()

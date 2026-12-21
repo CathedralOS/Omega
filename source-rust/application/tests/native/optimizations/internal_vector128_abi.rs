@@ -100,9 +100,9 @@ terminates? reaches |process_exit|::ProcessExit {
     // in one argument list. The callee receives independent lane values.
     let r9: |simd|::Lanes<i16, 8> = sum9_i16x8(0u64, i1, i2, i3, i4, i5, i1, i2, i3, i4);
 
-    let ok_i5: bool = r5.values[0] == 29i16 && r5.values[7] == 29i16;
-    let ok_f4: bool = rf.values[0] == 20.0f32 && rf.values[3] == 20.0f32;
-    let ok_i9: bool = r9.values[0] == 25i16 && r9.values[7] == 25i16;
+    let ok_i5: bool8 = r5.values[0] == 29i16 && r5.values[7] == 29i16;
+    let ok_f4: bool8 = rf.values[0] == 20.0f32 && rf.values[3] == 20.0f32;
+    let ok_i9: bool8 = r9.values[0] == 25i16 && r9.values[7] == 25i16;
     transition ok_i5 && ok_f4 && ok_i9 {
         true -> |process_exit|::ProcessExit::exit_process(0),
         false -> |process_exit|::ProcessExit::exit_process(1)
@@ -246,7 +246,7 @@ terminates? reaches |process_exit|::ProcessExit {
         beta_v: |i16x8|::splat(0i16)
     };
     fill_vec_thresh(1u64, 17i16, -23i16, @mutable t);
-    let ok: bool =
+    let ok: bool8 =
         t.alpha_v.values[0] == 17i16
         && t.alpha_v.values[7] == 17i16
         && t.beta_v.values[0] == -23i16
@@ -405,7 +405,7 @@ terminates? reaches |process_exit|::ProcessExit {
     let w2: |simd|::Lanes<i16, 8> = |i16x8|::splat(7i16);
     mutable out1: OutVec = OutVec { v: |i16x8|::splat(0i16) };
     step_match_tail(3u64, 1u8, w0, w1, w2, @mutable out1);
-    let ok: bool = out0.v.values[0] == 20i16
+    let ok: bool8 = out0.v.values[0] == 20i16
         && out0.v.values[7] == 20i16
         && out1.v.values[0] == -8i16
         && out1.v.values[7] == -8i16;
@@ -576,7 +576,7 @@ terminates? reaches |process_exit|::ProcessExit {
     let w1: WrappedLanes = wrap_param(|i16x8|::splat(11i16));
     let w2: WrappedLanes = wrap_call(2u64, 5i16);
     let lane: i16 = read_call_lane(3u64, 4i16);
-    let ok: bool = w1.lanes.values[0] == 11i16
+    let ok: bool8 = w1.lanes.values[0] == 11i16
         && w1.lanes.values[7] == 11i16
         && w2.lanes.values[0] == 7i16
         && w2.lanes.values[7] == 7i16

@@ -8,7 +8,7 @@ use super::program;
 fn generic_callable_families_run_across_multiple_types_and_distinguish_binders() {
     let source = r#"
 data BoxA { value: u32; }
-data BoxB { flag: bool; }
+data BoxB { flag: bool8; }
 
 data Visitor = machine<T>(item: T) -> T reaches none;
 data MonoVisitor<T> = machine(item: T) -> T reaches none;
@@ -22,16 +22,16 @@ machine only_u32(item: u32) -> u32 reaches none {
     item
 }
 
-machine visit_all<const V: Visitor>(a: u32, b: bool, ba: BoxA, bb: BoxB) -> u32 reaches none {
+machine visit_all<const V: Visitor>(a: u32, b: bool8, ba: BoxA, bb: BoxB) -> u32 reaches none {
     let x: u32 = V::<u32>(a);
-    let y: bool = V::<bool>(b);
+    let y: bool8 = V::<bool8>(b);
     let ra: BoxA = V::<BoxA>(ba);
     let rb: BoxB = V::<BoxB>(bb);
     transition y {
         true -> check_rb(x, ra.value, rb.flag),
         false -> done(0u32),
     }
-    machine check_rb(x: u32, v: u32, f: bool) -> u32 reaches none {
+    machine check_rb(x: u32, v: u32, f: bool8) -> u32 reaches none {
         transition f {
             true -> check_x(x, v),
             false -> done(0u32),
@@ -60,9 +60,9 @@ machine use_mono<T, const M: MonoVisitor<T>>(x: T) -> T reaches none {
     M(x)
 }
 
-machine use_shadow<T, const S: ShadowVisitor<T>>(a: u32, b: bool) -> u32 reaches none {
+machine use_shadow<T, const S: ShadowVisitor<T>>(a: u32, b: bool8) -> u32 reaches none {
     let x: u32 = S::<u32>(a);
-    let y: bool = S::<bool>(b);
+    let y: bool8 = S::<bool8>(b);
     transition y {
         true -> done(x),
         false -> done(0u32),
@@ -72,9 +72,9 @@ machine use_shadow<T, const S: ShadowVisitor<T>>(a: u32, b: bool) -> u32 reaches
 
 machine main() crashes? Trap {
     let first: u32 = visit_all::<id>(7u32, true, BoxA { value: 35u32 }, BoxB { flag: true });
-    let keep_flag: bool = combine::<bool, id>(true, first);
+    let keep_flag: bool8 = combine::<bool8, id>(true, first);
     let mono_val: u32 = use_mono::<u32, only_u32>(first);
-    let shadowed: u32 = use_shadow::<bool, id>(mono_val, keep_flag);
+    let shadowed: u32 = use_shadow::<bool8, id>(mono_val, keep_flag);
     transition shadowed == 35u32 {
         true -> ok(),
         false -> fail(),
@@ -92,9 +92,9 @@ fn generic_callable_families_reject_mismatched_binders_and_concrete_machines() {
     let concrete_for_poly = r#"
 data Visitor = machine<T>(item: T) -> T reaches none;
 machine only_u32(item: u32) -> u32 reaches none { item }
-machine use_both<const V: Visitor>(a: u32, b: bool) -> u32 reaches none {
+machine use_both<const V: Visitor>(a: u32, b: bool8) -> u32 reaches none {
     let x: u32 = V::<u32>(a);
-    let y: bool = V::<bool>(b);
+    let y: bool8 = V::<bool8>(b);
     transition y { true -> done(x), false -> done(0u32) }
     machine done(v: u32) -> u32 reaches none { v }
 }
@@ -112,15 +112,15 @@ machine main() {
     //    must reject in its own generic check form (without any concrete caller).
     let wrong_arg_uncalled = r#"
 data Visitor = machine<T>(item: T) -> T reaches none;
-machine bad_call<const V: Visitor>(b: bool) -> u32 reaches none {
+machine bad_call<const V: Visitor>(b: bool8) -> u32 reaches none {
     V::<u32>(b)
 }
 machine main() {}
 "#;
     let (output, report) = program::invoke(wrong_arg_uncalled, &["--check"]);
     assert!(
-        !output.status.success() && report.contains("scalar carrier `bool`"),
-        "V::<u32>(bool) must reject with a type mismatch:\n{report}"
+        !output.status.success() && report.contains("scalar carrier `bool8`"),
+        "V::<u32>(bool8) must reject with a type mismatch:\n{report}"
     );
 
     // 3. Returning `V::<u32>(count)` as enclosing `T` must reject on an uncalled
@@ -156,11 +156,11 @@ machine main() {}
     let mono_given_type_arg = r#"
 data MonoVisitor<T> = machine(item: T) -> T reaches none;
 machine only_u32(item: u32) -> u32 reaches none { item }
-machine bad_mono<T, const M: MonoVisitor<T>>(x: T, b: bool) -> bool reaches none {
-    M::<bool>(b)
+machine bad_mono<T, const M: MonoVisitor<T>>(x: T, b: bool8) -> bool8 reaches none {
+    M::<bool8>(b)
 }
 machine main() {
-    let r: bool = bad_mono::<u32, only_u32>(1u32, true);
+    let r: bool8 = bad_mono::<u32, only_u32>(1u32, true);
 }
 "#;
     let (output, report) = program::invoke(mono_given_type_arg, &["--check"]);
@@ -206,9 +206,9 @@ data Visitor = machine<T>(item: T) -> T reaches none;
 machine trapping_id<U>(item: U) -> U reaches none crashes? Trap {
     crash Trap;
 }
-machine use_both<const V: Visitor>(a: u32, b: bool) -> u32 reaches none {
+machine use_both<const V: Visitor>(a: u32, b: bool8) -> u32 reaches none {
     let x: u32 = V::<u32>(a);
-    let y: bool = V::<bool>(b);
+    let y: bool8 = V::<bool8>(b);
     transition y { true -> done(x), false -> done(0u32) }
     machine done(v: u32) -> u32 reaches none { v }
 }

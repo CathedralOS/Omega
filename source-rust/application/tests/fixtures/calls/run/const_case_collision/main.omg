@@ -1,6 +1,6 @@
 data Mode { case Enabled; case Disabled; }
 
-machine choose<const Enabled: bool>() -> Mode {
+machine choose<const Enabled: bool8>() -> Mode {
     match Enabled { true -> Mode::Enabled, false -> Mode::Disabled }
 }
 

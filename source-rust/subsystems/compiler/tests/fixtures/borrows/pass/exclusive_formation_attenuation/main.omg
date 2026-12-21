@@ -8,7 +8,7 @@ machine update(value: @mutable u64) { $value = 11; }
 
 machine middle(bytes: @[u8]) -> u8 requires bytes.length == 3 { bytes[1] }
 
-machine array_view() -> bool {
+machine array_view() -> bool8 {
     mutable bytes: [u8; 3] = [17, 42, 99];
     let view: @[u8] = @bytes[..];
     let before: u8 = middle(view);
@@ -16,7 +16,7 @@ machine array_view() -> bool {
     before == 42 && after == 42
 }
 
-machine through_descriptor(pair: @mutable Pair) -> bool {
+machine through_descriptor(pair: @mutable Pair) -> bool8 {
     let parent: @mutable Pair = pair;
     let view: @Cell = @parent.first;
     let sibling: u64 = observe(@mutable parent.second);
@@ -24,7 +24,7 @@ machine through_descriptor(pair: @mutable Pair) -> bool {
     sibling == 11 && retained == 7
 }
 
-machine incoming(pair: @mutable Pair) -> bool {
+machine incoming(pair: @mutable Pair) -> bool8 {
     let view: @Cell = @pair.first;
     let before: u64 = observe(view);
     let after: u64 = observe(@mutable pair.first);
@@ -47,9 +47,9 @@ machine main() crashes? Trap {
     let view: @Cell = @pair.first;
     let before: u64 = observe(view);
     let after: u64 = observe(@mutable pair.first);
-    let result: bool = incoming(@mutable pair);
-    let descriptor_result: bool = through_descriptor(@mutable pair);
-    let byte_result: bool = array_view();
+    let result: bool8 = incoming(@mutable pair);
+    let descriptor_result: bool8 = through_descriptor(@mutable pair);
+    let byte_result: bool8 = array_view();
     transition before == 7 && after == 7 && result && descriptor_result && byte_result {
         true -> good(),
         false -> bad()

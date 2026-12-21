@@ -14,7 +14,7 @@ machine route(reply: @Reply) -> u8 {
     }
     machine hit(value: u8) -> u8 { value }
 }
-machine both(reply: @Reply, expected: u8) -> bool {
+machine both(reply: @Reply, expected: u8) -> bool8 {
     pick(reply) == expected && route(reply) == expected
 }
 machine main() crashes? Trap {

@@ -65,7 +65,7 @@ fn complementary_guards_cover_values_and_transitions() {
     for uncovered in [
         source.replace("a != b -> 7", "a != 0 -> 7"),
         source
-            .replace("let seen: bool = read_then_clear(@mutable flag);", "")
+            .replace("let seen: bool8 = read_then_clear(@mutable flag);", "")
             .replace("seen ==", "read_then_clear(@mutable flag) ==")
             .replace("seen !=", "read_then_clear(@mutable flag) !="),
     ] {

@@ -15,24 +15,24 @@ machine route(header: @Header) -> u8 {
     }
     machine hit(value: u8) -> u8 { value }
 }
-machine both(header: @Header, expected: u8) -> bool {
+machine both(header: @Header, expected: u8) -> bool8 {
     pick(header) == expected && route(header) == expected
 }
 
-machine take(flag: @mutable bool) -> Header {
-    let first: bool = $flag;
+machine take(flag: @mutable bool8) -> Header {
+    let first: bool8 = $flag;
     $flag = false;
     let version: u8 = match first { true -> 5u8, false -> 11u8 };
     Header { ok: 0u8, version: version }
 }
 
-machine clear(flag: @mutable bool) -> bool {
-    let before: bool = $flag;
+machine clear(flag: @mutable bool8) -> bool8 {
+    let before: bool8 = $flag;
     $flag = false;
     before
 }
 
-machine guarded(header: @Header, flag: @mutable bool) -> u8 {
+machine guarded(header: @Header, flag: @mutable bool8) -> u8 {
     match header {
         Header { ok: 0u8, version } if clear(flag) -> version,
         _ -> 2u8,
@@ -43,17 +43,17 @@ machine main() crashes? Trap {
     let one: Header = Header { ok: 0u8, version: 7u8 };
     let two: Header = Header { ok: 2u8, version: 3u8 };
     let three: Header = Header { ok: 2u8, version: 4u8 };
-    mutable flag: bool = true;
+    mutable flag: bool8 = true;
     let saved: u8 = match take(@mutable flag) {
         Header { ok: 1u8, .. } -> 13u8,
         Header { ok: 0u8, version } -> version,
         _ -> 17u8,
     };
-    mutable guard_flag: bool = true;
+    mutable guard_flag: bool8 = true;
     let skipped: u8 = guarded(@two, @mutable guard_flag);
-    let untouched: bool = guard_flag;
+    let untouched: bool8 = guard_flag;
     let accepted: u8 = guarded(@one, @mutable guard_flag);
-    let ordered: bool = skipped == 2u8 && untouched && accepted == 7u8 && !guard_flag;
+    let ordered: bool8 = skipped == 2u8 && untouched && accepted == 7u8 && !guard_flag;
     transition ordered && both(@one, 7u8) && both(@two, 19u8) && both(@three, 11u8) && saved == 5u8 && !flag {
         true -> done(), false -> wrong()
     }

@@ -344,7 +344,7 @@ fn build_vs_product_edge_isolation() {
     );
     write_file(
         &scratch.path().join("build_tool/main.omg"),
-        "public machine build_flag() -> bool { true }\n",
+        "public machine build_flag() -> bool8 { true }\n",
     );
 
     write_file(
@@ -374,7 +374,7 @@ machine build(plan: @mutable BuildPlan) {
 use {{tool_kit}}/main.omg as tool_kit;
 use {{omega}}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {{
-    let ready: bool = |tool_kit|::build_flag();
+    let ready: bool8 = |tool_kit|::build_flag();
     transition ready {{
         true -> configure(plan),
         false -> unconfigured(plan)

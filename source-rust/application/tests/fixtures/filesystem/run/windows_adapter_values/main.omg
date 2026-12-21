@@ -5,17 +5,17 @@ use filesystem/platforms/windows/adapter/metadata.omg as metadata;
 use filesystem/platforms/windows/raw/directory_entry.omg as native_directory;
 use filesystem/platforms/windows/adapter/directory.omg as directory;
 // Expected exit: 0
-machine unsupported(seconds: i64) -> bool {
+machine unsupported(seconds: i64) -> bool8 {
     let encoded: |metadata|::WindowsTimestampEncoding = |metadata|::windows_filesystem_encode_timestamp(seconds);
     transition encoded {
         |metadata|::WindowsTimestampEncoding::Error { kind } -> error(kind),
         _ -> false
     }
-    machine error(kind: |filesystem|::ErrorKind) -> bool {
+    machine error(kind: |filesystem|::ErrorKind) -> bool8 {
         transition kind { |filesystem|::ErrorKind::Unsupported -> true, _ -> false }
     }
 }
-machine ticks(seconds: i64, expected: u64) -> bool {
+machine ticks(seconds: i64, expected: u64) -> bool8 {
     let encoded: |metadata|::WindowsTimestampEncoding = |metadata|::windows_filesystem_encode_timestamp(seconds);
     transition encoded {
         |metadata|::WindowsTimestampEncoding::Ticks { value } -> (value == expected),
@@ -43,7 +43,7 @@ machine scalar_values() crashes? Trap {
 }
 
 // Expected exit: 0
-machine invalid_length(length: u64) -> bool {
+machine invalid_length(length: u64) -> bool8 {
     mutable record: |win_fs|::WindowsDirectoryEntry;
     record.name_len = length;
     let result: |filesystem|::DirEntryResult = |directory|::windows_filesystem_directory_entry(record);
@@ -51,7 +51,7 @@ machine invalid_length(length: u64) -> bool {
         |filesystem|::DirEntryResult::Error { kind } -> invalid_kind(kind),
         _ -> false
     }
-    machine invalid_kind(kind: |filesystem|::ErrorKind) -> bool {
+    machine invalid_kind(kind: |filesystem|::ErrorKind) -> bool8 {
         transition kind { |filesystem|::ErrorKind::Other -> true, _ -> false }
     }
 }
@@ -137,14 +137,14 @@ machine directory_pages() crashes? Trap {
     let truncated: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 960);
     transition row(first, 72, 68, 1, 16) && row(last, 0, 140, 2, 0)
         && invalid(overlaps) && invalid(odd) && invalid(truncated) { true -> done(), false -> bad() }
-    machine row(value: |directory|::WindowsDirectoryRow, expected_next: u64, expected_name: u64, expected_units: u64, expected_attributes: u32) -> bool {
+    machine row(value: |directory|::WindowsDirectoryRow, expected_next: u64, expected_name: u64, expected_units: u64, expected_attributes: u32) -> bool8 {
         transition value {
             |directory|::WindowsDirectoryRow::Entry { next, name, units, attributes } ->
                 (next == expected_next && name == expected_name && units == expected_units && attributes == expected_attributes),
             _ -> false
         }
     }
-    machine invalid(value: |directory|::WindowsDirectoryRow) -> bool {
+    machine invalid(value: |directory|::WindowsDirectoryRow) -> bool8 {
         transition value { |directory|::WindowsDirectoryRow::Invalid -> true, _ -> false }
     }
     machine done() {}

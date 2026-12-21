@@ -19,7 +19,7 @@ ReadingLayout satisfies |layout|::Layout<Reading> {
 public machine main() crashes? Trap {
     mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
     reading.code = 255u8;
-    let cold: bool = reading.temperature == -1i8;
+    let cold: bool8 = reading.temperature == -1i8;
     reading.temperature = 3i8;
     transition cold && reading.code == 3u8 {
         true -> done(), false -> bad(),

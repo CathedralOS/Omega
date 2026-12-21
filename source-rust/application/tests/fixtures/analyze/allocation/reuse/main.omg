@@ -7,7 +7,7 @@ machine allocate(
 }
 
 machine main() {
-    let accepted: bool = match |activation|::Activation::try_claim::<128>(64) {
+    let accepted: bool8 = match |activation|::Activation::try_claim::<128>(64) {
         |activation|::ActivationClaimAttempt::Established { claim } -> {
             |activation|::ActivationClaim::release(claim);
             true

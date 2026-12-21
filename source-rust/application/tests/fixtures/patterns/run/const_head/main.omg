@@ -1,5 +1,5 @@
-data Flag<const Tag: u64> { active: bool; }
-machine check(flag: @Flag<3>) -> bool {
+data Flag<const Tag: u64> { active: bool8; }
+machine check(flag: @Flag<3>) -> bool8 {
     let Flag<3> { active } = flag;
     active
 }

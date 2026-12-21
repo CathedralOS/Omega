@@ -4,15 +4,15 @@ use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 
-machine ok(result: |filesystem|::UnitResult) -> bool {
+machine ok(result: |filesystem|::UnitResult) -> bool8 {
     transition result { |filesystem|::UnitResult::Ok -> true, _ -> false }
 }
-machine count(result: |filesystem|::IoResult, expected: u64) -> bool {
+machine count(result: |filesystem|::IoResult, expected: u64) -> bool8 {
     transition result { |filesystem|::IoResult::Ok { count } -> (count == expected), _ -> false }
 }
-machine invalid(result: |filesystem|::IoResult) -> bool {
+machine invalid(result: |filesystem|::IoResult) -> bool8 {
     transition result { |filesystem|::IoResult::Error { kind } -> error(kind), _ -> false }
-    machine error(kind: |filesystem|::ErrorKind) -> bool {
+    machine error(kind: |filesystem|::ErrorKind) -> bool8 {
         transition kind { |filesystem|::ErrorKind::InvalidInput -> true, _ -> false }
     }
 }
@@ -202,10 +202,10 @@ terminates?
         let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close_dir(move left);
         transition named(a) && named(b) && ended(end) && ended(again) && ok(early) && ok(closed) { true -> blocks? name_cleanup(), false -> bad() }
     }
-    machine named(result: |filesystem|::DirEntryResult) -> bool {
+    machine named(result: |filesystem|::DirEntryResult) -> bool8 {
         transition result { |filesystem|::DirEntryResult::Ok { entry } -> (entry.name_len == 255 && entry.is_file), _ -> false }
     }
-    machine ended(result: |filesystem|::DirEntryResult) -> bool {
+    machine ended(result: |filesystem|::DirEntryResult) -> bool8 {
         transition result { |filesystem|::DirEntryResult::End -> true, _ -> false }
     }
     machine name_cleanup() blocks? crashes? Trap terminates? {

@@ -35,7 +35,7 @@ public machine check()
     satisfies RangeTests::run
     crashes? Trap
 {
-    let valid: bool = split(0, 42) == 42 && split(255, 42) == 42 && split(256, 42) == 43 && split(65535, 42) == 255 && split(256, 1) == 1 && wider(256, 1) == 0
+    let valid: bool8 = split(0, 42) == 42 && split(255, 42) == 42 && split(256, 42) == 43 && split(65535, 42) == 255 && split(256, 1) == 1 && wider(256, 1) == 0
         && wider(257, 1) == 1;
     transition valid {
         true -> done(),

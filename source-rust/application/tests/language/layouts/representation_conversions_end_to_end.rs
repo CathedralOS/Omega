@@ -158,14 +158,14 @@ machine main() crashes? Trap {
 
     // 2. Fallible TryFrom decode of valid and malformed frames.
     let decoded: |conversion|::Result<Pair, Failure> = DecodeFrame::try_from(frame);
-    let decoded_ok: bool = match decoded {
+    let decoded_ok: bool8 = match decoded {
         |conversion|::Result::Ok { value as pair } -> pair.first == 17u8 && pair.second == 42u64,
         |conversion|::Result::Err { error as _ } -> false
     };
 
     let malformed: Frame = Frame { tag: 0u8, first: 17u8, second: 42u64 };
     let rejected: |conversion|::Result<Pair, Failure> = DecodeFrame::try_from(malformed);
-    let rejected_ok: bool = match rejected {
+    let rejected_ok: bool8 = match rejected {
         |conversion|::Result::Err { error as _ } -> true,
         |conversion|::Result::Ok { value as _ } -> false
     };
@@ -179,9 +179,9 @@ machine main() crashes? Trap {
     };
     let widened: |layout|::LayoutStorage<Pair, |c_layout|::CAbiPolicy<Pair>> =
         identity_storage(c_pair);
-    let composed_ok: bool = widened.first == 17u8 && widened.second == 42u64;
+    let composed_ok: bool8 = widened.first == 17u8 && widened.second == 42u64;
 
-    let geometry_ok: bool =
+    let geometry_ok: bool8 =
         size_of::<CPair>() == 16u64
         && align_of::<CPair>() == 8u64
         && size_of::<|c_layout|::CLayout<Pair>>() == 16u64;

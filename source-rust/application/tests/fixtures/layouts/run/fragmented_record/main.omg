@@ -22,7 +22,7 @@ public machine main() crashes? Trap {
     header.marker = 166u8;
     header.mode = 5u3;
     header.channel = 27u5;
-    let first: bool = header.mode == 5u3 && header.channel == 27u5;
+    let first: bool8 = header.mode == 5u3 && header.channel == 27u5;
     header.mode = 2u3;
     let bytes: @[u8; 2] = @header as @[u8; 2];
     transition first && header.mode == 2u3 && header.channel == 27u5 && header.marker == 166u8

@@ -27,7 +27,7 @@ machine write(
 }
 
 machine main(
-) -> bool {
+) -> bool8 {
     mutable bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     let result: u8 = write(@mutable bytes[..], 4u64);
     result == 6u8 && bytes[0u64] == 5u8

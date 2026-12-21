@@ -337,7 +337,7 @@ fn a_user_declaration_cannot_claim_a_core_operation_by_name() {
             "trailing_zeros_u64",
             "(value: u64) -> u64",
         ),
-        ("|bytes|::no_nul", "no_nul", "(bytes: @[u8]) -> bool"),
+        ("|bytes|::no_nul", "no_nul", "(bytes: @[u8]) -> bool8"),
     ] {
         let source = format!(
             "{}\npublic boundary machine {name}{signature} reaches none;\n",

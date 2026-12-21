@@ -8,7 +8,7 @@ machine previous(value: u64) -> u64
 requires value > 0
 ensures result == value - 1
 { value - 1 }
-machine ready(value: @mutable u64) -> bool
+machine ready(value: @mutable u64) -> bool8
 ensures result == true && $value == 2
 { $value = 2; true }
 machine retain_counted<'storage, Count: u64>(selected: Counted<'storage, Count>, remaining: u64) -> Counted<'storage, Count>

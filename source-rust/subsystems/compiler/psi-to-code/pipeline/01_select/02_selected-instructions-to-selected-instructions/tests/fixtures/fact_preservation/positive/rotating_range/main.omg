@@ -57,11 +57,11 @@ public machine check()
     satisfies RotatingRangeTests::run
     crashes? Trap
 {
-    let narrow: bool = relay(9, 255, 1, 0) == 1
+    let narrow: bool8 = relay(9, 255, 1, 0) == 1
         && relay(9, 255, 1, 1) == 1
         && relay(9, 255, 23, 2) == 23
         && relay(9, 255, 23, 3) == 23;
-    let wider: bool = wide(9, 256, 1, 0) == 1
+    let wider: bool8 = wide(9, 256, 1, 0) == 1
         && wide(9, 256, 1, 1) == 257
         && wide(9, 256, 23, 2) == 23
         && wide(9, 256, 23, 3) == 279;

@@ -383,7 +383,7 @@ fn a_recursive_view_must_reborrow_its_last_live_carrier() {
 fn indexed_record_store_allows_tail_reborrow_after_the_last_use() {
     let package = PackageKeyIdentity::from_digest([0x54; 32]).unwrap();
     let source = r#"
-        public data Row [copy] { valid: bool; kind: u32; }
+        public data Row [copy] { valid: bool8; kind: u32; }
         public machine fill(rows: @mutable [Row], value: Row)
         terminates by rows.length {
             transition rows.length > 0 {
@@ -408,7 +408,7 @@ fn indexed_record_update_checks_all_tail_transfers() {
     // Following each combination of prior writes makes even this small graph
     // prohibitively expensive to check.
     let source = r#"
-        public data Row [copy] { visited: bool; mark: u32; }
+        public data Row [copy] { visited: bool8; mark: u32; }
         public machine visit(rows: @mutable [Row], index: u64, fuel: u64)
         terminates by fuel {
             transition {

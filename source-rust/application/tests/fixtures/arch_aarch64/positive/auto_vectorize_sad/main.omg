@@ -2,7 +2,7 @@ public trait DifferenceTests {
     machine check() reaches none terminates? crashes? Trap;
 }
 
-machine verify(condition: bool) reaches none crashes? Trap {
+machine verify(condition: bool8) reaches none crashes? Trap {
     transition condition {
         true -> {},
         false -> fail()

@@ -2,14 +2,14 @@ machine identity(index: u64) -> u64 { index }
 machine select<const N: u64>() -> u64 { N }
 machine first<const Unit: u64>(index: u64, other: u64) -> u64 { index }
 
-machine flag_value(enabled: bool) -> bool { enabled }
+machine flag_value(enabled: bool8) -> bool8 { enabled }
 
 data Tagged<const N: u64, const M: u64> [copy] { value: u8; }
 data Stored<const K: u64> [copy] { item: Tagged<identity(K), select::<11u64>()>; }
 data Choice<const K: u64> [copy] { case Empty; case Item(item: Tagged<select::<K>(), first::<5u64>(select::<11u64>(), K)>); }
 
-data Flag<const Enabled: bool> [copy] { active: bool; }
-data Chunk<const Size: u64, const Enabled: bool> [copy] {
+data Flag<const Enabled: bool8> [copy] { active: bool8; }
+data Chunk<const Size: u64, const Enabled: bool8> [copy] {
     bytes: [u8; identity(Size)];
     flag: Flag<flag_value(Enabled)>;
 }

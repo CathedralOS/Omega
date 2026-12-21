@@ -25,12 +25,12 @@ fn boolean_static_arguments_do_not_capture_unrelated_cases() {
 #[test]
 fn boolean_static_arguments_keep_their_values_through_forwarding() {
     let source = r#"
-        machine choose<const Enabled: bool>() -> u8 {
+        machine choose<const Enabled: bool8>() -> u8 {
             let result: u8 = match Enabled { true -> 9u8, false -> 3u8 };
             result
         }
-        machine forward<const Flag: bool>() -> u8 { choose::<Flag>() }
-        machine read<Flag: bool>() -> bool { Flag }
+        machine forward<const Flag: bool8>() -> u8 { choose::<Flag>() }
+        machine read<Flag: bool8>() -> bool8 { Flag }
         machine main() crashes? Trap {
             transition read::<true>() && forward::<true>() == 9u8 && forward::<false>() == 3u8
                 && choose::<true>() == choose::<(true)>() {
@@ -48,8 +48,8 @@ fn boolean_static_arguments_require_a_matching_value_parameter() {
     for (binder, argument) in [
         ("const Count: u64", "false"),
         ("Element", "true"),
-        ("const Flag: bool", "1u8"),
-        ("const Flag: bool", "bool"),
+        ("const Flag: bool8", "1u8"),
+        ("const Flag: bool8", "bool8"),
         ("Element, const Flag: Element", "u64, true"),
     ] {
         let source =
@@ -178,10 +178,10 @@ machine call<Arguments, T, const Target: |task|::TaskWorker<Arguments, T>>(job: 
 suspends? blocks? crashes? Trap crashes? Abort {
     suspends? blocks? Target(job)
 }
-machine positive(arguments: u32) -> bool { arguments > 0u32 }
+machine positive(arguments: u32) -> bool8 { arguments > 0u32 }
 machine main() crashes? Trap {
-    let zero: bool = call::<u32, bool, positive>(0u32);
-    let one: bool = call::<u32, bool, positive>(1u32);
+    let zero: bool8 = call::<u32, bool8, positive>(0u32);
+    let one: bool8 = call::<u32, bool8, positive>(1u32);
     transition !zero && one { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() crashes? Trap { crash Trap; }
@@ -261,13 +261,13 @@ fn a_selected_worker_and_an_independent_call_each_keep_their_own_waits() {
     let source = r#"
 use {omega}/language/core/concurrency/task.omg;
 machine fixed(arguments: u32) -> u32 suspends? { arguments }
-machine work(arguments: u32) -> bool blocks? { arguments == 1u32 }
-machine call<const Target: |task|::TaskWorker<u32, bool>>(job: u32) -> bool suspends? blocks? crashes? Trap crashes? Abort terminates? {
+machine work(arguments: u32) -> bool8 blocks? { arguments == 1u32 }
+machine call<const Target: |task|::TaskWorker<u32, bool8>>(job: u32) -> bool8 suspends? blocks? crashes? Trap crashes? Abort terminates? {
     let value: u32 = suspends? fixed(job);
     suspends? blocks? Target(value)
 }
 machine main() suspends? blocks? {
-    let answer: bool = MARK call::<work>(1u32);
+    let answer: bool8 = MARK call::<work>(1u32);
 }
 "#;
     for (marker, missing) in [("suspends?", "block"), ("blocks?", "suspend")] {
@@ -445,11 +445,11 @@ fn generic_helpers_forward_each_authored_callback_selection() {
     let source = [
         FORWARDED_CALLBACK,
         r#"
-machine invert(value: bool) -> bool reaches none { !value }
+machine invert(value: bool8) -> bool8 reaches none { !value }
 machine keep<T>(value: T) -> T reaches none { value }
 machine main() crashes? Trap {
-    let inverted: bool = again::<bool, invert>(false);
-    let unchanged: bool = again::<bool, keep<bool>>(false);
+    let inverted: bool8 = again::<bool8, invert>(false);
+    let unchanged: bool8 = again::<bool8, keep<bool8>>(false);
     transition inverted && !unchanged { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() crashes? Trap { crash Trap; }
@@ -465,8 +465,8 @@ fn forwarding_a_callback_preserves_its_precondition() {
     let source = [
         FORWARDED_CALLBACK,
         r#"
-machine restricted(value: bool) -> bool requires value reaches none { value }
-machine main() { let result: bool = again::<bool, restricted>(false); }
+machine restricted(value: bool8) -> bool8 requires value reaches none { value }
+machine main() { let result: bool8 = again::<bool8, restricted>(false); }
 "#,
     ]
     .concat();
@@ -483,13 +483,13 @@ machine main() { let result: bool = again::<bool, restricted>(false); }
 fn role_separated_builtin_type_names_run_with_same_named_operation_records() {
     let supplied_records = r#"
 domain u32::Small requires self < 20u32;
-domain bool::TrueOnly requires self == true;
+domain bool8::TrueOnly requires self == true;
 
 trait Player {
     machine play(v: u32) -> u32 reaches none;
 }
 trait Gate {
-    machine open(flag: bool) -> bool reaches none;
+    machine open(flag: bool8) -> bool8 reaches none;
 }
 
 data Transform = machine(v: u32) -> u32 reaches none;
@@ -501,7 +501,7 @@ Impl satisfies Player {
     machine play(v: u32) -> u32 reaches none { v +% 1u32 }
 }
 GateImpl satisfies Gate {
-    machine open(flag: bool) -> bool reaches none { flag }
+    machine open(flag: bool8) -> bool8 reaches none { flag }
 }
 
 machine u32(v: u32) -> u32 reaches none { v +% 3u32 }
@@ -515,8 +515,8 @@ machine preview_impl_binder<const u32: Player>(v: u32 in u32::Small) -> u32 reac
 machine preview_callable<const u32: Transform>(v: u32 in u32::Small) -> u32 reaches none {
     u32(v as -u32::Small)
 }
-machine preview_gate<const bool: Gate>(flag: bool in bool::TrueOnly) -> bool reaches none {
-    bool::open(flag as -bool::TrueOnly)
+machine preview_gate<const bool8: Gate>(flag: bool8 in bool8::TrueOnly) -> bool8 reaches none {
+    bool8::open(flag as -bool8::TrueOnly)
 }
 
 machine main() crashes? Trap {
@@ -526,8 +526,8 @@ machine main() crashes? Trap {
     let from_impl_binder: u32 = preview_impl_binder::<Impl>(v);
     let from_callable: u32 = preview_callable::<u32>(v);
     let from_apply: u32 = apply::<u32>(v as -u32::Small);
-    let flag: bool in bool::TrueOnly = true as +bool::TrueOnly;
-    let opened: bool = preview_gate::<GateImpl>(flag);
+    let flag: bool8 in bool8::TrueOnly = true as +bool8::TrueOnly;
+    let opened: bool8 = preview_gate::<GateImpl>(flag);
     transition from_record == 6u32
         && from_impl_binder == 6u32
         && from_callable == 8u32
@@ -857,7 +857,7 @@ blocks? crashes? Trap crashes? Abort terminates? {
     }
 }
 
-machine check_fixed_rejects_small_retained<'storage>(small: @'storage mutable [u8]) -> bool
+machine check_fixed_rejects_small_retained<'storage>(small: @'storage mutable [u8]) -> bool8
 reaches none crashes? Trap {
     match |activation|::prepare::<u32, u32, dual_worker, |task|::ActivationStorage::Fixed>(2u32, small) {
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> true,
@@ -871,7 +871,7 @@ machine main() blocks? crashes? Trap crashes? Abort terminates? {
     mutable tiny_exec: [u8; 64];
     mutable shared_exec: [u8; 4096];
 
-    let fixed_rejected_small: bool = check_fixed_rejects_small_retained(@mutable small_retained[..]);
+    let fixed_rejected_small: bool8 = check_fixed_rejects_small_retained(@mutable small_retained[..]);
     let fixed_result: u32 = blocks? step_dual_fixed(@mutable large_fixed[..]);
     let split_result_1: u32 = blocks? step_dual_split(@mutable small_retained[..], @mutable tiny_exec[..], @mutable shared_exec[..]);
     // Reusing the exact same shared_exec buffer proves zero per-activation reservation remains.
@@ -970,7 +970,7 @@ data MutLease<'back, 'slot> =
     |activation|::SuspensionLease<'back, 'slot, LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>;
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap {
+machine expect(ok: bool8) reaches none crashes? Trap {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
@@ -1303,7 +1303,7 @@ data MutLease<'back, 'slot> =
     |activation|::SuspensionLease<'back, 'slot, LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>;
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap {
+machine expect(ok: bool8) reaches none crashes? Trap {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }

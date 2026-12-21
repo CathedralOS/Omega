@@ -166,7 +166,7 @@ fn another_data_named_run_can_take_unrelated_type_arguments() {
     let (output, report) = inspect(
         r#"
 data Run<P,T> { count: u64; }
-machine carry(input: Run<u32,bool>) -> Run<u32,bool> { input }
+machine carry(input: Run<u32,bool8>) -> Run<u32,bool8> { input }
 "#,
     );
     assert!(output.status.success(), "{report}");

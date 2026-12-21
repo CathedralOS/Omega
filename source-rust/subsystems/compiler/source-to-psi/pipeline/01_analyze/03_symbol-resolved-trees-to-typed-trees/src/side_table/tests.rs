@@ -30,12 +30,12 @@ fn static_alias_calls_check_the_selected_parameter_before_the_result() {
     ";
     let valid = parse_resolve_and_type(source);
     assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
-    let wrong = parse_resolve_and_type(&source.replace("::<u64>", "::<bool>"));
+    let wrong = parse_resolve_and_type(&source.replace("::<u64>", "::<bool8>"));
     assert!(
         wrong
             .typing_diagnostics()
             .iter()
-            .any(|diagnostic| diagnostic.message.contains("requires `bool`")
+            .any(|diagnostic| diagnostic.message.contains("requires `bool8`")
                 && diagnostic.message.contains("alias expansion of `Sized`")),
         "{:?}",
         wrong.typing_diagnostics()
@@ -60,7 +60,7 @@ fn alias_payload_mismatch_names_the_declared_parameter() {
     assert!(
         diagnostics[0]
             .message
-            .contains("requires `Either` with `Right = u32`, but this value carries `bool`"),
+            .contains("requires `Either` with `Right = u32`, but this value carries `bool8`"),
         "{diagnostics:?}"
     );
 }
@@ -120,7 +120,7 @@ fn saved_payload_fields_keep_their_pattern_owner() {
 
 #[test]
 fn a_leading_crash_does_not_set_the_match_result_type() {
-    let source = "machine run(flag: bool) crashes? Trap {
+    let source = "machine run(flag: bool8) crashes? Trap {
         match flag { false -> { crash Trap; }, true -> {} };
     }";
     let valid = parse_resolve_and_type(source);
@@ -171,10 +171,10 @@ fn deferred_match_arms_keep_numeric_and_uninhabited_fallbacks() {
         machine increment(value: u32) -> u32 {
             value + match value { 0 -> abort_now(), 1 -> 2, _ -> value }
         }
-        machine choose(flag: bool, value: f32) -> f32 {
+        machine choose(flag: bool8, value: f32) -> f32 {
             value + match flag { true -> 1.0, false -> 2.0 }
         }
-        machine stop(flag: bool) {
+        machine stop(flag: bool8) {
             match flag { true -> abort_now(), false -> abort_now() };
         }";
     let typed = parse_resolve_and_type(source);
@@ -188,10 +188,10 @@ fn deferred_match_arms_keep_numeric_and_uninhabited_fallbacks() {
 fn arithmetic_peers_land_all_anonymous_match_arms() {
     let typed = parse_resolve_and_type(
         "
-        machine glow(height:f32, brazier:bool)->f32 {
+        machine glow(height:f32, brazier:bool8)->f32 {
             height + match brazier {true -> 0.0, false -> 28.0}
         }
-        machine count(total:u32, first:bool)->u32 {
+        machine count(total:u32, first:bool8)->u32 {
             total + match first {true -> 23, false -> 34}
         }
     ",
@@ -215,7 +215,7 @@ fn arithmetic_peers_land_all_anonymous_match_arms() {
 fn bitwise_chains_land_each_dynamic_match_at_the_destination() {
     let typed = parse_resolve_and_type(
         "
-        machine flags(a:bool,b:bool,c:bool) -> u8 {
+        machine flags(a:bool8,b:bool8,c:bool8) -> u8 {
             match a {true -> 1, false -> 0}
             | match b {true -> 2, false -> 0}
             | match c {true -> 4, false -> 0}
@@ -252,7 +252,7 @@ fn incompatible_match_arms_report_the_offending_expression() {
         ),
     ] {
         let source = format!(
-            "machine run(flag: bool, count: u32, small: f32, large: f64) {{
+            "machine run(flag: bool8, count: u32, small: f32, large: f64) {{
                 match flag {{ {arms} }};
             }}"
         );
@@ -274,10 +274,10 @@ fn incompatible_match_arms_report_the_offending_expression() {
 #[test]
 fn operation_field_origins_disambiguate_inherited_signatures() {
     let source = "
-        trait Left { machine read() -> bool reaches none; }
+        trait Left { machine read() -> bool8 reaches none; }
         trait Right { machine read() -> u32 reaches none; }
         trait Both: Left + Right {}
-        machine read_left(ops: @Both) -> bool { ops.Left::read() }
+        machine read_left(ops: @Both) -> bool8 { ops.Left::read() }
         machine read_right(ops: @Both) -> u32 { ops.Right::read() }
     ";
     let valid = parse_resolve_and_type(source);
@@ -331,8 +331,8 @@ fn infers_constant_carriers_from_dependencies_and_rejects_cycles() {
     let source = "const first = second;
         const second = flag();
         const mask = 2u8 + 3;
-        machine flag() -> bool { true }
-        machine read() -> bool { let bits: u8 = mask; first }";
+        machine flag() -> bool8 { true }
+        machine read() -> bool8 { let bits: u8 = mask; first }";
     let valid = parse_resolve_and_type(source);
     assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
     for invalid in [
@@ -399,7 +399,7 @@ fn constant_aliases_apply_domain_casts_from_the_inside_out() {
 fn operation_record_calls_check_the_applied_member_signature() {
     let source = "
         trait Codec<Element> { machine encode(value: Element) -> u32 reaches none; }
-        machine read(codec: @Codec<bool>) -> u32 { codec.encode(true) }
+        machine read(codec: @Codec<bool8>) -> u32 { codec.encode(true) }
     ";
     let valid = parse_resolve_and_type(source);
     assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
@@ -502,10 +502,10 @@ fn qualified_patterns_bind_the_payload_of_the_selected_case() {
     let check = |source: &str| {
         type_with_sensor_import(
             source,
-            "public data Reading [copy] { case Word(value: u64); case Flag(value: bool); }",
+            "public data Reading [copy] { case Word(value: u64); case Flag(value: bool8); }",
         )
     };
-    let source = "machine enabled(reading: |sensor|::Reading) -> bool {
+    let source = "machine enabled(reading: |sensor|::Reading) -> bool8 {
         match reading { |sensor|::Reading::Flag { value } -> value, _ -> false }
     }";
     let valid = check(source);
@@ -1097,7 +1097,7 @@ fn layout_queries_follow_the_selected_declaration() {
         );
 
         let local = parse_resolve_and_type(&format!(
-            "machine {name}<T>() -> bool {{ true }} machine read() -> bool {{ {name}::<u24>() }}"
+            "machine {name}<T>() -> bool8 {{ true }} machine read() -> bool8 {{ {name}::<u24>() }}"
         ));
         assert!(local.is_ok(), "{:?}", local.refusals());
         assert!(
@@ -1209,7 +1209,7 @@ fn types_attached_methods_multi_state_transitions_and_overloads_end_to_end() {
         }
 
         machine convert(x: i32) -> i32 { x + 1 }
-        machine convert(flag: bool) -> i32 {
+        machine convert(flag: bool8) -> i32 {
             match flag {
                 true -> 1,
                 false -> 0
@@ -1267,7 +1267,7 @@ fn types_attached_methods_multi_state_transitions_and_overloads_end_to_end() {
     assert_eq!(convert_targets.len(), 2);
     assert_ne!(
         convert_targets[0], convert_targets[1],
-        "same-arity overloads convert(i32) and convert(bool) must resolve to distinct symbols"
+        "same-arity overloads convert(i32) and convert(bool8) must resolve to distinct symbols"
     );
 }
 
@@ -1380,7 +1380,7 @@ fn checks_trait_coherence_missing_methods_and_signature_mismatches() {
             machine score(item: @T) -> i32;
         }
         WrongSig satisfies Measure<Item> {
-            machine score(item: @Item) -> bool { true }
+            machine score(item: @Item) -> bool8 { true }
         }
     ";
     let wrong = parse_resolve_and_type(wrong_signature);
@@ -1658,7 +1658,7 @@ fn scalar_bindings_require_the_selected_domain_at_each_write() {
             "let x: u64 in Small = 4u64 as +Small; let y: u64 in Small = x;",
             true,
         ),
-        ("let ok: bool = 4u64 in Small;", true),
+        ("let ok: bool8 = 4u64 in Small;", true),
     ] {
         let source = format!(
             "domain u64::Small; domain u64::Other; machine read(n: u64 in Small) {{ {body} }}"
@@ -2073,7 +2073,7 @@ fn types_bundled_core_byte_observation_and_indexing() {
     let source = "
         use {omega}/language/core/collections/byte_observation.omg;
 
-        machine check_ascii(bytes: @[u8]) -> bool
+        machine check_ascii(bytes: @[u8]) -> bool8
         requires |byte_observation|::ascii_only(bytes)
         {
             |byte_observation|::non_empty(bytes)
@@ -2099,7 +2099,7 @@ fn types_bundled_core_float_operations_stack() {
     let source = "
         use {omega}/language/core/float/float_operations.omg;
 
-        machine entry(value: f64) -> bool {
+        machine entry(value: f64) -> bool8 {
             |float_operations|::F64::is_finite(value)
         }
     ";
@@ -2133,7 +2133,7 @@ fn refuses_domain_membership_on_mismatched_carrier_type() {
     let invalid = "
         domain u16::Small requires self <= 10;
 
-        machine main() -> bool {
+        machine main() -> bool8 {
             let narrow: u8 = 7;
             narrow in Small
         }
@@ -2173,7 +2173,7 @@ fn refuses_domain_membership_on_mismatched_carrier_type() {
     let valid = "
         domain u16::Small requires self <= 10;
 
-        machine main() -> bool {
+        machine main() -> bool8 {
             let exact: u16 = 7;
             exact in Small
         }
@@ -2334,7 +2334,7 @@ fn forward_calls_check_the_selected_overloads_shared_lifetime() {
         machine forward<'input, 'other>(first: @'input u32, second: @'other u32) -> @'input u32 {
             pick(first, first)
         }
-        machine pick(value: bool) -> bool { value }
+        machine pick(value: bool8) -> bool8 { value }
         machine pick<'shared>(first: @'shared u32, second: @'shared u32) -> @'shared u32 { first }
     ";
     let valid = parse_resolve_and_type(source);
@@ -2647,7 +2647,7 @@ fn field_substitution_skips_the_package_witness_before_a_public_parameter() {
         mixed.resolved.refusals(),
         mixed.refusals()
     );
-    let wrong_return = parse_resolve_and_type(&source.replace("-> u32", "-> bool"));
+    let wrong_return = parse_resolve_and_type(&source.replace("-> u32", "-> bool8"));
     assert!(
         wrong_return
             .refusals()
@@ -2810,10 +2810,10 @@ fn types_trait_projection_recast_unbounded_ints_width_generics_and_case_equation
 
         data Value<T> [copy]
             requires ((self in Value::Integer) && T == i32)
-               || ((self in Value::Boolean) && T == bool)
+               || ((self in Value::Boolean) && T == bool8)
         {
             case Integer(value: i32);
-            case Boolean(value: bool);
+            case Boolean(value: bool8);
         }
         machine extract<T>(v: Value<T>) -> T {
             match v {
@@ -2836,9 +2836,9 @@ fn types_trait_projection_recast_unbounded_ints_width_generics_and_case_equation
             let observed: f32 = -0.0f32;
             let _bits: @u32 = @observed as @u32;
             let number: Value<i32> = Value::Integer { value: NARROW_I };
-            let flag: Value<bool> = Value::Boolean { value: NARROW_U == 42u32 };
+            let flag: Value<bool8> = Value::Boolean { value: NARROW_U == 42u32 };
             let _n: i32 = extract(number);
-            let _b: bool = extract(flag);
+            let _b: bool8 = extract(flag);
             address_of(@observed)
         }
     ";
@@ -2855,7 +2855,7 @@ fn types_trait_projection_recast_unbounded_ints_width_generics_and_case_equation
     let invalid_unconstrained = "
         data Unconstrained<T> [copy] {
             case Integer(value: i32);
-            case Boolean(value: bool);
+            case Boolean(value: bool8);
         }
         machine extract_bad<T>(v: Unconstrained<T>) -> T {
             match v {
@@ -2892,7 +2892,7 @@ fn types_alias_variants_float_from_int_slice_str_eq_borrow_literals_and_requires
 
         machine take_u64(v: @u64) -> u64 { $v }
         machine take_bytes(v: @[u8; 2]) -> u8 { v[0] }
-        machine cmp_slice(view: @[u8]) -> bool { view == \"ok\" }
+        machine cmp_slice(view: @[u8]) -> bool8 { view == \"ok\" }
 
         machine inc32(v: @mutable u32) { $v = $v + 1u32; }
         machine inc64(v: @mutable u64) { $v = $v + 1u64; }
@@ -3047,7 +3047,7 @@ fn atomic_exchange_results_follow_installed_declarations() {
         );
         let typed = type_fixture(&source, true);
         assert!(typed.is_ok(), "{method}: {:?}", typed.refusals());
-        let wrong = source.replace(&format!("-> {result}<u64>"), "-> bool");
+        let wrong = source.replace(&format!("-> {result}<u64>"), "-> bool8");
         let rejected = type_fixture(&wrong, true);
         assert!(
             rejected
@@ -3106,7 +3106,7 @@ fn types_address_offset_old_contract_layout_storage_atomic_once_and_lexicographi
             accept_slice([])
         }
 
-        machine diverging_block(flag: bool) -> u64 {
+        machine diverging_block(flag: bool8) -> u64 {
             transition flag {
                 true -> {
                     let next: u64 = 1;
@@ -3135,7 +3135,7 @@ fn types_address_offset_old_contract_layout_storage_atomic_once_and_lexicographi
     // Negative twin: a non-diverging block without a tail expression still has type Unit,
     // so returning it where u64 is expected must fail closed with TypeMismatch.
     let invalid = "
-        machine bad_block(flag: bool) -> u64 {
+        machine bad_block(flag: bool8) -> u64 {
             transition flag {
                 true -> { let _x: u64 = 1; },
                 false -> 0
@@ -3218,7 +3218,7 @@ fn types_str_indexing_never_data_float_literal_unification_and_nested_shadowing(
         machine abort_now() -> Never { abort_now() }
         machine open(a: u64, b: u64, c: u64) -> u64 { a + b + c }
 
-        machine driver(flag: bool, sample: f64) -> f64 {
+        machine driver(flag: bool8, sample: f64) -> f64 {
             let byte: u8 = \"abc\"[0];
             let shifted: f64 = 0 - sample;
             let _unused: u64 = nested_caller(byte as u64);
@@ -3316,7 +3316,7 @@ fn types_float_type_equations_contract_separate_struct_inference_and_machine_sig
     // Negative twin: a machine with an incompatible parameter type must still be refused.
     let invalid = "
         data RowFn = machine(limit: u32) -> u32;
-        machine wrong_row(flag: bool) -> u32 { 0u32 }
+        machine wrong_row(flag: bool8) -> u32 { 0u32 }
         machine accept_row(callback: RowFn) -> u32 { callback(1u32) }
         machine main() -> u32 { accept_row(wrong_row) }
     ";
@@ -3984,7 +3984,7 @@ fn types_forward_declared_trait_conformance_and_refuses_signature_mismatch() {
     let invalid = "
         data Plan { count: u64; }
         IssuedBy satisfies Policy {
-            machine plan(x: u64) -> bool { true }
+            machine plan(x: u64) -> bool8 { true }
         }
         trait Policy {
             machine plan(x: u64) -> Plan;
@@ -4477,13 +4477,13 @@ fn const_generic_machine_call_and_contract_diagnostics_twins() {
 #[test]
 fn conformance_member_requires_violation_reports_implementation_clause() {
     let valid_source = "
-        data Callback<Value> = machine(argument: @Value, count: u64) -> bool reaches none requires count <= 64;
+        data Callback<Value> = machine(argument: @Value, count: u64) -> bool8 reaches none requires count <= 64;
         boundary trait Choosing {
-            machine choose<Value, const Action: Callback<Value>>(value: @Value, number: u64) -> bool reaches none
+            machine choose<Value, const Action: Callback<Value>>(value: @Value, number: u64) -> bool8 reaches none
             requires number <= 64;
         }
         ArmChoice satisfies Choosing {
-            machine choose<Value, const Selected: Callback<Value>>(value: @Value, number: u64) -> bool
+            machine choose<Value, const Selected: Callback<Value>>(value: @Value, number: u64) -> bool8
             requires number <= 64
             { Selected(value, number) }
         }
@@ -4496,13 +4496,13 @@ fn conformance_member_requires_violation_reports_implementation_clause() {
     );
 
     let invalid_source = "
-        data Callback<Value> = machine(argument: @Value, count: u64) -> bool reaches none requires count <= 512;
+        data Callback<Value> = machine(argument: @Value, count: u64) -> bool8 reaches none requires count <= 512;
         boundary trait Choosing {
-            machine choose<Value, const Action: Callback<Value>>(value: @Value, number: u64) -> bool reaches none
+            machine choose<Value, const Action: Callback<Value>>(value: @Value, number: u64) -> bool8 reaches none
             requires number <= 64;
         }
         WindowsChoice satisfies Choosing {
-            machine choose<Datum, const Action: Callback<Datum>>(datum: @Datum, input: u64) -> bool
+            machine choose<Datum, const Action: Callback<Datum>>(datum: @Datum, input: u64) -> bool8
             requires input <= 41
             { Action(datum, input) }
         }
@@ -4662,7 +4662,7 @@ fn refined_trait_members_and_quotient_lift_resolve_and_type_and_refuse_unknown_m
     let negative_return = positive.replace(
         "-> u32 {
             Quotient::lift::<rep, rep_ok>(input)",
-        "-> bool {
+        "-> bool8 {
             Quotient::lift::<rep, rep_ok>(input)",
     );
     let bad_return = parse_resolve_and_type(&negative_return);
@@ -4671,7 +4671,7 @@ fn refined_trait_members_and_quotient_lift_resolve_and_type_and_refuse_unknown_m
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "Quotient::lift returning u32 must fail closed when machine expects bool: {:?}",
+        "Quotient::lift returning u32 must fail closed when machine expects bool8: {:?}",
         bad_return.refusals()
     );
 }
@@ -5081,8 +5081,8 @@ fn instantiates_generic_and_projects_inherited_and_refined_conformance_trait_arg
 fn mathematical_definition_const_carriers_are_typed_without_direct_calls() {
     let program = parse_resolve_and_type(
         "
-        let matches<const Limit: u32>(value: u32): bool = value == Limit;
-        let alias<const Bound: u32>(value: u32): bool = matches::<Bound>(value);
+        let matches<const Limit: u32>(value: u32): bool8 = value == Limit;
+        let alias<const Bound: u32>(value: u32): bool8 = matches::<Bound>(value);
         machine use_alias(value: u32) requires alias::<7>(value) {}
     ",
     );
@@ -5110,7 +5110,7 @@ fn mathematical_definition_const_carriers_are_typed_without_direct_calls() {
 fn quotient_operations_distinguish_observations_from_class_results() {
     let source = "
         data Record [copy] { value: i32; }
-        let same(left: Record, right: Record): bool = left.value == right.value;
+        let same(left: Record, right: Record): bool8 = left.value == right.value;
         data Class [copy] = Record % same;
         machine read(record: Record) -> i32 { record.value }
         machine keep(record: Record) -> Record { record }
@@ -5156,7 +5156,7 @@ fn mathematical_partial_application_and_quotient_define_type_strongly() {
         machine use_partial(p: Pair) -> u64 { accept_fn(added(p)) }
 
         data Regular { value: u64; }
-        let same(a: Regular, b: Regular): bool = a.value == b.value;
+        let same(a: Regular, b: Regular): bool8 = a.value == b.value;
         data Real = Regular % same;
         machine sum_rep(a: Regular, b: Regular) -> Regular {
             Regular { value: a.value + b.value }
@@ -5175,7 +5175,7 @@ fn mathematical_partial_application_and_quotient_define_type_strongly() {
 
     let bad_partial = valid_source.replace(
         "data UnaryFn = machine(index: u64) -> u64 reaches none;",
-        "data UnaryFn = machine(index: bool) -> u64 reaches none;",
+        "data UnaryFn = machine(index: bool8) -> u64 reaches none;",
     );
     let bad_partial_res = parse_resolve_and_type(&bad_partial);
     assert!(
@@ -5189,7 +5189,7 @@ fn mathematical_partial_application_and_quotient_define_type_strongly() {
 
     let bad_define = valid_source.replace(
         "machine add_reals(a: Real, b: Real) -> Real {",
-        "machine add_reals(a: Real, b: Real) -> bool {",
+        "machine add_reals(a: Real, b: Real) -> bool8 {",
     );
     let bad_define_res = parse_resolve_and_type(&bad_define);
     assert!(
@@ -5197,7 +5197,7 @@ fn mathematical_partial_application_and_quotient_define_type_strongly() {
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "Quotient::define returning Real must fail closed when machine expects bool, got {:?}",
+        "Quotient::define returning Real must fail closed when machine expects bool8, got {:?}",
         bad_define_res.refusals()
     );
 }
@@ -5453,10 +5453,10 @@ fn user_declared_unit_data_and_const_generic_shadow_builtin_unit_name() {
     );
 
     let const_source = "
-        machine leaf<const Unit: bool>() -> u64 {
+        machine leaf<const Unit: bool8>() -> u64 {
             match Unit { true -> 1u64, false -> 0u64 }
         }
-        machine forward<const Unit: bool>() -> u64 {
+        machine forward<const Unit: bool8>() -> u64 {
             leaf::<Unit>()
         }
         machine main() -> u64 {
@@ -5465,7 +5465,7 @@ fn user_declared_unit_data_and_const_generic_shadow_builtin_unit_name() {
     let typed_const = parse_resolve_and_type(const_source);
     assert!(
         typed_const.is_ok(),
-        "const generic `const Unit: bool` must not be shadowed by builtin Unit, got {:?}",
+        "const generic `const Unit: bool8` must not be shadowed by builtin Unit, got {:?}",
         typed_const.typing_diagnostics()
     );
     let wrong_const =
@@ -5475,7 +5475,7 @@ fn user_declared_unit_data_and_const_generic_shadow_builtin_unit_name() {
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "passing type u64 for `const Unit: bool` must refuse with TypeMismatch"
+        "passing type u64 for `const Unit: bool8` must refuse with TypeMismatch"
     );
 }
 
@@ -5503,7 +5503,7 @@ fn generic_width_integer_operators_and_literal_materialization_twins() {
     let valid = "
         machine advance<const N: u64>(value: u<N>, limit: u<N>) -> u<N>
         requires N > 0u64 && value < limit { value + 1 }
-        machine local<const A: u64, const B: u64>() -> bool
+        machine local<const A: u64, const B: u64>() -> bool8
         requires A > 0u64 && B > 1u64 {
             let x: u<A> = 0;
             let y: i<B> = 0;
@@ -5523,7 +5523,7 @@ fn generic_width_integer_operators_and_literal_materialization_twins() {
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == TypeRefusalKind::InvalidOperator),
-        "adding bool to u<N> must refuse with InvalidOperator, got {:?}",
+        "adding bool8 to u<N> must refuse with InvalidOperator, got {:?}",
         refused.refusals()
     );
 }
@@ -5541,7 +5541,7 @@ fn trait_default_body_calls_sibling_trait_methods_and_rejects_bad_operator() {
 
     let wrong = "
         trait Metric {
-            machine flag() -> bool reaches none;
+            machine flag() -> bool8 reaches none;
             machine broken() -> u32 reaches none { flag() +% flag() }
         }
     ";
@@ -5551,7 +5551,7 @@ fn trait_default_body_calls_sibling_trait_methods_and_rejects_bad_operator() {
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == TypeRefusalKind::InvalidOperator),
-        "adding bool sibling trait calls must refuse with InvalidOperator, got {:?}",
+        "adding bool8 sibling trait calls must refuse with InvalidOperator, got {:?}",
         refused.refusals()
     );
 }
@@ -5559,7 +5559,7 @@ fn trait_default_body_calls_sibling_trait_methods_and_rejects_bad_operator() {
 #[test]
 fn unknown_field_diagnostic_names_data_and_missing_field() {
     let source = "
-        data Config { enabled: bool; }
+        data Config { enabled: bool8; }
         machine check(config: @mutable Config) {
             config.freestanding = true;
         }
@@ -5588,12 +5588,12 @@ fn const_generic_call_arguments_check_return_carrier_and_accept_open_calls() {
         machine width(n: u8) -> u8 { n +% 1u8 }
         machine identity(index: u64) -> u64 { index }
         machine select<const N: u64>() -> u64 { N }
-        machine flag_value(enabled: bool) -> bool { enabled }
+        machine flag_value(enabled: bool8) -> bool8 { enabled }
         data Buffer<const N: u8> {}
         data Tagged<const N: u64, const M: u64> [copy] { value: u8; }
         data Stored<const K: u64> [copy] { item: Tagged<identity(K), select::<11u64>()>; }
-        data Flag<const Enabled: bool> [copy] { active: bool; }
-        data Holder<const Enabled: bool> [copy] { flag: Flag<flag_value(Enabled)>; }
+        data Flag<const Enabled: bool8> [copy] { active: bool8; }
+        data Holder<const Enabled: bool8> [copy] { flag: Flag<flag_value(Enabled)>; }
         machine literal(buffer: Buffer<8>) {}
         machine computed(buffer: Buffer<width(7u8)>) { literal(buffer) }
     ";
@@ -5683,12 +5683,12 @@ fn applied_nested_data_type_references_resolve_member_fields_and_reject_mismatch
     let valid = "
         data Envelope<T> {
             data Pair<U> [copy] { first: T; second: U; }
-            data Marker [copy] { flag: bool; }
+            data Marker [copy] { flag: bool8; }
         }
-        machine marked(x: @Envelope<u32>::Marker) -> bool { x.flag }
-        machine pair_second(x: @Envelope<u32>::Pair<bool>) -> bool { x.second }
-        machine main() -> bool {
-            let pair: Envelope<u32>::Pair<bool> = Envelope::<u32>::Pair::<bool> { first: 7u32, second: true };
+        machine marked(x: @Envelope<u32>::Marker) -> bool8 { x.flag }
+        machine pair_second(x: @Envelope<u32>::Pair<bool8>) -> bool8 { x.second }
+        machine main() -> bool8 {
+            let pair: Envelope<u32>::Pair<bool8> = Envelope::<u32>::Pair::<bool8> { first: 7u32, second: true };
             let marker: Envelope<u32>::Marker = Envelope::<u32>::Marker { flag: true };
             marked(@marker) && pair_second(@pair)
         }
@@ -5787,9 +5787,9 @@ fn boolean_equality_takes_fresh_operand_width_from_its_peer() {
     }
     for source in [
         "machine compare(a: bool8, b: bool1) -> bool24 { a == b }",
-        "machine compare(a: bool8, b: bool) -> bool24 { b != a }",
-        "machine read() -> bool { true } machine compare(a: bool8) -> bool24 { a == read() }",
-        "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool { false } machine compare(left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool24 { flag == (left == right) }",
+        "machine compare(a: bool8, b: bool16) -> bool24 { b != a }",
+        "machine read() -> bool16 { true } machine compare(a: bool8) -> bool24 { a == read() }",
+        "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool16 { false } machine compare(left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool24 { flag == (left == right) }",
         "machine compare(n: u8) -> bool8 { n == true }",
     ] {
         let program = parse_resolve_and_type(source);
@@ -5888,7 +5888,7 @@ fn contextual_comparison_keeps_the_selected_operator_result() {
     for (declared, destination, accepted) in [
         ("bool1", "bool1", true),
         ("bool1", "bool8", false),
-        ("bool", "bool8", false),
+        ("bool16", "bool8", false),
     ] {
         let source = format!(
             "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> {declared} {{ false }} machine compare(left: f64 in Marked, right: f64 in Marked) -> {destination} {{ left == right }}"
@@ -6502,7 +6502,7 @@ fn domain_integer_literal_comparisons_are_read_only() {
     for operator in ["==", "!=", "<", ">", "<=", ">="] {
         for (left, right) in [("now", "100u32"), ("100u32", "now")] {
             let source = format!(
-                "domain u32::Small requires self <= 100u32; machine read(now: u32 in Small) -> bool {{ {left} {operator} {right} }}"
+                "domain u32::Small requires self <= 100u32; machine read(now: u32 in Small) -> bool8 {{ {left} {operator} {right} }}"
             );
             let typed = parse_resolve_and_type(&source);
             assert!(typed.is_ok(), "{source}: {:?}", typed.refusals());
@@ -6510,7 +6510,7 @@ fn domain_integer_literal_comparisons_are_read_only() {
     }
     for expression in ["now == other", "now + 1u32 == other"] {
         let source = format!(
-            "domain u32::Small; machine read(now: u32 in Small, other: u32) -> bool {{ {expression} }}"
+            "domain u32::Small; machine read(now: u32 in Small, other: u32) -> bool8 {{ {expression} }}"
         );
         let typed = parse_resolve_and_type(&source);
         assert!(

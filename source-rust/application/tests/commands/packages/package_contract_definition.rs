@@ -55,7 +55,7 @@ fn review_retains_a_core_policy_comparison_in_a_public_contract() {
         public machine bounded(offset: u64 in |numeric_policy|::Trapping) -> u64
         requires offset <= 8
         { offset as - |numeric_policy|::Trapping }";
-    let local = "public machine within<T>(value: T, limit: T) -> bool { true }
+    let local = "public machine within<T>(value: T, limit: T) -> bool8 { true }
         public machine bounded(offset: u64) -> u64
         requires within::<u64>(offset, 8)
         { offset }";

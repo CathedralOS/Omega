@@ -34,7 +34,7 @@ machine gathered_lanes_match(
     gathered: @|simd|::Lanes<u32, 8>,
     floating: @|simd|::Lanes<f32, 8>,
     empty: @|simd|::Lanes<u32, 8>
-) -> bool {
+) -> bool8 {
     gathered.values[0] == 40u32 && gathered.values[1] == 10u32 && gathered.values[2] == 0u32 && gathered.values[3] == 50u32 && gathered.values[4] == 0u32
         && gathered.values[5] == 20u32 && gathered.values[6] == 40u32 && gathered.values[7] == 0u32 && floating.values[0] == 4.0f32 && floating.values[1] == 1.0f32
         && floating.values[2] == 0.0f32 && floating.values[3] == 5.0f32 && floating.values[4] == 0.0f32 && floating.values[5] == 2.0f32 && floating.values[6] == 4.0f32
@@ -48,7 +48,7 @@ machine check_mask(
     lane_mask: u8,
     expected_compressed: @[i32; 8],
     expected_expanded: @[i32; 8]
-) -> bool
+) -> bool8
     crashes? Trap
 {
     let compressed: |simd|::Lanes<i32, 8> = |i32x8|::compress_by_mask(input, lane_mask);
@@ -64,7 +64,7 @@ machine check_mask(
 machine check_empty_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool
+) -> bool8
     crashes? Trap
 {
     check_mask(input, packed, 0x00u8, @[0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], @[0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32])
@@ -73,7 +73,7 @@ machine check_empty_mask(
 machine check_full_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool
+) -> bool8
     crashes? Trap
 {
     check_mask(
@@ -88,7 +88,7 @@ machine check_full_mask(
 machine check_even_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool
+) -> bool8
     crashes? Trap
 {
     check_mask(input, packed, 0x55u8, @[-1i32, -33i32, -55i32, -77i32, 0i32, 0i32, 0i32, 0i32], @[101i32, 0i32, 102i32, 0i32, 103i32, 0i32, 104i32, 0i32])
@@ -97,7 +97,7 @@ machine check_even_mask(
 machine check_odd_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool
+) -> bool8
     crashes? Trap
 {
     check_mask(input, packed, 0xaau8, @[22i32, 44i32, 66i32, 88i32, 0i32, 0i32, 0i32, 0i32], @[0i32, 101i32, 0i32, 102i32, 0i32, 103i32, 0i32, 104i32])
@@ -106,7 +106,7 @@ machine check_odd_mask(
 machine check_sparse_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool
+) -> bool8
     crashes? Trap
 {
     check_mask(input, packed, 0x81u8, @[-1i32, 88i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], @[101i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 102i32])
@@ -115,14 +115,14 @@ machine check_sparse_mask(
 machine check_high_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool
+) -> bool8
     crashes? Trap
 {
     check_mask(input, packed, 0x80u8, @[88i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], @[0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 101i32])
 }
 
 machine little_endian_signed_words(
-) -> bool
+) -> bool8
     crashes? Trap
 {
     let bytes: [u8; 32] = [

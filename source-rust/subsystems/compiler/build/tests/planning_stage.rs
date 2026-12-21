@@ -858,7 +858,7 @@ fn the_invoker_supplies_a_library_before_the_build_runs() {
     .unwrap();
     std::fs::write(
         helper.join("helper.omg"),
-        "public machine visible() -> bool { true }\nmachine secret() -> bool { true }\n",
+        "public machine visible() -> bool8 { true }\nmachine secret() -> bool8 { true }\n",
     )
     .unwrap();
     std::fs::write(root.join("main.omg"), "machine main() {}\n").unwrap();
@@ -867,7 +867,7 @@ fn the_invoker_supplies_a_library_before_the_build_runs() {
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
-    let valid: bool = |kit|::visible();
+    let valid: bool8 = |kit|::visible();
     transition valid { true -> named(builder), false -> wrong(builder), }
     machine named(builder: @mutable BuildPlan) {
         builder.product = BuildProduct::Application { name: "consumer" };

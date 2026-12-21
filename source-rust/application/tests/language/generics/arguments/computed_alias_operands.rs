@@ -16,7 +16,7 @@ fn computed_alias_arguments_select_their_defining_and_supplying_machines() {
     "#;
     let source = r#"
         use types.omg;
-        data Word = bool;
+        data Word = bool8;
         machine choose<T>(value: T, extra: u64) -> T { value }
         machine id(value: u64) -> u64 { 9u64 }
         machine size() -> u64 { 8u64 }
@@ -53,7 +53,7 @@ fn computed_alias_arguments_select_their_defining_and_supplying_machines() {
 fn an_unused_alias_checks_its_computed_index_against_the_declared_carrier() {
     let source = r#"
         data Tagged<const N: u64> { value: u8 }
-        machine helper(value: u64) -> bool { true }
+        machine helper(value: u64) -> bool8 { true }
         data At<const N: u64> = Tagged<helper(N)>;
         machine main() {}
     "#;
@@ -71,7 +71,7 @@ fn a_static_call_in_an_unused_alias_checks_its_selected_parameter_type() {
     let source = r#"
         data Tagged<const N: u64> { value: u8 }
         machine identity<T>(value: T) -> T { value }
-        data Broken<const N: u64> = Tagged<identity::<bool>(N)>;
+        data Broken<const N: u64> = Tagged<identity::<bool8>(N)>;
         machine main() {}
     "#;
     let (accepted, report) = observations::project::check(
@@ -81,7 +81,7 @@ fn a_static_call_in_an_unused_alias_checks_its_selected_parameter_type() {
     );
     assert!(!accepted, "{report}");
     assert!(
-        report.contains("requires `bool`") && report.contains("alias expansion of `Broken`"),
+        report.contains("requires `bool8`") && report.contains("alias expansion of `Broken`"),
         "{report}"
     );
 }

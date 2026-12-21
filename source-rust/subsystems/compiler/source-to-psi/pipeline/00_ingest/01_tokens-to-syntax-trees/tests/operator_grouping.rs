@@ -274,7 +274,7 @@ fn every_pair_of_operators_groups_by_tier_and_to_the_left_within_one() {
 #[test]
 fn touching_closers_are_one_shift_between_values_and_two_closers_after_arguments() {
     let source = "data Vec<T> {}\n\
-                  machine shifts(a: u32, b: u32, c: u32, v: Vec<Vec<u8>>) -> bool { a >> b > c }\n\
+                  machine shifts(a: u32, b: u32, c: u32, v: Vec<Vec<u8>>) -> bool8 { a >> b > c }\n\
                   machine wraps(a: u32, b: u32) -> u32 { a >>% b }";
     let parsed = trees(source);
     let at = |text: &str| source.find(text).expect("the text is in the source");
@@ -340,7 +340,7 @@ fn touching_closers_are_one_shift_between_values_and_two_closers_after_arguments
     ));
 
     for (separated, refused_at) in [
-        ("machine f(a: u32, b: u32) -> bool { a > > b }", "> b }"),
+        ("machine f(a: u32, b: u32) -> bool8 { a > > b }", "> b }"),
         ("machine f(a: u32, b: u32) -> u32 { a >> % b }", "% b }"),
     ] {
         let error = parse(separated).expect_err(separated);

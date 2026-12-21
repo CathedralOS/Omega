@@ -255,7 +255,7 @@ data Permit<'slot> =
 data Received<'slot> { item: u32; permit: Permit<'slot>; }
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap ensures ok {
+machine expect(ok: bool8) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
@@ -432,7 +432,7 @@ data Mismatched<'back, 'work, 'wrong> {
 }
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap ensures ok {
+machine expect(ok: bool8) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
@@ -787,7 +787,7 @@ data Parked<'back, 'slot> =
     |activation|::SuspendedActivation<'back, StreamWork<'slot>, u32, stream_worker, |task|::ActivationStorage::Fixed>;
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap ensures ok {
+machine expect(ok: bool8) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
@@ -1173,7 +1173,7 @@ data Parked<'back, 'slot> =
     |activation|::SuspendedActivation<'back, TaskJob<'slot>, u32, coop_worker, |task|::ActivationStorage::Fixed>;
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap ensures ok {
+machine expect(ok: bool8) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
@@ -1322,7 +1322,7 @@ machine run_round_robin<'a_back, 'b_back, 'a_slot, 'b_slot>(
         |task|::TaskOutcome::Failed { receipt } -> 0u32
     };
     expect(a_val == 33u32);
-    let b_cancelled: bool = match outcome_b {
+    let b_cancelled: bool8 = match outcome_b {
         |task|::TaskOutcome::Cancelled -> true,
         |task|::TaskOutcome::Returned { value } -> false,
         |task|::TaskOutcome::Failed { receipt } -> false
@@ -1542,7 +1542,7 @@ data Permit<'slot> =
 data Received<'slot> { item: u32; permit: Permit<'slot>; }
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap ensures ok {
+machine expect(ok: bool8) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }

@@ -72,7 +72,7 @@ fn a_generic_default_helper_uses_the_selected_implementations_published_service_
         trait Step { machine next(value: u64) -> u64 reaches Console; }
         trait Relay: Step {
             machine run() -> u64 reaches Console {
-                forward::<bool>()
+                forward::<bool8>()
                 machine forward<U>() -> u64 reaches HELPER_REACH { next(7u64) }
             }
         }

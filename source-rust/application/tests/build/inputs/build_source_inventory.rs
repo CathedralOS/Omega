@@ -8,26 +8,26 @@ fn a_build_and_its_successor_read_their_helper_and_only_selected_assets() {
         "local-source-inventory",
         &[
             ("note.txt", "test input"),
-            ("helper.omg", "public machine ready() -> bool { true }"),
+            ("helper.omg", "public machine ready() -> bool8 { true }"),
         ],
     );
     let root = project.path();
     let source = r#"use {omega}/build/filesystem.omg as fs;
 use helper.omg;
-machine readable(name: @[u8]) -> bool blocks? {
+machine readable(name: @[u8]) -> bool8 blocks? {
     let opened: |fs|::OpenResult = blocks? |fs|::open(name);
     transition opened {
         |fs|::OpenResult::Ok { file } -> blocks? close(file),
         |fs|::OpenResult::Error { kind } -> false
     }
-    machine close(file: |fs|::File) -> bool blocks? {
+    machine close(file: |fs|::File) -> bool8 blocks? {
         _ = blocks? |fs|::close(file);
         true
     }
 }
 machine build(builder: @mutable BuildPlan) blocks? crashes? Trap {
-    let helper_ok: bool = |helper|::ready() && blocks? readable("helper.omg");
-    let asset_ok: bool = blocks? readable("note.txt") == EXPECTED;
+    let helper_ok: bool8 = |helper|::ready() && blocks? readable("helper.omg");
+    let asset_ok: bool8 = blocks? readable("note.txt") == EXPECTED;
     transition helper_ok && asset_ok { true -> publish(builder), _ -> failed() }
     machine publish(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "reader" }; }
     machine failed() crashes Trap { crash Trap; }

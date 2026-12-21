@@ -244,19 +244,19 @@ machine build(builder: @mutable BuildPlan) blocks? {
         false -> failed(builder)
     }
 
-    machine is_exit(r: |program|::RunResult, expected: u32) -> bool {
+    machine is_exit(r: |program|::RunResult, expected: u32) -> bool8 {
         transition r {
             |program|::RunResult::Exited { status } -> { status == expected },
             _ -> false
         }
     }
-    machine is_start_failed(r: |program|::RunResult) -> bool {
+    machine is_start_failed(r: |program|::RunResult) -> bool8 {
         transition r { |program|::RunResult::StartFailed -> true, _ -> false }
     }
-    machine is_abnormal(r: |program|::RunResult) -> bool {
+    machine is_abnormal(r: |program|::RunResult) -> bool8 {
         transition r { |program|::RunResult::AbnormalExit -> true, _ -> false }
     }
-    machine is_timed_out(r: |program|::RunResult) -> bool {
+    machine is_timed_out(r: |program|::RunResult) -> bool8 {
         transition r { |program|::RunResult::TimedOut -> true, _ -> false }
     }
     machine seal(builder: @mutable BuildPlan) {
@@ -454,7 +454,7 @@ fn ungranted_literal_and_computed_paths_fail_at_call_preserve_writes_and_skip_un
         "untaken",
         r#"use {omega}/build/program.omg;
 machine build(builder: @mutable BuildPlan) blocks? {
-    let take_branch: bool = false;
+    let take_branch: bool8 = false;
     transition take_branch {
         true -> blocks? untaken(builder),
         false -> ok(builder)

@@ -591,8 +591,8 @@ fn a_lone_r_is_an_ordinary_name_on_both_sides_of_a_declaration() {
 /// makes an add of a negation.
 #[test]
 fn the_longest_operator_spelling_reaches_the_parser_as_one_operator() {
-    let source = "machine p(a: u8, b: u8, e: u8, f: u8) -> bool { a +!b && c::d <= e +% f }\n\
-                  machine q(a: u8, b: bool) -> u8 { a + !b }";
+    let source = "machine p(a: u8, b: u8, e: u8, f: u8) -> bool8 { a +!b && c::d <= e +% f }\n\
+                  machine q(a: u8, b: bool8) -> u8 { a + !b }";
     let parsed = trees(source);
     assert_eq!(
         render_expression(&parsed, tail_value(&parsed, 0), false),

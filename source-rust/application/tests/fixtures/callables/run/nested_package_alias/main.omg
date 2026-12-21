@@ -1,10 +1,10 @@
-data Flag { value: bool; }
+data Flag { value: bool8; }
 data Worker<some S> {
     task: Task<S>;
-    data Task<T> = machine(x: @T) -> bool reaches none;
+    data Task<T> = machine(x: @T) -> bool8 reaches none;
 }
-machine read(x: @Flag) -> bool reaches none { x.value }
-machine invoke(task: Worker::Task<Flag>, x: @Flag) -> bool { (task)(x) }
+machine read(x: @Flag) -> bool8 reaches none { x.value }
+machine invoke(task: Worker::Task<Flag>, x: @Flag) -> bool8 { (task)(x) }
 machine main() crashes? Trap {
     let flag: Flag = Flag { value: true };
     let worker: Worker = Worker { task: read };

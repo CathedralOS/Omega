@@ -122,11 +122,11 @@ Reversed satisfies |layout|::Layout<Pair> {
         |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 8, size_is_dynamic: false, align: 4 }
     }
 }
-machine observe(pair: @PairStorage) -> bool {
+machine observe(pair: @PairStorage) -> bool8 {
     let fixed: @[u8; 8] = pair as @[u8; 8];
     let bytes: @[u8] = fixed[..];
     transition bytes.length == 8u64 { true -> values(bytes), _ -> (false) }
-    machine values(bytes: @[u8]) -> bool requires bytes.length == 8u64 { bytes[0] == 17u8 && bytes[4] == 1u8 }
+    machine values(bytes: @[u8]) -> bool8 requires bytes.length == 8u64 { bytes[0] == 17u8 && bytes[4] == 1u8 }
 }
 machine main() crashes? Trap {
     mutable pair: PairStorage;
@@ -154,7 +154,7 @@ machine view_field(cell: @Cell) -> @i8 {
 machine view_byte(byte: @u8) -> @i8 {
     byte as @i8
 }
-machine flag_byte(flag: @bool) -> u8 {
+machine flag_byte(flag: @bool8) -> u8 {
     let seen: @u8 = flag as @u8;
     $seen
 }
@@ -164,7 +164,7 @@ machine main() crashes? Trap {
     let from_field: @i8 = view_field(@cell);
     let byte: u8 = 254u8;
     let from_byte: @i8 = view_byte(@byte);
-    let flag: bool = true;
+    let flag: bool8 = true;
     let word_bits: u32 = 1065353216u32;
     let as_float: @f32 = @word_bits as @f32;
     let one: f32 = $as_float;
@@ -572,12 +572,12 @@ crashes? Trap {
     machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes Trap { crash Trap; }
 }
 
-machine write_through(storage: @mutable |extent|::Extent in |extent|::Extent::Granted) -> bool {
+machine write_through(storage: @mutable |extent|::Extent in |extent|::Extent::Granted) -> bool8 {
     transition |access|::view_extent_mut::<WordStorage in Word::Placed, TestMemory>(storage) {
         |layout|::AccessOutcome::Ready { view } -> write_ok(view),
         |layout|::AccessOutcome::Rejected { returned, reason } -> (false)
     }
-    machine write_ok(view: @mutable WordStorage in Word::Placed) -> bool {
+    machine write_ok(view: @mutable WordStorage in Word::Placed) -> bool8 {
         view.prefix = 7u64;
         view.value = 55u64;
         view.suffix = 9u64;
@@ -585,7 +585,7 @@ machine write_through(storage: @mutable |extent|::Extent in |extent|::Extent::Gr
     }
 }
 
-machine read_through(storage: @|extent|::Extent in |extent|::Extent::Granted) -> bool {
+machine read_through(storage: @|extent|::Extent in |extent|::Extent::Granted) -> bool8 {
     transition |access|::view_extent::<WordStorage in Word::Placed, TestMemory>(storage) {
         |layout|::AccessOutcome::Ready { view } -> (view.prefix == 7u64 && view.value == 55u64 && view.suffix == 9u64),
         |layout|::AccessOutcome::Rejected { returned, reason } -> (false)
@@ -596,8 +596,8 @@ machine exercise_borrow(granted: |extent|::Extent in |extent|::Extent::Granted)
     -> |extent|::Extent in |extent|::Extent::Granted
 crashes? Trap {
     mutable kept: |extent|::Extent in |extent|::Extent::Granted = granted;
-    let written: bool = write_through(@mutable kept);
-    let read_ok: bool = read_through(@kept);
+    let written: bool8 = write_through(@mutable kept);
+    let read_ok: bool8 = read_through(@kept);
     transition written && read_ok {
         true -> kept,
         false -> bad()
@@ -744,7 +744,7 @@ fn resident_access_lifecycle_refuses_forged_vacancy_and_unproved_no_wrap() {
 fn equality_cannot_observe_an_inaccessible_field() {
     let source = SOURCE.replace("data Pair {", "data Pair [copy] {").replace(
         "machine select(",
-        "machine compare(first: Pair in Restricted, second: Pair in Restricted) -> bool { first == second }\nmachine select(",
+        "machine compare(first: Pair in Restricted, second: Pair in Restricted) -> bool8 { first == second }\nmachine select(",
     );
     let (output, report) = program::invoke(&source, &["--check"]);
     assert_eq!(output.status.code(), Some(1), "{report}");

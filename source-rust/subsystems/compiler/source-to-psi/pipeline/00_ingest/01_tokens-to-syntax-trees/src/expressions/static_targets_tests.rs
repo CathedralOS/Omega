@@ -383,7 +383,7 @@ fn static_and_value_call_targets_remain_distinct_after_syntax_copy() {
 fn structural_static_argument_probe_preserves_indexed_comparisons() {
     for comparison in ["left < values[0]", "(left < values[0]) > (right)"] {
         let source = format!(
-            "machine compare(left: u64, right: u64, values: [u64; 1]) -> bool {{ {comparison} }}"
+            "machine compare(left: u64, right: u64, values: [u64; 1]) -> bool8 {{ {comparison} }}"
         );
         let syntax = crate::tests::parse_source(&source);
         assert!(
@@ -396,7 +396,7 @@ fn structural_static_argument_probe_preserves_indexed_comparisons() {
 
 #[test]
 fn applied_requirement_call_keeps_its_trait_application_as_static_receiver() {
-    let text = "const READ: i32 = Parent::<u64>::read(); const NOTED: i32 = Sink::<u8, bool>::note::<Handler>(value); const COMPARED: bool = left < right;";
+    let text = "const READ: i32 = Parent::<u64>::read(); const NOTED: i32 = Sink::<u8, bool8>::note::<Handler>(value); const COMPARED: bool8 = left < right;";
     let syntax = crate::tests::parse_source(text);
     let values = syntax
         .root_items()
@@ -676,11 +676,11 @@ fn boolean_type_operands_preserve_constructor_and_value_contexts() {
     let cases = [
         (
             "local",
-            "machine choose<T>() -> bool { let selected: bool = T == Box<u64>; selected }",
+            "machine choose<T>() -> bool8 { let selected: bool8 = T == Box<u64>; selected }",
         ),
         (
             "guard",
-            "machine choose<T>() -> bool { transition { T == Box<u64> -> true, _ -> false } }",
+            "machine choose<T>() -> bool8 { transition { T == Box<u64> -> true, _ -> false } }",
         ),
         (
             "constructor",
@@ -692,7 +692,7 @@ fn boolean_type_operands_preserve_constructor_and_value_contexts() {
         ),
         (
             "comparison",
-            "machine compare(left: u64, right: u64, values: [u64; 1]) -> bool { (left < values[0]) > (right) }",
+            "machine compare(left: u64, right: u64, values: [u64; 1]) -> bool8 { (left < values[0]) > (right) }",
         ),
     ];
     let mut equalities = 0;
@@ -858,7 +858,7 @@ fn legacy_generic_calls_and_chained_comparisons_reject_at_parse_time() {
         "a != b >= c",
         "a <= b > c",
     ] {
-        let source = format!("const RESULT: bool = {expression};");
+        let source = format!("const RESULT: bool8 = {expression};");
         let tokens = Lexer::new(&source).tokenize().unwrap();
         let error = crate::parse_syntax_trees(&tokens).expect_err(expression);
         if expression == "id<u32>(x)" {
@@ -880,7 +880,7 @@ fn legacy_generic_calls_and_chained_comparisons_reject_at_parse_time() {
         "a != b || c == d",
         "a << b < c >> d",
     ] {
-        let source = format!("const RESULT: bool = {expression};");
+        let source = format!("const RESULT: bool8 = {expression};");
         let tokens = Lexer::new(&source).tokenize().unwrap();
         crate::parse_syntax_trees(&tokens)
             .unwrap_or_else(|error| panic!("{expression}: {error:?}"));

@@ -173,7 +173,7 @@ reaches none
     target.value = replacement;
 }
 
-machine repair_opt(target: @mutable OptNonZeroU32, replacement: u32) -> bool
+machine repair_opt(target: @mutable OptNonZeroU32, replacement: u32) -> bool8
 requires replacement != 0u32
 reaches none
 {
@@ -210,7 +210,7 @@ machine read_box_tag_via_alias(storage: @BoxA) -> u32 reaches none {
     view.tag
 }
 
-machine check_recast_alias() -> bool reaches none {
+machine check_recast_alias() -> bool8 reaches none {
     // Jointly transformed record recast: both BoxA and BoxB compact from 12 bytes
     // (8-byte tagged sum + 4-byte u32) to 8 bytes (4-byte zero-sentinel sum + 4-byte u32),
     // placing `tag` at byte offset 4 in both representations.
@@ -218,18 +218,18 @@ machine check_recast_alias() -> bool reaches none {
         opt: OptNonZeroU32::Some { item: NonZeroU32 { value: 21u32 } },
         tag: 55u32,
     };
-    let saw_55: bool = read_box_tag_via_alias(@boxed) == 55u32;
+    let saw_55: bool8 = read_box_tag_via_alias(@boxed) == 55u32;
     update_box_tag_via_alias(@mutable boxed, 99u32);
-    let saw_99: bool = boxed.tag == 99u32;
-    let opt_intact: bool = unwrap_or(boxed.opt, 0u32) == 21u32;
-    let box_sizes_ok: bool = size_of::<BoxA>() == 8u64 && size_of::<BoxB>() == 8u64;
+    let saw_99: bool8 = boxed.tag == 99u32;
+    let opt_intact: bool8 = unwrap_or(boxed.opt, 0u32) == 21u32;
+    let box_sizes_ok: bool8 = size_of::<BoxA>() == 8u64 && size_of::<BoxB>() == 8u64;
 
     saw_55 && saw_99 && opt_intact && box_sizes_ok
 }
 
 public machine main() crashes? Trap {
     // 1. Measured compact geometry vs tagged controls.
-    let sizes_ok: bool =
+    let sizes_ok: bool8 =
         size_of::<OptNonZeroU8>() == 1u64
         && align_of::<OptNonZeroU8>() == 1u64
         && size_of::<OptNonZeroU32>() == 4u64
@@ -247,7 +247,7 @@ public machine main() crashes? Trap {
     let zero_u8: OptNonZeroU8;
     let zero_u32: OptNonZeroU32;
     let zero_u64: OptNonZeroU64;
-    let zero_ok: bool =
+    let zero_ok: bool8 =
         (zero_u8 in OptNonZeroU8::None)
         && !(zero_u8 in OptNonZeroU8::Some)
         && (zero_u32 in OptNonZeroU32::None)
@@ -263,7 +263,7 @@ public machine main() crashes? Trap {
         second: OptNonZeroU8::Some { item: NonZeroU8 { value: 9u8 } },
     };
     let some_u64: OptNonZeroU64 = OptNonZeroU64::Some { item: NonZeroU64 { value: 999u64 } };
-    let transport_ok: bool =
+    let transport_ok: bool8 =
         (carrier.first in OptNonZeroU32::Some)
         && !(carrier.first in OptNonZeroU32::None)
         && unwrap_or(carrier.first, 0u32) == 123u32
@@ -275,7 +275,7 @@ public machine main() crashes? Trap {
     let plain_zero: OptPlainU32 = OptPlainU32::Some { value: 0u32 };
     let non_neg_none: OptNonNegI32 = OptNonNegI32::None;
     let non_neg_zero: OptNonNegI32 = OptNonNegI32::Some { item: NonNegI32 { value: 0i32 } };
-    let controls_ok: bool =
+    let controls_ok: bool8 =
         (plain_none in OptPlainU32::None)
         && (plain_zero in OptPlainU32::Some)
         && unwrap_plain(plain_none) == 99u32
@@ -289,19 +289,19 @@ public machine main() crashes? Trap {
     mutable repaired: OptNonZeroU32 = OptNonZeroU32::Some {
         item: NonZeroU32 { value: 5u32 },
     };
-    let mut_ok: bool = repair_opt(@mutable repaired, 77u32);
-    let repair_ok: bool = mut_ok && unwrap_or(repaired, 0u32) == 77u32;
+    let mut_ok: bool8 = repair_opt(@mutable repaired, 77u32);
+    let repair_ok: bool8 = mut_ok && unwrap_or(repaired, 0u32) == 77u32;
 
     // 6. Owned cleanup / disposal of non-copyable compact sum.
     let owned_none: OptOwnedNonZero = OptOwnedNonZero::None;
     let owned_some: OptOwnedNonZero = OptOwnedNonZero::Some {
         item: OwnedNonZero { value: 33u32 },
     };
-    let owned_ok: bool =
+    let owned_ok: bool8 =
         unwrap_owned(owned_none) == 0u32 && unwrap_owned(owned_some) == 33u32;
 
     // 7. Jointly transformed recasts and mutable aliases.
-    let recast_ok: bool = check_recast_alias();
+    let recast_ok: bool8 = check_recast_alias();
 
     transition sizes_ok && zero_ok && transport_ok && controls_ok && repair_ok && owned_ok && recast_ok {
         true -> done(),
@@ -351,7 +351,7 @@ data OptAtLeastFive [copy] { case None; case Some(item: AtLeastFive); }
 public machine main() {
     let a: OptNonZeroU32 = OptNonZeroU32::Some { item: NonZeroU32 { value: 2u32 } };
     let bad: @OptAtLeastFive = @a as @OptAtLeastFive;
-    let _k: bool = bad in OptAtLeastFive::Some;
+    let _k: bool8 = bad in OptAtLeastFive::Some;
 }
 "#;
     let scratch_neg1 = project::stage(
@@ -372,7 +372,7 @@ data TagOnly [copy] { case A; case B; }
 public machine main() {
     let tag: TagOnly = TagOnly::B;
     let bad: @OptNonZeroU32 = @tag as @OptNonZeroU32;
-    let _k: bool = bad in OptNonZeroU32::Some;
+    let _k: bool8 = bad in OptNonZeroU32::Some;
 }
 "#;
     let scratch_neg2 = project::stage(

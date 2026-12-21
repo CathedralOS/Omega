@@ -33,7 +33,7 @@ public machine main()
                     crash Trap;
                 },
                 true -> {
-                    let ok: bool = round_trip(@mutable owner, @mutable reader);
+                    let ok: bool8 = round_trip(@mutable owner, @mutable reader);
                     |api|::WindowHost::close(@mutable reader);
                     |api|::WindowHost::close(@mutable owner);
                     transition ok {
@@ -52,7 +52,7 @@ public machine main()
 machine round_trip(
     owner: @mutable |api|::Window,
     reader: @mutable |api|::Window
-) -> bool
+) -> bool8
     terminates? {
     let name: [u8; 32] = "_OMEGA_SELECTION_TEST\0\0\0\0\0\0\0\0\0\0\0";
     let atoms: |selection|::Selection = |selection|::named(owner, @name);
@@ -76,11 +76,11 @@ machine transfer(
     atoms: @|selection|::Selection,
     text: @[u8],
     output: @mutable [u8],
-    accepted: bool
+    accepted: bool8
 ) -> i64
     terminates? {
     mutable event: |api|::Event;
-    let requested: bool = |selection|::request(reader, atoms);
+    let requested: bool8 = |selection|::request(reader, atoms);
     _ = Test::sync(reader.display, 0);
     transition requested && take(owner, @mutable event, |api|::SELECTION_REQUEST, 128) && |selection|::respond(owner, atoms, @event, text) == accepted {
         true -> {
@@ -99,7 +99,7 @@ machine take(
     event: @mutable |api|::Event,
     kind: u32,
     remaining: u32
-) -> bool
+) -> bool8
     terminates? {
     transition {
         |api|::WindowHost::poll(window, event) && event.kind == kind -> true,

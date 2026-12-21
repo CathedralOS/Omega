@@ -1,5 +1,5 @@
-data View<'s> { bytes: @'s [u8]; marker: bool; }
-machine inspect<'a, 'b>(first: @View<'a>, second: @View<'b>) -> bool {
+data View<'s> { bytes: @'s [u8]; marker: bool8; }
+machine inspect<'a, 'b>(first: @View<'a>, second: @View<'b>) -> bool8 {
     let View<'a> { marker, .. } = first;
     marker
 }

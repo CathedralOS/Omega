@@ -2,16 +2,16 @@
 // Returning directly reads the separate input; looping selects an array element.
 data Shape [copy] { value: u64; }
 machine array_loop(shapes: @[Shape; 2], sibling: @[Shape; 2], index: u64,
-    again: bool, initial: @Shape) -> u64
+    again: bool8, initial: @Shape) -> u64
 requires index < 2 {
     transition { _ -> selected(shapes, sibling, index, again, initial) }
     machine selected(shapes: @[Shape; 2], sibling: @[Shape; 2], index: u64,
-        again: bool, shape: @mutable Shape) -> u64
+        again: bool8, shape: @mutable Shape) -> u64
     requires index < 2 {
         transition { _ -> forwarded(shapes, sibling, index, again, shape) }
     }
     machine forwarded(shapes: @[Shape; 2], sibling: @[Shape; 2], index: u64,
-        again: bool, shape: @Shape) -> u64
+        again: bool8, shape: @Shape) -> u64
     requires index < 2 {
         transition again {
             true -> array_loop(shapes, sibling, index, false, @shapes[index]),

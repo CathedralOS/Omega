@@ -13,9 +13,9 @@ Eleven satisfies InheritedStamp {}
 Generic<T> satisfies Stamp<13u64> {}
 
 machine main() crashes? Trap {
-    let direct: bool = Seven::value() == 7u64 && Nine::value() == 9u64;
-    let inherited: bool = Eleven::value() == 11u64;
-    transition direct && inherited && Generic::<bool>::value() == 13u64 && Count == 37u64 {
+    let direct: bool8 = Seven::value() == 7u64 && Nine::value() == 9u64;
+    let inherited: bool8 = Eleven::value() == 11u64;
+    transition direct && inherited && Generic::<bool8>::value() == 13u64 && Count == 37u64 {
         true -> done(),
         false -> wrong()
     }

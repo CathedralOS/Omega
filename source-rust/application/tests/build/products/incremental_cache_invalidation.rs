@@ -278,7 +278,7 @@ fn render_main_omg(uses_v2_layout: bool, uses_v2_trait: bool) -> String {
         "root_transform(leaf_val)"
     };
     let root_transform_decl = if uses_v2_trait {
-        r#"machine root_transform(value: u32, bias: u32, extra: bool) -> u32 satisfies |traits|::Transformer::apply reaches none {
+        r#"machine root_transform(value: u32, bias: u32, extra: bool8) -> u32 satisfies |traits|::Transformer::apply reaches none {
     |dep_main|::apply_transform(value, bias, extra)
 }"#
     } else {
@@ -374,7 +374,7 @@ public machine dep_const_value() -> u32 reaches none {
     |constants|::BASE_CONST +% 0x0010u32
 }
 
-public machine apply_transform(value: u32, bias: u32, extra: bool) -> u32 satisfies |traits|::Transformer::apply reaches none {
+public machine apply_transform(value: u32, bias: u32, extra: bool8) -> u32 satisfies |traits|::Transformer::apply reaches none {
     match extra {
         true -> value +% bias +% 0x0200u32,
         false -> value +% bias
@@ -625,7 +625,7 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
 
     // 4. Mutate a `trait` signature (new arity + parameter types) and conformance.
     let dep_traits_v2 = r#"public trait Transformer {
-    machine apply(value: u32, bias: u32, extra: bool) -> u32 reaches none;
+    machine apply(value: u32, bias: u32, extra: bool8) -> u32 reaches none;
 }
 "#;
     fs::write(root.join("dep/traits.omg"), dep_traits_v2).unwrap();

@@ -32,7 +32,7 @@ fn reference_only_opaque_data_has_declarations_without_a_physical_representation
         )
     };
     let (status, report) = audit(&format!(
-        "{declarations}\npublic machine present<'r>(table: @'r EfiSystemTable) -> bool {{ true }}"
+        "{declarations}\npublic machine present<'r>(table: @'r EfiSystemTable) -> bool8 {{ true }}"
     ));
     assert_eq!(status, Some(0), "{report}");
     assert!(

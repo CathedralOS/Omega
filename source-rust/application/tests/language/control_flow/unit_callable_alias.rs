@@ -94,7 +94,7 @@ SteadySource satisfies Source {
     { value + 2u64 }
 }
 
-public machine observe(pick_steady: bool, value: u64) -> u64
+public machine observe(pick_steady: bool8, value: u64) -> u64
 requires value == 100u64
 ensures result >= 100u64
 reaches none
@@ -127,7 +127,7 @@ machine main() crashes? Trap {
 
     let unknown_param = reach_source
         .replace(
-            "public machine observe(pick_steady: bool, value: u64) -> u64\nrequires value == 100u64\nensures result >= 100u64\nreaches none\n{\n    mutable selected: SourceGet = QuietSource::get;\n    match pick_steady {\n        true -> { selected = SteadySource::get; },\n        false -> {}\n    };\n    selected(value)\n}",
+            "public machine observe(pick_steady: bool8, value: u64) -> u64\nrequires value == 100u64\nensures result >= 100u64\nreaches none\n{\n    mutable selected: SourceGet = QuietSource::get;\n    match pick_steady {\n        true -> { selected = SteadySource::get; },\n        false -> {}\n    };\n    selected(value)\n}",
             "public machine observe(selected: SourceGet, value: u64) -> u64\nrequires value == 100u64\nensures result >= 100u64\nreaches none\n{\n    selected(value)\n}",
         )
         .replace("observe(false, 100u64)", "observe(QuietSource::get, 100u64)")

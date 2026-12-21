@@ -199,7 +199,7 @@ public machine main() crashes? Trap {
     let one_e0: @[u64] = one[0..0];
     let one_e1: @[u64] = one[1..1];
 
-    let shared_ok: bool = empty_len(e0) == 0
+    let shared_ok: bool8 = empty_len(e0) == 0
         && empty_len(e_end) == 0
         && empty_len(e_mid) == 0
         && empty_len(one_e0) == 0
@@ -215,11 +215,11 @@ public machine main() crashes? Trap {
     let md6: u64 = dynamic_empty_mut_window(@mutable data[..], 6);
 
     let raw_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
-    let bytes_ok: bool = dynamic_empty_byte_window(@raw_bytes[..], 0) == 0
+    let bytes_ok: bool8 = dynamic_empty_byte_window(@raw_bytes[..], 0) == 0
         && dynamic_empty_byte_window(@raw_bytes[..], 2) == 0
         && dynamic_empty_byte_window(@raw_bytes[..], 4) == 0;
 
-    let untouched: bool = bytes_ok && data[0] == 10 && data[1] == 20 && data[2] == 30
+    let untouched: bool8 = bytes_ok && data[0] == 10 && data[1] == 20 && data[2] == 30
         && data[3] == 40 && data[4] == 50 && data[5] == 60;
 
     transition shared_ok && m0 == 0 && m_end == 0 && md0 == 0 && md3 == 0 && md6 == 0 && untouched {
@@ -268,7 +268,7 @@ public machine main() crashes? Trap {
     mutate_singleton(@mutable arr[..], 2, 333);
     mutate_singleton(@mutable arr[..], 4, 555);
 
-    let ok: bool = v1 == 77
+    let ok: bool8 = v1 == 77
         && single_arr[0] == 88
         && first == 11
         && middle == 33
@@ -334,7 +334,7 @@ public machine main() crashes? Trap {
 
     // Inline 5-deep chained subslice: offsets 1 + 2 + 1 + 3 + 1 = 8, len = 4 -> [108, 109, 110, 111]
     let chained: @[u64] = s[1..19][2..16][1..12][3..9][1..5];
-    let inline_ok: bool = chained.length == 4
+    let inline_ok: bool8 = chained.length == 4
         && chained[0] == 108
         && chained[1] == 109
         && chained[2] == 110
@@ -342,14 +342,14 @@ public machine main() crashes? Trap {
 
     // 5-deep chain collapsing to zero length
     let collapsed: @[u64] = s[1..10][1..8][1..6][1..4][2..2];
-    let collapsed_ok: bool = collapsed.length == 0;
+    let collapsed_ok: bool8 = collapsed.length == 0;
 
     // Dynamic 5-deep chain: offsets 2 + 1 + 1 + 1 + 1 = 6 -> [106, 107], sum = 213
     let dyn_sum: u64 = dynamic_five_deep(s, 2, 18, 1, 14, 1, 10);
 
     // Mutable 5-deep chain: writes indices 8 and 11
     mutate_five_deep(@mutable arr[..]);
-    let mut_ok: bool = arr[7] == 107
+    let mut_ok: bool8 = arr[7] == 107
         && arr[8] == 900
         && arr[9] == 109
         && arr[10] == 110
@@ -457,7 +457,7 @@ public machine main() crashes? Trap {
     nested_split(@mutable arr[..]);
     // After nested: arr = [112, 100, 200, 15, 207, 300, 0, 300]
 
-    let ok: bool = arr[0] == 113
+    let ok: bool8 = arr[0] == 113
         && arr[1] == 100
         && arr[2] == 200
         && arr[3] == 15
@@ -486,7 +486,7 @@ data Record {
     weight: f64;
 }
 
-machine test_u8() -> bool {
+machine test_u8() -> bool8 {
     mutable a: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
     let s: @mutable [u8] = @mutable a[..];
     let left: @mutable [u8] = @mutable s[0..3];
@@ -498,7 +498,7 @@ machine test_u8() -> bool {
     empty.length == 0 && chained.length == 3 && chained[0] == 3u8 && a[1] == 22u8 && a[5] == 66u8
 }
 
-machine test_u16() -> bool {
+machine test_u16() -> bool8 {
     mutable a: [u16; 6] = [10u16, 20u16, 30u16, 40u16, 50u16, 60u16];
     let s: @mutable [u16] = @mutable a[..];
     let left: @mutable [u16] = @mutable s[0..2];
@@ -510,7 +510,7 @@ machine test_u16() -> bool {
     empty.length == 0 && chained.length == 2 && chained[1] == 40u16 && a[0] == 101u16 && a[5] == 606u16
 }
 
-machine test_u32() -> bool {
+machine test_u32() -> bool8 {
     mutable a: [u32; 6] = [100u32, 200u32, 300u32, 400u32, 500u32, 600u32];
     let s: @mutable [u32] = @mutable a[..];
     let left: @mutable [u32] = @mutable s[0..4];
@@ -521,7 +521,7 @@ machine test_u32() -> bool {
     chained.length == 2 && chained[0] == 444u32 && chained[1] == 555u32
 }
 
-machine test_u64() -> bool {
+machine test_u64() -> bool8 {
     mutable a: [u64; 6] = [1000u64, 2000u64, 3000u64, 4000u64, 5000u64, 6000u64];
     let s: @mutable [u64] = @mutable a[..];
     let left: @mutable [u64] = @mutable s[0..3];
@@ -532,7 +532,7 @@ machine test_u64() -> bool {
     chained.length == 3 && chained[0] == 3333u64 && chained[2] == 5555u64
 }
 
-machine test_f32() -> bool {
+machine test_f32() -> bool8 {
     mutable a: [f32; 6] = [1.25f32, 2.5f32, 3.75f32, 4.0f32, 5.25f32, 6.5f32];
     let s: @mutable [f32] = @mutable a[..];
     let left: @mutable [f32] = @mutable s[0..3];
@@ -543,7 +543,7 @@ machine test_f32() -> bool {
     chained.length == 5 && chained[0] == 9.5f32 && chained[4] == 12.25f32
 }
 
-machine test_f64() -> bool {
+machine test_f64() -> bool8 {
     mutable a: [f64; 6] = [1.5f64, 2.25f64, 3.125f64, 4.5f64, 5.75f64, 6.0f64];
     let s: @mutable [f64] = @mutable a[..];
     let left: @mutable [f64] = @mutable s[0..2];
@@ -554,7 +554,7 @@ machine test_f64() -> bool {
     chained.length == 5 && chained[0] == 22.5f64 && chained[4] == 66.25f64
 }
 
-machine test_struct() -> bool {
+machine test_struct() -> bool8 {
     mutable a: [Record; 6] = [
         Record { tag: 1u8, code: 10u32, weight: 1.5f64 },
         Record { tag: 2u8, code: 20u32, weight: 2.5f64 },
@@ -581,7 +581,7 @@ machine test_struct() -> bool {
 }
 
 public machine main() crashes? Trap {
-    let ok: bool = test_u8()
+    let ok: bool8 = test_u8()
         && test_u16()
         && test_u32()
         && test_u64()

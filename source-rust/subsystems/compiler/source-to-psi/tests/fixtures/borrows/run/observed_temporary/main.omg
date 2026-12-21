@@ -5,9 +5,9 @@ data Mask {
 const MASK: Mask = Mask { value: 5u8 };
 
 machine read(
-    again: bool,
+    again: bool8,
     previous: u8
-) -> bool
+) -> bool8
     terminates?
 {
     let mask: @Mask = @MASK;
@@ -19,7 +19,7 @@ machine read(
 }
 
 machine main(
-) -> bool
+) -> bool8
     terminates?
 {
     read(true, 0u8)

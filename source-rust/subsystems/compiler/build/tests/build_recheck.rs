@@ -220,7 +220,7 @@ machine build(builder: @mutable BuildPlan) {
     let messages = diagnostics::join_messages(&failure.into_diagnostics());
     assert!(
         messages.contains("unused_invalid")
-            && messages.contains("`bool`")
+            && messages.contains("`bool8`")
             && messages.contains("`u8`"),
         "{messages}"
     );
@@ -268,7 +268,7 @@ fn build_scope_recheck_catches_rejoined_constant_mismatch() {
 const BUILD_LIMIT: u64 = 4u64;
 const OTHER_VALUE: u64 = 9u64;
 machine build(builder: @mutable BuildPlan) {
-    let matches: bool = BUILD_LIMIT == 4u64 && OTHER_VALUE == 9u64;
+    let matches: bool8 = BUILD_LIMIT == 4u64 && OTHER_VALUE == 9u64;
     transition matches {
         true -> named(builder),
         false -> wrong(builder),

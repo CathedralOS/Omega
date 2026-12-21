@@ -21,7 +21,7 @@ machine connect(
     reaches |authority|::Network + |authority|::NetworkInitiateContact + |authority|::NetworkSend + |process|::ProcessExit
 {
     let rejected: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram(@unconnected, "unconnected");
-    let invalid: bool = match rejected {
+    let invalid: bool8 = match rejected {
         |net|::TransferOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::InvalidInput,
         |net|::TransferOutcome::Ok { .. } -> false
     };
@@ -35,7 +35,7 @@ machine connect(
 
 machine send_message(
     socket: |net|::DatagramSocket,
-    invalid: bool
+    invalid: bool8
 )
     blocks?
     reaches |authority|::Network + |authority|::NetworkSend + |process|::ProcessExit
@@ -44,12 +44,12 @@ machine send_message(
     payload[0] = 17;
     payload[16384] = 91;
     let oversized: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram(@socket, @payload[..]);
-    let refused: bool = match oversized {
+    let refused: bool8 = match oversized {
         |net|::TransferOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::BufferTooSmall,
         |net|::TransferOutcome::Ok { .. } -> false
     };
     let sent: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram(@socket, @payload[0..16385]);
-    let complete: bool = match sent {
+    let complete: bool8 = match sent {
         |net|::TransferOutcome::Ok { count } -> count == 16385,
         |net|::TransferOutcome::Error { .. } -> false
     };

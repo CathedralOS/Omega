@@ -3,14 +3,14 @@ data Pair [copy] {
     right: u64;
 }
 
-machine pick_scalar(choice: bool, first: @u64, second: @u64) -> u64 {
+machine pick_scalar(choice: bool8, first: @u64, second: @u64) -> u64 {
     match choice {
         true -> $first,
         false -> $second,
     }
 }
 
-machine pick_copy_record(choice: bool, first: @Pair, second: @Pair) -> Pair {
+machine pick_copy_record(choice: bool8, first: @Pair, second: @Pair) -> Pair {
     match choice {
         true -> $first,
         false -> $second,

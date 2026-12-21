@@ -37,13 +37,13 @@ use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg as console;
 use {system}/console_process/console_process.omg as cp;
 
-machine bytes_eq(a: @[u8], b: @[u8]) -> bool
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool8
 reaches none {
     transition a.length == b.length {
         true -> walk(a, b, a.length),
         false -> false
     }
-    machine walk(a: @[u8], b: @[u8], rem: u64) -> bool
+    machine walk(a: @[u8], b: @[u8], rem: u64) -> bool8
     requires a.length == b.length && rem <= a.length
     terminates by rem {
         transition rem > 0 {
@@ -100,7 +100,7 @@ terminates? {
 }
 
 // 1. Piped stdin + stdout interactive echo through /bin/cat.
-machine test_cat_pipe() -> bool
+machine test_cat_pipe() -> bool8
 blocks?
 reaches |launch_auth|::ProgramLaunch
 terminates? {
@@ -117,34 +117,34 @@ terminates? {
         |cp|::SpawnOutcome::Error { .. } -> false
     }
 
-    machine run_cat(child: |cp|::SpawnedChild) -> bool
+    machine run_cat(child: |cp|::SpawnedChild) -> bool8
     blocks?
     reaches none
     terminates? {
         // A live pipe with no data must return immediately. The small echo
         // fits in the pipe so we can check its final bytes after the child exits.
         let initial: |cp|::PipeTransferOutcome = blocks? |cp|::PipeProbe::available(@child.stdout);
-        let idle: bool = match initial { |cp|::PipeTransferOutcome::Ok { count } -> count == 0, _ -> false };
+        let idle: bool8 = match initial { |cp|::PipeTransferOutcome::Ok { count } -> count == 0, _ -> false };
         let wr: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::write_pipe(@child.stdin, "hello-pipe\n");
-        let ok_w: bool = match wr { |cp|::PipeTransferOutcome::Ok { count } -> count == 11, _ -> false };
+        let ok_w: bool8 = match wr { |cp|::PipeTransferOutcome::Ok { count } -> count == 11, _ -> false };
         _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
         let w: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
         let queued: |cp|::PipeTransferOutcome = blocks? |cp|::PipeProbe::available(@child.stdout);
-        let ready: bool = match queued { |cp|::PipeTransferOutcome::Ok { count } -> count == 11, _ -> false };
+        let ready: bool8 = match queued { |cp|::PipeTransferOutcome::Ok { count } -> count == 11, _ -> false };
         mutable buf: [u8; 64];
         let n: u64 = blocks? read_all_pipe(@child.stdout, @mutable buf[..]);
         let drained: |cp|::PipeTransferOutcome = blocks? |cp|::PipeProbe::available(@child.stdout);
-        let empty: bool = match drained { |cp|::PipeTransferOutcome::Ok { count } -> count == 0, _ -> false };
+        let empty: bool8 = match drained { |cp|::PipeTransferOutcome::Ok { count } -> count == 0, _ -> false };
         _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
         _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
-        let ok_exit: bool = match w {
+        let ok_exit: bool8 = match w {
             |cp|::WaitOutcome::Ok { status } -> match status {
                 |cp|::ExitStatus::Exited { code } -> code == 0,
                 _ -> false
             },
             _ -> false
         };
-        let ok_bytes: bool = match n <= 64 {
+        let ok_bytes: bool8 = match n <= 64 {
             true -> bytes_eq(@buf[0..n], "hello-pipe\n"),
             false -> false
         };
@@ -153,7 +153,7 @@ terminates? {
 }
 
 // 2. Explicit environment + working directory.
-machine test_env_and_cwd() -> bool
+machine test_env_and_cwd() -> bool8
 blocks?
 reaches |launch_auth|::ProgramLaunch
 terminates? {
@@ -165,20 +165,20 @@ terminates? {
         stderr: |cp|::StreamMode::Null,
     };
     let s1: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/usr/bin/printenv", @args_env[..], "", @env_list[..], cfg);
-    let ok1: bool = match s1 {
+    let ok1: bool8 = match s1 {
         |cp|::SpawnOutcome::Ok { child } -> blocks? check_stdout(child, "omega-42\n"),
         |cp|::SpawnOutcome::Error { .. } -> false
     };
     let args_pwd: [@[u8]; 0] = [];
     let empty_env: [@[u8]; 0] = [];
     let s2: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/bin/pwd", @args_pwd[..], "/tmp", @empty_env[..], cfg);
-    let ok2: bool = match s2 {
+    let ok2: bool8 = match s2 {
         |cp|::SpawnOutcome::Ok { child } -> blocks? check_stdout(child, "/tmp\n"),
         |cp|::SpawnOutcome::Error { .. } -> false
     };
     ok1 && ok2
 
-    machine check_stdout(child: |cp|::SpawnedChild, expect: @[u8]) -> bool
+    machine check_stdout(child: |cp|::SpawnedChild, expect: @[u8]) -> bool8
     blocks?
     reaches none
     terminates? {
@@ -188,14 +188,14 @@ terminates? {
         _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
         _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
         let w: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
-        let ok_exit: bool = match w {
+        let ok_exit: bool8 = match w {
             |cp|::WaitOutcome::Ok { status } -> match status {
                 |cp|::ExitStatus::Exited { code } -> code == 0,
                 _ -> false
             },
             _ -> false
         };
-        let ok_out: bool = match n <= 64 {
+        let ok_out: bool8 = match n <= 64 {
             true -> bytes_eq(@buf[0..n], expect),
             false -> false
         };
@@ -204,7 +204,7 @@ terminates? {
 }
 
 // 3. Live `try_wait` returns Running (linear handle returned), then `terminate` kills process group.
-machine test_try_wait_and_terminate() -> bool
+machine test_try_wait_and_terminate() -> bool8
 blocks?
 reaches |launch_auth|::ProgramLaunch {
     let args: [@[u8]; 1] = ["60"];
@@ -220,7 +220,7 @@ reaches |launch_auth|::ProgramLaunch {
         |cp|::SpawnOutcome::Error { .. } -> false
     }
 
-    machine poll_and_kill(spawned: |cp|::SpawnedChild) -> bool
+    machine poll_and_kill(spawned: |cp|::SpawnedChild) -> bool8
     blocks?
     reaches none {
         _ = |cp|::ConsoleProcessService::close_writer(spawned.stdin);
@@ -234,7 +234,7 @@ reaches |launch_auth|::ProgramLaunch {
         }
     }
 
-    machine do_kill(proc_h: |cp|::ChildProcess) -> bool
+    machine do_kill(proc_h: |cp|::ChildProcess) -> bool8
     blocks?
     reaches none {
         let res: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::terminate(proc_h);
@@ -249,14 +249,14 @@ reaches |launch_auth|::ProgramLaunch {
 }
 
 // 4. Negative twins: nonexistent executable -> NotFound; NUL in arg -> InvalidInput.
-machine test_negatives() -> bool
+machine test_negatives() -> bool8
 blocks?
 reaches |launch_auth|::ProgramLaunch {
     let args: [@[u8]; 0] = [];
     let env: [@[u8]; 0] = [];
     let cfg: |cp|::StdioConfig = |cp|::stdio_inherit();
     let s1: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/no/such/binary/cathedral", @args[..], "", @env[..], cfg);
-    let ok1: bool = match s1 {
+    let ok1: bool8 = match s1 {
         |cp|::SpawnOutcome::Error { kind } -> kind in |cp|::ProcessErrorKind::NotFound,
         |cp|::SpawnOutcome::Ok { child } -> {
             _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
@@ -269,7 +269,7 @@ reaches |launch_auth|::ProgramLaunch {
     let bad_arg: [u8; 3] = [97, 0, 98];
     let bad_args: [@[u8]; 1] = [@bad_arg[..]];
     let s2: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/bin/cat", @bad_args[..], "", @env[..], cfg);
-    let ok2: bool = match s2 {
+    let ok2: bool8 = match s2 {
         |cp|::SpawnOutcome::Error { kind } -> kind in |cp|::ProcessErrorKind::InvalidInput,
         |cp|::SpawnOutcome::Ok { child } -> {
             _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
@@ -282,7 +282,7 @@ reaches |launch_auth|::ProgramLaunch {
     ok1 && ok2
 }
 
-machine test_empty_launch(executable: @[u8], expect_missing: bool) -> bool
+machine test_empty_launch(executable: @[u8], expect_missing: bool8) -> bool8
 blocks?
 reaches |launch_auth|::ProgramLaunch {
     transition blocks? |cp|::ConsoleProcessService::spawn_empty(executable, "", |cp|::stdio_inherit()) {
@@ -306,12 +306,12 @@ public machine main()
 blocks?
 reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch
 terminates? {
-    let ok1: bool = blocks? test_cat_pipe();
-    let ok2: bool = blocks? test_env_and_cwd();
-    let ok3: bool = blocks? test_try_wait_and_terminate();
-    let ok4: bool = blocks? test_negatives();
-    let launched: bool = blocks? test_empty_launch("/bin/true", false);
-    let missing: bool = blocks? test_empty_launch("/no/such/binary/cathedral", true);
+    let ok1: bool8 = blocks? test_cat_pipe();
+    let ok2: bool8 = blocks? test_env_and_cwd();
+    let ok3: bool8 = blocks? test_try_wait_and_terminate();
+    let ok4: bool8 = blocks? test_negatives();
+    let launched: bool8 = blocks? test_empty_launch("/bin/true", false);
+    let missing: bool8 = blocks? test_empty_launch("/no/such/binary/cathedral", true);
     transition ok1 && ok2 && ok3 && ok4 && launched && missing {
         true -> {
             |console|::Console::write_line("linux-console-process ok");

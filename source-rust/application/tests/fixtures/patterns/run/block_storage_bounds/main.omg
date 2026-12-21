@@ -1,12 +1,12 @@
 data Stock { value: u32; }
 
-machine scalar(branch: bool) -> u32 {
+machine scalar(branch: bool8) -> u32 {
     mutable total: u32 = 4;
     let seen: u32 = match branch { true -> { total = 8; 0 }, false -> 1 };
     total + 1
 }
 
-machine field(branch: bool) -> u32 {
+machine field(branch: bool8) -> u32 {
     mutable stock: Stock = Stock { value: 3 };
     let seen: u32 = match branch { true -> { stock.value = 7; 1 }, false -> 0 };
     1 + stock.value
@@ -15,7 +15,7 @@ machine field(branch: bool) -> u32 {
 data Ticket [linear] { slot: u32; }
 machine carry(ticket: Ticket, copied: u32) -> Ticket { move ticket }
 
-machine select_ticket(ticket: Ticket, branch: bool) -> Ticket {
+machine select_ticket(ticket: Ticket, branch: bool8) -> Ticket {
     mutable updated_ticket: Ticket = ticket;
     let copied: u32 = updated_ticket.slot;
     carry(match branch {
@@ -24,7 +24,7 @@ machine select_ticket(ticket: Ticket, branch: bool) -> Ticket {
     }, copied)
 }
 
-machine nested(first: bool, second: bool) -> u32 {
+machine nested(first: bool8, second: bool8) -> u32 {
     mutable count: u32 = 4;
     let chosen: u32 = match first {
         true -> match second { true -> { count = 8; 0 }, false -> 1 },
@@ -33,7 +33,7 @@ machine nested(first: bool, second: bool) -> u32 {
     count + 1
 }
 
-machine nested_field(first: bool, second: bool) -> u32 {
+machine nested_field(first: bool8, second: bool8) -> u32 {
     mutable cell: Stock = Stock { value: 3 };
     let chosen: u32 = match first {
         true -> {
@@ -48,18 +48,18 @@ machine nested_field(first: bool, second: bool) -> u32 {
 // Reading the projected flag leaves the whole temporary to retire on its
 // selected arm. The markers record which subjects were constructed.
 data Flag { case On; case Off; }
-data Marker { retired: bool; }
+data Marker { retired: bool8; }
 data MarkedFlag<'m> dropped by retire_flag { flag: Flag; marker: @'m mutable Marker; }
 
 machine retire_flag<'m>(subject: MarkedFlag<'m>) {
     let { flag as _, marker } = move subject;
     marker.retired = true;
 }
-machine marked_flag<'m>(marker: @'m mutable Marker, first: bool) -> MarkedFlag<'m> {
+machine marked_flag<'m>(marker: @'m mutable Marker, first: bool8) -> MarkedFlag<'m> {
     let flag: Flag = match first { true -> Flag::On, false -> Flag::Off };
     MarkedFlag { flag: flag, marker: move marker }
 }
-machine nested_subjects(first: bool, second: bool) -> u32 {
+machine nested_subjects(first: bool8, second: bool8) -> u32 {
     mutable outer: Marker = Marker { retired: false };
     mutable inner: Marker = Marker { retired: false };
     mutable stored: u32 = 6;

@@ -497,8 +497,8 @@ machine stress_kernel(arena: @mutable LargeArena, entry_byte: u8, entry_narrow: 
         let cse_word_repeat: u64 = arena.words[{large_idx_a}] +% arena.words[{large_idx_b}];
         let cse_dbl_repeat: f64 = arena.doubles[{large_idx_a}] + arena.doubles[{large_idx_b}];
         let cse_flt_repeat: f32 = arena.floats[{large_idx_a}] + arena.floats[{large_idx_c}];
-        let eq_flag: bool = (ext_edge_b == 0u64) == false;
-        let ne_flag: bool = ext_edge_n != {cmp_const}u64;
+        let eq_flag: bool8 = (ext_edge_b == 0u64) == false;
+        let ne_flag: bool8 = ext_edge_n != {cmp_const}u64;
         let mode_val: DispatchMode = build_mode(
             iter & 3u64,
             word_0 ^ cse_word_repeat,
@@ -639,14 +639,14 @@ machine stress_kernel(arena: @mutable LargeArena, entry_byte: u8, entry_narrow: 
         }}
     }}
 
-    machine select_flag_bonus(eq_flag: bool, ne_flag: bool) -> u64 {{
+    machine select_flag_bonus(eq_flag: bool8, ne_flag: bool8) -> u64 {{
         transition eq_flag {{
             true -> select_ne_bonus(ne_flag),
             false -> 303u64
         }}
     }}
 
-    machine select_ne_bonus(ne_flag: bool) -> u64 {{
+    machine select_ne_bonus(ne_flag: bool8) -> u64 {{
         transition ne_flag {{
             true -> 101u64,
             false -> 202u64
@@ -1263,18 +1263,18 @@ machine run_spilled_fma(seed: u64) -> u64 reaches |trust|::ForeignCodeExecution 
     let exp_d_bits: u64 = |flt|::to_bits(expected_d);
     let r5_bits: u32 = |flt|::to_bits(r5);
     let exp_f_bits: u32 = |flt|::to_bits(expected_f);
-    let ok_d: bool = r4_bits == exp_d_bits;
-    let ok_f: bool = r5_bits == exp_f_bits;
+    let ok_d: bool8 = r4_bits == exp_d_bits;
+    let ok_f: bool8 = r5_bits == exp_f_bits;
     check_results(ok_d, ok_f, int_check)
 
-    machine check_results(ok_d: bool, ok_f: bool, int_check: u64) -> u64 {
+    machine check_results(ok_d: bool8, ok_f: bool8, int_check: u64) -> u64 {
         transition ok_d {
             true -> check_f32(ok_f, int_check),
             false -> 1u64
         }
     }
 
-    machine check_f32(ok_f: bool, int_check: u64) -> u64 {
+    machine check_f32(ok_f: bool8, int_check: u64) -> u64 {
         transition ok_f {
             true -> check_int(int_check),
             false -> 2u64

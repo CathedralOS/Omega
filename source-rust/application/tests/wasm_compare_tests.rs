@@ -316,7 +316,7 @@ data LinearToken [linear] {
 }
 
 machine fail() crashes Trap { crash Trap; }
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond { true -> ok(), false -> fail() }
     machine ok() {}
 }
@@ -642,7 +642,7 @@ use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/console/stderr.omg as errcon;
 
 machine fail() crashes Trap { crash Trap; }
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond { true -> ok(), false -> fail() }
     machine ok() {}
 }
@@ -789,7 +789,7 @@ use {system}/console/console.omg as con;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine fail() crashes Trap { crash Trap; }
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond { true -> ok(), false -> fail() }
     machine ok() {}
 }
@@ -1089,7 +1089,7 @@ trait Checks {
 }
 
 machine fail() reaches none crashes? Trap { crash Trap; }
-machine expect(cond: bool) reaches none crashes? Trap {
+machine expect(cond: bool8) reaches none crashes? Trap {
     transition cond { true -> ok(), false -> fail() }
     machine ok() {}
 }
@@ -1173,7 +1173,7 @@ data SplitWork<'slot> {
 }
 
 machine fail() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(cond: bool) reaches none crashes? Trap {
+machine expect(cond: bool8) reaches none crashes? Trap {
     transition cond { true -> ok(), false -> fail() }
     machine ok() {}
 }
@@ -1538,7 +1538,7 @@ machine build(builder: @mutable BuildPlan) {
 "#;
     let main = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 trait Checks { machine compute() crashes? Trap; }
-machine expect(ok: bool) crashes? Trap {
+machine expect(ok: bool8) crashes? Trap {
     transition ok { true -> done(), false -> fail() }
     machine done() {}
     machine fail() crashes Trap { crash Trap; }
@@ -1561,8 +1561,8 @@ machine wrapping_test() satisfies Checks::compute crashes? Trap {
     expect(odd(3, -1) == -8388608);
     expect(odd(1, 4294967297) == 131072);
 }
-machine ordered(a: i8, b: u64) -> bool { a < b && a <= b && !(b <= a) && !(b < a) && !(b == a) }
-machine same(a: i64, b: u64) -> bool { a == b }
+machine ordered(a: i8, b: u64) -> bool8 { a < b && a <= b && !(b <= a) && !(b < a) && !(b == a) }
+machine same(a: i64, b: u64) -> bool8 { a == b }
 machine comparison_test() satisfies Checks::compute crashes? Trap {
     expect(ordered(-1, 0));
     expect(ordered(127, 18446744073709551615));
@@ -1698,7 +1698,7 @@ use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/console/stderr.omg as errcon;
 
 machine fail() crashes Trap { crash Trap; }
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond { true -> ok(), false -> fail() }
     machine ok() {}
 }
@@ -1847,7 +1847,7 @@ trait Checks {
     machine check64() reaches |proc_auth|::StandardOutput crashes? Trap;
 }
 
-machine expect(ok: bool) crashes? Trap {
+machine expect(ok: bool8) crashes? Trap {
     transition ok { true -> done(), false -> fail() }
     machine done() {}
     machine fail() crashes Trap { crash Trap; }
@@ -1922,7 +1922,7 @@ machine build(builder: @mutable BuildPlan) {
 "#;
     let main64_free = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 trait Checks { machine compute64() crashes? Trap; }
-machine expect(ok: bool) crashes? Trap {
+machine expect(ok: bool8) crashes? Trap {
     transition ok { true -> done(), false -> fail() }
     machine done() {}
     machine fail() crashes Trap { crash Trap; }
@@ -1971,7 +1971,7 @@ use {system}/filesystem/platforms/wasm/wasm64_wasi/filesystem_impl.omg as w64fs;
 
 trait Checks { machine ptr_bounds() crashes? Trap; }
 
-machine expect(ok: bool) crashes? Trap {
+machine expect(ok: bool8) crashes? Trap {
     transition ok { true -> done(), false -> fail() }
     machine done() {}
     machine fail() crashes Trap { crash Trap; }
@@ -1980,35 +1980,35 @@ machine expect(ok: bool) crashes? Trap {
 machine run_ptr_bounds() satisfies Checks::ptr_bounds crashes? Trap {
     mutable stack_buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let stack_ptr: |w64|::Wasi32Pointer = |w64|::wasi64_check_ptr_u32(address_of(@stack_buf));
-    let stack_ok: bool = match stack_ptr {
+    let stack_ok: bool8 = match stack_ptr {
         |w64|::Wasi32Pointer::Valid { value } -> value >= 1024u32,
         |w64|::Wasi32Pointer::OutOfRange -> false
     };
     expect(stack_ok);
 
     let max_u32: |w64|::Wasi32Pointer = |w64|::wasi64_check_ptr_u32(4294967295u64 as address);
-    let max_ok: bool = match max_u32 {
+    let max_ok: bool8 = match max_u32 {
         |w64|::Wasi32Pointer::Valid { value } -> value == 4294967295u32,
         |w64|::Wasi32Pointer::OutOfRange -> false
     };
     expect(max_ok);
 
     let above_4gib: |w64|::Wasi32Pointer = |w64|::wasi64_check_ptr_u32(4294967296u64 as address);
-    let above_rejected: bool = match above_4gib {
+    let above_rejected: bool8 = match above_4gib {
         |w64|::Wasi32Pointer::Valid { .. } -> false,
         |w64|::Wasi32Pointer::OutOfRange -> true
     };
     expect(above_rejected);
 
     let null_ptr: |w64|::Wasi32Pointer = |w64|::wasi64_check_ptr_u32(0u64 as address);
-    let null_rejected: bool = match null_ptr {
+    let null_rejected: bool8 = match null_ptr {
         |w64|::Wasi32Pointer::Valid { .. } -> false,
         |w64|::Wasi32Pointer::OutOfRange -> true
     };
     expect(null_rejected);
 
     let fs_above: |w64fs|::Wasi64FsPtr32 = |w64fs|::wasi64_fs_check_ptr_u32(8589934592u64 as address);
-    let fs_rejected: bool = match fs_above {
+    let fs_rejected: bool8 = match fs_above {
         |w64fs|::Wasi64FsPtr32::Valid { .. } -> false,
         |w64fs|::Wasi64FsPtr32::OutOfRange -> true
     };

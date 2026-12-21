@@ -157,7 +157,7 @@ registers eax = seed
     ret;
 }
 
-machine verify_pressure(base: u64) -> bool
+machine verify_pressure(base: u64) -> bool8
 requires base <= 1000u64
 {
     let live_00: u64 = base + 101u64;
@@ -179,7 +179,7 @@ requires base <= 1000u64
     let second_call: u32 = clobber_callee_saved(10u32);
     let third_call: u32 = clobber_all_fourteen(100u32);
 
-    let values_intact: bool =
+    let values_intact: bool8 =
         live_00 == base + 101u64
         && live_01 == base + 202u64
         && live_02 == base + 303u64
@@ -195,7 +195,7 @@ requires base <= 1000u64
         && live_12 == base + 1313u64
         && live_13 == base + 1414u64;
 
-    let results_intact: bool =
+    let results_intact: bool8 =
         first_call == 0x820fedcc_u32
         && second_call == 0x2c405472_u32
         && third_call == 379u32;
@@ -272,14 +272,14 @@ registers ecx = count
     }
 }
 
-machine verify_flags_and_interleaving(alpha: u64, beta: u64, gamma: i64) -> bool
+machine verify_flags_and_interleaving(alpha: u64, beta: u64, gamma: i64) -> bool8
 requires alpha == 100u64 && beta == 200u64 && gamma == -50i64
 terminates?
 crashes? Trap
 {
-    let less_before: bool = alpha < beta;
-    let equal_before: bool = alpha == beta;
-    let negative_before: bool = gamma < 0i64;
+    let less_before: bool8 = alpha < beta;
+    let equal_before: bool8 = alpha == beta;
+    let negative_before: bool8 = gamma < 0i64;
 
     let zf_set_result: u32 = leave_zf_set(5u32);
     let product_live: u64 = alpha *! beta;
@@ -289,7 +289,7 @@ crashes? Trap
     let shifted_live: u64 = alpha <<! 3u64;
     let loop_result: u32 = accumulate_loop(10u32);
 
-    let after_checks: bool =
+    let after_checks: bool8 =
         less_before
         && !equal_before
         && negative_before
@@ -352,7 +352,7 @@ public machine main() crashes? Trap {
     let flags_second: u64 = snapshot_rflags();
 
     // Bit 1 of x86-64 RFLAGS is architecturally always 1.
-    let ok: bool =
+    let ok: bool8 =
         ((flags_first & 2u64) == 2u64)
         && ((flags_second & 2u64) == 2u64)
         && keep_0 == 0x1122334455667788u64
@@ -409,7 +409,7 @@ fn trapping_non_overflow_boundaries_and_in_trapping_domain_match_psi_and_native(
     let source = r#"
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-machine check_u8(max_val: u8, one: u8, zero: u8, shift_seven: u8) -> bool crashes? Trap {
+machine check_u8(max_val: u8, one: u8, zero: u8, shift_seven: u8) -> bool8 crashes? Trap {
     let trapped_max: u8 in |numeric_policy|::Trapping = max_val as + |numeric_policy|::Trapping;
     let trapped_one: u8 in |numeric_policy|::Trapping = one as + |numeric_policy|::Trapping;
     let sum_domain: u8 = ((trapped_max - one) + trapped_one) as - |numeric_policy|::Trapping;
@@ -430,7 +430,7 @@ machine check_u8(max_val: u8, one: u8, zero: u8, shift_seven: u8) -> bool crashe
         && (zero *! max_val) == 0u8
 }
 
-machine check_i8(min_val: i8, max_val: i8, one: i8, neg_one: i8) -> bool crashes? Trap {
+machine check_i8(min_val: i8, max_val: i8, one: i8, neg_one: i8) -> bool8 crashes? Trap {
     let trapped_min: i8 in |numeric_policy|::Trapping = min_val as + |numeric_policy|::Trapping;
     let trapped_max: i8 in |numeric_policy|::Trapping = max_val as + |numeric_policy|::Trapping;
     let trapped_neg_one: i8 in |numeric_policy|::Trapping = neg_one as + |numeric_policy|::Trapping;
@@ -450,14 +450,14 @@ machine check_i8(min_val: i8, max_val: i8, one: i8, neg_one: i8) -> bool crashes
         && (max_val *! neg_one) == -127i8
 }
 
-machine check_u16_i16(u_max: u16, i_min: i16, i_max: i16) -> bool crashes? Trap {
-    let u_ok: bool =
+machine check_u16_i16(u_max: u16, i_min: i16, i_max: i16) -> bool8 crashes? Trap {
+    let u_ok: bool8 =
         ((u_max -! 1u16) +! 1u16) == 65535u16
         && (1u16 <<! 15u16) == 32768u16
         && (u_max >>! 15u16) == 1u16
         && (u_max /! 255u16) == 257u16
         && (u_max %! 255u16) == 0u16;
-    let i_ok: bool =
+    let i_ok: bool8 =
         ((i_min +! 1i16) -! 1i16) == -32768i16
         && (i_max /! -1i16) == -32767i16
         && (-1i16 <<! 15u16) == -32768i16
@@ -466,15 +466,15 @@ machine check_u16_i16(u_max: u16, i_min: i16, i_max: i16) -> bool crashes? Trap 
     u_ok && i_ok
 }
 
-machine check_u32_i32(u_max: u32, i_min: i32, i_max: i32) -> bool crashes? Trap {
+machine check_u32_i32(u_max: u32, i_min: i32, i_max: i32) -> bool8 crashes? Trap {
     let trapped_u: u32 in |numeric_policy|::Trapping = u_max as + |numeric_policy|::Trapping;
     let trapped_i: i32 in |numeric_policy|::Trapping = i_min as + |numeric_policy|::Trapping;
-    let u_ok: bool =
+    let u_ok: bool8 =
         (((trapped_u - 1u32) + 1u32) as - |numeric_policy|::Trapping) == 4294967295u32
         && (1u32 <<! 31u32) == 2147483648u32
         && (u_max >>! 31u32) == 1u32
         && (65535u32 *! 65537u32) == 4294967295u32;
-    let i_ok: bool =
+    let i_ok: bool8 =
         (((trapped_i + 1i32) - 1i32) as - |numeric_policy|::Trapping) == -2147483648i32
         && (i_max /! -1i32) == -2147483647i32
         && (-1i32 <<! 31u32) == -2147483648i32
@@ -483,17 +483,17 @@ machine check_u32_i32(u_max: u32, i_min: i32, i_max: i32) -> bool crashes? Trap 
     u_ok && i_ok
 }
 
-machine check_u64_i64(u_max: u64, i_min: i64, i_max: i64) -> bool crashes? Trap {
+machine check_u64_i64(u_max: u64, i_min: i64, i_max: i64) -> bool8 crashes? Trap {
     let trapped_u: u64 in |numeric_policy|::Trapping = u_max as + |numeric_policy|::Trapping;
     let trapped_i: i64 in |numeric_policy|::Trapping = i_min as + |numeric_policy|::Trapping;
-    let u_ok: bool =
+    let u_ok: bool8 =
         (((trapped_u - 1u64) + 1u64) as - |numeric_policy|::Trapping) == 18446744073709551615u64
         && (1u64 <<! 63u64) == 9223372036854775808u64
         && (u_max >>! 63u64) == 1u64
         && (4294967295u64 *! 4294967297u64) == 18446744073709551615u64
         && (u_max /! 1u64) == 18446744073709551615u64
         && (u_max %! 1u64) == 0u64;
-    let i_ok: bool =
+    let i_ok: bool8 =
         (((trapped_i + 1i64) - 1i64) as - |numeric_policy|::Trapping) == -9223372036854775808i64
         && (i_max /! -1i64) == -9223372036854775807i64
         && (-1i64 <<! 63u64) == -9223372036854775808i64
@@ -504,7 +504,7 @@ machine check_u64_i64(u_max: u64, i_min: i64, i_max: i64) -> bool crashes? Trap 
     u_ok && i_ok
 }
 
-machine maybe_abort(should_abort: bool) -> u32 crashes? Abort {
+machine maybe_abort(should_abort: bool8) -> u32 crashes? Abort {
     transition should_abort {
         true -> fail(),
         false -> pass()
@@ -514,7 +514,7 @@ machine maybe_abort(should_abort: bool) -> u32 crashes? Abort {
 }
 
 public machine main() crashes? Trap crashes? Abort {
-    let ok: bool =
+    let ok: bool8 =
         check_u8(255u8, 1u8, 0u8, 7u8)
         && check_i8(-128i8, 127i8, 1i8, -1i8)
         && check_u16_i16(65535u16, -32768i16, 32767i16)

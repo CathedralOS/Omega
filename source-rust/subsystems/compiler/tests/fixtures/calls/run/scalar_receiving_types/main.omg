@@ -1,8 +1,8 @@
-// Expected exit: 0. Matching bool/u32 carriers survive calls and match joins.
+// Expected exit: 0. Matching bool8/u32 carriers survive calls and match joins.
 // Every returned value is observed; a wrong value traps instead of exiting 0.
 machine keep_number(value: u32) -> u32 { value }
-machine keep_bool(value: bool) -> bool { value }
-machine choose_number(flag: bool, value: u32) -> u32 {
+machine keep_bool(value: bool8) -> bool8 { value }
+machine choose_number(flag: bool8, value: u32) -> u32 {
     match flag { true -> value, false -> 0 }
 }
 machine main() crashes? Trap {

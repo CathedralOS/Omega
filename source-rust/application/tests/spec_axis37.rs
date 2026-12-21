@@ -37,7 +37,7 @@ public data Reader<'source, some State> {
     state: @'source mutable State;
     read: Read<State>;
 }
-public machine read_pair(left: @mutable Reader<some State>, right: @mutable Reader) -> bool {
+public machine read_pair(left: @mutable Reader<some State>, right: @mutable Reader) -> bool8 {
     let read: Read<State> = left.read;
     let first: u8 = (read)(left.state);
     let second: u8 = (right.read)(right.state);

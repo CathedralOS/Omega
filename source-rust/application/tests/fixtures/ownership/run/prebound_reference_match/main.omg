@@ -4,7 +4,7 @@ data Ticket { number: i32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
 machine verify(ticket: @Ticket) -> i32 { ticket.number }
-machine through_join(choice: bool, incoming: @Ticket) -> i32 {
+machine through_join(choice: bool8, incoming: @Ticket) -> i32 {
     let retained: @Ticket = incoming;
     let joined: @Ticket = match choice { true -> retained, _ -> retained };
     verify(joined)

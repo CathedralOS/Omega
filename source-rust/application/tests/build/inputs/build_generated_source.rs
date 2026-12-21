@@ -206,7 +206,7 @@ fn a_build_overload_requires_only_its_selected_body_imports() {
         project.path().join("choices.omg"),
         r#"use future.omg;
 public machine choose(value: u8) -> u32 { 7u32 }
-public machine choose(value: bool) -> u32 { |future|::read() }"#,
+public machine choose(value: bool8) -> u32 { |future|::read() }"#,
     )
     .unwrap();
     for (argument, reason) in [

@@ -76,7 +76,7 @@ terminates? {
     }
 }
 
-machine run_cmd_echo(cmd_expr: @[u8], env_list: @[@[u8]]) -> bool
+machine run_cmd_echo(cmd_expr: @[u8], env_list: @[@[u8]]) -> bool8
 blocks?
 reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch
 terminates? {
@@ -92,12 +92,12 @@ terminates? {
         |cp|::SpawnOutcome::Error { .. } -> false
     }
 
-    machine capture(child: |cp|::SpawnedChild) -> bool
+    machine capture(child: |cp|::SpawnedChild) -> bool8
     blocks?
     reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch
     terminates? {
         let configured: |cp|::ProcessUnitOutcome = |cp|::ConsoleProcessService::set_writer_nonblocking(@child.stdin);
-        let sent: bool = match configured {
+        let sent: bool8 = match configured {
             |cp|::ProcessUnitOutcome::Ok -> match blocks? |cp|::ConsoleProcessService::write_pipe_nonblocking(@child.stdin, "ok\r\n") {
                 |cp|::PipeTransferOutcome::Ok { count } -> count == 4,
                 _ -> false
@@ -111,7 +111,7 @@ terminates? {
         _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
         _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
         let w: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
-        let ok_exit: bool = match w {
+        let ok_exit: bool8 = match w {
             |cp|::WaitOutcome::Ok { status } -> match status {
                 |cp|::ExitStatus::Exited { code } -> code == 0,
                 _ -> false
@@ -133,9 +133,9 @@ blocks?
 reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch
 terminates? {
     let env_custom: [@[u8]; 1] = ["CATHEDRAL_TEST_VAR=omega-42"];
-    let ok1: bool = blocks? run_cmd_echo("set /p input= && echo %CATHEDRAL_TEST_VAR%^|%TEMP%", @env_custom[..]);
+    let ok1: bool8 = blocks? run_cmd_echo("set /p input= && echo %CATHEDRAL_TEST_VAR%^|%TEMP%", @env_custom[..]);
     let env_override: [@[u8]; 1] = ["TEMP=omega-custom-temp"];
-    let ok2: bool = blocks? run_cmd_echo("set /p input= && echo %TEMP%", @env_override[..]);
+    let ok2: bool8 = blocks? run_cmd_echo("set /p input= && echo %TEMP%", @env_override[..]);
     transition ok1 && ok2 {
         true -> {
             |proc_exit|::ProcessExit::exit_process(0);

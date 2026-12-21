@@ -87,7 +87,7 @@ fn placed_swap_and_take_are_independent_permissions() {
     mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
     let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
     let displaced: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });
-    let correct: bool = displaced.guard == 101 && value.number.guard == 202;
+    let correct: bool8 = displaced.guard == 101 && value.number.guard == 202;
     drop_token(displaced);
     let Value { number as installed } = move value;
     drop_token(installed);
@@ -183,7 +183,7 @@ machine main() crashes? Trap {
     let original: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);
     |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });
     let displaced: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 43, guard: 303 });
-    let observed: bool = original.id == 17 && original.guard == 101
+    let observed: bool8 = original.id == 17 && original.guard == 101
         && displaced.id == 29 && displaced.guard == 202
         && value.number.id == 43 && value.number.guard == 303;
     consume_token(original);
@@ -304,7 +304,7 @@ machine main() crashes? Trap {
     |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.first, Token { id: 44, guard: 444 });
     let swapped_first: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.first, Token { id: 55, guard: 555 });
     let Pair { first as final_first, second as final_second } = move pair;
-    let ok: bool = taken_first.id == 11 && taken_first.guard == 111
+    let ok: bool8 = taken_first.id == 11 && taken_first.guard == 111
         && swapped_second.id == 22 && swapped_second.guard == 222
         && swapped_first.id == 44 && swapped_first.guard == 444
         && final_first.id == 55 && final_first.guard == 555
@@ -398,7 +398,7 @@ machine main() crashes? Trap {
     let Pair { tokens } = move pair;
     let final0: Token = move tokens[0];
     let final1: Token = move tokens[1];
-    let ok: bool = taken0.id == 17 && taken0.guard == 101
+    let ok: bool8 = taken0.id == 17 && taken0.guard == 101
         && swapped1.id == 31 && swapped1.guard == 202
         && final0.id == 53 && final0.guard == 404
         && final1.id == 47 && final1.guard == 303;
@@ -424,7 +424,7 @@ fn placed_linear_transfers_restore_the_runtime_selected_element() {
     let Pair { tokens } = move pair;
     let a: Token = move tokens[0];
     let b: Token = move tokens[1];
-    let correct: bool = taken.id == wanted && taken.guard == guard && swapped.id == 47 && swapped.guard == 303 && ((index == 0u64 && a.id == 53 && a.guard == 404 && b.id == 31 && b.guard == 202)
+    let correct: bool8 = taken.id == wanted && taken.guard == guard && swapped.id == 47 && swapped.guard == 303 && ((index == 0u64 && a.id == 53 && a.guard == 404 && b.id == 31 && b.guard == 202)
         || (index == 1u64 && b.id == 53 && b.guard == 404 && a.id == 17 && a.guard == 101));
     consume_token(taken);
     consume_token(swapped); consume_token(a); consume_token(b);

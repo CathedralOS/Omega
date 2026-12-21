@@ -1,18 +1,18 @@
 data Counter { value: u64; }
-data Update<State> = machine(state: @mutable State, seed: @u64, first: u64, second: u64, third: u64, fourth: u64, fifth: u64, sixth: u64, seventh: u64, eighth: u64, ninth: u64, last: u64) -> bool reaches none;
+data Update<State> = machine(state: @mutable State, seed: @u64, first: u64, second: u64, third: u64, fourth: u64, fifth: u64, sixth: u64, seventh: u64, eighth: u64, ninth: u64, last: u64) -> bool8 reaches none;
 data Task<'a, some State> { state: @'a mutable State; update: Update<State>; }
 
-machine update_counter(state: @mutable Counter, seed: @u64, first: u64, second: u64, third: u64, fourth: u64, fifth: u64, sixth: u64, seventh: u64, eighth: u64, ninth: u64, last: u64) -> bool reaches none {
+machine update_counter(state: @mutable Counter, seed: @u64, first: u64, second: u64, third: u64, fourth: u64, fifth: u64, sixth: u64, seventh: u64, eighth: u64, ninth: u64, last: u64) -> bool8 reaches none {
     let previous: u64 = state.value;
     state.value = last;
     previous == first && $seed == 101 && second == 2 && third == 3 && fourth == 4
         && fifth == 5 && sixth == 6 && seventh == 7 && eighth == 8 && ninth == 9
 }
 
-machine invoke(task: @mutable Task<some State>, seed: @u64, initial: u64, middle: u64, final_value: u64) -> bool {
+machine invoke(task: @mutable Task<some State>, seed: @u64, initial: u64, middle: u64, final_value: u64) -> bool8 {
     let operation: Update<State> = task.update;
-    let before: bool = (operation)(task.state, seed, initial, 2, 3, 4, 5, 6, 7, 8, 9, middle);
-    let after: bool = (operation)(task.state, seed, middle, 2, 3, 4, 5, 6, 7, 8, 9, final_value);
+    let before: bool8 = (operation)(task.state, seed, initial, 2, 3, 4, 5, 6, 7, 8, 9, middle);
+    let after: bool8 = (operation)(task.state, seed, middle, 2, 3, 4, 5, 6, 7, 8, 9, final_value);
     before && after && $seed == 101
 }
 
@@ -20,7 +20,7 @@ machine main() crashes? Trap {
     mutable counter: Counter = Counter { value: 11 };
     let seed: u64 = 101;
     mutable task: Task = Task { state: @mutable counter, update: update_counter };
-    let valid: bool = invoke(@mutable task, @seed, 11, 23, 47);
+    let valid: bool8 = invoke(@mutable task, @seed, 11, 23, 47);
     transition valid && counter.value == 47 && seed == 101 {
         true -> done(),
         false -> wrong()

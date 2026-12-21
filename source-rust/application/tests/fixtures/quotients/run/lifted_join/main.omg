@@ -63,7 +63,7 @@ machine lifted(value: EquivalenceClass) -> i32 {
     Quotient::lift::<representative, representative_respects>(value, 3i32)
 }
 
-machine observe(left: EquivalenceClass, right: EquivalenceClass, flag: bool) -> i32 {
+machine observe(left: EquivalenceClass, right: EquivalenceClass, flag: bool8) -> i32 {
     let chosen: EquivalenceClass = match flag { true -> left, false -> right };
     lifted(chosen)
 }

@@ -46,7 +46,7 @@ machine check_views(
     left: f64,
     right: f64,
     offset: f64
-) -> bool
+) -> bool8
     requires text[5] == 0 && path[1] == 0
 {
     let count: u64 = Host::length(text);
@@ -71,7 +71,7 @@ machine nested(
 ) -> u64 {
     let c_string: [u8; 6] in CString = [79, 109, 101, 103, 97, 0] as + CString;
     let path: [u8; 2] in Path = [47, 0] as + Path;
-    let valid: bool = check_views(@c_string, @path, 0, 3.0, 5.0, -2.0);
+    let valid: bool8 = check_views(@c_string, @path, 0, 3.0, 5.0, -2.0);
     let observed: u64 = Host::witness(first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth);
     transition valid {
         true -> accepted(observed),

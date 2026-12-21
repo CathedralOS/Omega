@@ -78,8 +78,8 @@ public machine main()
         true -> {
             send_test(@window);
             // Waiting twice must leave the first queued message intact.
-            let ready: bool = blocks? |api|::WindowHost::wait(@window) && blocks? |api|::WindowHost::wait(@window);
-            let correct: bool = ready && drain(@mutable window, 0, 256);
+            let ready: bool8 = blocks? |api|::WindowHost::wait(@window) && blocks? |api|::WindowHost::wait(@window);
+            let correct: bool8 = ready && drain(@mutable window, 0, 256);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 {
                 true -> {},
@@ -98,7 +98,7 @@ machine drain(
     window: @mutable |api|::Window,
     found: u32,
     remaining: u32
-) -> bool
+) -> bool8
     terminates? {
     mutable event: |api|::Event;
     event.input.click_count = 2;

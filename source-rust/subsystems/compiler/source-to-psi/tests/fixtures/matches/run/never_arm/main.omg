@@ -14,8 +14,8 @@ machine done() {
 }
 
 machine choose(
-    flag: bool
-) -> bool
+    flag: bool8
+) -> bool8
     crashes? Trap
 {
     match flag {
@@ -34,7 +34,7 @@ machine choose(
 }
 
 machine main(
-) -> bool
+) -> bool8
     crashes? Trap
 {
     choose(true)

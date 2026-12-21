@@ -62,7 +62,7 @@ machine remaining(
     prefix: @[u8],
     whole: @[u8],
     position: u64
-) -> bool
+) -> bool8
     requires position <= prefix.length
     requires position <= whole.length
 {
@@ -83,20 +83,20 @@ public machine check()
     crashes? Trap
 {
     let bytes: [u8; 3] = [5, 6, 8];
-    let proper: bool = remaining(@bytes[..2], @bytes[..], 1);
-    let swapped: bool = remaining(@bytes[..], @bytes[..2], 1);
-    let both: bool = full_check(@bytes[..], @bytes[..2], 1) == 4
+    let proper: bool8 = remaining(@bytes[..2], @bytes[..], 1);
+    let swapped: bool8 = remaining(@bytes[..], @bytes[..2], 1);
+    let both: bool8 = full_check(@bytes[..], @bytes[..2], 1) == 4
         && prefix_check(@bytes[..], @bytes[..2], 1) == 4;
-    let last: bool = full_check(@bytes[..], @bytes[..2], 2) == 10
+    let last: bool8 = full_check(@bytes[..], @bytes[..2], 2) == 10
         && prefix_check(@bytes[..], @bytes[..2], 2) == 0;
     mutable dest: [u8; 3] = [1, 2, 3];
     let inside: u64 = write_here(@mutable dest[..], @bytes[..2], 0);
     let outside: u64 = write_here(@mutable dest[..], @bytes[..2], 2);
-    let written: bool = dest[0] == 7 && dest[1] == 2 && dest[2] == 7;
+    let written: bool8 = dest[0] == 7 && dest[1] == 2 && dest[2] == 7;
     mutable control: [u8; 3] = [1, 2, 3];
     let allowed: u64 = write_other(@mutable control[..], @bytes[..2], 0);
     let skipped: u64 = write_other(@mutable control[..], @bytes[..2], 2);
-    let changed: bool = control[0] == 7 && control[1] == 2 && control[2] == 7;
+    let changed: bool8 = control[0] == 7 && control[1] == 2 && control[2] == 7;
     transition proper && !swapped && both && last && written && changed
         && inside == 2 && outside == 2 && allowed == 2 && skipped == 0 {
         true -> done(),

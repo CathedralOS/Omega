@@ -426,7 +426,7 @@ fn unsupported_wide_saturating_multiply_rejects_only_alpha_without_publishing_a_
 }
 
 const CONTROL_FLOW: &str = r#"
-machine expect(value: bool) crashes? Trap {
+machine expect(value: bool8) crashes? Trap {
     transition value {
         true -> {},
         false -> { crash Trap; }
@@ -471,8 +471,8 @@ machine alternating() -> u64 {
 }
 
 machine widen(value: i8) -> i64 { value as i64 }
-machine below(value: i8, limit: i16) -> bool { value < limit }
-machine negate(value: bool) -> bool { !value }
+machine below(value: i8, limit: i16) -> bool8 { value < limit }
+machine negate(value: bool8) -> bool8 { !value }
 
 machine main() crashes? Trap {
     mutable signed: i8 = 127i8;
@@ -515,7 +515,7 @@ machine main() crashes? Trap {
 "#;
 
 const INTENTIONAL_TRAP: &str = r#"
-machine below(value: i8, limit: i16) -> bool {
+machine below(value: i8, limit: i16) -> bool8 {
     value < limit
 }
 
@@ -533,7 +533,7 @@ const IEEE_FLOAT_ARITHMETIC: &str = r#"
 use {omega}/language/core/float/float.omg as flt;
 use {omega}/language/core/float/float_operations.omg as fop;
 
-machine expect(value: bool) crashes? Trap {
+machine expect(value: bool8) crashes? Trap {
     transition value {
         true -> {},
         false -> { crash Trap; }
@@ -618,7 +618,7 @@ const IEEE_FLOAT_FMA: &str = r#"
 use {omega}/language/core/float/float.omg as flt;
 use {omega}/language/core/float/float_operations.omg as fop;
 
-machine expect(value: bool) crashes? Trap {
+machine expect(value: bool8) crashes? Trap {
     transition value {
         true -> {},
         false -> { crash Trap; }
@@ -664,7 +664,7 @@ machine main() crashes? Trap {
 "#;
 
 const WIDE_128_AND_SATURATING_ARITHMETIC: &str = r#"
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond {
         true -> {},
         false -> { crash Trap; }
@@ -738,7 +738,7 @@ data Entry [copy] {
     pair: Pair;
 }
 
-machine expect(value: bool) crashes? Trap {
+machine expect(value: bool8) crashes? Trap {
     transition value {
         true -> {},
         false -> { crash Trap; }
@@ -752,7 +752,7 @@ machine eval_entry(entry: @Entry) -> u64 {
     }
 }
 
-machine eval_entry_has_value(entry: @Entry) -> bool {
+machine eval_entry_has_value(entry: @Entry) -> bool8 {
     entry.status in Status::Value
 }
 
@@ -765,7 +765,7 @@ machine eval_slice(items: @[Status], idx: u64) -> u64
     }
 }
 
-machine eval_slice_has_value(items: @[Status], idx: u64) -> bool
+machine eval_slice_has_value(items: @[Status], idx: u64) -> bool8
     requires idx < items.length
 {
     items[idx] in Status::Value
@@ -858,7 +858,7 @@ public MetricsAccess satisfies |layout|::AccessPolicy {
     }
 }
 
-machine expect(value: bool) crashes? Trap {
+machine expect(value: bool8) crashes? Trap {
     transition value {
         true -> {},
         false -> { crash Trap; }
@@ -868,7 +868,7 @@ machine expect(value: bool) crashes? Trap {
 machine choose<'storage>(
     first: @'storage mutable MetricsStorage in Metrics::Placed,
     second: @'storage mutable MetricsStorage in Metrics::Placed,
-    pick_first: bool
+    pick_first: bool8
 ) -> @'storage mutable MetricsStorage in Metrics::Placed {
     transition pick_first {
         true -> first,
@@ -909,7 +909,7 @@ data Wide {
     z: u64;
 }
 
-machine expect(value: bool) crashes? Trap {
+machine expect(value: bool8) crashes? Trap {
     transition value {
         true -> {},
         false -> { crash Trap; }
@@ -973,18 +973,18 @@ data Shape {
     case Rect(w: u16, h: u16);
 }
 
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond {
         true -> {},
         false -> { crash Trap; }
     }
 }
 
-machine shape_area(is_circle: bool, a: u16, b: u16) -> u32 {
+machine shape_area(is_circle: bool8, a: u16, b: u16) -> u32 {
     transition is_circle {
         true -> {
             let s: Shape = Shape::Circle { radius: a as u32 };
-            let is_rect: bool = s in Shape::Rect;
+            let is_rect: bool8 = s in Shape::Rect;
             let bonus: u32 = match is_rect {
                 true -> 1u32,
                 false -> 0u32,
@@ -997,7 +997,7 @@ machine shape_area(is_circle: bool, a: u16, b: u16) -> u32 {
         },
         false -> {
             let s: Shape = Shape::Rect { w: a, h: b };
-            let is_rect: bool = s in Shape::Rect;
+            let is_rect: bool8 = s in Shape::Rect;
             let bonus: u32 = match is_rect {
                 true -> 1u32,
                 false -> 0u32,
@@ -1087,7 +1087,7 @@ data Shape {
     case Rect(w: u16, h: u16);
 }
 
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond {
         true -> {},
         false -> { crash Trap; }
@@ -1187,7 +1187,7 @@ machine shape_score(s: @Shape) -> u32 {
     area +% bonus
 }
 
-machine choose_point_score(flag: bool, a: @Point, b: @Point) -> u32 {
+machine choose_point_score(flag: bool8, a: @Point, b: @Point) -> u32 {
     let chosen: @Point = match flag {
         true -> a,
         false -> b
@@ -1195,7 +1195,7 @@ machine choose_point_score(flag: bool, a: @Point, b: @Point) -> u32 {
     score_point(chosen, 1u32)
 }
 
-machine choose_shape_score(is_circle: bool, a: u16, b: u16) -> u32 {
+machine choose_shape_score(is_circle: bool8, a: u16, b: u16) -> u32 {
     let s: Shape = match is_circle {
         true -> Shape::Circle { radius: a as u32 },
         false -> Shape::Rect { w: a, h: b }
@@ -1284,7 +1284,7 @@ data Shape {
     case Rect(w: u16, h: u16);
 }
 
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond {
         true -> {},
         false -> { crash Trap; }
@@ -1346,7 +1346,7 @@ machine sum_triple(t: Triple) -> u32 {
     t.p0.x +% t.p1.x +% t.p2.x +% (t.p0.y as u32) +% (t.p1.y as u32) +% (t.p2.y as u32)
 }
 
-machine make_shape(is_circle: bool, a: u16, b: u16) -> Shape {
+machine make_shape(is_circle: bool8, a: u16, b: u16) -> Shape {
     match is_circle {
         true -> Shape::Circle { radius: a as u32 },
         false -> Shape::Rect { w: a, h: b }
@@ -1360,7 +1360,7 @@ machine score_shape(s: Shape) -> u32 {
     }
 }
 
-machine pick_point_ref<'a>(first: bool, a: @'a Point, b: @'a Point) -> @'a Point {
+machine pick_point_ref<'a>(first: bool8, a: @'a Point, b: @'a Point) -> @'a Point {
     match first {
         true -> a,
         false -> b
@@ -1422,10 +1422,10 @@ data Counters {
     mid: u32;
     small: i16;
     tiny: i8;
-    flag: bool;
+    flag: bool8;
 }
 
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond {
         true -> {},
         false -> { crash Trap; }
@@ -1445,7 +1445,7 @@ machine add_u32_twice(v: @mutable u32, delta: u32) {
     add_u32(v, delta);
 }
 
-machine flip_bool(b: @mutable bool) {
+machine flip_bool(b: @mutable bool8) {
     $b = !$b;
 }
 
@@ -1457,14 +1457,14 @@ machine bump_i16(v: @mutable i16, delta: i16) {
     $v = $v +% delta;
 }
 
-machine pick_u32_ref<'a>(first: bool, a: @'a u32, b: @'a u32) -> @'a u32 {
+machine pick_u32_ref<'a>(first: bool8, a: @'a u32, b: @'a u32) -> @'a u32 {
     match first {
         true -> a,
         false -> b
     }
 }
 
-machine pick_mut_u32_and_bump(first: bool, a: @mutable u32, b: @mutable u32, delta: u32) {
+machine pick_mut_u32_and_bump(first: bool8, a: @mutable u32, b: @mutable u32, delta: u32) {
     let target: @mutable u32 = match first {
         true -> a,
         false -> b
@@ -1473,7 +1473,7 @@ machine pick_mut_u32_and_bump(first: bool, a: @mutable u32, b: @mutable u32, del
 }
 
 machine main() crashes? Trap {
-    // Borrowed scalar locals across signed/unsigned/bool widths (including negative i8/i16 sign-extension).
+    // Borrowed scalar locals across signed/unsigned/bool8 widths (including negative i8/i16 sign-extension).
     mutable x: u32 = 10u32;
     expect(read_u32(@x) == 10u32);
     add_u32(@mutable x, 7u32);
@@ -1491,7 +1491,7 @@ machine main() crashes? Trap {
     bump_i16(@mutable s16, -500i16);
     expect(s16 == -200i16);
 
-    mutable flag: bool = false;
+    mutable flag: bool8 = false;
     flip_bool(@mutable flag);
     expect(flag);
     flip_bool(@mutable flag);
@@ -1546,7 +1546,7 @@ data Table<'buf> {
     scratch: [u16; 4];
 }
 
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond {
         true -> {},
         false -> { crash Trap; }
@@ -1675,7 +1675,7 @@ data DispatchBox {
     bias: u64;
 }
 
-machine expect(value: bool) crashes? Trap {
+machine expect(value: bool8) crashes? Trap {
     transition value {
         true -> {},
         false -> { crash Trap; }
@@ -1769,7 +1769,7 @@ data Cells {
     i64c: AtomicI64;
 }
 
-machine expect(value: bool) crashes? Trap {
+machine expect(value: bool8) crashes? Trap {
     transition value {
         true -> {},
         false -> { crash Trap; }
@@ -1797,40 +1797,40 @@ machine main() crashes? Trap {
 
     // AtomicBool: store, swap, compare_exchange, compare_exchange_once (hit + miss), try_exchange_once.
     c.b.store(false, Publish);
-    let b_swapped: bool = c.b.swap(true, ReceivePublish);
-    let b_loaded_1: bool = c.b.load(Receive);
+    let b_swapped: bool8 = c.b.swap(true, ReceivePublish);
+    let b_loaded_1: bool8 = c.b.load(Receive);
     expect(!b_swapped && b_loaded_1);
 
-    let b_cas_1: |layout|::AtomicCompareExchangeOutcome<bool> =
+    let b_cas_1: |layout|::AtomicCompareExchangeOutcome<bool8> =
         c.b.compare_exchange(true, false, GlobalOrder, Receive);
-    let b_cas_hit: bool = match b_cas_1 {
+    let b_cas_hit: bool8 = match b_cas_1 {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false
     };
-    let b_loaded_2: bool = c.b.load(Receive);
+    let b_loaded_2: bool8 = c.b.load(Receive);
     expect(b_cas_hit && !b_loaded_2);
 
-    let b_cas_2: |layout|::AtomicCompareExchangeOutcome<bool> =
+    let b_cas_2: |layout|::AtomicCompareExchangeOutcome<bool8> =
         c.b.compare_exchange(true, true, GlobalOrder, Receive);
-    let b_cas_miss: bool = match b_cas_2 {
+    let b_cas_miss: bool8 = match b_cas_2 {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> !observed
     };
     expect(b_cas_miss);
 
-    let b_once_1: |layout|::AtomicCompareExchangeOnceOutcome<bool> =
+    let b_once_1: |layout|::AtomicCompareExchangeOnceOutcome<bool8> =
         c.b.compare_exchange_once(false, true, ReceivePublish, Receive);
-    let b_once_hit: bool = match b_once_1 {
+    let b_once_hit: bool8 = match b_once_1 {
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> false,
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> false
     };
-    let b_loaded_3: bool = c.b.load(Receive);
+    let b_loaded_3: bool8 = c.b.load(Receive);
     expect(b_once_hit && b_loaded_3);
 
-    let b_once_2: |layout|::AtomicCompareExchangeOnceOutcome<bool> =
+    let b_once_2: |layout|::AtomicCompareExchangeOnceOutcome<bool8> =
         c.b.compare_exchange_once(false, false, ReceivePublish, Receive);
-    let b_once_miss: bool = match b_once_2 {
+    let b_once_miss: bool8 = match b_once_2 {
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> false,
         |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> observed,
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> false

@@ -26,8 +26,8 @@ public machine main()
     blocks?
     reaches |random|::Random + |proc_exit|::ProcessExit {
     mutable bytes: [u8; 5] = [0, 0, 0, 255, 0];
-    let ok: bool = blocks? |random|::fill(@mutable bytes[0..2]);
-    let failed: bool = blocks? |random|::fill(@mutable bytes[2..5]);
+    let ok: bool8 = blocks? |random|::fill(@mutable bytes[0..2]);
+    let failed: bool8 = blocks? |random|::fill(@mutable bytes[2..5]);
     transition ok && !failed && bytes[0] == 42 && bytes[1] == 42 && bytes[2] == 42 && bytes[3] == 255 && bytes[4] == 0 {
         true -> |proc_exit|::ProcessExit::exit_process(0),
         false -> |proc_exit|::ProcessExit::exit_process(1)

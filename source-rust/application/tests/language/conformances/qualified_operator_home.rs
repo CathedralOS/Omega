@@ -132,7 +132,7 @@ public machine + Span::add_distance(
 }
 "#;
     let comparison_operator = r#"
-public machine > Positive::greater(left: u32 in Positive, right: u32) -> bool {
+public machine > Positive::greater(left: u32 in Positive, right: u32) -> bool8 {
     (left as -Positive) > right
 }
 "#;

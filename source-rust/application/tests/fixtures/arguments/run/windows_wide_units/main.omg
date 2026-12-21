@@ -1,7 +1,7 @@
 use {system}/arguments/platforms/windows/arguments.omg as parser;
 use {system}/arguments/arguments.omg;
 
-machine require(condition: bool) crashes? Trap {
+machine require(condition: bool8) crashes? Trap {
     transition condition { true -> {}, false -> { crash Trap; } }
 }
 

@@ -513,7 +513,7 @@ public NoopBootConsole satisfies BootConsoleProtocol {{
 
 machine inspect_console_out(
     con_extent: @|extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiConsoleOutTableExtent
-) -> bool {{
+) -> bool8 {{
     transition |table_views|::view_console_out_table(con_extent) {{
         |layout|::AccessOutcome::Ready {{ view }} -> (view.output_string != 0),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
@@ -522,7 +522,7 @@ machine inspect_console_out(
 
 machine inspect_runtime_services(
     rt_extent: @|extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiRuntimeServicesTableExtent
-) -> bool {{
+) -> bool8 {{
     transition |table_views|::view_runtime_services_table(rt_extent) {{
         |layout|::AccessOutcome::Ready {{ view }} -> (view.set_virtual_address_map != 0),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
@@ -531,7 +531,7 @@ machine inspect_runtime_services(
 
 machine inspect_post_exit_runtime_services(
     rt_extent: @|extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRuntimeServicesTableExtent
-) -> bool {{
+) -> bool8 {{
     transition |handoff|::view_post_exit_runtime_services_table(rt_extent) {{
         |layout|::AccessOutcome::Ready {{ view }} -> (view.set_virtual_address_map != 0),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
@@ -583,7 +583,7 @@ terminates?
     // up to one-shot linear SetVirtualAddressMap.
     let post_rt_extent: |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRuntimeServicesTableExtent =
         extract_post_exit_rt(@runtime, system_table);
-    let _post_rt_ok: bool = inspect_post_exit_runtime_services(@post_rt_extent);
+    let _post_rt_ok: bool8 = inspect_post_exit_runtime_services(@post_rt_extent);
     let map_size: u64 = snapshot.map_size;
     let desc_size: u64 = snapshot.descriptor_size;
     let desc_ver: u32 = snapshot.descriptor_version;
@@ -677,8 +677,8 @@ terminates?
             |table_views|::console_out_extent(@session, system_table);
         let rt_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiRuntimeServicesTableExtent =
             |table_views|::runtime_services_extent(@session, system_table);
-        let _con_ok: bool = inspect_console_out(@con_extent);
-        let _rt_ok: bool = inspect_runtime_services(@rt_extent);
+        let _con_ok: bool8 = inspect_console_out(@con_extent);
+        let _rt_ok: bool8 = inspect_runtime_services(@rt_extent);
         |table_views|::EfiSystemTableExtents::release_console_out_extent(con_extent);
         |table_views|::EfiSystemTableExtents::release_runtime_services_extent(rt_extent);
 
@@ -1330,7 +1330,7 @@ crashes? Trap crashes? Abort
             base: system_table.boot_services as address,
             length: |tables|::EFI_BOOT_SERVICES_TABLE_BYTES,
         }}) as + |extent|::Extent::Granted;
-    let _ok: bool = forge_view(@raw_extent);
+    let _ok: bool8 = forge_view(@raw_extent);
     let raw: |extent|::Extent = raw_extent as - |extent|::Extent::Granted;
     let {{ base, length }} = raw;
     let _b: address = base;
@@ -1339,7 +1339,7 @@ crashes? Trap crashes? Abort
 
     machine forge_view(
         raw_extent: @|extent|::Extent in |extent|::Extent::Granted
-    ) -> bool {{
+    ) -> bool8 {{
         transition |access|::view_extent::<
             |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable,
             |table_views|::EfiFirmwareTableRole

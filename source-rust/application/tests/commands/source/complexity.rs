@@ -1077,10 +1077,10 @@ fn deep_shared_calls_keep_a_single_budget_and_a_hard_nesting_limit() {
     let scratch = TemporaryDirectory::create("bounded-nesting", false).unwrap();
     let root = scratch.path();
     fs::copy(Path::new(FIXTURE).join("build.omg"), root.join("build.omg")).unwrap();
-    let mut source = String::from("machine layer_0(flag: bool) -> bool { flag }\n");
+    let mut source = String::from("machine layer_0(flag: bool8) -> bool8 { flag }\n");
     for depth in 1..=192 {
         let previous = depth - 1;
-        writeln!(source,"machine layer_{depth}(flag: bool) -> bool {{ transition flag {{ true -> layer_{previous}(!flag), _ -> layer_{previous}(flag) }} }}").unwrap();
+        writeln!(source,"machine layer_{depth}(flag: bool8) -> bool8 {{ transition flag {{ true -> layer_{previous}(!flag), _ -> layer_{previous}(flag) }} }}").unwrap();
     }
     source.push_str("machine main() { _ = layer_192(false); }\n");
     fs::write(root.join("main.omg"), source).unwrap();

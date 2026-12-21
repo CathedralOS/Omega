@@ -207,7 +207,7 @@ fn structural_only_join_snapshots_keep_every_distinct_arrival() {
     }
     let source = r#"
             data Cell [copy] requires value <= 2u8 { value: u8; }
-            public machine main(flag: bool) -> u8
+            public machine main(flag: bool8) -> u8
             ensures result == 1u8 || result == 2u8 {
                 let cell: Cell = match flag {
                     true -> Cell { value: 1u8 },
@@ -303,7 +303,7 @@ fn structural_join_snapshots_preserve_branch_local_call_postconditions() {
             public machine reading(x: u64) -> u64 ensures result >= 1000u64 {
                 match x >= 1000u64 { true -> x, false -> 1000u64 }
             }
-            public machine main(flag: bool, x: u64) -> u64 {
+            public machine main(flag: bool8, x: u64) -> u64 {
                 let carrier: Carrier = match flag {
                     true -> Carrier { total: reading(x), tag: 17u64 },
                     false -> Carrier { total: reading(x), tag: 29u64 }
@@ -589,11 +589,11 @@ fn conjunction_guard_keeps_each_decided_callee_guarantee_across_its_result_join(
     // Each test is a call whose Boolean result cannot cross the join that
     // collects the chain's result; only what the result implies can.
     let source = r#"
-            public machine positive(x: u64) -> bool
+            public machine positive(x: u64) -> bool8
             ensures !result || x >= 1u64 { transition x >= 1u64 { true -> true, false -> false } }
-            public machine low(x: u64) -> bool
+            public machine low(x: u64) -> bool8
             ensures !result || x >= 10u64 { transition x >= 10u64 { true -> true, false -> false } }
-            public machine high(x: u64) -> bool
+            public machine high(x: u64) -> bool8
             ensures !result || x < 100u64 { transition x < 100u64 { true -> true, false -> false } }
             public machine within(x: u64) -> u64
             requires x >= 10u64 && x < 100u64 { x }
@@ -794,7 +794,7 @@ fn single_arrival_domain_drop_keeps_parameter_identity_after_predecessor_join_we
         terminates?
         {
             transition { _ -> digits(value, 1000000000000000000i64 as + |numeric_policy|::Wrapping, false) }
-            machine digits(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool)
+            machine digits(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool8)
             terminates?
             requires (divisor as - |numeric_policy|::Wrapping) >= 1
             {
@@ -810,7 +810,7 @@ fn single_arrival_domain_drop_keeps_parameter_identity_after_predecessor_join_we
             {
                 transition { _ -> advance(value % divisor, divisor, true) }
             }
-            machine advance(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool) terminates? {
+            machine advance(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool8) terminates? {
                 transition (divisor as - |numeric_policy|::Wrapping) >= 10 {
                     true -> digits(value, divisor / 10, started),
                     false -> done()
@@ -845,10 +845,10 @@ fn inline_match_preserves_interval_bounds_and_boolean_equality_guards() {
     let source = r#"
         public machine prefix_and_bool_eq(
             edge: @[u8],
-            has_top: bool,
+            has_top: bool8,
             suffix_len: u32,
-            row_odd: bool,
-            col_odd: bool,
+            row_odd: bool8,
+            col_odd: bool8,
             comps: u64
         ) -> u64
         requires edge.length >= 4u64 && (comps == 1u64 || comps == 3u64 || comps == 4u64)
@@ -920,7 +920,7 @@ fn sequential_match_refutes_contradictory_disjunction_arms_without_assumption_sh
             cues_off: u64,
             cues_end: u64,
             seek_cues_rel: u64,
-            has_seek_cues: bool
+            has_seek_cues: bool8
         ) -> u64
         requires seg_start <= seg_end && seg_end <= src_len && src_len <= 1073741824u64
         terminates? {
@@ -958,7 +958,7 @@ fn sequential_match_refutes_contradictory_disjunction_arms_without_assumption_sh
             cues_off: u64,
             cues_end: u64,
             seek_cues_rel: u64,
-            has_seek_cues: bool
+            has_seek_cues: bool8
         ) -> u64
         requires seg_start <= seg_end && seg_end <= src_len && src_len <= 1073741824u64
         terminates? {
@@ -990,7 +990,7 @@ fn disjoint_contradiction_discharges_join_arrival_with_negative_twin() {
     // variable disjoint from `x`, so the arrival to `done` with `x = 10` is
     // unreachable and still proves `result <= 3` after the join.
     let positive_source = r#"
-        public machine disjoint_join(x: u64, k: u64, flag: bool) -> u64
+        public machine disjoint_join(x: u64, k: u64, flag: bool8) -> u64
         requires x <= 3u64 && k <= 5u64
         ensures result <= 3u64
         terminates? {
@@ -1015,7 +1015,7 @@ fn disjoint_contradiction_discharges_join_arrival_with_negative_twin() {
     // Negative twin: relaxing `requires k <= 5` to `k <= 6` makes `k > 5`
     // reachable, so `y = 10` can reach the join and `result <= 3` must reject.
     let negative_source = r#"
-        public machine disjoint_join(x: u64, k: u64, flag: bool) -> u64
+        public machine disjoint_join(x: u64, k: u64, flag: bool8) -> u64
         requires x <= 3u64 && k <= 6u64
         ensures result <= 3u64
         terminates? {
@@ -1050,7 +1050,7 @@ fn sequential_match_chain_stays_bounded() {
         terminates? {
             s
         }
-        machine helper_bool(src: @[u8], s: u64, e: u64) -> bool
+        machine helper_bool(src: @[u8], s: u64, e: u64) -> bool8
         requires s <= e && e <= src.length
         terminates? {
             true
@@ -1059,13 +1059,13 @@ fn sequential_match_chain_stays_bounded() {
         requires s < e && e <= src.length && steps < 32u64
         terminates? {
             let op_i: u64 = helper(src, s, e);
-            let has_op: bool = op_i > s && op_i < e - 1u64;
+            let has_op: bool8 = op_i > s && op_i < e - 1u64;
             let seg_e: u64 = match has_op { true -> op_i, _ -> e };
             let sr_in: u64 = helper(src, s, seg_e);
             let s_in: u64 = match sr_in >= s && sr_in <= seg_e { true -> sr_in, _ -> seg_e };
             let er_in: u64 = helper(src, s_in, seg_e);
             let e_in: u64 = match er_in >= s_in && er_in <= seg_e { true -> er_in, _ -> s_in };
-            let wrap2: bool = e_in > s_in && e_in <= src.length && e_in - s_in >= 2u64 && src[s_in] == 40u8 && src[e_in - 1u64] == 41u8 && helper_bool(src, s_in, e_in);
+            let wrap2: bool8 = e_in > s_in && e_in <= src.length && e_in - s_in >= 2u64 && src[s_in] == 40u8 && src[e_in - 1u64] == 41u8 && helper_bool(src, s_in, e_in);
             let ls_r: u64 = match wrap2 && s_in + 1u64 < e_in { true -> helper(src, s_in + 1u64, e_in - 1u64), _ -> s_in };
             let ls: u64 = match wrap2 && s_in + 1u64 < e_in && ls_r >= s_in + 1u64 && ls_r <= e_in - 1u64 { true -> ls_r, _ -> s_in };
             let le_r: u64 = match wrap2 && s_in + 1u64 < e_in && ls <= e_in - 1u64 { true -> helper(src, ls, e_in - 1u64), _ -> e_in };

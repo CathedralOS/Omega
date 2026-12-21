@@ -68,7 +68,7 @@ reaches |process_exit|::ProcessExit {
     store_i16(@mutable b[0..4], 1, 42);
     store_i32(@mutable c[0..4], 1, 99);
     store_f32(@mutable d[0..4], 1, 1.5);
-    let ok: bool =
+    let ok: bool8 =
         load_i16(@b[0..4], 1) == 42i16
         && load_i32(@c[0..4], 1) == 99i32
         && load_f32(@d[0..4], 1) == 1.5f32

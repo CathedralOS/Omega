@@ -10,7 +10,7 @@ data TestCell {
 }
 domain TestCell::TestStorage;
 
-machine exercise(reservation: |pages|::Reservation, stage: u32) -> bool
+machine exercise(reservation: |pages|::Reservation, stage: u32) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
@@ -25,7 +25,7 @@ machine exercise(reservation: |pages|::Reservation, stage: u32) -> bool
             mutable active: |pages|::Writable = move writable;
             mutable run: |runs|::Run<TestCell in TestCell::TestStorage, TestCell> in |runs|::Run::Live<TestCell in TestCell::TestStorage, TestCell> = |runs|::Run::initialize_zeroed::<TestCell in TestCell::TestStorage, TestCell>(move active.storage);
             let bytes: @mutable [TestCell] = |runs|::Run::as_mut_slice::<TestCell in TestCell::TestStorage, TestCell>(@mutable run);
-            let touched: bool = match bytes.length > 0 {
+            let touched: bool8 = match bytes.length > 0 {
                 true -> {
                     bytes[0].first = 73;
                     bytes[0].second = 41;
@@ -34,7 +34,7 @@ machine exercise(reservation: |pages|::Reservation, stage: u32) -> bool
                 false -> false
             };
             active.storage = |runs|::Run::retire_plain::<TestCell in TestCell::TestStorage, TestCell>(move run);
-            let valid: bool = touched && (active.storage.base as u64) == address_before && active.storage.length >= 4097;
+            let valid: bool8 = touched && (active.storage.base as u64) == address_before && active.storage.length >= 4097;
             let mode: |pages|::Protection = match stage {
                 3 -> |pages|::Protection::ReadOnly,
                 2 -> |pages|::Protection::NoAccess,
@@ -47,7 +47,7 @@ machine exercise(reservation: |pages|::Reservation, stage: u32) -> bool
                 |pages|::RetireResult::Returned { reservation as retained, applied } -> match valid && applied && stage > 0 {
                     true -> exercise(retained, stage - 1),
                     false -> {
-                        let released: bool = |pages|::release(retained);
+                        let released: bool8 = |pages|::release(retained);
                         released && stage == 0 && valid && applied
                     }
                 }
@@ -56,11 +56,11 @@ machine exercise(reservation: |pages|::Reservation, stage: u32) -> bool
     }
 }
 
-machine check() -> bool
+machine check() -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let refused: bool = match |pages|::reserve(0) {
+    let refused: bool8 = match |pages|::reserve(0) {
         |pages|::ReserveResult::Failed -> true,
         |pages|::ReserveResult::Ok { reservation } -> {
             _ = |pages|::release(reservation);
@@ -70,14 +70,14 @@ machine check() -> bool
     transition |pages|::reserve(4097) {
         |pages|::ReserveResult::Failed -> false,
         |pages|::ReserveResult::Ok { reservation } -> {
-            let passed: bool = exercise(reservation, 3);
+            let passed: bool8 = exercise(reservation, 3);
             refused && passed
         }
     }
 }
 
 
-machine ranges(reservation: |pages|::Reservation, unit: u64, stage: u32) -> bool
+machine ranges(reservation: |pages|::Reservation, unit: u64, stage: u32) -> bool8
     requires unit >= 4096 && unit <= 65536
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -106,7 +106,7 @@ machine ranges(reservation: |pages|::Reservation, unit: u64, stage: u32) -> bool
             mutable active: |pages|::Writable = move granted;
             mutable run: |runs|::Run<TestCell in TestCell::TestStorage, TestCell> in |runs|::Run::Live<TestCell in TestCell::TestStorage, TestCell> = |runs|::Run::initialize_zeroed::<TestCell in TestCell::TestStorage, TestCell>(move active.storage);
             let bytes: @mutable [TestCell] = |runs|::Run::as_mut_slice::<TestCell in TestCell::TestStorage, TestCell>(@mutable run);
-            let touched: bool = match bytes.length > 0 {
+            let touched: bool8 = match bytes.length > 0 {
                 true -> {
                     bytes[0].first = 73;
                     bytes[0].second = 41;
@@ -116,7 +116,7 @@ machine ranges(reservation: |pages|::Reservation, unit: u64, stage: u32) -> bool
             };
             active.storage = |runs|::Run::retire_plain::<TestCell in TestCell::TestStorage, TestCell>(move run);
             let selected: u64 = active.storage.base as u64;
-            let valid: bool = touched && stage <= 1 && selected >= origin && selected - origin == unit && active.storage.length == unit * 2;
+            let valid: bool8 = touched && stage <= 1 && selected >= origin && selected - origin == unit && active.storage.length == unit * 2;
             let mode: |pages|::Protection = match stage == 1 {
                 true -> |pages|::Protection::ReadOnly,
                 false -> |pages|::Protection::Decommit
@@ -126,11 +126,11 @@ machine ranges(reservation: |pages|::Reservation, unit: u64, stage: u32) -> bool
                     crash Trap;
                 },
                 |pages|::RetireResult::Returned { reservation as retained, applied } -> {
-                    let whole: bool = retained.region.base == origin && retained.region.length == unit * 4;
+                    let whole: bool8 = retained.region.base == origin && retained.region.length == unit * 4;
                     match valid && applied && whole && stage == 1 {
                         true -> ranges(retained, unit, 0),
                         false -> {
-                            let released: bool = |pages|::release(retained);
+                            let released: bool8 = |pages|::release(retained);
                             valid && applied && whole && released && stage == 0
                         }
                     }
@@ -140,7 +140,7 @@ machine ranges(reservation: |pages|::Reservation, unit: u64, stage: u32) -> bool
     }
 }
 
-machine check_ranges() -> bool
+machine check_ranges() -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {

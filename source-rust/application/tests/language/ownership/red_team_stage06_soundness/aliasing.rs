@@ -312,7 +312,7 @@ machine main() {
     // 22. Branch join borrows `a` or `b`, then caller mutates `a` while joined ref is live
     assert_evil_rejected(
         "branch_join_mutable_borrow_aliased_after_join",
-        r"machine attack(flag: bool) {
+        r"machine attack(flag: bool8) {
     mutable a: i64 = 1;
     mutable b: i64 = 2;
     let chosen: @mutable i64 = match flag {
@@ -431,7 +431,7 @@ machine main() crashes? Trap {
     // Branch join disjoint from third local
     assert_legal_twin(
         "legal_branch_join_disjoint_third_local",
-        r"machine pick_and_write(flag: bool) -> i64 {
+        r"machine pick_and_write(flag: bool8) -> i64 {
     mutable a: i64 = 1;
     mutable b: i64 = 2;
     mutable c: i64 = 3;

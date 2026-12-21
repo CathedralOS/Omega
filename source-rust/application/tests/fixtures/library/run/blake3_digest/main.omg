@@ -1,9 +1,9 @@
 use {omega}/language/core/cryptography/blake3.omg as blake3;
 use {omega}/language/core/math/nat.omg;
 
-machine eq32(a: @[u8; 32], b: @[u8; 32]) -> bool reaches none {
+machine eq32(a: @[u8; 32], b: @[u8; 32]) -> bool8 reaches none {
     walk(a, b, 0u64)
-    machine walk(a: @[u8; 32], b: @[u8; 32], idx: u64) -> bool
+    machine walk(a: @[u8; 32], b: @[u8; 32], idx: u64) -> bool8
     requires idx <= 32u64
     reaches none
     terminates by idx -> |nat|::Nat::IncreasingTo(32u64) {
@@ -12,7 +12,7 @@ machine eq32(a: @[u8; 32], b: @[u8; 32]) -> bool reaches none {
             _ -> (true)
         }
     }
-    machine step(a: @[u8; 32], b: @[u8; 32], idx: u64) -> bool
+    machine step(a: @[u8; 32], b: @[u8; 32], idx: u64) -> bool8
     requires idx < 32u64
     reaches none
     terminates by idx -> |nat|::Nat::IncreasingTo(32u64) {
@@ -44,7 +44,7 @@ machine feed_pattern(h: @mutable |blake3|::Hasher, total: u64) reaches none {
     machine done() reaches none {}
 }
 
-machine digests_hold() -> bool reaches none {
+machine digests_hold() -> bool8 reaches none {
     // 1. Empty message ("") -> af1349b9...
     let empty_in: [u8; 0] = [];
     let d_empty: [u8; 32] = |blake3|::hash_slice(@empty_in[..]);
