@@ -1,6 +1,4 @@
-// Field observation models, stable/external/atomic permission sets, and their wire-compatible encodings.
-
-use record_storage::{Record, RecordError, RecordReader, RecordWriter};
+// Field observation models and the operations each storage family permits.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum ObservationModel {
@@ -85,7 +83,9 @@ impl AtomicPermissions {
 }
 
 /// Independent ownership-aware operations offered by stable storage.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
+)]
 pub struct StablePermissions {
     pub read: bool,
     pub take: bool,
@@ -100,40 +100,15 @@ impl StablePermissions {
         (self.read || transfer, self.write || transfer)
     }
 
-    /// Keep the original read and write bytes for read/write-only fields.
-    pub const fn stored_flags(self) -> [u8; 2] {
-        [
-            self.read as u8 | (self.take as u8) << 1,
-            self.write as u8 | (self.swap as u8) << 1,
-        ]
-    }
-
-    pub const fn from_stored_flags(reads: u8, writes: u8) -> Option<Self> {
-        if reads > 3 || writes > 3 {
-            return None;
-        }
-        Some(Self {
-            read: reads & 1 != 0,
-            take: reads & 2 != 0,
-            write: writes & 1 != 0,
-            swap: writes & 2 != 0,
-        })
+    /// Field order shared by stable and region placement identities.
+    pub const fn bits(self) -> [bool; 4] {
+        [self.read, self.take, self.write, self.swap]
     }
 }
 
-impl Record for StablePermissions {
-    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
-        let [reads, writes] = self.stored_flags();
-        reads.write(output)?;
-        writes.write(output)
-    }
-    fn read<C>(input: &mut RecordReader<'_, C>) -> Result<Self, RecordError> {
-        Self::from_stored_flags(u8::read(input)?, u8::read(input)?)
-            .ok_or_else(|| input.error("unknown stable field operation"))
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
+)]
 pub struct AccessPermissions {
     pub read: bool,
     pub take: bool,
@@ -155,11 +130,6 @@ impl AccessPermissions {
             swap: self.swap,
         }
     }
-
-    /// Region and policy records already carry a separate take byte.
-    pub fn from_region_flags(read: bool, take: bool, writes: u8) -> Option<Self> {
-        StablePermissions::from_stored_flags(read as u8 | (take as u8) << 1, writes).map(Self::from)
-    }
 }
 
 impl From<StablePermissions> for AccessPermissions {
@@ -171,22 +141,6 @@ impl From<StablePermissions> for AccessPermissions {
             swap: value.swap,
             ..Self::default()
         }
-    }
-}
-
-impl Record for AccessPermissions {
-    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
-        self.read.write(output)?;
-        self.take.write(output)?;
-        self.ordinary().stored_flags()[1].write(output)?;
-        self.atomic.write(output)
-    }
-    fn read<C>(input: &mut RecordReader<'_, C>) -> Result<Self, RecordError> {
-        let mut permissions =
-            Self::from_region_flags(bool::read(input)?, bool::read(input)?, u8::read(input)?)
-                .ok_or_else(|| input.error("unknown field operation"))?;
-        permissions.atomic = AtomicPermissions::read(input)?;
-        Ok(permissions)
     }
 }
 

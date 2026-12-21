@@ -1,8 +1,8 @@
 // 1:1 Omega port of
 // source-rust/subsystems/compiler/psi/artifact/wire/src/semantic_module/provider_candidate_wire.rs
 //
-// Encodes and decodes provider-candidate conformance records (format marker
-// 326, vocabulary marker 143, trailing-bytes refusal), InstanceRequirements,
+// Encodes and decodes provider-candidate conformance records (current format
+// and vocabulary markers, trailing-bytes refusal), InstanceRequirements,
 // RequiredInstance, SignatureParameter, and ParameterRefinement.
 
 public const OK: u32 = 0u32;
@@ -16,7 +16,7 @@ public const ERR_INVALID_TAG: u32 = 7u32;
 public const ERR_INVALID_BOOL: u32 = 8u32;
 public const ERR_COUNT_EXCEEDS_REMAINING: u32 = 9u32;
 
-public const FORMAT_MARKER: u16 = 326u16;
+public const FORMAT_MARKER: u16 = 327u16;
 public const VOCABULARY_MARKER_CURRENT: u16 = 143u16;
 
 // Multiplicity wire tags (matching psi_declaration_encoding::results::Multiplicity: 1..=3).

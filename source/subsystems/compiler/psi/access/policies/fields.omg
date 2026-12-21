@@ -107,22 +107,6 @@ public data SupplyRequirements [copy] {
     needs_write: bool8;
 }
 
-public data StoredStableFlags [copy] {
-    reads: u8;
-    writes: u8;
-}
-
-public data StablePermissionsResult [copy] {
-    valid: bool8;
-    perms: StablePermissions;
-}
-
-public machine stable_perms_empty(
-) -> StablePermissions
-    reaches none {
-    StablePermissions { read: false, take: false, write: false, swap: false }
-}
-
 public machine stable_perms_supply_requirements(
     perms: StablePermissions
 ) -> SupplyRequirements
@@ -131,49 +115,6 @@ public machine stable_perms_supply_requirements(
     SupplyRequirements {
         needs_read: perms.read || transfer,
         needs_write: perms.write || transfer
-    }
-}
-
-public machine stable_perms_stored_flags(
-    perms: StablePermissions
-) -> StoredStableFlags
-    reaches none {
-    let r0: u8 = match perms.read {
-        true -> 1u8,
-        _ -> 0u8
-    };
-    let r1: u8 = match perms.take {
-        true -> 2u8,
-        _ -> 0u8
-    };
-    let w0: u8 = match perms.write {
-        true -> 1u8,
-        _ -> 0u8
-    };
-    let w1: u8 = match perms.swap {
-        true -> 2u8,
-        _ -> 0u8
-    };
-    StoredStableFlags { reads: r0 | r1, writes: w0 | w1 }
-}
-
-public machine stable_perms_from_stored_flags(
-    reads: u8,
-    writes: u8
-) -> StablePermissionsResult
-    reaches none {
-    transition reads > 3u8 || writes > 3u8 {
-        true -> StablePermissionsResult { valid: false, perms: stable_perms_empty() },
-        _ ->
-            StablePermissionsResult {
-                valid: true,
-                perms: StablePermissions {
-                    read: (reads & 1u8) != 0u8,
-                    take: (reads & 2u8) != 0u8,
-                    write: (writes & 1u8) != 0u8,
-                    swap: (writes & 2u8) != 0u8
-                }
-            }
     }
 }
 
@@ -210,23 +151,6 @@ public data AccessPermissions [copy] {
     atomic: AtomicPermissions;
 }
 
-public data AccessPermissionsResult [copy] {
-    valid: bool8;
-    perms: AccessPermissions;
-}
-
-public machine access_perms_empty(
-) -> AccessPermissions
-    reaches none {
-    AccessPermissions {
-        read: false,
-        take: false,
-        write: false,
-        swap: false,
-        atomic: atomic_perms_empty()
-    }
-}
-
 public machine access_perms_any(
     perms: AccessPermissions
 ) -> bool8
@@ -246,38 +170,6 @@ public machine access_perms_ordinary(
     }
 }
 
-public machine access_perms_from_region_flags(
-    read: bool8,
-    take: bool8,
-    writes: u8
-) -> AccessPermissionsResult
-    reaches none {
-    let r0: u8 = match read {
-        true -> 1u8,
-        _ -> 0u8
-    };
-    let r1: u8 = match take {
-        true -> 2u8,
-        _ -> 0u8
-    };
-    let res: StablePermissionsResult = stable_perms_from_stored_flags(r0 | r1, writes);
-    transition res.valid {
-        true ->
-            AccessPermissionsResult {
-                valid: true,
-                perms: AccessPermissions {
-                    read: res.perms.read,
-                    take: res.perms.take,
-                    write: res.perms.write,
-                    swap: res.perms.swap,
-                    atomic: atomic_perms_empty()
-                }
-            },
-        _ -> AccessPermissionsResult { valid: false, perms: access_perms_empty() }
-    }
-}
-
-// Lexicographic comparison matching Rust's derived `Ord` on `AccessPermissions`.
 public machine access_perms_cmp(
     a: AccessPermissions,
     b: AccessPermissions

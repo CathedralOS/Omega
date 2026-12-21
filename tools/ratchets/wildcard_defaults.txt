@@ -119,9 +119,6 @@
 1 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/catalog.omg
 3 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/selection.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipts/mechanisms.omg
-6 source/subsystems/compiler/psi/access/policies/fields.omg
-1 source/subsystems/compiler/psi/access/policies/observation.omg
-1 source/subsystems/compiler/psi/access/validated-placements/access/access_fields.omg
 3 source/subsystems/compiler/psi/artifact/callable-encoding/machine_declarations.omg
 1 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg
 1 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg

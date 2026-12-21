@@ -71,6 +71,10 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 327 gives each domain observation family its own payload. Stable
+has four independent flags. External uses a single read mode and a write
+flag. Only Atomic carries the twelve atomic operations.
+
 Marker 326 gives every scalar predicate in section 36 the same record layout.
 The declaration always comes first. A counted list of erased type ordinals
 follows it, including a zero count for a scalar-only definition. The predicate
@@ -1807,13 +1811,13 @@ the projection itself; these consistency joins do not replace it.
 
 Section 15 field plans encode each accessor as a boundary id and a `u8`
 operation (0 read, 1 take, 2 write, 3 swap). The validated placement's
-Stable scalar field (tag 1) carries its `u16` transfer width, two operation
-bytes and exposure. Bit 0 of the first byte grants read and bit 1 grants
-take. Bit 0 of the second grants write and bit 1 grants swap. A repeated
-region (tag 5) keeps separate read and take Booleans followed by that same
-write/swap byte. Higher bits reject. Only Stable regions admit swap, and
-External regions cannot grant both read and take. Existing scalar read/write
-and region read/take/write decisions retain their original bytes.
+Stable scalar field (tag 1) carries its `u16` transfer width, four Booleans
+in read, take, write, swap order, and exposure. A repeated region (tag 5)
+uses the same four Booleans after its observation model and before exposure.
+Every Boolean must be 0 or 1. Only Stable regions admit swap, and External
+regions cannot grant both read and take. The access fingerprint uses
+`omega.access-plan.v6` and the placement commitment uses
+`omega.placement-plan.authoritative.v2` for the revised field encoding.
 
 Lifecycle plans retain every represented schema field in normalized access-slot
 order, including inaccessible fields. Erased and zero-byte children stay in
@@ -2775,10 +2779,18 @@ A present domain access policy carries the complete runtime schema image,
 optional issuance callers, counted reader and writer rules, observations and
 service reach. Each rule retains its exact schema region and optional structural
 path. A caller retains its required flag, three description byte strings and
-establishment route. An observation retains its presence, model, permissions
-and exported or binding-private exposure. Domain tags 0 and 3 both denote
-Stable. Tag 3 also grants swap. The following read, take and write bytes remain
-Booleans in this record. Tags 1 and 2 denote External and Atomic respectively. These saved rules participate in the same canonical
+establishment route. An observation begins with a Boolean presence flag. A present
+observation carries a one-byte family tag, the corresponding payload and a
+one-byte exposure (0 for Exported, 1 for BindingPrivate).
+
+| Tag | Family | Payload in order |
+| --- | --- | --- |
+| 0 | Stable | Boolean read, take, write, swap |
+| 1 | External | One-byte read mode (0 None, 1 Read, 2 Take), Boolean write |
+| 2 | Atomic | Boolean load, store, fetch_add, fetch_sub, fetch_xor, fetch_or, fetch_and, swap, compare_exchange, compare_exchange_once, try_exchange, try_exchange_once |
+
+Reject unknown tags, read modes and exposures. Boolean fields accept only
+0 and 1. These saved rules participate in the same canonical
 domain encoding for artifact transport and downstream identity checks; receiving
 cannot replace a missing rule or source identity with permission.
 
@@ -3909,7 +3921,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 326 | yes |
+| semantic module | `PSITERM\0` | 327 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
 | operation evidence | `PSIOEVD\0` | 1 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

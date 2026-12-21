@@ -846,21 +846,10 @@ machine skip_field_access_entry(
         kind_tag.status != |codec|::CODEC_OK -> kind_tag.status,
         kind_tag.value == FIELD_ACCESS_INACCESSIBLE -> |codec|::CODEC_OK,
         kind_tag.value == FIELD_ACCESS_STABLE -> {
-            let width_status: u8 = |wire|::read_u16(reader, bytes).status;
-            match width_status != |codec|::CODEC_OK {
-                true -> width_status,
-                false -> {
-                    let read_flags: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    let write_flags: |wire|::ReadU8Result = match read_flags.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(reader, bytes),
-                        false -> |wire|::ReadU8Result { status: read_flags.status, value: 0u8 }
-                    };
-                    transition {
-                        write_flags.status != |codec|::CODEC_OK -> write_flags.status,
-                        read_flags.value > 3u8 || write_flags.value > 3u8 -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
-                        _ -> read_exposure_tag(reader, bytes)
-                    }
-                }
+            let width: |wire|::ReadU16Result = |wire|::read_u16(reader, bytes);
+            transition (width.status == |codec|::CODEC_OK) {
+                true -> read_ordinary_permissions_and_exposure(reader, bytes),
+                false -> width.status
             }
         },
         kind_tag.value == FIELD_ACCESS_EXTERNAL -> {
@@ -905,29 +894,23 @@ machine skip_field_access_entry(
                     transition {
                         observation_tag.status != |codec|::CODEC_OK -> observation_tag.status,
                         observation_tag.value > REGION_OBSERVATION_EXTERNAL -> |codec|::CODEC_ERR_INVALID_TAG,
-                        _ -> {
-                            let read_flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                            let take_flag: |wire|::ReadBoolResult = match read_flag.status == |codec|::CODEC_OK {
-                                true -> |wire|::read_bool(reader, bytes),
-                                false -> read_flag
-                            };
-                            match take_flag.status != |codec|::CODEC_OK {
-                                true -> take_flag.status,
-                                false -> {
-                                    let write_flags: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                                    transition {
-                                        write_flags.status != |codec|::CODEC_OK -> write_flags.status,
-                                        write_flags.value > 3u8 -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
-                                        _ -> read_exposure_tag(reader, bytes)
-                                    }
-                                }
-                            }
-                        }
+                        _ -> read_ordinary_permissions_and_exposure(reader, bytes)
                     }
                 }
             }
         },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine read_ordinary_permissions_and_exposure(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let status: u8 = skip_booleans(reader, bytes, 4u64);
+    transition (status == |codec|::CODEC_OK) {
+        true -> read_exposure_tag(reader, bytes),
+        false -> status
     }
 }
 

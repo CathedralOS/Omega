@@ -27,7 +27,6 @@ public const CONTENT_EXPRESSION_COUNTED_QUANTITY: u8 = 2u8;
 public const OBSERVATION_FAMILY_STABLE: u8 = 0u8;
 public const OBSERVATION_FAMILY_EXTERNAL: u8 = 1u8;
 public const OBSERVATION_FAMILY_ATOMIC: u8 = 2u8;
-public const OBSERVATION_FAMILY_STABLE_SWAP: u8 = 3u8;
 
 public const EXPOSURE_EXPORTED: u8 = 0u8;
 public const EXPOSURE_BINDING_PRIVATE: u8 = 1u8;
@@ -986,96 +985,44 @@ machine decode_domain_observation(
 machine decode_observation_permissions_and_exposure(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    observation_family: u8
-) -> u8 {
-    let read_flag_result: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-    match read_flag_result.status == |codec|::CODEC_OK {
-        false -> read_flag_result.status,
-        true -> {
-            let take_flag_result: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            match take_flag_result.status == |codec|::CODEC_OK {
-                false -> take_flag_result.status,
-                true -> {
-                    let write_flag_result: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                    match write_flag_result.status == |codec|::CODEC_OK {
-                        false -> write_flag_result.status,
-                        true -> {
-                            let atomic_any_result: |wire|::ReadBoolResult = read_atomic_permissions_any(reader, bytes, ATOMIC_PERMISSION_FLAG_COUNT, false);
-                            match atomic_any_result.status == |codec|::CODEC_OK {
-                                false -> atomic_any_result.status,
-                                true -> {
-                                    let family_status: u8 = validate_observation_family_permissions(
-                                        observation_family,
-                                        read_flag_result.value,
-                                        take_flag_result.value,
-                                        write_flag_result.value,
-                                        atomic_any_result.value
-                                    );
-                                    match family_status == |codec|::CODEC_OK {
-                                        false -> family_status,
-                                        true -> {
-                                            let exposure_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                                            transition {
-                                                exposure_result.status != |codec|::CODEC_OK -> exposure_result.status,
-                                                exposure_result.value == EXPOSURE_EXPORTED || exposure_result.value == EXPOSURE_BINDING_PRIVATE ->
-                                                    |codec|::CODEC_OK,
-                                                _ -> |codec|::CODEC_ERR_INVALID_TAG
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine read_atomic_permissions_any(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_flags: u64,
-    any_flag_set: bool8
-) -> |wire|::ReadBoolResult
-    terminates by remaining_flags {
-    match remaining_flags == 0u64 {
-        true -> |wire|::ReadBoolResult { status: |codec|::CODEC_OK, value: any_flag_set },
-        false -> {
-            let flag_result: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            match flag_result.status == |codec|::CODEC_OK {
-                false -> flag_result,
-                true -> read_atomic_permissions_any(reader, bytes, remaining_flags - 1u64, any_flag_set || flag_result.value)
-            }
-        }
-    }
-}
-
-// Mirrors access_vocabulary::ObservationDemand::from_stored_permissions.
-machine validate_observation_family_permissions(
-    observation_family: u8,
-    allows_read: bool8,
-    allows_take: bool8,
-    allows_write: bool8,
-    allows_any_atomic: bool8
+    family: u8
 ) -> u8 {
     transition {
-        observation_family == OBSERVATION_FAMILY_STABLE || observation_family == OBSERVATION_FAMILY_STABLE_SWAP ->
-            match allows_any_atomic {
-                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                false -> |codec|::CODEC_OK
-            },
-        observation_family == OBSERVATION_FAMILY_EXTERNAL ->
-            match allows_any_atomic || (allows_read && allows_take) {
-                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                false -> |codec|::CODEC_OK
-            },
-        observation_family == OBSERVATION_FAMILY_ATOMIC ->
-            match allows_read || allows_take || allows_write {
-                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                false -> |codec|::CODEC_OK
-            },
+        family == OBSERVATION_FAMILY_STABLE -> read_flags_and_exposure(reader, bytes, 4u64),
+        family == OBSERVATION_FAMILY_EXTERNAL -> {
+            let read_kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                read_kind.status != |codec|::CODEC_OK -> read_kind.status,
+                read_kind.value > 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                _ -> read_flags_and_exposure(reader, bytes, 1u64)
+            }
+        },
+        family == OBSERVATION_FAMILY_ATOMIC -> read_flags_and_exposure(reader, bytes, ATOMIC_PERMISSION_FLAG_COUNT),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine read_flags_and_exposure(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining {
+    transition (remaining == 0u64) {
+        true -> {
+            let exposure: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                exposure.status != |codec|::CODEC_OK -> exposure.status,
+                exposure.value == EXPOSURE_EXPORTED || exposure.value == EXPOSURE_BINDING_PRIVATE -> |codec|::CODEC_OK,
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        },
+        false -> {
+            let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+            transition (flag.status == |codec|::CODEC_OK) {
+                false -> flag.status,
+                true -> read_flags_and_exposure(reader, bytes, remaining - 1u64)
+            }
+        }
     }
 }

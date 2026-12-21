@@ -6,5 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "psi_validated_placements" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = builder.tests.group::<|vptest|::PsiValidatedPlacementsTests::run, |vptest|::run_psi_validated_placements_test>();
 }

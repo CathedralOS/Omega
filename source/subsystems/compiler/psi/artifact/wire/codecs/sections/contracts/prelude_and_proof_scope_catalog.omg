@@ -1,6 +1,6 @@
 // Streaming 1:1 wire catalog decoder for the ten prelude and proof-scope
 // sections between `identities` and `structural_types` in `module_wire.rs`
-// (format marker 326):
+// (format marker 327):
 //   1. theorem_parameters
 //   2. theorem_applications
 //   3. theorem_citations

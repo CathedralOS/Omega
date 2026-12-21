@@ -145,35 +145,6 @@ public machine stable_supply_writes(
     permissions.write || permissions.take || permissions.swap
 }
 
-public machine stable_reads_flag(
-    permissions: AccessPermissionsSpec
-) -> u8
-    reaches none {
-    transition permissions.read {
-        true -> 1u8,
-        _ -> 0u8
-    }
-}
-
-public machine stable_writes_flag(
-    permissions: AccessPermissionsSpec
-) -> u8
-    reaches none {
-    let write_bit: u8 = match permissions.write {
-        true -> 1u8,
-        false -> 0u8
-    };
-    let take_bit: u8 = match permissions.take {
-        true -> 2u8,
-        false -> 0u8
-    };
-    let swap_bit: u8 = match permissions.swap {
-        true -> 4u8,
-        false -> 0u8
-    };
-    write_bit | take_bit | swap_bit
-}
-
 public machine commitment_equals(
     left_commitment: @[u8],
     right_commitment: @[u8]

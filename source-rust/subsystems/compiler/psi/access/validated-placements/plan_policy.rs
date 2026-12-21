@@ -653,17 +653,16 @@ pub(crate) mod access_fields_validation {
 pub(crate) mod normalized_identities {
     use crate::access_fields::AccessLayoutCommitment;
     use crate::{
-        AccessExposure, AccessFields, AccessFieldsId, AtomicCapability, AtomicPermissions,
-        BoundaryReach, ExternalCapability, ExternalRead, ExternalReadBehavior, FieldAccess,
-        PeerWritability, PlacementId, ResourceProfileId, ResourceRegion, StableCapability,
-        TransferRule,
+        AccessExposure, AccessFields, AccessFieldsId, AtomicCapability, BoundaryReach,
+        ExternalCapability, ExternalRead, ExternalReadBehavior, FieldAccess, PeerWritability,
+        PlacementId, ResourceProfileId, ResourceRegion, StableCapability, TransferRule,
     };
     use access_vocabulary::extent_contracts::{
         ExtentContentInterpretation, ExtentContentInterpretationId,
     };
     use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 
-    // Fixed 32-byte stack buffer fits the widest `FieldAccess` encoding (`Region` = 30 bytes),
+    // Fixed 32-byte stack buffer fits the widest `FieldAccess` encoding (`Region` = 31 bytes),
     // avoiding per-field heap allocations during plan fingerprinting.
     struct StackPolicyEncoder<'a> {
         buf: &'a mut [u8; 32],
@@ -692,8 +691,8 @@ pub(crate) mod normalized_identities {
             });
         }
 
-        fn atomic_permissions(&mut self, permissions: AtomicPermissions) {
-            for enabled in permissions.bits().map(u8::from) {
+        fn permissions<const N: usize>(&mut self, flags: [bool; N]) {
+            for enabled in flags.map(u8::from) {
                 self.byte(enabled);
             }
         }
@@ -716,9 +715,7 @@ pub(crate) mod normalized_identities {
                 encoder.u64(*byte_alignment);
                 encoder.u64(u64::from(*transfer_width_bits));
                 encoder.byte(*observation as u8);
-                encoder.byte(u8::from(permissions.read));
-                encoder.byte(u8::from(permissions.take));
-                encoder.byte(permissions.ordinary().stored_flags()[1]);
+                encoder.permissions(permissions.ordinary().bits());
                 encoder.exposure(*exposure);
             }
             FieldAccess::Stable {
@@ -728,9 +725,7 @@ pub(crate) mod normalized_identities {
             } => {
                 encoder.byte(1);
                 encoder.u64(u64::from(*transfer_width_bits));
-                let [reads, writes] = operations.stored_flags();
-                encoder.byte(reads);
-                encoder.byte(writes);
+                encoder.permissions(operations.bits());
                 encoder.exposure(*exposure);
             }
             FieldAccess::External {
@@ -756,7 +751,7 @@ pub(crate) mod normalized_identities {
             } => {
                 encoder.byte(3);
                 encoder.u64(u64::from(*transfer_width_bits));
-                encoder.atomic_permissions(*operations);
+                encoder.permissions(operations.bits());
                 encoder.exposure(*exposure);
             }
         }
@@ -793,7 +788,7 @@ pub(crate) mod normalized_identities {
         plan: &crate::ValidatedPlacement,
     ) -> ExtentContentInterpretation {
         let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-            b"omega.placement-plan.authoritative.v1\0",
+            b"omega.placement-plan.authoritative.v2\0",
         );
         hash_canonical_layout(&mut digest, &plan.layout);
         hash_u64_sha(&mut digest, plan.access.plan.entries.len() as u64);
@@ -985,7 +980,7 @@ pub(crate) mod normalized_identities {
         layout_report_fingerprint: u64,
     ) -> AccessFieldsId {
         let mut hash = wire::fnv1a::Fnv1a::new();
-        hash.bytes(b"omega.access-plan.v5");
+        hash.bytes(b"omega.access-plan.v6");
         hash.u64(layout_report_fingerprint);
         hash.u64(plan.entries.len() as u64);
         let mut buf = [0u8; 32];
@@ -994,5 +989,49 @@ pub(crate) mod normalized_identities {
             hash.bytes(encode_field_access_bytes(&entry.access, &mut buf));
         }
         AccessFieldsId(hash.finish().max(1))
+    }
+
+    #[test]
+    fn stable_transfer_fingerprints_match_omega() {
+        use crate::test_support::{access_plan, uart_reach};
+        use access_vocabulary::StablePermissions;
+        use layout_plans::test_support::{layout_field_entry, layout_report};
+
+        // Shared with validated_placements_test.omg. Hash a single field at slot
+        // zero, using the same layout fingerprint and service identity (7).
+        let layout = layout_report(
+            vec![layout_field_entry(
+                "slot",
+                LayoutPlacementReport::At { offset: 0 },
+            )],
+            None,
+            Some(8),
+            8,
+        );
+        for (take, swap, fields_id, placement_id) in [
+            (
+                true,
+                false,
+                16767005902041965377u64,
+                12860639443964745701u64,
+            ),
+            (false, true, 5240247129144035801u64, 17813347861185619689u64),
+        ] {
+            let field = FieldAccess::Stable {
+                transfer_width_bits: 64,
+                operations: StablePermissions {
+                    take,
+                    swap,
+                    ..Default::default()
+                },
+                exposure: AccessExposure::Exported,
+            };
+            let access = access_plan(&layout, &[("slot", field)]);
+            let fields = non_authoritative_access_plan_compatibility_fingerprint(&access, 42);
+            assert_eq!(fields.compatibility_fingerprint(), fields_id);
+            let placement =
+                non_authoritative_access_compatibility_fingerprint(fields, &uart_reach());
+            assert_eq!(placement.compatibility_fingerprint(), placement_id);
+        }
     }
 }

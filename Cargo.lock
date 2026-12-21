@@ -1434,6 +1434,7 @@ dependencies = [
 name = "omega"
 version = "0.1.0"
 dependencies = [
+ "access-vocabulary",
  "artifacts",
  "build-consent",
  "build-model",

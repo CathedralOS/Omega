@@ -1146,6 +1146,7 @@ edge	psi_semantics_structural_projections	psi_access_capabilities	psi_access_cap
 edge	psi_service_surface	wire	wire
 edge	psi_types_portable_propositions	wire	wire
 edge	psi_validated_placements	compiler_foundation	compiler_foundation
+edge	psi_validated_placements	wire	wire
 edge	psi_verify	access_referent	access_referent
 edge	psi_verify	control_graph	control_graph
 edge	psi_verify	psi_access_capabilities	psi_access_capabilities

@@ -71,6 +71,7 @@ wire_record! {
         member_identity: Optional<U64>,
         placement: LayoutSlot,
     }
+    StableOperations: StablePermissions { read: Flag, take: Flag, write: Flag, swap: Flag }
     Atomics: AtomicPermissions {
         load: Flag,
         store: Flag,
@@ -131,20 +132,6 @@ wire_enum! {
     }
 }
 
-struct StableOperations;
-impl Field<StablePermissions> for StableOperations {
-    fn write(writer: &mut Writer, value: &StablePermissions) -> Result<(), CodecError> {
-        let [reads, writes] = value.stored_flags();
-        writer.u8(reads);
-        writer.u8(writes);
-        Ok(())
-    }
-    fn read(reader: &mut Reader<'_>) -> Result<StablePermissions, CodecError> {
-        StablePermissions::from_stored_flags(reader.u8()?, reader.u8()?)
-            .ok_or(CodecError::NonCanonicalEncoding)
-    }
-}
-
 /// A region carries only ordinary permissions; placement validation refuses
 /// atomic ones on a region, so the atomic set is empty on both sides.
 struct RegionPermissions;
@@ -153,14 +140,10 @@ impl Field<AccessPermissions> for RegionPermissions {
         if value.atomic.any() {
             return Err(CodecError::NonCanonicalEncoding);
         }
-        writer.boolean(value.read);
-        writer.boolean(value.take);
-        writer.u8(value.ordinary().stored_flags()[1]);
-        Ok(())
+        StableOperations::write(writer, &value.ordinary())
     }
     fn read(reader: &mut Reader<'_>) -> Result<AccessPermissions, CodecError> {
-        AccessPermissions::from_region_flags(reader.boolean()?, reader.boolean()?, reader.u8()?)
-            .ok_or(CodecError::NonCanonicalEncoding)
+        StableOperations::read(reader).map(Into::into)
     }
 }
 
@@ -236,61 +219,60 @@ mod tests {
     }
 
     #[test]
-    fn repeated_permissions_preserve_destructive_read_and_identify_stable_swap() {
-        for (bits, operations) in [
-            ([false, true, false, false], [0, 1, 0]),
-            ([true, true, true, true], [1, 1, 3]),
-            ([false, false, false, true], [0, 0, 2]),
-        ] {
-            let [read, take, write, swap] = bits;
-            let permissions = AccessPermissions {
+    fn stable_and_region_fields_share_four_independent_permissions() {
+        for mask in 0u8..16 {
+            let flags = [1, 2, 4, 8].map(|bit| mask & bit != 0);
+            let [read, take, write, swap] = flags;
+            let operations = StablePermissions {
                 read,
                 take,
                 write,
                 swap,
-                ..Default::default()
             };
+            let permissions = AccessPermissions::from(operations);
+            let expected = flags.map(u8::from);
             let mut writer = Writer::default();
             RegionPermissions::write(&mut writer, &permissions).unwrap();
-            assert_eq!(writer.finish(), operations);
+            assert_eq!(writer.finish(), expected);
             assert_eq!(
-                RegionPermissions::read(&mut Reader::new(&operations)).unwrap(),
+                RegionPermissions::read(&mut Reader::new(&expected)).unwrap(),
                 permissions
             );
+            let field = FieldAccess::Stable {
+                transfer_width_bits: 32,
+                operations,
+                exposure: AccessExposure::Exported,
+            };
+            let mut writer = Writer::default();
+            FieldAccessKind::write(&mut writer, &field).unwrap();
+            let bytes = writer.finish();
+            assert_eq!(
+                bytes,
+                [
+                    1,
+                    32,
+                    0,
+                    expected[0],
+                    expected[1],
+                    expected[2],
+                    expected[3],
+                    0
+                ]
+            );
+            assert_eq!(
+                FieldAccessKind::read(&mut Reader::new(&bytes)).unwrap(),
+                field
+            );
         }
-        assert!(RegionPermissions::read(&mut Reader::new(&[1, 1, 4])).is_err());
-    }
-
-    #[test]
-    fn stable_scalar_permissions_preserve_legacy_bytes_and_roundtrip_all_operations() {
-        let mut input = [1, 32, 0, 0, 0, 0];
-        for reads in 0..=3 {
-            for writes in 0..=3 {
-                input[3] = reads;
-                input[4] = writes;
-                let field = FieldAccessKind::read(&mut Reader::new(&input)).unwrap();
-                assert_eq!(
-                    field,
-                    FieldAccess::Stable {
-                        transfer_width_bits: 32,
-                        operations: StablePermissions {
-                            read: reads & 1 != 0,
-                            take: reads & 2 != 0,
-                            write: writes & 1 != 0,
-                            swap: writes & 2 != 0
-                        },
-                        exposure: AccessExposure::Exported,
-                    }
-                );
-                let mut writer = Writer::default();
-                FieldAccessKind::write(&mut writer, &field).unwrap();
-                assert_eq!(writer.finish(), input);
-            }
+        for position in 0..4 {
+            let mut invalid = [0; 4];
+            invalid[position] = 2;
+            assert!(RegionPermissions::read(&mut Reader::new(&invalid)).is_err());
+            assert!(StableOperations::read(&mut Reader::new(&invalid)).is_err());
+            assert!(StableOperations::read(&mut Reader::new(&invalid[..position])).is_err());
         }
-        for position in [3, 4] {
-            let mut invalid = input;
-            invalid[position] = 4;
-            assert!(FieldAccessKind::read(&mut Reader::new(&invalid)).is_err());
-        }
+        let mut region = AccessPermissions::default();
+        region.atomic.load = true;
+        assert!(RegionPermissions::write(&mut Writer::default(), &region).is_err());
     }
 }
