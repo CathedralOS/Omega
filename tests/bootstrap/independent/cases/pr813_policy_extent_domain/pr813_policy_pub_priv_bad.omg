@@ -1,0 +1,3 @@
+data Extent [linear] { base: address; length: u64; }
+public domain Extent::Granted requires embed(self.base) + embed(self.length) <= 18446744073709551615 access Extent;
+machine main() -> u8 { 42 }

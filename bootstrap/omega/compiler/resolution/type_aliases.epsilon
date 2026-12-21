@@ -833,6 +833,8 @@ machine OmegaScalarCompiler::verified_application(@mutable self, item: OmegaReco
         transition domain {
             OmegaExtentDomain::Range{owner, base, length} -> (owner == item.declaration) &&
                 (self.borrow_only_extent(1000000 + owner) > 0)
+            OmegaExtentDomain::PolicyRange{owner, base, length} -> (owner == item.declaration) &&
+                (self.borrow_only_extent(1000000 + owner) > 0)
             _ -> 0
         }
     }
