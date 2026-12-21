@@ -395,6 +395,10 @@ fn constant_aliases_apply_domain_casts_from_the_inside_out() {
     );
 }
 
+fn boolean_width(program: &TypedSyntaxProgram, carrier: Option<TypeId>) -> Option<u64> {
+    program.typed.type_pool.row(carrier?)?.boolean_width()
+}
+
 #[test]
 fn operation_record_calls_check_the_applied_member_signature() {
     let source = "
@@ -409,7 +413,7 @@ fn operation_record_calls_check_the_applied_member_signature() {
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch
-                && refusal.expected_type == Some(TypeId::BOOL)),
+                && boolean_width(&wrong, refusal.expected_type) == Some(8)),
         "{:?}",
         wrong.typing_diagnostics()
     );
@@ -516,7 +520,7 @@ fn qualified_patterns_bind_the_payload_of_the_selected_case() {
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch
-                && refusal.expected_type == Some(TypeId::BOOL)
+                && boolean_width(&wrong, refusal.expected_type) == Some(8)
                 && refusal.found_type == Some(TypeId::U64)),
         "{:?}",
         wrong.typing_diagnostics()

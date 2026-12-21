@@ -1498,12 +1498,15 @@ fn sized_booleans_cannot_lose_their_width_in_scalar_lowering() {
             Some(format!("bool{width}"))
         );
         let lowered = context.lower_type(machine, flag, &[]);
-        if width == 8 {
+        if matches!(width, 1 | 7 | 8 | 9 | 24) {
             let scalar = lowered.unwrap().unwrap().scalar().unwrap();
-            assert_eq!(scalar, semantic_vocabulary::ScalarType::Boolean);
+            let semantic_vocabulary::ScalarType::BooleanBits(stored) = scalar else {
+                panic!("expected a Boolean scalar for bool{width}");
+            };
+            assert_eq!(u64::from(stored.bits()), width);
             assert_eq!(
-                terminal_semantics::reference_storage_byte_width(scalar),
-                Some(1)
+                terminal_semantics::reference_storage_byte_width(scalar).map(u64::from),
+                Some(width.div_ceil(8))
             );
         } else {
             assert!(lowered.is_err(), "silently narrowed bool{width}");
