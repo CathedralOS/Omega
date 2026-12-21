@@ -1168,6 +1168,97 @@ public machine test_layout_type_ids_and_placement_rollback()
     require_true(|layout|::build_layouts(|layout|::TARGET_LINUX, @declarations[..], 1, @fields[..], @mutable records[..], @mutable placements[..]).status == |layout|::LAYOUT_ERR_TYPE_IDS);
 }
 
+// A malformed placement span must not publish evidence or consume any
+// output slot. A following valid record appends after the existing prefix.
+public machine test_padding_skips_impossible_interior()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap {
+    mutable declarations: [|layout|::RecordDeclSpec; 2];
+    declarations[0] = |layout|::RecordDeclSpec {
+        type_id: 41,
+        has_declaration_identity: true,
+        declaration_identity: 1,
+        fields_count: 4,
+        ..
+    };
+    declarations[1] = |layout|::RecordDeclSpec {
+        type_id: 42,
+        has_declaration_identity: true,
+        declaration_identity: 2,
+        fields_start: 4,
+        fields_count: 4,
+        ..
+    };
+    mutable fields: [|layout|::FieldSpec; 8];
+    fields[7].name = |model|::TextSlice { offset: 13, length: 4 };
+    mutable records: [|layout|::MeasuredRecord; 2];
+    records[0] = |layout|::MeasuredRecord {
+        present: true,
+        type_id: 41,
+        size: 32,
+        alignment: 8,
+        placements_count: 4,
+        ..
+    };
+    records[1] = |layout|::MeasuredRecord {
+        present: true,
+        type_id: 42,
+        decl_index: 1,
+        size: 32,
+        alignment: 8,
+        placements_start: 4,
+        placements_count: 4,
+        ..
+    };
+    mutable placements: [|ordering|::Placement; 8];
+    placements[0] = |ordering|::Placement { field_id: 1, size: 1, alignment: 1, .. };
+    placements[1] = |ordering|::Placement { field_id: 2, ordinal: 1, offset: 8, size: 8, alignment: 8 };
+    placements[2] = |ordering|::Placement { field_id: 3, ordinal: 2, offset: 16, size: 1, alignment: 1 };
+    // The first span ends at byte 16 despite containing 18 bytes of storage.
+    placements[3] = |ordering|::Placement { field_id: 4, ordinal: 3, offset: 8, size: 8, alignment: 8 };
+    placements[4] = placements[0];
+    placements[5] = placements[1];
+    placements[6] = placements[2];
+    placements[7] = placements[3];
+    placements[7].offset = 24;
+    mutable config: |model|::Config = |model|::config_default();
+    config.min_padding = 8;
+    mutable constrained: [bool; 3];
+    mutable order: [u32; 4];
+    mutable subsets: [|ordering|::SubsetBest; 16];
+    mutable findings: [|model|::Finding; 2];
+    mutable evidence: [|model|::Field; 5];
+    mutable orders: [u32; 6];
+    findings[0].subject_id = 99;
+    evidence[0].size = 77;
+    orders[1] = 66;
+    let result: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
+        @declarations[..],
+        @fields[..],
+        @records[..],
+        2,
+        @placements[..],
+        @constrained[..],
+        3,
+        config,
+        @mutable order[..],
+        @mutable subsets[..],
+        @mutable findings[..],
+        1,
+        @mutable evidence[..],
+        1,
+        @mutable orders[..],
+        2,
+        0
+    );
+    require_true(result.finding_count == 2 && result.padding_fields_used == 5 && result.padding_orders_used == 6);
+    require_true(findings[0].subject_id == 99 && evidence[0].size == 77 && orders[1] == 66);
+    require_true(findings[1].subject_id == 42 && findings[1].padding.interior == 14 && findings[1].padding.trailing == 0);
+    require_true(findings[1].padding.fields_start == 1 && findings[1].padding.order_start == 2);
+    require_true(evidence[4].name.offset == 13 && evidence[4].offset == 24);
+    require_true(orders[2] == 1 && orders[3] == 3);
+}
+
 // Mirrors `layout/tests.rs` + `layout/constraints.omg`.
 public machine test_layout_ordering_constraints_and_standalone_padding()
     satisfies SourceAnalysisTests::run
