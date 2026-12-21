@@ -10,6 +10,8 @@ back to the [hosted handler](../../../../../application/commands/inspect/inspect
 - [Layout](codecs/layout) describes the target. [Verification helpers](verification) check ordering, operation evidence and validity.
 - [Observation profiles](observation_profile.omg) describe measured execution.
 
+Run `WireCodecTests::run` here for the local codecs. The [cross-package validation tests](../../../../../tests/compiler/wire/build.omg) build the individual validators together.
+
 ## Scalar machine bodies
 
 The [facade](codecs/machines/scalar_machine_body.omg) owns operation tags, public row types and the read and write entry points. Start with `read_with_records` for the order of checks.
