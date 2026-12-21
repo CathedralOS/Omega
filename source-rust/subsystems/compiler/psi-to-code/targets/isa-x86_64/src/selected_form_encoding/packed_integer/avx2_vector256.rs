@@ -581,7 +581,9 @@ fn spec(
                 vec![2],
             ))
         }
-        Kind::Vpternlogd128 { imm8 } | Kind::Vpternlogd256 { imm8 } | Kind::Vpternlogd512 { imm8 } => {
+        Kind::Vpternlogd128 { imm8 }
+        | Kind::Vpternlogd256 { imm8 }
+        | Kind::Vpternlogd512 { imm8 } => {
             let &[left, right, accumulator, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
@@ -593,8 +595,13 @@ fn spec(
                 (Family::Vpternlogd512, 2, target_x86_64::X86VectorBank::Zmm)
             };
             check_alt(physical, alternative, family)?;
-            if length_code != 0 && destination != accumulator { return Err(Error::EncodedFormMismatch); }
-            let resolve = |view| bank.encoding(physical, view).ok_or(Error::EncodedFormMismatch);
+            if length_code != 0 && destination != accumulator {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let resolve = |view| {
+                bank.encoding(physical, view)
+                    .ok_or(Error::EncodedFormMismatch)
+            };
             let mut sources = [resolve(accumulator)?, resolve(left)?, resolve(right)?];
             let output = resolve(destination)?;
             let mut instructions = Vec::new();
@@ -611,10 +618,25 @@ fn spec(
                     }
                 }
             } else {
-                instructions.push(Insn::CopyPacked { destination_xmm: output, source_xmm: sources[0] });
+                instructions.push(Insn::CopyPacked {
+                    destination_xmm: output,
+                    source_xmm: sources[0],
+                });
             }
-            instructions.push(Insn::Vpternlogd { length_code, destination: output, left: sources[1], right: sources[2], imm8: table });
-            Ok(pure(instructions, vec![left, right, accumulator], vec![destination], vec![0,1,2], vec![3]))
+            instructions.push(Insn::Vpternlogd {
+                length_code,
+                destination: output,
+                left: sources[1],
+                right: sources[2],
+                imm8: table,
+            });
+            Ok(pure(
+                instructions,
+                vec![left, right, accumulator],
+                vec![destination],
+                vec![0, 1, 2],
+                vec![3],
+            ))
         }
         Kind::PackedFmaF32x16 | Kind::PackedUsdotAddU8I8x64ToI32x16 => {
             let &[left, right, accumulator, destination] = operands else {

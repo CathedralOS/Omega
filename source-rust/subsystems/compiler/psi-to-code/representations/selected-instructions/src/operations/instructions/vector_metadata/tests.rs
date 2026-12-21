@@ -780,3 +780,27 @@ fn packed_512_forms() {
         true,
     );
 }
+
+#[test]
+fn ternary_logic_requires_evex_at_every_width() {
+    for imm8 in 0..=255 {
+        check(
+            &[Vpternlogd128 { imm8 }],
+            VectorWidthBits::Bits128,
+            VectorMemoryRole::None,
+            true,
+        );
+        check(
+            &[Vpternlogd256 { imm8 }],
+            VectorWidthBits::Bits256,
+            VectorMemoryRole::None,
+            true,
+        );
+        check(
+            &[Vpternlogd512 { imm8 }],
+            VectorWidthBits::Bits512,
+            VectorMemoryRole::None,
+            true,
+        );
+    }
+}

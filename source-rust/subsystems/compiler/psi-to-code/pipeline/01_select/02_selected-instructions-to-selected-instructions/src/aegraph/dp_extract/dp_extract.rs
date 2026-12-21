@@ -1508,3 +1508,5 @@ mod tests {
         assert_eq!(model.table.madd.latency, 3);
     }
 }
+
+pub(super) mod bitwise;

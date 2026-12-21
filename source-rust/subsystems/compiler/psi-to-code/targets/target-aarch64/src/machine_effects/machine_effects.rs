@@ -2149,7 +2149,12 @@ fn encoded_effects(
         | S::PackedAvxVnniDotAddU8I8x32Reg
         | S::Bmi1TrailingZerosU64
         | S::Bmi1TrailingZerosU32
-        | S::Vpternlogd128 | S::Vpternlogd256 | S::Vpternlogd512 | S::Bmi1AndnI64 | S::Bmi2BzhiU64 | S::Bmi2WrappingShiftI64
+        | S::Vpternlogd128
+        | S::Vpternlogd256
+        | S::Vpternlogd512
+        | S::Bmi1AndnI64
+        | S::Bmi2BzhiU64
+        | S::Bmi2WrappingShiftI64
         | S::Bmi2ExactShiftI64
         | S::PackedAesEncryptRound
         | S::PackedAesEncryptLastRound

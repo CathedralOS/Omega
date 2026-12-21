@@ -344,6 +344,43 @@ pub(super) fn optimize_graph_body(
             );
             continue;
         }
+        if arch == Architecture::X86_64 {
+            use target::X86TargetFeature as Feature;
+            let block = &function.blocks[block_idx];
+            let features = machine.x86_features_at_block(block.id);
+            if block.instructions.len() >= 2
+                && [Feature::Avx512f, Feature::Bmi1, Feature::Bmi2]
+                    .into_iter()
+                    .any(|feature| features.contains(feature))
+                && block.instructions.iter().any(|row| {
+                    row.kind == SelectedInstructionKind::BitwiseAndI64
+                        || row.kind.vector_metadata().is_some()
+                })
+            {
+                live_implicit.populate(
+                    block,
+                    fn_implicit_liveness
+                        .get_or_insert_with(|| FunctionImplicitLiveness::compute(&function.blocks)),
+                );
+                let facts = super::dp_extract::bitwise::Facts {
+                    features,
+                    uses: &total_uses,
+                    definitions: &def_count,
+                    constants: &known_consts,
+                    ranges: &entry_ranges,
+                    live: &live_implicit,
+                    environment,
+                };
+                if let Some(replacement)=facts.extract(&block.instructions,|row|{
+                    is_edge_transfer_arg[row.operands.last().unwrap().virtual_register.0 as usize] ||
+                    mem_inst_ids.binary_search(&row.id).is_ok() ||
+                    crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(row,&protected_foreign_ops)
+                }){
+                    function.blocks[block_idx].instructions=replacement;
+                    any_changed=true;
+                }
+            }
+        }
         let block_len = function.blocks[block_idx].instructions.len();
         if block_len == 0 {
             continue;

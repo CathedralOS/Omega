@@ -7,7 +7,9 @@ impl SelectedInstructionKind {
     #[allow(clippy::wildcard_enum_match_arm)]
     pub fn evex_vl_requirement(self) -> Option<X86TargetFeature> {
         match self {
-            Self::Vpternlogd128 { .. } | Self::Vpternlogd256 { .. } |             Self::PackedLoad256Frame { .. }
+            Self::Vpternlogd128 { .. }
+            | Self::Vpternlogd256 { .. }
+            | Self::PackedLoad256Frame { .. }
             | Self::PackedLoad128Frame { .. }
             | Self::PackedStore256Frame { .. }
             | Self::PackedStore128Frame { .. }

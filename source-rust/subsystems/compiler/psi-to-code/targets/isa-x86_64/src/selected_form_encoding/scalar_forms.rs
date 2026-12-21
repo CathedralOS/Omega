@@ -1013,7 +1013,13 @@ pub(crate) fn encode_unchecked(
             };
             let destination = regs[2];
             let extensions = 0xe2 ^ ((destination & 8) << 4) ^ ((source & 8) << 2);
-            bytes.extend([0xc4, extensions, 0x80 | ((!control & 15) << 3), opcode, modrm(3, destination, source)]);
+            bytes.extend([
+                0xc4,
+                extensions,
+                0x80 | ((!control & 15) << 3),
+                opcode,
+                modrm(3, destination, source),
+            ]);
         }
         Kind::Bmi2WrappingShiftI64 { direction } | Kind::Bmi2ExactShiftI64 { direction, .. } => {
             // BMI2 3-operand variable shifts (`shlx`/`sarx`/`shrx`):
@@ -1224,7 +1230,8 @@ pub(crate) fn footprint(
         | Kind::WrappingSubtractI64
         | Kind::ExactMultiplyI64 { .. }
         | Kind::WrappingMultiplyI64
-        | Kind::Bmi1AndnI64 | Kind::Bmi2BzhiU64
+        | Kind::Bmi1AndnI64
+        | Kind::Bmi2BzhiU64
         | Kind::BitwiseAndI64
         | Kind::BitwiseOrI64
         | Kind::BitwiseXorI64 => (vec![0, 1], vec![2], true),
