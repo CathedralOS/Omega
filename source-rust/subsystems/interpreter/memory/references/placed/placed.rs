@@ -674,19 +674,33 @@ impl TerminalExecution<'_> {
             .map_err(TerminalInterpretError::AccessReference)?;
             self.capture_access_ram_home(backing.clone(), access, correspondence)?
         };
+        let mut identity_cursor = self.local_structural_identities.cursor();
         let carrier = TerminalStructuralValue::minted(
-            self.local_structural_identities.allocate()?,
+            self.local_structural_identities
+                .allocate_staged(&mut identity_cursor)?,
             result.structural_type,
             Vec::new(),
         );
-        self.reference_referents.insert(
-            StructuralRuntimePlace::from(&carrier),
-            super::ReferenceReferent {
-                placed: Some(captured),
-                ..super::ReferenceReferent::from_view(backing)
-            },
+        let mut referent_row = crate::storage::runtime_rows::RuntimeRows::from_rows(
+            self.account.as_ref(),
+            [(
+                StructuralRuntimePlace::from(&carrier),
+                super::ReferenceReferent {
+                    placed: Some(captured),
+                    ..super::ReferenceReferent::from_view(backing)
+                },
+            )],
         )?;
-        self.structural_values.insert(result.place, carrier)?;
+        let mut value_row = crate::storage::runtime_rows::RuntimeRows::from_rows(
+            self.account.as_ref(),
+            [(result.place, carrier)],
+        )?;
+        self.reference_referents.validate_append(&referent_row)?;
+        self.structural_values.validate_append(&value_row)?;
+        self.reference_referents.append(&mut referent_row)?;
+        self.structural_values.append(&mut value_row)?;
+        self.local_structural_identities
+            .commit_cursor(identity_cursor);
         self.live_affine_frontier
             .insert(whole_path_discard(result.place, result.structural_type));
         Ok(())
@@ -902,6 +916,9 @@ fn write_private_entry_ram_field_bytes(
     byte_width: usize,
     bits: u128,
 ) -> Result<(), TerminalInterpretError> {
+    if byte_width == 0 {
+        return Err(malformed());
+    }
     let end = byte_offset.checked_add(byte_width).ok_or(malformed())?;
     let le_bytes = bits.to_le_bytes();
     let source = le_bytes.get(..byte_width).ok_or(malformed())?;
@@ -936,7 +953,11 @@ mod tests {
         );
 
         let snapshot = buffer;
-        // Oversized width (> 16 bytes for u128) must fail closed without panicking.
+        // Zero width and oversized width (> 16 bytes for u128) must fail closed without panicking.
+        assert!(matches!(
+            write_private_entry_ram_field_bytes(&mut buffer, 0, 0, 7),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
         assert!(matches!(
             write_private_entry_ram_field_bytes(&mut buffer, 0, 17, 7),
             Err(TerminalInterpretError::VerifiedOperationMalformed { .. })

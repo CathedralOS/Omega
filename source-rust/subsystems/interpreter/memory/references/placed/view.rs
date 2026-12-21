@@ -18,13 +18,14 @@ impl TerminalExecution<'_> {
         plan: &TerminalAccessLifecyclePlan,
     ) -> Result<(), TerminalInterpretError> {
         operation_kind!(operation => BoundaryCall {
-            structural_arguments, completion_receipts, ..
+            arguments, structural_arguments, completion_receipts, ..
         });
         let [source, profile_argument] = structural_arguments.as_slice() else {
             return Err(malformed());
         };
         let result = self.require_fresh_access_result(operation)?;
-        if !matches!(source.access, terminal_psi::reading_borrow_pair_pattern!())
+        if !arguments.is_empty()
+            || !matches!(source.access, terminal_psi::reading_borrow_pair_pattern!())
             || profile_argument.access != StructuralAccess::SharedBorrow
             || !completion_receipts.is_empty()
             || !result.claims.is_empty()

@@ -154,6 +154,9 @@ pub(crate) fn scalar_storage_fragments(
         &[StructuralPathSegment],
     ) -> Option<StructuralCaseId>,
 ) -> Option<Vec<ScalarStorageFragmentGeometry>> {
+    if byte_length == 0 {
+        return None;
+    }
     let start = byte_offset.checked_mul(8)?;
     let end = byte_offset.checked_add(byte_length)?.checked_mul(8)?;
     let mut fragments = Vec::new();
@@ -274,6 +277,9 @@ fn collect_scalar_fragments(
                 } => {
                     let selected =
                         terminal_psi::find_structural_case(cases, selected_case(carrier, path)?)?;
+                    if geometry.tag.byte_size == 0 {
+                        return None;
+                    }
                     let tag_start = region.byte_offset.checked_add(geometry.tag_byte_offset)?;
                     for byte in 0..u8::try_from(geometry.tag.byte_size).ok()? {
                         let byte_offset = tag_start.checked_add(u64::from(byte))?;
@@ -573,5 +579,9 @@ mod tests {
         )];
         let types = ProgramDeclarations::new(&gapped);
         assert!(scalar_storage_fragments(&types, gapped[0].id, 0, 2, &mut |_, _| None).is_none());
+
+        // Negative 3: zero-length requests must fail closed rather than returning an empty fragment list.
+        let types = ProgramDeclarations::new(&disjoint);
+        assert!(scalar_storage_fragments(&types, disjoint[0].id, 0, 0, &mut |_, _| None).is_none());
     }
 }

@@ -102,6 +102,14 @@ impl TerminalExecution<'_> {
             return Ok(None);
         }
         let types = self.structural_types();
+        if let Some(StructuralTypeShape::ElementView {
+            access: Some(view_access),
+            ..
+        }) = types.get(&structural_type).map(|row| &row.shape)
+            && !crate::storage::reference::access_covers(argument.access, *view_access)
+        {
+            return Err(malformed());
+        }
         let fixed_array_formal = matches!(
             types.get(&structural_type).map(|row| &row.shape),
             Some(StructuralTypeShape::FixedArray { .. })
@@ -298,4 +306,42 @@ pub(crate) fn borrowed_array_memberships_match(
                     .projected_qualifications
                     .iter()
                     .all(|row| parameter.projected_qualifications.contains(row)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::borrowed_array_memberships_match;
+    use crate::boundary::values::TerminalStructuralValue;
+    use semantic_vocabulary::{PlaceId, StructuralDomainId, StructuralTypeId};
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration};
+
+    #[test]
+    fn borrowed_array_memberships_are_covariant_for_shared_and_invariant_for_mutable() {
+        let d1 = StructuralDomainId::new(1).unwrap();
+        let d2 = StructuralDomainId::new(2).unwrap();
+        let ty = StructuralTypeId::new(1).unwrap();
+        let value = TerminalStructuralValue::minted(1, ty, vec![d1, d2]);
+        let param = |access, qualifications| StructuralParameterDeclaration {
+            place: PlaceId::new(1).unwrap(),
+            position: 0,
+            structural_type: ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access,
+            qualifications,
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        assert!(borrowed_array_memberships_match(
+            &value,
+            &param(StructuralAccess::SharedBorrow, vec![d1]),
+        ));
+        assert!(!borrowed_array_memberships_match(
+            &value,
+            &param(StructuralAccess::MutableBorrow, vec![d1]),
+        ));
+        assert!(borrowed_array_memberships_match(
+            &value,
+            &param(StructuralAccess::MutableBorrow, vec![d1, d2]),
+        ));
+    }
 }

@@ -93,6 +93,7 @@ impl TerminalExecution<'_> {
         )?;
 
         let OperationKind::BoundaryCall {
+            arguments,
             structural_arguments,
             completion_receipts,
             ..
@@ -100,6 +101,9 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
+        if !arguments.is_empty() {
+            return Err(malformed());
+        }
         let resident = self.structural_declaration(value_type)?;
         let copyable = resident.is_copyable();
         let result = operation.result.structural();
@@ -119,6 +123,7 @@ impl TerminalExecution<'_> {
                 result.structural_type != value_type
                     || result.multiplicity != resident.multiplicity
                     || self.result_place_in_use(result.place)
+                    || !result.qualification_establishments.is_empty()
                     || !result
                         .qualifications
                         .iter()
@@ -182,9 +187,12 @@ impl TerminalExecution<'_> {
 
         // Stage the displaced value and its replacement against the same
         // live backing. Swap can then retire both sources before publishing.
+        let mut identity_cursor = self.local_structural_identities.cursor();
         let returned = if let Some(result) = result {
             let mut returned = selected.clone();
-            returned.opaque_identity = self.local_structural_identities.allocate()?;
+            returned.opaque_identity = self
+                .local_structural_identities
+                .allocate_staged(&mut identity_cursor)?;
             returned.path.clear();
             storage.stage_subtree(
                 self,
@@ -272,6 +280,8 @@ impl TerminalExecution<'_> {
         if let Some((place, value)) = returned {
             self.structural_values.insert(place, value)?;
         }
+        self.local_structural_identities
+            .commit_cursor(identity_cursor);
         self.complete_loan_custody(&completions)?;
         Ok(())
     }
