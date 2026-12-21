@@ -205,9 +205,11 @@ machine number(
                             transition {
                                 scalar.tag != |places|::SCALAR_INTEGER || scalar.sub_tag != |places|::INT_WIRE_UNSIGNED || scalar.width_bits != 64 -> absent,
                                 _ -> {
-                                    // Both case constructors store a scalar directly on
-                                    // the owner. The active case selected the field above.
-                                    let member: |storage|::PathKey = |storage|::path_append(home.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+                                    let member: |storage|::PathKey = |storage|::path_append(
+                                        home.path,
+                                        |storage|::SEG_KIND_CASE_FIELD,
+                                        value.header.identity as u64
+                                    );
                                     |storage|::cell_get(vm, home.root_id, member)
                                 }
                             }

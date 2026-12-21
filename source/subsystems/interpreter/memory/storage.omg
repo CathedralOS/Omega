@@ -47,6 +47,10 @@ public const PLACE_SCALAR_REFERENCE: u8 = 5u8;
 public const SEG_KIND_FIELD: u8 = 1u8;
 public const SEG_KIND_INDEX: u8 = 2u8;
 public const SEG_KIND_CASE: u8 = 3u8;
+// As in StructuralFieldNamespace, a scalar on the active case and a
+// common field can have the same identity on the same parent. A distinct
+// leaf tag keeps both cells addressable without consuming another level.
+public const SEG_KIND_CASE_FIELD: u8 = 4u8;
 
 public data PathKey [copy] {
     len: u8;

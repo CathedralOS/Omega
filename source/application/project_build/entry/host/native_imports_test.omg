@@ -352,7 +352,10 @@ public machine test_pe_ordinal_requires_a_nonzero_owned_u16(
     decoy.width_bits = 16;
     check(|storage|::cell_set(@mutable buffers.vm, 5, wrong, decoy));
     check(!commit(@mutable f, @buffers.vm));
-    let path: |storage|::PathKey = |storage|::path_append(f.owner_path, |storage|::SEG_KIND_FIELD, 5);
+    let common: |storage|::PathKey = |storage|::path_append(f.owner_path, |storage|::SEG_KIND_FIELD, 5);
+    check(|storage|::cell_set(@mutable buffers.vm, 5, common, decoy));
+    check(!commit(@mutable f, @buffers.vm));
+    let path: |storage|::PathKey = |storage|::path_append(f.owner_path, |storage|::SEG_KIND_CASE_FIELD, 5);
     mutable ordinal: |values|::ScalarVal = |values|::u64_val(1);
     check(|storage|::cell_set(@mutable buffers.vm, 5, path, ordinal));
     check(!commit(@mutable f, @buffers.vm));
