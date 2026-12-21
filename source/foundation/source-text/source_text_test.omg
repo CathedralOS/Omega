@@ -151,24 +151,29 @@ public machine test_byte_view_equality_independent_of_owner_and_offset(
     satisfies SourceTextTests::run
     crashes? Trap {
     let storage: [u8; 4] = [9u8, 0u8, 255u8, 8u8];
-    let separate_buf: [u8; 2] = [0u8, 255u8];
+    let separate_storage: [u8; 2] = [0u8, 255u8];
 
-    let view_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 1, 3);
-    let sep_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(2, 0, 2);
-    let other_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 0, 2);
-    let bad_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 3, 2);
-    let oob_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 1, 5);
+    let view: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 1, 3);
+    let separate_view: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(2, 0, 2);
+    let other_view: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 0, 2);
+    let reversed: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 3, 2);
+    let out_of_bounds: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 1, 5);
 
-    require_true(view_r.ok && sep_r.ok && other_r.ok);
-    require_true(!bad_r.ok && !oob_r.ok);
-    require_true(|st|::source_byte_range_len(view_r.range) == 2);
-    require_true(!|st|::source_byte_range_is_empty(view_r.range));
-    let empty_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 2, 2);
-    require_true(empty_r.ok && |st|::source_byte_range_is_empty(empty_r.range));
-    require_true(|st|::source_bytes_eq(@storage[..], empty_r.range, @separate_buf[..], |st|::SourceByteRange { start: 0, end: 0 }));
+    require_true(view.ok && separate_view.ok && other_view.ok);
+    require_true(!reversed.ok && !out_of_bounds.ok);
+    require_true(|st|::source_byte_range_len(view.range) == 2);
+    require_true(!|st|::source_byte_range_is_empty(view.range));
+    let empty: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 2, 2);
+    let at_end: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 4, 4);
+    let past_end: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 5, 5);
+    require_true(empty.ok && empty.range.start == 0 && empty.range.end == 0);
+    require_true(at_end.ok && at_end.range.start == 0 && at_end.range.end == 0);
+    require_true(!past_end.ok);
+    require_true(|st|::source_byte_range_is_empty(empty.range));
+    require_true(|st|::source_bytes_eq(@storage[..0], empty.range, @separate_storage[..], |st|::SourceByteRange { .. }));
 
-    require_true(|st|::source_bytes_eq(@storage[..], view_r.range, @separate_buf[..], sep_r.range));
-    require_true(!|st|::source_bytes_eq(@storage[..], view_r.range, @storage[..], other_r.range));
+    require_true(|st|::source_bytes_eq(@storage[..], view.range, @separate_storage[..], separate_view.range));
+    require_true(!|st|::source_bytes_eq(@storage[..], view.range, @storage[..], other_view.range));
 }
 
 public machine test_display_literal_bytes_escapes_and_bounds(

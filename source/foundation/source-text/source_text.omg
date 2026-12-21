@@ -169,14 +169,17 @@ public data SourceByteRangeResult [copy] {
     range: SourceByteRange;
 }
 
+// A byte view carries content only. Validate both offsets before dropping
+// an empty view's dependency on the original buffer.
 public machine source_byte_range_from_shared(
     storage_len: u64,
     start: u64,
     end: u64
 ) -> SourceByteRangeResult {
-    match start <= end && end <= storage_len {
-        true -> SourceByteRangeResult { ok: true, range: SourceByteRange { start: start, end: end } },
-        _ -> SourceByteRangeResult { ok: false, range: SourceByteRange { start: 0, end: 0 } }
+    transition {
+        start > end || end > storage_len -> SourceByteRangeResult { .. },
+        start == end -> SourceByteRangeResult { ok: true, .. },
+        _ -> SourceByteRangeResult { ok: true, range: SourceByteRange { start: start, end: end } }
     }
 }
 
