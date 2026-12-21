@@ -1,3 +1,4 @@
+use {compiler_facade}/source_messages.omg;
 use {compiler_facade}/source_imports.omg as import_paths;
 use {compiler_facade}/installed_publication.omg as publication_api;
 use {compiler_facade}/build_publication.omg;
@@ -64,7 +65,7 @@ use commands/packages/toolchain.omg;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use project_build/provider_declarations.omg as providers;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {compiler_facade}/source_page.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
 use {pm_bundled_build_store}/member.omg;
@@ -76,15 +77,13 @@ use {build_entry}/host/installed_requests.omg as installed;
 use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
 use project_build/host_target.omg as hosted;
 use {compiler_source_to_psi}/driver/source_batch/entry/build_receiver.omg as receiver;
-use {prepared_source}/prepared_syntax_side_table.omg as prep;
-use {checked_program}/checked_program_verdict.omg as verdict;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {compiler_facade}/product_code.omg;
 use {compiler_source_to_psi}/driver/source_batch/lower_source_batch.omg as lowering;
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_types.omg;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use project_build/build_sources.omg;
 use project_build/page_slabs.omg;
@@ -98,8 +97,6 @@ use project_build/profiles.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
 use {compiler_facade}/parse_diagnostics.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -122,7 +119,7 @@ public data SourceCheck [copy] {
     case PageCapacity;
     case PageAllocationFailed(pages: u64);
     case InvalidImports;
-    case ImportedResolution(source_id: u64, refusal: |symbols|::ResolveRefusal);
+    case ImportedResolution(source_id: u64, refusal: |source_names|::ResolveRefusal);
     case Finished(outcome: |frontend|::ParseThroughCheckResult, position: |diagnostics|::Position);
 }
 
@@ -278,17 +275,17 @@ machine read_entries(
         transition root_index < root_count {
             false -> {},
             true -> {
-                let root_item: |parser|::Root = parsed_file.roots.items[root_index];
+                let root_item: |source_page|::Root = parsed_file.roots.items[root_index];
                 match root_item {
-                    |parser|::Root::Data { item } -> {
+                    |source_page|::Root::Data { item } -> {
                         match item {
-                            |records|::DataItem::Definition { definition } -> {
+                            |source_page|::DataItem::Definition { definition } -> {
                                 |entry|::record_data(bytes, @parsed_file.roots.tables, definition.name, entries);
                             },
-                            |records|::DataItem::Alias { .. } -> {}
+                            |source_page|::DataItem::Alias { .. } -> {}
                         };
                     },
-                    |parser|::Root::Machine { declaration } -> {
+                    |source_page|::Root::Machine { declaration } -> {
                         |entry|::record_machine(bytes, @parsed_file.roots.tables, @parsed_file.roots.members[..], declaration, entries);
                     },
                     _ -> {}
@@ -525,7 +522,7 @@ public machine accepted(
 machine finished(
     source: @[u8],
     outcome: |frontend|::ParseThroughCheckResult,
-    lowered: @|ir|::LoweredProgram
+    lowered: @|product_code|::Program
 ) -> SourceCheck {
     SourceCheck::Finished {
         outcome: outcome,
@@ -658,7 +655,7 @@ machine resolve_product<'stage, 'library>(
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
     parsed: @|syntax|::ParsedText,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    resolved: @mutable |source_names|::Declarations,
     extras: @mutable |build_sources|::ExtraMembers,
     remaining: u64
 ) -> ProductResolution
@@ -693,7 +690,7 @@ machine resolve_product<'stage, 'library>(
                             let final_result: |resolver|::ModuleResult = match |child_selections|::request_providers(retained_children, inputs, slabs, resolved) {
                                 false -> |resolver|::ModuleResult::Capacity,
                                 true ->
-                                    match resolved.outstanding_bodies > 0u64 {
+                                    match |source_names|::pending_bodies(resolved) {
                                         true -> |build_sources|::complete_deferred_bodies(inputs, slabs, resolved),
                                         false -> result
                                     }
@@ -741,7 +738,7 @@ machine lower_product<'stage, 'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
-    workspace.verdict.admitted = false;
+    |product_code|::invalidate(@mutable workspace.verdict);
     transition logical_path.length == 0 {
         true -> SourceCheck::InvalidImports,
         false -> {
@@ -787,7 +784,7 @@ machine lower_product<'stage, 'library>(
                                     finished(
                                         source,
                                         |frontend|::ParseThroughCheckResult::ResolveRefused {
-                                            refusal: |symbols|::ResolveRefusal { kind: |symbols|::REFUSAL_CAPACITY, .. }
+                                            refusal: |source_names|::ResolveRefusal { kind: |source_names|::REFUSAL_CAPACITY, .. }
                                         },
                                         @workspace.lowered
                                     ),
@@ -810,7 +807,9 @@ machine lower_product<'stage, 'library>(
                                                         inputs,
                                                         source_id,
                                                         refusal.span_start,
-                                                        source_check_error(|frontend|::ParseThroughCheckResult::PrepareRefused { refusal: refusal })
+                                                        |source_messages|::source_check_error(|frontend|::ParseThroughCheckResult::PrepareRefused {
+                                                            refusal: refusal
+                                                        })
                                                     ),
                                                 |preparation|::ModuleResult::InvalidPage { source_id } ->
                                                     report_query_file(
@@ -834,7 +833,9 @@ machine lower_product<'stage, 'library>(
                                                         inputs,
                                                         source_id,
                                                         refusal.span_start,
-                                                        source_check_error(|frontend|::ParseThroughCheckResult::LowerRefused { refusal: refusal })
+                                                        |source_messages|::source_check_error(|frontend|::ParseThroughCheckResult::LowerRefused {
+                                                            refusal: refusal
+                                                        })
                                                     ),
                                                 |lowering|::ModuleResult::InvalidPage { source_id } ->
                                                     report_query_file(
@@ -863,7 +864,7 @@ machine lower_product<'stage, 'library>(
                                                 inputs,
                                                 source_id,
                                                 refusal.span_start,
-                                                source_check_error(|frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal })
+                                                |source_messages|::source_check_error(|frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal })
                                             );
                                             finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal }, @workspace.lowered)
                                         },
@@ -971,10 +972,10 @@ machine check_product_verdict(
 ) -> SourceCheck {
     transition {
         !(loaded in SourceCheck::Pending) -> loaded,
-        !|ir|::is_ok(@workspace.lowered) ->
+        !|product_code|::is_ok(@workspace.lowered) ->
             finished(source, |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }, @workspace.lowered),
         !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) ->
-            finished(source, |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }, @workspace.lowered),
+            finished(source, |frontend|::ParseThroughCheckResult::CheckRefused { refusal: |product_code|::refusal(@workspace.verdict) }, @workspace.lowered),
         _ -> finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
     }
 }
@@ -984,7 +985,7 @@ machine check_product_verdict(
 machine unused_imports(
     source: @[u8],
     path: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     index: u64
 )
     requires index <= roots.imports.length
@@ -1057,144 +1058,6 @@ machine warn_pages_loop(
     }
 }
 
-machine resolve_refusal_label(
-    kind: u8
-) -> @[u8] {
-    match kind {
-        |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "omega: source name resolution failed (REFUSAL_DUPLICATE_DECLARATION)",
-        |symbols|::REFUSAL_UNDECLARED_TYPE -> "omega: source name resolution failed (REFUSAL_UNDECLARED_TYPE)",
-        |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "omega: source name resolution failed (REFUSAL_UNDECLARED_IDENTIFIER)",
-        |symbols|::REFUSAL_AMBIGUOUS_NAME -> "omega: source name resolution failed (REFUSAL_AMBIGUOUS_NAME)",
-        |symbols|::REFUSAL_CAPACITY -> "omega: source name resolution failed (REFUSAL_CAPACITY)",
-        |symbols|::REFUSAL_INVALID_HANDLE -> "omega: source name resolution failed (REFUSAL_INVALID_HANDLE)",
-        |symbols|::REFUSAL_DEPTH_LIMIT -> "omega: source name resolution failed (REFUSAL_DEPTH_LIMIT)",
-        |symbols|::REFUSAL_BINDING_NAME_CONFLICT -> "omega: source name resolution failed (REFUSAL_BINDING_NAME_CONFLICT)",
-        |symbols|::REFUSAL_DUPLICATE_PARAMETER -> "omega: source name resolution failed (REFUSAL_DUPLICATE_PARAMETER)",
-        |symbols|::REFUSAL_AMBIGUOUS_MEMBERSHIP -> "omega: source name resolution failed (REFUSAL_AMBIGUOUS_MEMBERSHIP)",
-        |symbols|::REFUSAL_DUPLICATE_MEMBER -> "omega: source name resolution failed (REFUSAL_DUPLICATE_MEMBER)",
-        |symbols|::REFUSAL_UNSUPPORTED_MATHEMATICS -> "omega: source name resolution failed (REFUSAL_UNSUPPORTED_MATHEMATICS)",
-        |symbols|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION -> "omega: source name resolution failed (REFUSAL_INVALID_CONSTRUCTOR_APPLICATION)",
-        |symbols|::REFUSAL_DATA_OWNED_MACHINE -> "omega: source name resolution failed (REFUSAL_DATA_OWNED_MACHINE)",
-        |symbols|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH -> "omega: source name resolution failed (REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH)",
-        |symbols|::REFUSAL_INVALID_DOMAIN_ACCESS_POLICY -> "omega: source name resolution failed (REFUSAL_INVALID_DOMAIN_ACCESS_POLICY)",
-        |symbols|::REFUSAL_INVALID_ROOT_BINDING -> "omega: source name resolution failed (REFUSAL_INVALID_ROOT_BINDING)",
-        |symbols|::REFUSAL_INVALID_COMPUTED_MEASURE -> "omega: source name resolution failed (REFUSAL_INVALID_COMPUTED_MEASURE)",
-        |symbols|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION -> "omega: source name resolution failed (REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION)",
-        |symbols|::REFUSAL_INVALID_IMPORTED_INTERFACE -> "omega: source name resolution failed (REFUSAL_INVALID_IMPORTED_INTERFACE)",
-        _ -> "omega: source name resolution failed"
-    }
-}
-
-machine source_check_error(
-    outcome: |frontend|::ParseThroughCheckResult
-) -> @[u8] {
-    match outcome {
-        |frontend|::ParseThroughCheckResult::Complete -> "",
-        |frontend|::ParseThroughCheckResult::ParseFailed { .. } -> "omega: source parsing failed",
-        |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> resolve_refusal_label(refusal.kind),
-        |frontend|::ParseThroughCheckResult::TypeRefused { refusal } ->
-            match refusal.kind {
-                |types|::TYPE_REFUSAL_TYPE_MISMATCH -> "omega: source type checking failed (TYPE_MISMATCH)",
-                |types|::TYPE_REFUSAL_ARITY_MISMATCH -> "omega: source type checking failed (ARITY_MISMATCH)",
-                |types|::TYPE_REFUSAL_UNKNOWN_FIELD -> "omega: source type checking failed (UNKNOWN_FIELD)",
-                |types|::TYPE_REFUSAL_NOT_CALLABLE -> "omega: source type checking failed (NOT_CALLABLE)",
-                |types|::TYPE_REFUSAL_NOT_INDEXABLE -> "omega: source type checking failed (NOT_INDEXABLE)",
-                |types|::TYPE_REFUSAL_INVALID_OPERATOR -> "omega: source type checking failed (INVALID_OPERATOR)",
-                |types|::TYPE_REFUSAL_NON_BOOL_CONDITION -> "omega: source type checking failed (NON_BOOL_CONDITION)",
-                |types|::TYPE_REFUSAL_ALIAS_CYCLE -> "omega: source type checking failed (ALIAS_CYCLE)",
-                |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL -> "omega: source type checking failed (UNRESOLVED_SYMBOL)",
-                |types|::TYPE_REFUSAL_CAPACITY -> "omega: source type checking failed (CAPACITY)",
-                |types|::TYPE_REFUSAL_INVALID_HANDLE -> "omega: source type checking failed (INVALID_HANDLE)",
-                |types|::TYPE_REFUSAL_MISSING_ANNOTATION -> "omega: source type checking failed (MISSING_ANNOTATION)",
-                |types|::TYPE_REFUSAL_INVALID_CAST -> "omega: source type checking failed (INVALID_CAST)",
-                |types|::TYPE_REFUSAL_AUTHORED_ASSEMBLY -> "omega: source type checking failed (AUTHORED_ASSEMBLY)",
-                |types|::TYPE_REFUSAL_DOMAIN_CARRIER -> "omega: source type checking failed (DOMAIN_CARRIER)",
-                |types|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS -> "omega: source type checking failed (DOMAIN_AMBIGUOUS)",
-                |types|::TYPE_REFUSAL_UNDECLARED_TYPE -> "omega: source type checking failed (UNDECLARED_TYPE)",
-                |types|::TYPE_REFUSAL_INVALID_ATOMIC_ORDERING -> "omega: source type checking failed (INVALID_ATOMIC_ORDERING)",
-                |types|::TYPE_REFUSAL_NON_EXHAUSTIVE -> "omega: source type checking failed (NON_EXHAUSTIVE)",
-                |types|::TYPE_REFUSAL_PATTERN_MISMATCH -> "omega: source type checking failed (PATTERN_MISMATCH)",
-                |types|::TYPE_REFUSAL_CONTRACT_MISMATCH -> "omega: source type checking failed (CONTRACT_MISMATCH)",
-                |types|::TYPE_REFUSAL_BORROW_TARGET -> "omega: source type checking failed (BORROW_TARGET)",
-                |types|::TYPE_REFUSAL_PACKAGE_FIELD -> "omega: source type checking failed (PACKAGE_FIELD)",
-                |types|::TYPE_REFUSAL_PACKAGE_OPENING -> "omega: source type checking failed (PACKAGE_OPENING)",
-                |types|::TYPE_REFUSAL_PACKAGE_ESCAPE -> "omega: source type checking failed (PACKAGE_ESCAPE)",
-                |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT -> "omega: source type checking failed (DOMAIN_CONSTRAINT)",
-                |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS -> "omega: source type checking failed (UNSUPPORTED_MATHEMATICS)",
-                |types|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT -> "omega: source type checking failed (INVALID_ARRAY_EXTENT)",
-                |types|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT -> "omega: source type checking failed (INVALID_LIFETIME_ARGUMENT)",
-                |types|::TYPE_REFUSAL_REFINED_BLOCKING -> "omega: source type checking failed (REFINED_BLOCKING)",
-                |types|::TYPE_REFUSAL_REFINED_SUSPENSION -> "omega: source type checking failed (REFINED_SUSPENSION)",
-                _ -> "omega: source type checking failed"
-            },
-        |frontend|::ParseThroughCheckResult::PrepareRefused { refusal } ->
-            match refusal.kind {
-                |prep|::PREP_REFUSAL_NON_CONST_EXPR -> "omega: source preparation failed (PREP_REFUSAL_NON_CONST_EXPR)",
-                |prep|::PREP_REFUSAL_CONST_OVERFLOW -> "omega: source preparation failed (PREP_REFUSAL_CONST_OVERFLOW)",
-                |prep|::PREP_REFUSAL_DIV_BY_ZERO -> "omega: source preparation failed (PREP_REFUSAL_DIV_BY_ZERO)",
-                |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET -> "omega: source preparation failed (PREP_REFUSAL_UNRESOLVED_CALL_TARGET)",
-                |prep|::PREP_REFUSAL_CAPACITY -> "omega: source preparation failed (PREP_REFUSAL_CAPACITY)",
-                |prep|::PREP_REFUSAL_INVALID_HANDLE -> "omega: source preparation failed (PREP_REFUSAL_INVALID_HANDLE)",
-                |prep|::PREP_REFUSAL_CONST_CYCLE -> "omega: source preparation failed (PREP_REFUSAL_CONST_CYCLE)",
-                |prep|::PREP_REFUSAL_CALL_ARITY_MISMATCH -> "omega: source preparation failed (PREP_REFUSAL_CALL_ARITY_MISMATCH)",
-                |prep|::PREP_REFUSAL_STATIC_ARITY_MISMATCH -> "omega: source preparation failed (PREP_REFUSAL_STATIC_ARITY_MISMATCH)",
-                |prep|::PREP_REFUSAL_COPY_CONSTRAINT -> "omega: source preparation failed (PREP_REFUSAL_COPY_CONSTRAINT)",
-                |prep|::PREP_REFUSAL_CONFORMANCE_MISMATCH -> "omega: source preparation failed (PREP_REFUSAL_CONFORMANCE_MISMATCH)",
-                |prep|::PREP_REFUSAL_BINDER_CONTRACT -> "omega: source preparation failed (PREP_REFUSAL_BINDER_CONTRACT)",
-                |prep|::PREP_REFUSAL_DOMAIN_APPLICATION -> "omega: source preparation failed (PREP_REFUSAL_DOMAIN_APPLICATION)",
-                |prep|::PREP_REFUSAL_TEMPLATE_INVALID -> "omega: source preparation failed (PREP_REFUSAL_TEMPLATE_INVALID)",
-                |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE -> "omega: source preparation failed (PREP_REFUSAL_UNSUPPORTED_MEASURE)",
-                |prep|::PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING -> "omega: source preparation failed (PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING)",
-                |prep|::PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT -> "omega: source preparation failed (PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT)",
-                _ -> "omega: source preparation failed"
-            },
-        |frontend|::ParseThroughCheckResult::LowerRefused { refusal } ->
-            match refusal.kind {
-                |ir|::LOWER_REFUSAL_SUSPENSION_POSITION ->
-                    "omega: a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression",
-                |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR -> "omega: source lowering failed (LOWER_REFUSAL_UNSUPPORTED_EXPR)",
-                |ir|::LOWER_REFUSAL_UNRESOLVED_LOCAL -> "omega: source lowering failed (LOWER_REFUSAL_UNRESOLVED_LOCAL)",
-                |ir|::LOWER_REFUSAL_UNRESOLVED_CALL -> "omega: source lowering failed (LOWER_REFUSAL_UNRESOLVED_CALL)",
-                |ir|::LOWER_REFUSAL_CAPACITY -> "omega: source lowering failed (LOWER_REFUSAL_CAPACITY)",
-                |ir|::LOWER_REFUSAL_INVALID_HANDLE -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_HANDLE)",
-                |ir|::LOWER_REFUSAL_IMMUTABLE_WRITE -> "omega: source lowering failed (LOWER_REFUSAL_IMMUTABLE_WRITE)",
-                |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_TRANSITION)",
-                |ir|::LOWER_REFUSAL_INVALID_POLICY -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_POLICY)",
-                |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "omega: source lowering failed (LOWER_REFUSAL_MACHINE_SUPPLY)",
-                _ -> "omega: source lowering failed"
-            },
-        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
-            match refusal.kind {
-                |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR -> "omega: CHECK_REFUSAL_MISSING_TERMINATOR",
-                |verdict|::CHECK_REFUSAL_INVALID_SSA_USE -> "omega: CHECK_REFUSAL_INVALID_SSA_USE",
-                |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> "omega: CHECK_REFUSAL_UNINITIALIZED_LOCAL",
-                |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE -> "omega: CHECK_REFUSAL_IMMUTABLE_STORE",
-                |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET -> "omega: CHECK_REFUSAL_INVALID_CALL_TARGET",
-                |verdict|::CHECK_REFUSAL_DIV_BY_ZERO -> "omega: CHECK_REFUSAL_DIV_BY_ZERO",
-                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW -> "omega: CHECK_REFUSAL_ARITHMETIC_OVERFLOW",
-                |verdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH -> "omega: CHECK_REFUSAL_RETURN_TYPE_MISMATCH",
-                |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET -> "omega: CHECK_REFUSAL_INVALID_BLOCK_TARGET",
-                |verdict|::CHECK_REFUSAL_CAPACITY -> "omega: CHECK_REFUSAL_CAPACITY",
-                |verdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE -> "omega: CHECK_REFUSAL_SHIFT_OUT_OF_RANGE",
-                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> "omega: CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS",
-                |verdict|::CHECK_REFUSAL_LOAN_CONFLICT -> "omega: CHECK_REFUSAL_LOAN_CONFLICT",
-                |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE -> "omega: CHECK_REFUSAL_UNRANKED_CYCLE",
-                |verdict|::CHECK_REFUSAL_MUST_SUSPEND -> "omega: machine declares guaranteed `suspends` without suspending on every normal path",
-                |verdict|::CHECK_REFUSAL_MUST_BLOCK -> "omega: machine declares guaranteed `blocks` without blocking on every normal path",
-                |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> "omega: termination promise invokes a callable without a termination guarantee (termination)",
-                |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "omega: CHECK_REFUSAL_INVALID_POLICY",
-                |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "omega: CHECK_REFUSAL_UNCOVERED_CRASH",
-                |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "omega: CHECK_REFUSAL_NORMAL_RETURN",
-                |verdict|::CHECK_REFUSAL_UNUSED_RESULT -> "omega: use the returned value or explicitly discard it with `_ =`",
-                |verdict|::CHECK_REFUSAL_PRECONDITION -> "omega: CHECK_REFUSAL_PRECONDITION cannot prove requires contract",
-                |verdict|::CHECK_REFUSAL_POSTCONDITION -> "omega: CHECK_REFUSAL_POSTCONDITION cannot prove ensures contract",
-                |verdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC -> "omega: CHECK_REFUSAL_UNPROVED_ARITHMETIC",
-                |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> "omega: CHECK_REFUSAL_DOMAIN_RESTORATION",
-                _ -> "omega: unknown source verification refusal"
-            }
-    }
-}
-
 // Resolution spans are local to the refusing file. The parsed slabs may
 // already be gone, but the capture still owns the path and source bytes.
 machine report_imported_resolution(
@@ -1203,11 +1066,11 @@ machine report_imported_resolution(
     inputs: @|build_sources|::Workspace,
     workspace: @|frontend|::Stage06Workspace,
     id: u64,
-    refusal: |symbols|::ResolveRefusal
+    refusal: |source_names|::ResolveRefusal
 ) -> bool8
     reaches |process|::StandardError {
     let used: u64 = inputs.prepared.byte_count;
-    let reason: @[u8] = resolve_refusal_label(refusal.kind);
+    let reason: @[u8] = |source_messages|::resolve_refusal_label(refusal.kind);
     transition {
         id == 0 || id >= inputs.prepared.file_count || id >= inputs.files.length || used > inputs.pool.length -> failure(reason),
         _ -> {
@@ -1290,16 +1153,16 @@ machine report_check_failure(
                         false -> failure(fallback)
                     },
                 |frontend|::ParseThroughCheckResult::TypeRefused { refusal } ->
-                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, path, package_name, position) {
+                    match |diagnostics|::report_type(@workspace.resolved, |source_types|::pool(@workspace.typed), refusal, path, package_name, position) {
                         true -> false,
                         false -> failure(fallback)
                     },
                 |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
                     match {
-                        refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> report_call(workspace, refusal, fallback),
+                        refusal.kind == |product_code|::CHECK_REFUSAL_TERMINATION_CEILING -> report_call(workspace, refusal, fallback),
                         |diagnostics|::report_requires(workspace, refusal, path, package_name, position) -> false,
                         |diagnostics|::report_exit(workspace, refusal, path, package_name, position) -> false,
-                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0 && position.length <= position.bytes.length -> {
+                        refusal.kind == |product_code|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0 && position.length <= position.bytes.length -> {
                             |diagnostics|::report_at(
                                 "use the returned value or explicitly discard it with `_ =`",
                                 path,
@@ -1353,7 +1216,7 @@ machine report_check_failure(
 
     machine report_call(
         workspace: @|frontend|::Stage06Workspace,
-        refusal: |verdict|::CheckRefusal,
+        refusal: |product_code|::CheckRefusal,
         fallback: @[u8]
     ) -> bool8
         reaches |process|::StandardError {
@@ -1393,7 +1256,7 @@ public data BuildInputResult [copy] {
     case Preparation(result: |preparation|::ModuleResult);
     case Lowering(result: |lowering|::ModuleResult);
     case MissingBody;
-    case Verification(location: BuildLocation, refusal: |verdict|::CheckRefusal);
+    case Verification(location: BuildLocation, refusal: |product_code|::CheckRefusal);
     case ReceiverRefused(status: u64);
     case PublicationRefused(status: u8);
     case Activation(result: |initial|::Invocation, machine_id: u32, written: u64);
@@ -2046,7 +1909,7 @@ machine check_selected(
             BuildCompilation::Refused {
                 reason: BuildInputResult::Verification {
                     location: failure_location(workspace),
-                    refusal: workspace.verdict.refusal
+                    refusal: |product_code|::refusal(@workspace.verdict)
                 }
             },
         |frontend|::BuildPublication::ReceiverRefused { status } -> BuildCompilation::Refused { reason: BuildInputResult::ReceiverRefused { status: status } },
@@ -2065,21 +1928,21 @@ machine check_selected(
     machine failure_location(
         workspace: @|frontend|::Stage06Workspace
     ) -> BuildLocation {
-        let id: u32 = workspace.verdict.refusal.machine_index;
+        let id: u32 = |product_code|::refusal(@workspace.verdict).machine_index;
         transition id > 0 && id <= workspace.lowered.machine_count && (id as u64) <= workspace.lowered.machines.length {
             false -> BuildLocation::Unknown,
             true -> {
                 let symbol: u32 = workspace.lowered.machines[(id - 1) as u64].sym_id;
                 let slot: u64 = match symbol > 0 {
                     true -> (symbol - 1) as u64,
-                    false -> workspace.resolved.machine_name_spans.length
+                    false -> |source_names|::MAX_SYMBOLS
                 };
-                transition slot < workspace.resolved.machine_name_spans.length {
+                transition slot < |source_names|::MAX_SYMBOLS {
                     false -> BuildLocation::Unknown,
                     true -> {
                         BuildLocation::File {
-                            source_id: workspace.resolved.machine_name_spans[slot].source_id,
-                            start: workspace.resolved.machine_name_spans[slot].span.start
+                            source_id: |source_names|::machine_location(@workspace.resolved, slot).source_id,
+                            start: |source_names|::machine_location(@workspace.resolved, slot).span.start
                         }
                     }
                 }
@@ -2281,25 +2144,6 @@ machine report_destination(
     }
 }
 
-machine build_lowering_error(
-    kind: u8
-) -> @[u8] {
-    match kind {
-        |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR -> "unsupported expression in Build lowering",
-        |ir|::LOWER_REFUSAL_UNRESOLVED_LOCAL -> "unresolved local in Build lowering",
-        |ir|::LOWER_REFUSAL_UNRESOLVED_CALL -> "unresolved call in Build lowering",
-        |ir|::LOWER_REFUSAL_CAPACITY -> "Build lowering exceeds hosted storage",
-        |ir|::LOWER_REFUSAL_INVALID_HANDLE -> "invalid reference during Build lowering",
-        |ir|::LOWER_REFUSAL_IMMUTABLE_WRITE -> "cannot write to immutable storage in Build",
-        |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "invalid transition in Build",
-        |ir|::LOWER_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
-        |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "unsupported machine supply in Build",
-        |ir|::LOWER_REFUSAL_SUSPENSION_POSITION ->
-            "a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression",
-        _ -> "could not lower the selected Build program"
-    }
-}
-
 machine build_input_error(
     outcome: BuildInputResult,
     installed: bool8
@@ -2329,10 +2173,10 @@ machine build_input_error(
                 |resolver|::ModuleResult::Capacity -> "Build declarations exceed name resolution storage",
                 |resolver|::ModuleResult::Refused { refusal,.. } -> {
                     transition {
-                        refusal.kind == |symbols|::REFUSAL_CAPACITY -> "Build name table is full",
-                        refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "duplicate declaration in Build scope",
-                        refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE -> "undeclared type in Build scope",
-                        refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "undeclared identifier in Build scope",
+                        refusal.kind == |source_names|::REFUSAL_CAPACITY -> "Build name table is full",
+                        refusal.kind == |source_names|::REFUSAL_DUPLICATE_DECLARATION -> "duplicate declaration in Build scope",
+                        refusal.kind == |source_names|::REFUSAL_UNDECLARED_TYPE -> "undeclared type in Build scope",
+                        refusal.kind == |source_names|::REFUSAL_UNDECLARED_IDENTIFIER -> "undeclared identifier in Build scope",
                         !installed -> "could not resolve names in the authored Build",
                         _ -> "could not resolve names in the installed Build declarations"
                     }
@@ -2344,7 +2188,7 @@ machine build_input_error(
             transition result {
                 |typing|::ModuleResult::Refused { refusal,.. } -> {
                     transition {
-                        refusal.kind == |types|::TYPE_REFUSAL_UNDECLARED_TYPE && installed -> "undeclared type in installed Build declarations",
+                        refusal.kind == |source_types|::TYPE_REFUSAL_UNDECLARED_TYPE && installed -> "undeclared type in installed Build declarations",
                         !installed -> "type error in the authored Build",
                         _ -> "type error in installed Build declarations"
                     }
@@ -2361,62 +2205,19 @@ machine build_input_error(
         },
         BuildInputResult::Preparation { result } ->
             match result {
-                |preparation|::ModuleResult::Refused { refusal,.. } ->
-                    match {
-                        refusal.kind == |prep|::PREP_REFUSAL_CAPACITY -> "Build preparation exceeds hosted storage",
-                        refusal.kind == |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET -> "could not specialize the Build call",
-                        refusal.kind == |prep|::PREP_REFUSAL_INVALID_HANDLE -> "invalid reference during Build preparation",
-                        refusal.kind == |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE -> "the hosted Build cannot prepare this measure",
-                        refusal.kind == |prep|::PREP_REFUSAL_STATIC_ARITY_MISMATCH -> "wrong number of static Build call arguments",
-                        refusal.kind == |prep|::PREP_REFUSAL_CALL_ARITY_MISMATCH -> "wrong number of Build call arguments",
-                        refusal.kind == |prep|::PREP_REFUSAL_BINDER_CONTRACT -> "Build call does not satisfy its binder contract",
-                        refusal.kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID -> "invalid Build specialization template",
-                        refusal.kind == |prep|::PREP_REFUSAL_CONST_OVERFLOW -> "constant overflow during Build preparation",
-                        refusal.kind == |prep|::PREP_REFUSAL_DIV_BY_ZERO -> "division by zero during Build preparation",
-                        refusal.kind == |prep|::PREP_REFUSAL_CONST_CYCLE -> "cyclic Build constant",
-                        !installed -> "could not prepare the authored Build",
-                        _ -> "could not prepare installed Build declarations"
-                    },
+                |preparation|::ModuleResult::Refused { refusal,.. } -> |source_messages|::build_preparation_error(refusal.kind, installed),
                 |preparation|::ModuleResult::Capacity -> "Build preparation exceeds hosted storage",
                 _ -> "invalid Build preparation inputs"
             },
         BuildInputResult::Lowering { result } ->
             match result {
-                |lowering|::ModuleResult::Refused { refusal,.. } -> build_lowering_error(refusal.kind),
-                |lowering|::ModuleResult::ProgramRefused { refusal } -> build_lowering_error(refusal.kind),
+                |lowering|::ModuleResult::Refused { refusal,.. } -> |source_messages|::build_lowering_error(refusal.kind),
+                |lowering|::ModuleResult::ProgramRefused { refusal } -> |source_messages|::build_lowering_error(refusal.kind),
                 |lowering|::ModuleResult::Capacity -> "Build lowering exceeds hosted storage",
                 _ -> "invalid Build lowering inputs"
             },
         BuildInputResult::MissingBody -> "the selected Build machine has no lowered body",
-        BuildInputResult::Verification { refusal,.. } ->
-            match refusal.kind {
-                |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR -> "Build block has no terminator",
-                |verdict|::CHECK_REFUSAL_INVALID_SSA_USE -> "invalid value use in the lowered Build program",
-                |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> "Build reads an uninitialized local",
-                |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE -> "Build writes to immutable storage",
-                |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET -> "invalid call target in Build",
-                |verdict|::CHECK_REFUSAL_DIV_BY_ZERO -> "division by zero in Build",
-                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW -> "arithmetic overflow in Build",
-                |verdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH -> "return type mismatch in Build",
-                |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET -> "invalid branch target in Build",
-                |verdict|::CHECK_REFUSAL_CAPACITY -> "Build verification exceeds hosted storage",
-                |verdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE -> "shift count out of range in Build",
-                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> "index out of bounds in Build",
-                |verdict|::CHECK_REFUSAL_LOAN_CONFLICT -> "conflicting loans in Build",
-                |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE -> "Build cycle has no established ranking",
-                |verdict|::CHECK_REFUSAL_MUST_SUSPEND -> "Build machine declares guaranteed `suspends` without suspending on every normal path",
-                |verdict|::CHECK_REFUSAL_MUST_BLOCK -> "Build machine declares guaranteed `blocks` without blocking on every normal path",
-                |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> "Build termination promise invokes a callable without a termination guarantee (termination)",
-                |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
-                |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "Build does not cover a possible crash",
-                |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "unexpected normal return in Build",
-                |verdict|::CHECK_REFUSAL_UNUSED_RESULT -> "use the returned value or explicitly discard it with `_ =`",
-                |verdict|::CHECK_REFUSAL_PRECONDITION -> "could not prove a Build precondition",
-                |verdict|::CHECK_REFUSAL_POSTCONDITION -> "could not prove a Build postcondition",
-                |verdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC -> "could not prove Build arithmetic is in range",
-                |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> "could not prove domain restoration in Build",
-                _ -> "could not verify the selected Build program"
-            },
+        BuildInputResult::Verification { refusal,.. } -> |source_messages|::build_verification_error(refusal.kind),
         BuildInputResult::ReceiverRefused { status } -> |receiver|::refusal_message(status),
         BuildInputResult::PublicationRefused { status } -> |frontend|::build_publication_refusal(status),
         BuildInputResult::SuccessorRefused { reason,.. } ->
@@ -3220,12 +3021,12 @@ machine report_child(
     transition child.query.resolution {
         |resolver|::ModuleResult::Refused { source_id, refusal } -> {
             let reason: @[u8] = match {
-                refusal.kind == |symbols|::REFUSAL_CAPACITY -> "queried Product name table is full",
-                refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "duplicate declaration in queried Product",
-                refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE -> "undeclared type in queried Product",
-                refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "undeclared identifier in queried Product",
-                refusal.kind == |symbols|::REFUSAL_INVALID_HANDLE -> "invalid syntax handle in queried Product",
-                refusal.kind == |symbols|::REFUSAL_DEPTH_LIMIT -> "queried Product exceeds name resolution depth",
+                refusal.kind == |source_names|::REFUSAL_CAPACITY -> "queried Product name table is full",
+                refusal.kind == |source_names|::REFUSAL_DUPLICATE_DECLARATION -> "duplicate declaration in queried Product",
+                refusal.kind == |source_names|::REFUSAL_UNDECLARED_TYPE -> "undeclared type in queried Product",
+                refusal.kind == |source_names|::REFUSAL_UNDECLARED_IDENTIFIER -> "undeclared identifier in queried Product",
+                refusal.kind == |source_names|::REFUSAL_INVALID_HANDLE -> "invalid syntax handle in queried Product",
+                refusal.kind == |source_names|::REFUSAL_DEPTH_LIMIT -> "queried Product exceeds name resolution depth",
                 _ -> "could not resolve names in queried Product"
             };
             report_query_file(command, name, @child.query.inputs, source_id, refusal.span_start, reason)
@@ -4001,7 +3802,7 @@ machine check_named_product_pending(
                     let check: SourceCheck = project.source_check;
                     transition check {
                         SourceCheck::Finished { outcome,.. } -> {
-                            let problem: @[u8] = source_check_error(outcome);
+                            let problem: @[u8] = |source_messages|::source_check_error(outcome);
                             transition {
                                 problem.length != 0 -> report_check_failure(check, path, owner, @slots[0], problem),
                                 check_only && project.product.plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> true,
@@ -4087,7 +3888,7 @@ machine check_named_product(
             let check: SourceCheck = project.source_check;
             transition check {
                 SourceCheck::Finished { outcome,.. } -> {
-                    let problem: @[u8] = source_check_error(outcome);
+                    let problem: @[u8] = |source_messages|::source_check_error(outcome);
                     transition {
                         problem.length != 0 -> {
                             source_error(command, "", path, "", ": ", problem);
@@ -4113,7 +3914,14 @@ machine check_named_product(
                 },
                 SourceCheck::ImportedResolution { source_id, refusal } -> {
                     // The per-target analysis workspace has already been released.
-                    report_query_file(command, path, @project.child.inputs, source_id, refusal.span_start, resolve_refusal_label(refusal.kind));
+                    report_query_file(
+                        command,
+                        path,
+                        @project.child.inputs,
+                        source_id,
+                        refusal.span_start,
+                        |source_messages|::resolve_refusal_label(refusal.kind)
+                    );
                     false
                 },
                 SourceCheck::PageCapacity -> failure("omega: Product sources exceed hosted storage"),
@@ -4196,7 +4004,7 @@ machine report_member_check(
             let package_name: @[u8] = @product.planning.manifest.text_pool[owner.offset..owner.offset + owner.length];
             mutable path: [u8; 12288];
             let end: u64 = |diagnostics|::join_message(@mutable path[..], prefix, member, "", "", "");
-            let problem: @[u8] = source_check_error(outcome);
+            let problem: @[u8] = |source_messages|::source_check_error(outcome);
             transition {
                 end == 0 || end > path.length -> failure("omega: invalid Product path"),
                 problem.length == 0 -> failure("omega: missing Product refusal"),
@@ -4251,7 +4059,7 @@ machine report_entry_shape(
                 slot_name.length != 0 -> {
                     mutable label: [u8; 192];
                     mutable suffix: [u8; 256];
-                    let size: u64 = |local|::argument_type(@product.checked.typed.pool, product.argument_type, @mutable label[..]);
+                    let size: u64 = |local|::argument_type(|source_types|::pool(@product.checked.typed), product.argument_type, @mutable label[..]);
                     let required: @[u8] = "` to have exact type `@[@[u8]]`";
                     let used_text: u64 = match {
                         product.wrong_mode -> |src|::append_bytes(@mutable suffix[..], 0, "` to have the required calling mode"),
@@ -4487,7 +4295,7 @@ machine prepare_after_admission(
                         result,
                         @execution.product_text[..],
                         @product.selected,
-                        @parsed.roots.tables.expressions,
+                        |source_page|::expressions_of(@parsed.roots),
                         @execution.dependencies.host,
                         @mutable child.candidates,
                         @mutable product.planning
@@ -4613,7 +4421,7 @@ machine prepare_after_admission(
                     let used: u64 = product.files.used;
                     transition {
                         !ready -> false,
-                        (execution.dependencies.host.roots.provider_count != 0 || product.planning.providers.requests.count != 0 || product.checked.lowered.boundary_provider_selection_count != 0) && !product.checked.verdict.admitted -> {
+                        (execution.dependencies.host.roots.provider_count != 0 || product.planning.providers.requests.count != 0 || product.checked.lowered.boundary_provider_selection_count != 0) && !|product_code|::admitted(@product.checked.verdict) -> {
                             product.machine_id = 0;
                             fail_child(command, root_display, "Build inputs still require Product provider admission")
                         },
@@ -4683,7 +4491,7 @@ machine admit_reach(
             source_error(
                 command,
                 "boundary requirement `",
-                spelling(@product.checked.resolved, member),
+                |source_names|::spelling(@product.checked.resolved, member),
                 "` has no provider on target `",
                 |targets|::profile_target_name(product.slot.owner),
                 "`"
@@ -4693,7 +4501,7 @@ machine admit_reach(
         |reach|::Result::Exceeded { edge, service, caller, callee } -> {
             transition {
                 edge >= packages.length || edge >= packages.edges.length -> fail_child(command, path, "invalid Product dependency edge"),
-                caller >= product.checked.lowered.machines.length || callee == 0 || callee > product.checked.resolved.symbol_count ->
+                caller >= product.checked.lowered.machines.length || callee == 0 || callee > |source_names|::count(@product.checked.resolved) ->
                     fail_child(command, path, "invalid Product call edge"),
                 _ -> {
                     let start: u64 = packages.edges[edge].alias_offset;
@@ -4701,39 +4509,21 @@ machine admit_reach(
                     transition {
                         start >= end || end > packages.aliases.length -> fail_child(command, path, "invalid Product dependency alias"),
                         _ -> {
-                            let resolved: @|symbols|::ResolvedSyntaxSideTable = @product.checked.resolved;
+                            let resolved: @|source_names|::Declarations = @product.checked.resolved;
                             let alias: @[u8] = @packages.aliases[start..end];
-                            source_error(command, "dependency `", alias, "` exceeds its reach ceiling with service `", spelling(resolved, service), "`");
+                            source_error(
+                                command,
+                                "dependency `",
+                                alias,
+                                "` exceeds its reach ceiling with service `",
+                                |source_names|::spelling(resolved, service),
+                                "`"
+                            );
                             |err|::ErrorConsole::write("  note: call path: ");
-                            |err|::ErrorConsole::write(spelling(resolved, product.checked.lowered.machines[caller].sym_id));
+                            |err|::ErrorConsole::write(|source_names|::spelling(resolved, product.checked.lowered.machines[caller].sym_id));
                             |err|::ErrorConsole::write(" -> ");
-                            |err|::ErrorConsole::write_line(spelling(resolved, callee));
+                            |err|::ErrorConsole::write_line(|source_names|::spelling(resolved, callee));
                             false
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine spelling(
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        symbol: u32
-    ) -> @[u8] {
-        let slot: u64 = (symbol as u64) -| 1;
-        transition {
-            symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_name.length -> "",
-            _ -> {
-                let name: u64 = resolved.symbol_name[slot] as u64;
-                let index: u64 = name -| 1;
-                transition {
-                    name == 0 || name >(resolved.names.count as u64) || index >= resolved.names.starts.length || index >= resolved.names.lengths.length -> "",
-                    _ -> {
-                        let first: u64 = resolved.names.starts[index] as u64;
-                        let limit: u64 = first +| (resolved.names.lengths[index] as u64);
-                        transition first <= limit && limit <= (resolved.names.byte_len as u64) && limit <= resolved.names.bytes.length {
-                            true -> @resolved.names.bytes[first..limit],
-                            false -> ""
                         }
                     }
                 }
@@ -4748,7 +4538,7 @@ machine admit_reach(
 machine bind_services(
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     index: u64,
     count: u64
 ) -> u64
@@ -4760,7 +4550,7 @@ machine bind_services(
 machine bind_services_loop(
     pages: @mutable |build_sources|::Workspace,
     additional_bindings: @[|resolver|::ResolvedPage],
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     index: u64,
     count: u64
 ) -> u64
@@ -4830,7 +4620,7 @@ machine parse_member(
         _ -> {
             let source: @[u8] = @product.pool[body.start..body.start + body.len];
             match {
-                product.checked.verdict.admitted && product.checked.lowered.boundary_provider_selection_count == 0 && product.checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
+                |product_code|::admitted(@product.checked.verdict) && product.checked.lowered.boundary_provider_selection_count == 0 && product.checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
                     MemberParse::Reused,
                 !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) ->
                     MemberParse::Failed { reason: |bound|::Preparation::InvalidEncoding },
@@ -4846,7 +4636,7 @@ machine parse_member(
 // but its additional page storage is now available to the Product.
 public machine check_snapshot(
     inputs: @|build_sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     bytes: @[u8],
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
@@ -4868,7 +4658,7 @@ public machine check_snapshot(
 // Release the captured file views before selecting the checked entry.
 machine prepare_snapshot(
     inputs: @|build_sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     bytes: @[u8],
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
@@ -4883,7 +4673,7 @@ machine prepare_snapshot(
     let path: |custody|::TextSpan = captured.path;
     let body: |custody|::TextSpan = captured.source;
     let used: u64 = product.files.used;
-    product.checked.verdict.admitted = false;
+    |product_code|::invalidate(@mutable product.checked.verdict);
     transition {
         used > product.pool.length || body.start >= used || body.len > used - body.start -> |bound|::Preparation::InvalidSource,
         path.len == 0 || path.start > body.start || path.len != body.start - path.start -> |bound|::Preparation::InvalidSource,
@@ -4966,7 +4756,7 @@ machine retain_bound_snapshot(
 
 machine prepare_bound_member<'stage, 'library>(
     inputs: @|build_sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     target: u8,
@@ -5050,7 +4840,7 @@ machine lower_bound_member<'stage, 'library>(
 machine finish_bound_member(
     loaded: SourceCheck,
     inputs: @|build_sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
@@ -5075,7 +4865,7 @@ machine finish_bound_member(
 machine check_bound_member(
     loaded: SourceCheck,
     inputs: @|build_sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
@@ -5113,7 +4903,7 @@ machine check_bound_member(
                             @product.checked.typed,
                             @mutable product.checked.lowered
                         )) {
-                        true -> |ir|::record_refusal(@mutable product.checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
+                        true -> |product_code|::record_refusal(@mutable product.checked.lowered, |product_code|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
                         false -> {}
                     };
                     match check_product_verdict(loaded, source, @mutable product.checked) {
@@ -5135,7 +4925,7 @@ machine check_bound_member(
 
 machine prepare_bound_member_with_slabs<'stage, 'library>(
     inputs: @|build_sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     target: u8,
@@ -5184,7 +4974,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
 machine retry_bound_member_with_capacity<'stage, 'library>(
     capacity: u64,
     inputs: @|build_sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     target: u8,
@@ -5301,7 +5091,7 @@ machine finish_application<'stage, 'library>(
         |local|::PlanResult::NeedsPackages -> fail_child(command, display_path, "Application package closure is not readable"),
         |local|::PlanResult::InvalidCount { .. } -> {
             mutable message: [u8; 8192];
-            mutable repeated: |rel|::SyntaxSpan;
+            mutable repeated: |source_page|::ByteRange;
             let end: u64 = |local|::slot_error(@product.planning, @product.selected, @mutable message[..], @mutable repeated);
             // Admission resolves the member before rejecting a
             // duplicate. Arity is checked only after all rows bind.
@@ -5620,7 +5410,7 @@ machine select_registered_imports(
     execution: @|activation|::InterpreterWorkspace,
     product: @mutable |bound|::Workspace
 ) -> bool8 {
-    let roots: @|parser|::ParsedRootItems = @build_workspace.parsed.roots;
+    let roots: @|source_page|::Declarations = @build_workspace.parsed.roots;
     let imports: u64 = roots.import_count;
     let members: u64 = roots.used as u64;
     inputs.source_length != 0 && inputs.source_length <= inputs.pool.length && imports <= roots.imports.length && members <= roots.members.length
@@ -5629,8 +5419,8 @@ machine select_registered_imports(
         @author,
         @inputs.pool[..],
         @build_workspace.resolved,
-        |symbols|::ROOT_SYMBOL,
-        roots.tables.text.sources[0].generation,
+        |source_names|::ROOT_SYMBOL,
+        |source_page|::generation(roots),
         @roots.imports[..imports],
         @roots.members[..members],
         @mutable product.imports
@@ -5732,7 +5522,14 @@ machine prepare_registered_test_product<'library>(
                                 SourceCheck::Finished { outcome,.. } ->
                                     match outcome {
                                         |frontend|::ParseThroughCheckResult::Complete -> true,
-                                        _ -> report_check_failure(check, @product.pool[..path.len], "", @product.checked, source_check_error(outcome))
+                                        _ ->
+                                            report_check_failure(
+                                                check,
+                                                @product.pool[..path.len],
+                                                "",
+                                                @product.checked,
+                                                |source_messages|::source_check_error(outcome)
+                                            )
                                     },
                                 _ -> {
                                     source_error(command, "", display_path, "", ": ", "could not resolve registered test Product sources");
@@ -5890,7 +5687,7 @@ machine prepare_adapters(
         !(lower_with_adapters(pages, slabs, @mutable product.checked, @requests[..count]) in BatchStep::Ready) -> false,
         !(load_entry_from_slabs(@pages.entry_binding, @slabs.typed_pages[..], @slabs.prepared_pages[..], @mutable product.checked) in SourceCheck::Pending) ->
             false,
-        !|ir|::is_ok(@product.checked.lowered) || !|frontend|::check_lowered(@product.checked.lowered, @product.checked.typed, @mutable product.checked.verdict) ->
+        !|product_code|::is_ok(@product.checked.lowered) || !|frontend|::check_lowered(@product.checked.lowered, @product.checked.typed, @mutable product.checked.verdict) ->
             false,
         _ ->
             |registered_sources|::verify_adapters(
@@ -6195,8 +5992,8 @@ public machine plan_target(
         SourceCheck::PageCapacity -> "omega: Product sources exceed hosted storage",
         SourceCheck::PageAllocationFailed { .. } -> "omega: cannot allocate Product source pages",
         SourceCheck::InvalidImports -> "omega: cannot resolve the selected local Product sources",
-        SourceCheck::ImportedResolution { refusal,.. } -> resolve_refusal_label(refusal.kind),
-        SourceCheck::Finished { outcome,.. } -> source_check_error(outcome)
+        SourceCheck::ImportedResolution { refusal,.. } -> |source_messages|::resolve_refusal_label(refusal.kind),
+        SourceCheck::Finished { outcome,.. } -> |source_messages|::source_check_error(outcome)
     };
     transition {
         plan.status != |planner|::PLAN_OK -> {
@@ -6888,7 +6685,7 @@ public machine report_check_refusal(
                     };
                 },
                 |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
-                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, display_path, "", position) {
+                    match |diagnostics|::report_type(@workspace.resolved, |source_types|::pool(@workspace.typed), refusal, display_path, "", position) {
                         true -> {},
                         false -> |diagnostics|::report_error(fallback, verbose)
                     };
@@ -6897,7 +6694,7 @@ public machine report_check_refusal(
                     match {
                         |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
                         |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
-                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
+                        refusal.kind == |product_code|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
                             |diagnostics|::report_at(
                                 "use the returned value or explicitly discard it with `_ =`",
                                 display_path,

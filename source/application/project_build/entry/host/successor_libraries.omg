@@ -2,7 +2,7 @@ use host/successor_imports.omg as supplied;
 use host/staged_children.omg as children;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as selected;
+use {compiler_facade}/source_names.omg;
 // A returned plan names a dependency by its binding. The registry slot
 // and the declared package name still own the acquired source. Resolve
 // only against a closed, single-stage child in the supplied snapshot.
@@ -156,7 +156,7 @@ public machine lookup(
 // registration is introduced by this lookup.
 public data Binding [copy] {
     case Refused;
-    case Bound(edge: |selected|::SourceImportBinding);
+    case Bound(edge: |source_names|::SourceImportBinding);
 }
 
 public machine bind_supplied(
@@ -165,7 +165,7 @@ public machine bind_supplied(
     snapshot: @[u8],
     supplied_root: @[u8],
     files: @[|custody|::SourceFile],
-    chosen: @|selected|::SourceSelection,
+    chosen: @|source_names|::SourceSelection,
     pool: @[u8]
 ) -> Binding {
     transition selection {
@@ -173,7 +173,7 @@ public machine bind_supplied(
             let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: package_key };
             transition {
                 generation == 0 || generation != authored_generation || source_id >= files.length || files.length > chosen.flags.length -> Binding::Refused,
-                chosen.kind != |selected|::SEL_EXPLICIT || chosen.flag_len != files.length || supplied_root.length == 0 -> Binding::Refused,
+                chosen.kind != |source_names|::SEL_EXPLICIT || chosen.flag_len != files.length || supplied_root.length == 0 -> Binding::Refused,
                 file.directory || file.end <= file.start || file.end > snapshot.length || file.limit < file.body || file.limit > snapshot.length ->
                     Binding::Refused,
                 !|provenance|::package_key_is_valid(owner) || !active(files, chosen, source_id) -> Binding::Refused,
@@ -193,7 +193,7 @@ public machine bind_supplied(
                         id == source_id || id >= files.length -> Binding::Refused,
                         _ ->
                             Binding::Bound {
-                                edge: |selected|::SourceImportBinding {
+                                edge: |source_names|::SourceImportBinding {
                                     importer_source_id: source_id,
                                     import_ordinal: ordinal,
                                     declaration_source_id: id
@@ -209,7 +209,7 @@ public machine bind_supplied(
 
 machine active(
     files: @[|custody|::SourceFile],
-    chosen: @|selected|::SourceSelection,
+    chosen: @|source_names|::SourceSelection,
     index: u64
 ) -> bool8 {
     transition {
@@ -228,7 +228,7 @@ machine locate(
     body: @[u8],
     root: @[u8],
     files: @[|custody|::SourceFile],
-    chosen: @|selected|::SourceSelection,
+    chosen: @|source_names|::SourceSelection,
     pool: @[u8],
     index: u64,
     found: u64

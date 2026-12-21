@@ -2,9 +2,7 @@
 // the publication and owns the activation. Decode just the evaluated
 // provider operands for the selected unit-returning commit.
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {checked_program_to_psi}/production/provider_bindings.omg as providers;
-use {checked_program_to_psi}/production/provider_options.omg as options;
-use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {compiler_facade}/host_sites.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/instructions/values.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -12,7 +10,7 @@ use {psi_declaration_encoding}/tags.omg;
 use host/binding_arguments.omg as binding;
 
 machine site(
-    published: |roots|::Site
+    published: |host_sites|::Site
 ) -> |tickets|::Site {
     |tickets|::Site {
         machine_id: published.machine_id,
@@ -24,7 +22,7 @@ machine site(
 public machine install(
     host: @mutable |tickets|::Activation,
     index: u64,
-    row: @|providers|::Binding
+    row: @|host_sites|::ProviderBinding
 ) -> bool8 {
     transition {
         row.group_referent != 0 && (!row.targeted || row.option.target || row.option.storage != 0) -> false,
@@ -46,7 +44,7 @@ public machine install(
 // A settings argument borrows an issued whole record. An option instead
 // owns the home holding its active case. Neither may be the receiver.
 public machine arguments(
-    row: @|providers|::Binding,
+    row: @|host_sites|::ProviderBinding,
     vm: @|storage|::InterpreterState
 ) -> |tickets|::Arguments {
     let call: |requests|::Pending = vm.waiting.call;
@@ -88,19 +86,19 @@ public machine arguments(
                     transition active.found {
                         false -> invalid,
                         true ->
-                            match |options|::read(@row.option, home.type_id, active.case_id) {
-                                |options|::Choice::Target { code } ->
+                            match |host_sites|::provider_choice(@row.option, home.type_id, active.case_id) {
+                                |host_sites|::Choice::Target { code } ->
                                     match row.targeted {
                                         true -> invalid,
                                         false -> |tickets|::Arguments::Target { ticket: value.lo, code: code as u64 }
                                     },
-                                |options|::Choice::Mode { code } ->
+                                |host_sites|::Choice::Mode { code } ->
                                     match {
                                         !row.targeted -> |tickets|::Arguments::Mode { ticket: value.lo, mode: code },
                                         !|binding|::unsigned(vm.tmp_scalars[1]) -> invalid,
                                         _ -> |tickets|::Arguments::TargetedMode { ticket: value.lo, code: vm.tmp_scalars[1].lo, mode: code }
                                     },
-                                |options|::Choice::Invalid -> invalid
+                                |host_sites|::Choice::Invalid -> invalid
                             }
                     }
                 }

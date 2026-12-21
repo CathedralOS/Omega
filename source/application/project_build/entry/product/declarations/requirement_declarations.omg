@@ -4,30 +4,27 @@
 use product/queries/query_identities.omg as identities;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/owner.omg as retained;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 
 machine selected(
     build: @|custody|::SourceFile,
     file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    text: @|retained|::SyntaxTextOwner
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    text: @|source_page|::TextOwner
 ) -> bool8 {
     build.has_package_identity && file.has_package_identity && |provenance|::package_key_is_valid(build.package_identity) && |provenance|::package_key_eq(
         build.package_identity,
         file.package_identity
-    ) && |symbols|::is_ok(product) && |typing|::is_ok(typed) && product.has_file_selection && !product.module_in_build_scope[0] && text.count == 1
-        && text.sources[0].generation != 0 && (text.sources[0].text_len as u64) == file.source.len
+    ) && |source_names|::is_ok(product) && |source_types|::is_ok(typed) && |source_names|::has_file_selection(product) && !|source_names|::build_scopes(product)[0]
+        && text.count == 1 && text.sources[0].generation != 0 && (text.sources[0].text_len as u64) == file.source.len
 }
 
 machine checked(
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     root: u64,
     owner: u32,
     symbol: u32,
@@ -37,14 +34,14 @@ machine checked(
     let slot: u64 = (symbol as u64) -| 1;
     let outer: u64 = (owner as u64) -| 1;
     transition {
-        symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
-        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
-        product.symbol_parent[outer] != module_scope || (product.symbol_decl_index[outer] as u64) != root -> false,
+        symbol <= |source_names|::ROOT_SYMBOL || symbol > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS -> false,
+        owner <= |source_names|::ROOT_SYMBOL || owner > |source_names|::count(product) || outer >= |source_names|::MAX_SYMBOLS -> false,
+        |source_names|::parents(product)[outer] != module_scope || (|source_names|::declaration_indices(product)[outer] as u64) != root -> false,
         // Stage 03 only sets boundary_owner for an executable call. A
         // checked requirement with caller obligations can still be named
         // by a native binding. A present call target must agree.
-        typed.boundary_owner[slot] != 0 && typed.boundary_owner[slot] != boundary_owner -> false,
-        _ -> |typing|::type_kind(@typed.pool, typed.sym_types[slot]) == |typing|::TY_KIND_MACHINE
+        |source_types|::boundary_owners(typed)[slot] != 0 && |source_types|::boundary_owners(typed)[slot] != boundary_owner -> false,
+        _ -> |source_types|::type_kind(|source_types|::pool(typed), |source_types|::symbol_types(typed)[slot]) == |source_types|::TY_KIND_MACHINE
     }
 }
 
@@ -57,13 +54,13 @@ data Requirement [copy] {
 }
 
 machine binders(
-    signature: |machines|::Machine,
-    indexed: |syntax|::PageHandleSpan,
+    signature: |source_page|::Machine,
+    indexed: |source_page|::PageHandleSpan,
     lifetime_count: u32,
     epoch: u32
 ) -> Requirement {
-    let types: |syntax|::PageHandleSpan = signature.generics.type_parameters;
-    let lifetimes: |syntax|::PageHandleSpan = signature.generics.lifetime_parameters;
+    let types: |source_page|::PageHandleSpan = signature.generics.type_parameters;
+    let lifetimes: |source_page|::PageHandleSpan = signature.generics.lifetime_parameters;
     transition {
         types.count != indexed.count || lifetimes.count != lifetime_count -> Requirement::Invalid,
         types.count > 0 && (types.start.arena_index == 0 || types.start.generation != epoch || indexed.start.arena_index != types.start.arena_index || indexed.start.generation != epoch) ->
@@ -78,31 +75,31 @@ machine requirement(
     file: @|custody|::SourceFile,
     source: @[u8],
     epoch: u32,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     root: u64,
     owner: u32,
     symbol: u32,
-    definition: |machines|::TraitDefinition,
-    signatures: @|machines|::MachinePage,
-    names: @[|ids|::Identifier],
+    definition: |source_page|::TraitDefinition,
+    signatures: @|source_page|::MachinePage,
+    names: @[|source_page|::Identifier],
     boundary: bool8
 ) -> Requirement {
-    requirement_in_scope(file, source, epoch, product, typed, root, owner, symbol, definition, signatures, names, boundary, |symbols|::ROOT_SYMBOL)
+    requirement_in_scope(file, source, epoch, product, typed, root, owner, symbol, definition, signatures, names, boundary, |source_names|::ROOT_SYMBOL)
 }
 
 machine requirement_in_scope(
     file: @|custody|::SourceFile,
     source: @[u8],
     epoch: u32,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     root: u64,
     owner: u32,
     symbol: u32,
-    definition: |machines|::TraitDefinition,
-    signatures: @|machines|::MachinePage,
-    names: @[|ids|::Identifier],
+    definition: |source_page|::TraitDefinition,
+    signatures: @|source_page|::MachinePage,
+    names: @[|source_page|::Identifier],
     boundary: bool8,
     module_scope: u32
 ) -> Requirement {
@@ -112,29 +109,31 @@ machine requirement_in_scope(
         true -> owner,
         false -> 0
     };
-    let first: |syntax|::PageHandle = definition.machines.start;
+    let first: |source_page|::PageHandle = definition.machines.start;
     let base: u64 = (first.arena_index as u64) -| 1;
     let limit: u64 = base + (definition.machines.count as u64);
     transition {
-        !checked(product, typed, root, owner, symbol, expected, module_scope) || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS ->
+        !checked(product, typed, root, owner, symbol, expected, module_scope) || outer >= |source_names|::MAX_SYMBOLS || slot >= |source_names|::MAX_SYMBOLS ->
             Requirement::Invalid,
-        product.symbol_kind[outer] != |symbols|::KIND_TRAIT || product.symbol_parent[slot] != owner -> Requirement::Invalid,
-        |symbols|::find_child_by_decl_and_kind(product, owner, product.symbol_decl_index[slot], |symbols|::KIND_STATE) != symbol -> Requirement::Invalid,
-        definition.is_boundary != (boundary == true) || product.symbol_is_boundary_trait[outer] != (boundary == true) || definition.is_public != product.symbol_is_public[outer] ->
+        |source_names|::kinds(product)[outer] != |source_names|::KIND_TRAIT || |source_names|::parents(product)[slot] != owner -> Requirement::Invalid,
+        |source_names|::find_child_by_decl_and_kind(product, owner, |source_names|::declaration_indices(product)[slot], |source_names|::KIND_STATE) != symbol ->
             Requirement::Invalid,
-        product.type_parameters[outer].count != 0 || product.generic_binders[outer].lifetimes != 0 -> Requirement::Invalid,
+        definition.is_boundary != (boundary == true) || |source_names|::boundary_traits(product)[outer] != (boundary == true) || definition.is_public != |source_names|::visibility(product)[outer] ->
+            Requirement::Invalid,
+        |source_names|::signature(product, outer).type_count != 0 || |source_names|::signature(product, outer).lifetimes != 0 -> Requirement::Invalid,
         definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> Requirement::Invalid,
-        !|identities|::authored(definition.name, file, source, epoch, @product.names, product.symbol_name[outer]) -> Requirement::Invalid,
+        !|identities|::authored(definition.name, file, source, epoch, |source_names|::names(product), |source_names|::name_ids(product)[outer]) ->
+            Requirement::Invalid,
         first.arena_index == 0 || first.generation != epoch || limit >(signatures.used as u64) || limit > signatures.items.length -> Requirement::Invalid,
         _ -> {
-            let at: u64 = product.symbol_decl_index[slot] as u64;
+            let at: u64 = |source_names|::declaration_indices(product)[slot] as u64;
             transition {
                 at < base || at >= limit || at >= signatures.items.length -> Requirement::Invalid,
                 _ -> {
-                    let signature: |machines|::Machine = signatures.items[at];
+                    let signature: |source_page|::Machine = signatures.items[at];
                     transition {
                         !signature.bodyless || !matches(file, source, epoch, product, slot, signature, names, boundary) -> Requirement::Invalid,
-                        _ -> binders(signature, product.type_parameters[slot], product.generic_binders[slot].lifetimes, epoch)
+                        _ -> binders(signature, |source_names|::binders(product, slot), |source_names|::signature(product, slot).lifetimes, epoch)
                     }
                 }
             }
@@ -146,22 +145,22 @@ machine matches(
     file: @|custody|::SourceFile,
     source: @[u8],
     generation: u32,
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     slot: u64,
-    declaration: |machines|::Machine,
-    names: @[|ids|::Identifier],
+    declaration: |source_page|::Machine,
+    names: @[|source_page|::Identifier],
     boundary: bool8
 ) -> bool8 {
-    let path: |syntax|::PageHandleSpan = declaration.path;
+    let path: |source_page|::PageHandleSpan = declaration.path;
     let at: u64 = (path.start.arena_index as u64) -| 1;
     transition {
-        slot >= |symbols|::MAX_SYMBOLS || declaration.boundary != (boundary == true) || path.count != 1 -> false,
+        slot >= |source_names|::MAX_SYMBOLS || declaration.boundary != (boundary == true) || path.count != 1 -> false,
         path.start.generation != generation || path.start.arena_index == 0 || at >= names.length -> false,
         _ -> {
-            let span: |syntax|::SyntaxSourceSpan = product.machine_name_spans[slot];
-            let name: |ids|::Identifier = names[at];
+            let span: |source_page|::Location = |source_names|::machine_location(product, slot);
+            let name: |source_page|::Identifier = names[at];
             span.source_id == file.source_id.index && span.span.start == name.source_span.span.start && span.span.end == name.source_span.span.end
-                && |identities|::authored(name, file, source, generation, @product.names, product.symbol_name[slot])
+                && |identities|::authored(name, file, source, generation, |source_names|::names(product), |source_names|::name_ids(product)[slot])
         }
     }
 }

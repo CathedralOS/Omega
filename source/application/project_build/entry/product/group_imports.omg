@@ -8,10 +8,9 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source_imports.omg as imports;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 
 public data Role [copy] {
     case Requirement;
@@ -64,11 +63,11 @@ public machine select(
     role: Role,
     file: @|custody|::SourceFile,
     pool: @[u8],
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     output: @mutable |authored|::EntryImports
 ) -> |deferred|::Selection {
     |authored|::reset(output);
@@ -87,11 +86,11 @@ public machine select_requirements(
     session: @|installed|::Session,
     file: @|custody|::SourceFile,
     pool: @[u8],
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     output: @mutable |authored|::EntryImports
 ) -> bool8 {
     |authored|::reset(output);
@@ -108,11 +107,11 @@ machine collect(
     session: @|installed|::Session,
     file: @|custody|::SourceFile,
     pool: @[u8],
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     output: @mutable |authored|::EntryImports,
     index: u64
 ) -> bool8
@@ -131,11 +130,11 @@ machine append(
     role: Role,
     file: @|custody|::SourceFile,
     pool: @[u8],
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     output: @mutable |authored|::EntryImports
 ) -> bool8 {
     let start: u64 = file.source.start;
@@ -148,10 +147,10 @@ machine append(
         _ -> {
             let source: @[u8] = @pool[start..start + size];
             let row: |returned|::Registration = session.groups.rows[index];
-            let author: |syntax|::SyntaxSourceSpan = row.selecting_machine;
-            let call: |syntax|::SyntaxSourceSpan = row.request.source_span;
-            let subject: |types|::ProductOperand = row.request.subject;
-            let fixture: |types|::ProductOperand = row.request.provider;
+            let author: |source_page|::Location = row.selecting_machine;
+            let call: |source_page|::Location = row.request.source_span;
+            let subject: |source_types|::ProductOperand = row.request.subject;
+            let fixture: |source_types|::ProductOperand = row.request.provider;
             let requirement: @[u8] = |deferred|::spelling(source, subject, @session.groups.names);
             let adapter: @[u8] = |deferred|::spelling(source, fixture, @session.groups.names);
             transition {

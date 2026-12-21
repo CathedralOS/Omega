@@ -22,11 +22,11 @@ use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_facade}/test_discovery.omg;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/source_page.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_types.omg;
 
 public data GroupRunResult [copy] {
     case DiscoveryFailed;
@@ -65,9 +65,9 @@ public machine collect_candidates<'a>(
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    roots: @|source_page|::Declarations,
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     product_pool: @[u8],
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,

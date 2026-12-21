@@ -17,11 +17,11 @@ use {compiler_foundation}/semantic-records/source/source_selections.omg as catal
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/product_code.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_types.omg;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/record_views.omg as views;
 
@@ -132,10 +132,10 @@ machine span_bytes<'pool>(
 machine resolve_operand_path(
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
-    root_parsed: @|parser|::ParsedRootItems,
+    root_parsed: @|source_page|::Declarations,
     source_id: u64,
-    operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
+    operand: |source_types|::ProductOperand,
+    names: @|source_names|::NamePool,
     is_requirement: bool8,
     retained: @mutable Retained,
     output: @mutable Operand
@@ -147,10 +147,10 @@ machine resolve_operand_path(
 machine resolve_operand_path_with_additional(
     inputs: @|sources|::Workspace,
     additional: @[|batch|::ParsedSource],
-    root_parsed: @|parser|::ParsedRootItems,
+    root_parsed: @|source_page|::Declarations,
     source_id: u64,
-    operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
+    operand: |source_types|::ProductOperand,
+    names: @|source_names|::NamePool,
     is_requirement: bool8,
     retained: @mutable Retained,
     output: @mutable Operand
@@ -166,10 +166,10 @@ machine resolve_operand_path_with_additional(
 
 machine resolve_operand_in_roots(
     inputs: @|sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     source_id: u64,
-    operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
+    operand: |source_types|::ProductOperand,
+    names: @|source_names|::NamePool,
     is_requirement: bool8,
     retained: @mutable Retained,
     output: @mutable Operand
@@ -184,7 +184,7 @@ machine resolve_operand_in_roots(
             let member_count: u64 = roots.used as u64;
             transition {
                 start > inputs.pool.length || size == 0u64 || size > inputs.pool.length - start -> false,
-                file.source_id.index != source_id || roots.tables.text.count != 1 -> false,
+                file.source_id.index != source_id || !|source_page|::single_source(roots) -> false,
                 import_count > roots.imports.length || member_count > roots.members.length -> false,
                 _ -> {
                     let source: @[u8] = @inputs.pool[start..start + size];
@@ -196,7 +196,7 @@ machine resolve_operand_in_roots(
                     let resolved: bool8 = |deferred|::request_operand(
                         source,
                         source_id,
-                        roots.tables.text.sources[0].generation,
+                        |source_page|::generation(roots),
                         @roots.imports[..import_count],
                         @roots.members[..member_count],
                         written,
@@ -288,7 +288,7 @@ public machine capture(
     target_profile: u8,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
-    root_parsed: @|parser|::ParsedRootItems,
+    root_parsed: @|source_page|::Declarations,
     executed_providers: @|providers|::Executed,
     executed_natives: @|native|::Executed,
     retained: @mutable Retained
@@ -330,7 +330,7 @@ machine capture_providers(
     catalog_target: u8,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
-    root_parsed: @|parser|::ParsedRootItems,
+    root_parsed: @|source_page|::Declarations,
     executed: @|providers|::Executed,
     retained: @mutable Retained,
     row_index: u64
@@ -414,7 +414,7 @@ public machine capture_root_natives(
     target_profile: u8,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
-    root_parsed: @|parser|::ParsedRootItems,
+    root_parsed: @|source_page|::Declarations,
     executed: @|native|::Executed,
     retained: @mutable Retained
 ) -> bool8 {
@@ -431,7 +431,7 @@ machine capture_natives(
     catalog_target: u8,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
-    root_parsed: @|parser|::ParsedRootItems,
+    root_parsed: @|source_page|::Declarations,
     executed: @|native|::Executed,
     retained: @mutable Retained,
     row_index: u64
@@ -480,9 +480,9 @@ machine capture_natives(
                                                         length: qualified_text.length -| tail_offset
                                                     };
                                                     let kind: u8 = match value.binding_kind {
-                                                        |native_requests|::LOCATOR_BINDING_SYSCALL -> |ir|::NATIVE_BINDING_SYSCALL,
-                                                        |native_requests|::LOCATOR_BINDING_DLL_IMPORT -> |ir|::NATIVE_BINDING_DLL_IMPORT,
-                                                        _ -> |ir|::NATIVE_BINDING_NONE
+                                                        |native_requests|::LOCATOR_BINDING_SYSCALL -> |product_code|::NATIVE_BINDING_SYSCALL,
+                                                        |native_requests|::LOCATOR_BINDING_DLL_IMPORT -> |product_code|::NATIVE_BINDING_DLL_IMPORT,
+                                                        _ -> |product_code|::NATIVE_BINDING_NONE
                                                     };
                                                     let pool_bytes: @[u8] = @executed.pool.bytes[..executed.pool.used];
                                                     let object_span: |views|::FieldSpan = copy_locator_part(
@@ -504,7 +504,7 @@ machine capture_natives(
                                                         retained
                                                     );
                                                     transition {
-                                                        kind == |ir|::NATIVE_BINDING_NONE -> false,
+                                                        kind == |product_code|::NATIVE_BINDING_NONE -> false,
                                                         !span_ok(retained, object_span) || !span_ok(retained, symbol_span) || !span_ok(retained, version_span) ->
                                                             false,
                                                         _ -> {
@@ -677,7 +677,7 @@ machine lookup_root_symbol(
     page_slabs: @|page_slabs|::PageSlabs,
     limit: u64,
     page_index: u64,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     name: @[u8],
     kind: u8
 ) -> u32 {
@@ -690,7 +690,7 @@ machine lookup_root_symbol_in_bindings(
     additional_bindings: @[|resolution|::ResolvedPage],
     limit: u64,
     page_index: u64,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     name: @[u8],
     kind: u8
 ) -> u32 {
@@ -704,16 +704,17 @@ machine lookup_root_symbol_in_bindings(
 
 machine lookup_in_page(
     page: @|resolution|::ResolvedPage,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     name: @[u8],
     kind: u8
 ) -> u32 {
-    let name_id: u32 = |symbols|::lookup_name_id(@resolved.names, name);
-    let symbol: u32 = |symbols|::find_child_by_name_and_kind(resolved, page.module_scope, name_id, kind);
+    let name_id: u32 = |source_names|::lookup_name_id(|source_names|::names(resolved), name);
+    let symbol: u32 = |source_names|::find_child_by_name_and_kind(resolved, page.module_scope, name_id, kind);
     let slot: u64 = (symbol as u64) -| 1u64;
     transition {
-        page.headers_only || name_id == 0u32 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0u32,
-        resolved.symbol_parent[slot] != page.module_scope || resolved.symbol_kind[slot] != kind -> 0u32,
+        page.headers_only || name_id == 0u32 || symbol <= |source_names|::ROOT_SYMBOL || symbol > |source_names|::count(resolved) || slot >= |source_names|::MAX_SYMBOLS ->
+            0u32,
+        |source_names|::parents(resolved)[slot] != page.module_scope || |source_names|::kinds(resolved)[slot] != kind -> 0u32,
         _ -> symbol
     }
 }
@@ -721,7 +722,7 @@ machine lookup_in_page(
 // Demand follows resolved requirement members. A declaration in another
 // package can have exactly the same trait and member names.
 machine uses_requirement(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     subject: u32,
     member: u32,
     remaining: u32
@@ -729,10 +730,10 @@ machine uses_requirement(
     terminates by remaining {
     let slot: u64 = (member as u64) -| 1;
     transition {
-        member == 0 || member > resolved.symbol_count || remaining == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
-        resolved.symbol_parent[slot] != subject -> false,
-        resolved.symbol_kind[slot] == |symbols|::KIND_STATE && resolved.invoked_requirements[slot] -> true,
-        _ -> uses_requirement(resolved, subject, |symbols|::next_sibling_symbol(resolved, member), remaining - 1)
+        member == 0 || member > |source_names|::count(resolved) || remaining == 0 || slot >= |source_names|::MAX_SYMBOLS -> false,
+        |source_names|::parents(resolved)[slot] != subject -> false,
+        |source_names|::kinds(resolved)[slot] == |source_names|::KIND_STATE && |source_names|::invoked_requirements(resolved)[slot] -> true,
+        _ -> uses_requirement(resolved, subject, |source_names|::next_sibling_symbol(resolved, member), remaining - 1)
     }
 }
 
@@ -742,7 +743,7 @@ public machine collect_missing_providers(
     retained: @Retained,
     pages: @|sources|::Workspace,
     slabs: @|page_slabs|::PageSlabs,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8 {
     transition {
@@ -756,7 +757,7 @@ public machine collect_missing_providers(
         retained: @Retained,
         pages: @|sources|::Workspace,
         slabs: @|page_slabs|::PageSlabs,
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        resolved: @|source_names|::Declarations,
         extras: @mutable |sources|::ExtraMembers,
         row_index: u64
     ) -> bool8
@@ -776,9 +777,9 @@ public machine collect_missing_providers(
                     subject_page >= limit || provider_page < limit || (row.provider.file.owner in Owner::Toolchain) || provider_bytes.length <= 4u64 ->
                         collect_missing(retained, pages, slabs, resolved, extras, row_index + 1u64),
                     _ -> {
-                        let subject: u32 = lookup_root_symbol(pages, slabs, limit, subject_page, resolved, subject_name, |symbols|::KIND_TRAIT);
+                        let subject: u32 = lookup_root_symbol(pages, slabs, limit, subject_page, resolved, subject_name, |source_names|::KIND_TRAIT);
                         transition {
-                            subject == 0 || !uses_requirement(resolved, subject, |symbols|::first_child_symbol(resolved, subject), resolved.symbol_count) ->
+                            subject == 0 || !uses_requirement(resolved, subject, |source_names|::first_child_symbol(resolved, subject), |source_names|::count(resolved)) ->
                                 collect_missing(retained, pages, slabs, resolved, extras, row_index + 1u64),
                             _ -> {
                                 let stem: @[u8] = @provider_bytes[..provider_bytes.length - 4u64];
@@ -868,12 +869,12 @@ public machine request_providers(
     retained: @Retained,
     pages: @|sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+    resolved: @mutable |source_names|::Declarations
 ) -> bool8 {
     transition {
         retained.provider_count == 0u64 -> true,
         pages.retained == 0u64 || pages.retained > pages.files.length -> false,
-        !|symbols|::is_ok(resolved) || retained.provider_count > retained.providers.length -> false,
+        !|source_names|::is_ok(resolved) || retained.provider_count > retained.providers.length -> false,
         _ -> visit(retained, pages, page_slabs, resolved, 0u64)
     }
 
@@ -881,7 +882,7 @@ public machine request_providers(
         retained: @Retained,
         pages: @|sources|::Workspace,
         page_slabs: @|page_slabs|::PageSlabs,
-        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        resolved: @mutable |source_names|::Declarations,
         row_index: u64
     ) -> bool8
         requires row_index <= retained.provider_count
@@ -903,44 +904,16 @@ public machine request_providers(
                             provider_page,
                             resolved,
                             span_bytes(retained, row.provider.member),
-                            |symbols|::KIND_CONFORMANCE
+                            |source_names|::KIND_CONFORMANCE
                         );
                         match provider != 0u32 {
-                            true -> request_members(resolved, |symbols|::first_child_symbol(resolved, provider), resolved.symbol_count),
+                            true -> |source_names|::request_provider_members(resolved, provider),
                             false -> {}
                         };
                     },
                     false -> {}
                 };
                 visit(retained, pages, page_slabs, resolved, row_index + 1u64)
-            }
-        }
-    }
-
-    machine request_members(
-        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
-        member: u32,
-        remaining: u32
-    )
-        terminates by remaining {
-        let slot: u64 = (member as u64) -| 1u64;
-        transition {
-            member == 0u32 || remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.machine_bodies.length -> {},
-            _ -> {
-                match resolved.symbol_kind[slot] == |symbols|::KIND_MACHINE {
-                    true -> {
-                        resolved.call_demanded[slot] = false;
-                        match resolved.machine_bodies[slot] in |symbols|::MachineBody::Deferred {
-                            true -> {
-                                resolved.machine_bodies[slot] = |symbols|::MachineBody::Requested;
-                                resolved.outstanding_bodies = resolved.outstanding_bodies +| 1u64;
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                request_members(resolved, |symbols|::next_sibling_symbol(resolved, member), remaining - 1u32)
             }
         }
     }
@@ -957,14 +930,14 @@ public machine bind_status(
     retained: @Retained,
     pages: @|sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    program: @mutable |product_code|::Program
 ) -> u8 {
     transition {
         retained.provider_count == 0u64 && retained.native_count == 0u64 -> BIND_OK,
         pages.retained == 0u64 || pages.retained > pages.files.length -> BIND_ERR_PRECONDITION,
-        !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> BIND_ERR_PRECONDITION,
+        !|product_code|::is_ok(program) || !|source_types|::is_ok(typed) || !|source_names|::is_ok(resolved) -> BIND_ERR_PRECONDITION,
         retained.provider_count > retained.providers.length || retained.native_count > retained.natives.length -> BIND_ERR_PRECONDITION,
         _ -> {
             let prov: u8 = bind_providers(retained, pages, page_slabs, resolved, typed, program, 0u64);
@@ -980,9 +953,9 @@ public machine bind(
     retained: @Retained,
     pages: @|sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    program: @mutable |product_code|::Program
 ) -> bool8 {
     bind_status(retained, pages, page_slabs, resolved, typed, program) == BIND_OK
 }
@@ -991,9 +964,9 @@ machine bind_providers(
     retained: @Retained,
     pages: @|sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    program: @mutable |product_code|::Program,
     row_index: u64
 ) -> u8
     requires row_index <= retained.provider_count
@@ -1016,7 +989,7 @@ machine bind_providers(
                         subject_page,
                         resolved,
                         span_bytes(retained, row.subject.member),
-                        |symbols|::KIND_TRAIT
+                        |source_names|::KIND_TRAIT
                     );
                     let provider: u32 = lookup_root_symbol(
                         pages,
@@ -1025,7 +998,7 @@ machine bind_providers(
                         provider_page,
                         resolved,
                         span_bytes(retained, row.provider.member),
-                        |symbols|::KIND_CONFORMANCE
+                        |source_names|::KIND_CONFORMANCE
                     );
                     transition {
                         subject == 0u32 -> BIND_ERR_PROVIDER_SUBJECT,
@@ -1048,8 +1021,8 @@ machine bind_natives(
     retained: @Retained,
     pages: @|sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    resolved: @|source_names|::Declarations,
+    program: @mutable |product_code|::Program,
     row_index: u64
 ) -> u8
     requires row_index <= retained.native_count
@@ -1071,14 +1044,14 @@ machine bind_natives(
                         file_page,
                         resolved,
                         span_bytes(retained, row.trait_name),
-                        |symbols|::KIND_TRAIT
+                        |source_names|::KIND_TRAIT
                     );
-                    let member_name_id: u32 = |symbols|::lookup_name_id(@resolved.names, span_bytes(retained, row.member_name));
-                    let member_symbol: u32 = |symbols|::find_child_by_name_and_kind(resolved, trait_symbol, member_name_id, |symbols|::KIND_STATE);
+                    let member_name_id: u32 = |source_names|::lookup_name_id(|source_names|::names(resolved), span_bytes(retained, row.member_name));
+                    let member_symbol: u32 = |source_names|::find_child_by_name_and_kind(resolved, trait_symbol, member_name_id, |source_names|::KIND_STATE);
                     transition trait_symbol == 0u32 || member_symbol == 0u32 {
                         true -> BIND_ERR_NATIVE_SYMBOL,
                         false -> {
-                            let recorded: bool8 = |ir|::record_native_binding(
+                            let recorded: bool8 = |product_code|::record_native_binding(
                                 program,
                                 member_symbol,
                                 row.binding_kind,

@@ -1,6 +1,5 @@
-use {syntax_trees_text}/types/types.omg as syntax_types;
-use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 // Resolve all executed paths before narrowing the Product to one target.
 // The interpreter never supplies a file, a symbol or a machine index.
 use {wire}/codec_bytes.omg as wire;
@@ -8,8 +7,6 @@ use activation/returned_plan.omg as returned;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_planning_product}/checked_product.omg as checked;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
 use product/declarations/imported_member.omg as imported;
 use host/installed_requests.omg as installed;
 use host/dependency_requests.omg as requests;
@@ -18,29 +15,29 @@ use host/planned_children.omg as planned;
 use host/package_closure.omg as packages;
 use activation/returned_providers.omg as providers;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
-use {checked_program_to_psi}/production/build_requests.omg as sites;
+use {compiler_facade}/host_sites.omg;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use {build_evaluation_activation}/project_and_providers.omg as role;
 use {compiler_build_settings}/normalized_settings.omg as settings;
 use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg as bindings;
 use {build_evaluation_result}/executed_bindings.omg as executed;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use {source_admission}/custody.omg;
 use {backend_target}/target_profile.omg as targets;
 
 public data ArityMismatch [copy] {
     index: u64;
-    name: |rel|::SyntaxSpan;
+    name: |source_page|::ByteRange;
     expected: u8;
     actual: u32;
 }
 
 public data Selection [copy] {
     case Unknown(index: u64);
-    case WrongArguments(name: |rel|::SyntaxSpan, index: u64, actual: u32, mode: bool8);
+    case WrongArguments(name: |source_page|::ByteRange, index: u64, actual: u32, mode: bool8);
     case WrongArity(problem: ArityMismatch);
-    case UnexpectedResult(name: |rel|::SyntaxSpan, index: u64);
+    case UnexpectedResult(name: |source_page|::ByteRange, index: u64);
     case Refused;
     case Missing;
     case Selected(slot: |targets|::EntrySlotInfo, symbol: u64);
@@ -52,11 +49,11 @@ public const ENTRY_CAPACITY: u64 = |bindings|::MAX_ROOT_BINDINGS;
 
 public data Parameters {
     count: u64;
-    restricted: [bool8; |syntax_types|::TYPE_NODE_CAPACITY];
+    restricted: [bool8; |source_page|::TYPE_NODE_CAPACITY];
 }
 
 public machine capture_modes(
-    items: @[|machines|::StateParameterNode],
+    items: @[|source_page|::StateParameterNode],
     output: @mutable Parameters
 ) -> bool8 {
     output.count = 0;
@@ -71,17 +68,17 @@ public machine capture_modes(
 }
 
 machine modes(
-    items: @[|machines|::StateParameterNode],
+    items: @[|source_page|::StateParameterNode],
     output: @mutable [bool8],
-    i: u64
+    index: u64
 )
-    requires i <= items.length && items.length == output.length
-    terminates by items.length - i {
-    transition i == items.length {
+    requires index <= items.length && items.length == output.length
+    terminates by items.length - index {
+    transition index == items.length {
         true -> {},
         false -> {
-            output[i] = items[i].is_mutable || items[i].is_const || items[i].is_erased;
-            modes(items, output, i + 1)
+            output[index] = |source_page|::restricted(items[index]);
+            modes(items, output, index + 1)
         }
     }
 }
@@ -91,9 +88,9 @@ public machine select(
     build_file: @|custody|::SourceFile,
     source: @[u8],
     pages: @[|imported|::Page],
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     parameters: @[Parameters],
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|source_types|::Signatures,
     target: u8,
     planned_index: u64
 ) -> Selection {
@@ -134,38 +131,39 @@ public machine slot_path(
 // Both Linux CLI contracts lend a shared slice of shared byte slices.
 // Compare typed nodes so aliases have the same meaning as their targets.
 machine shared_element(
-    pool: @|types|::TypePool,
+    pool: @|source_types|::TypePool,
     reference: u32
 ) -> u32 {
-    let slice: u32 = |types|::type_data_a(pool, reference);
+    let slice: u32 = |source_types|::type_data_a(pool, reference);
     transition {
-        |types|::type_kind(pool, reference) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(pool, reference) != |types|::REF_ACCESS_SHARED ->
-            |types|::TYPE_NONE,
-        |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE -> |types|::TYPE_NONE,
-        _ -> |types|::type_data_a(pool, slice)
+        |source_types|::type_kind(pool, reference) != |source_types|::TY_KIND_REFERENCE || |source_types|::type_data_b(pool, reference) != |source_types|::REF_ACCESS_SHARED ->
+            |source_types|::TYPE_NONE,
+        |source_types|::type_kind(pool, slice) != |source_types|::TY_KIND_SLICE -> |source_types|::TYPE_NONE,
+        _ -> |source_types|::type_data_a(pool, slice)
     }
 }
 
 machine sole_parameter(
-    pool: @|types|::TypePool,
+    pool: @|source_types|::TypePool,
     signature: u32
 ) -> u32 {
-    let offset: u64 = |types|::type_data_a(pool, signature) as u64;
+    let offset: u64 = |source_types|::type_data_a(pool, signature) as u64;
     transition {
-        |types|::type_kind(pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(pool, signature) != 1 -> |types|::TYPE_NONE,
-        offset >= pool.args.length || offset >= (pool.args_count as u64) -> |types|::TYPE_NONE,
-        _ -> pool.args[offset]
+        |source_types|::type_kind(pool, signature) != |source_types|::TY_KIND_MACHINE || |source_types|::type_data_b(pool, signature) != 1 ->
+            |source_types|::TYPE_NONE,
+        offset >= |source_types|::arguments(pool).length || offset >= (|source_types|::argument_count(pool)) -> |source_types|::TYPE_NONE,
+        _ -> |source_types|::arguments(pool)[offset]
     }
 }
 
 public machine process_argument(
-    pool: @|types|::TypePool,
+    pool: @|source_types|::TypePool,
     signature: u32
 ) -> u32 {
     let argument: u32 = sole_parameter(pool, signature);
-    match shared_element(pool, shared_element(pool, argument)) == |types|::TYPE_U8 {
+    match shared_element(pool, shared_element(pool, argument)) == |source_types|::TYPE_U8 {
         true -> argument,
-        false -> |types|::TYPE_NONE
+        false -> |source_types|::TYPE_NONE
     }
 }
 
@@ -178,17 +176,18 @@ data ParameterMode [copy] {
 }
 
 machine parameter_mode(
-    pool: @|types|::TypePool,
+    pool: @|source_types|::TypePool,
     parameters: @Parameters,
     position: u64,
     argument: u32
 ) -> ParameterMode {
     transition {
-        position == 0 || position > parameters.count || position > parameters.restricted.length || argument == |types|::TYPE_NONE -> ParameterMode::Invalid,
+        position == 0 || position > parameters.count || position > parameters.restricted.length || argument == |source_types|::TYPE_NONE ->
+            ParameterMode::Invalid,
         _ -> {
             transition {
                 parameters.restricted[position - 1] -> ParameterMode::Incompatible,
-                |types|::type_kind(pool, argument) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(pool, argument) == |types|::REF_ACCESS_MUTABLE ->
+                |source_types|::type_kind(pool, argument) == |source_types|::TY_KIND_REFERENCE && |source_types|::type_data_b(pool, argument) == |source_types|::REF_ACCESS_MUTABLE ->
                     ParameterMode::Incompatible,
                 _ -> ParameterMode::Ordinary
             }
@@ -200,7 +199,7 @@ machine parameter_mode(
 // slice nodes only. An unknown leaf or a short buffer yields no partial
 // spelling, so callers can still report the required contract.
 public machine argument_type(
-    pool: @|types|::TypePool,
+    pool: @|source_types|::TypePool,
     argument: u32,
     output: @mutable [u8]
 ) -> u64 {
@@ -208,7 +207,7 @@ public machine argument_type(
     render(pool, argument, output, 0, 0, size)
 
     machine render(
-        pool: @|types|::TypePool,
+        pool: @|source_types|::TypePool,
         ty: u32,
         buffer: @mutable [u8],
         at: u64,
@@ -217,26 +216,26 @@ public machine argument_type(
     ) -> u64
         requires slices <= at
         terminates by remaining {
-        let kind: u8 = |types|::type_kind(pool, ty);
-        let access: u32 = |types|::type_data_b(pool, ty);
+        let kind: u8 = |source_types|::type_kind(pool, ty);
+        let access: u32 = |source_types|::type_data_b(pool, ty);
         let text: @[u8] = match {
-            kind == |types|::TY_KIND_SLICE -> "[",
-            kind == |types|::TY_KIND_REFERENCE && access == |types|::REF_ACCESS_SHARED -> "@",
-            kind == |types|::TY_KIND_REFERENCE && access == |types|::REF_ACCESS_MUTABLE -> "@mutable ",
+            kind == |source_types|::TY_KIND_SLICE -> "[",
+            kind == |source_types|::TY_KIND_REFERENCE && access == |source_types|::REF_ACCESS_SHARED -> "@",
+            kind == |source_types|::TY_KIND_REFERENCE && access == |source_types|::REF_ACCESS_MUTABLE -> "@mutable ",
             _ ->
                 match ty {
-                    |types|::TYPE_U8 -> "u8",
-                    |types|::TYPE_U16 -> "u16",
-                    |types|::TYPE_U32 -> "u32",
-                    |types|::TYPE_U64 -> "u64",
-                    |types|::TYPE_I8 -> "i8",
-                    |types|::TYPE_I16 -> "i16",
-                    |types|::TYPE_I32 -> "i32",
-                    |types|::TYPE_I64 -> "i64",
-                    |types|::TYPE_BOOL -> "bool",
-                    |types|::TYPE_F32 -> "f32",
-                    |types|::TYPE_F64 -> "f64",
-                    |types|::TYPE_ADDRESS -> "address",
+                    |source_types|::TYPE_U8 -> "u8",
+                    |source_types|::TYPE_U16 -> "u16",
+                    |source_types|::TYPE_U32 -> "u32",
+                    |source_types|::TYPE_U64 -> "u64",
+                    |source_types|::TYPE_I8 -> "i8",
+                    |source_types|::TYPE_I16 -> "i16",
+                    |source_types|::TYPE_I32 -> "i32",
+                    |source_types|::TYPE_I64 -> "i64",
+                    |source_types|::TYPE_BOOL -> "bool",
+                    |source_types|::TYPE_F32 -> "f32",
+                    |source_types|::TYPE_F64 -> "f64",
+                    |source_types|::TYPE_ADDRESS -> "address",
                     _ -> ""
                 }
         };
@@ -246,8 +245,10 @@ public machine argument_type(
                 let written: |wire|::WriteResult = |wire|::write_bytes(buffer, at, text);
                 transition {
                     !written.ok || written.next_pos <= at -> 0,
-                    kind == |types|::TY_KIND_SLICE -> render(pool, |types|::type_data_a(pool, ty), buffer, written.next_pos, slices + 1, remaining - 1),
-                    kind == |types|::TY_KIND_REFERENCE -> render(pool, |types|::type_data_a(pool, ty), buffer, written.next_pos, slices, remaining - 1),
+                    kind == |source_types|::TY_KIND_SLICE ->
+                        render(pool, |source_types|::type_data_a(pool, ty), buffer, written.next_pos, slices + 1, remaining - 1),
+                    kind == |source_types|::TY_KIND_REFERENCE ->
+                        render(pool, |source_types|::type_data_a(pool, ty), buffer, written.next_pos, slices, remaining - 1),
                     _ -> close(buffer, written.next_pos, slices)
                 }
             }
@@ -276,9 +277,9 @@ public machine argument_type(
 // headers retain the authored parameter count and name occurrence.
 machine check_bindings(
     roots: @|executed|::Executed,
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     parameters: @[Parameters],
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|source_types|::Signatures,
     rows: @[|bindings|::AdmittedRootBindingRow],
     primary: |targets|::EntrySlotInfo,
     planned_index: u64,
@@ -305,53 +306,52 @@ machine check_bindings(
             let symbol: u64 = rows[index].implementation_symbol_id;
             transition {
                 slot.error != |targets|::SLOT_RESOLVE_OK || !slot.slot.exists || |imported|::slot_id(slot.slot) != rows[index].slot_id -> Selection::Refused,
-                symbol == 0 || symbol >(product.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS || symbol > typed.sym_types.length -> Selection::Refused,
+                symbol == 0 || symbol >(|source_names|::count(product) as u64) || symbol > |source_names|::MAX_SYMBOLS || symbol > |source_types|::symbol_types(typed).length ->
+                    Selection::Refused,
                 _ -> {
-                    let actual: u32 = product.machine_overloads[symbol - 1].parameter_count;
-                    let signature: u32 = typed.sym_types[symbol - 1];
-                    let parameter: u64 = product.machine_overloads[symbol - 1].parameters as u64;
-                    let argument: u32 = sole_parameter(@typed.pool, signature);
-                    let page: u64 = product.machine_name_spans[symbol - 1].source_id;
+                    let declaration: |source_names|::Signature = |source_names|::signature(product, symbol - 1);
+                    let actual: u32 = declaration.parameter_count;
+                    let signature: u32 = |source_types|::symbol_types(typed)[symbol - 1];
+                    let parameter: u64 = declaration.parameter_start as u64;
+                    let argument: u32 = sole_parameter(|source_types|::pool(typed), signature);
+                    let location: |source_page|::Location = |source_names|::machine_location(product, symbol - 1);
+                    let page: u64 = location.source_id;
                     let mode: ParameterMode = match {
                         actual != 1 -> ParameterMode::Ordinary,
                         page >= parameters.length -> ParameterMode::Invalid,
-                        _ -> parameter_mode(@typed.pool, @parameters[page], parameter, argument)
+                        _ -> parameter_mode(|source_types|::pool(typed), @parameters[page], parameter, argument)
                     };
                     transition {
-                        product.type_parameters[symbol - 1].count != 0 -> Selection::Refused,
+                        declaration.type_count != 0 -> Selection::Refused,
                         slot.slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP && slot.slot.schema != |targets|::ENTRY_SCHEMA_LINUX_CLI_APP ->
                             Selection::Refused,
                         actual != (slot.slot.visible_param_count as u32) ->
                             Selection::WrongArity {
                                 problem: ArityMismatch {
                                     index: index,
-                                    name: product.machine_name_spans[symbol - 1].span,
+                                    name: location.span,
                                     expected: slot.slot.visible_param_count,
                                     actual: actual
                                 }
                             },
-                        |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != actual ->
+                        |source_types|::type_kind(|source_types|::pool(typed), signature) != |source_types|::TY_KIND_MACHINE || |source_types|::type_data_b(|source_types|::pool(typed), signature) != actual ->
                             Selection::Refused,
                         mode in ParameterMode::Invalid -> Selection::Refused,
-                        mode in ParameterMode::Incompatible ->
-                            Selection::WrongArguments {
-                                name: product.machine_name_spans[symbol - 1].span,
+                        mode in ParameterMode::Incompatible -> Selection::WrongArguments {
+                                name: location.span,
                                 index: index,
                                 actual: argument,
                                 mode: true
                             },
-                        slot.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP && process_argument(@typed.pool, signature) == |types|::TYPE_NONE ->
+                        slot.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP && process_argument(|source_types|::pool(typed), signature) == |source_types|::TYPE_NONE ->
                             Selection::WrongArguments {
-                                name: product.machine_name_spans[symbol - 1].span,
+                                name: location.span,
                                 index: index,
                                 actual: argument,
                                 mode: false
                             },
-                        |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT ->
-                            Selection::UnexpectedResult {
-                                index: index,
-                                name: product.machine_name_spans[symbol - 1].span
-                            },
+                        |source_types|::type_data_c(|source_types|::pool(typed), signature) != |source_types|::TYPE_UNIT ->
+                            Selection::UnexpectedResult { index: index, name: location.span },
                         _ -> check_bindings(roots, product, parameters, typed, rows, primary, planned_index, index + 1)
                     }
                 }
@@ -433,7 +433,7 @@ public machine admit(
     invocation: |receiver|::Invocation,
     session: @|installed|::Session,
     text: @[u8],
-    companion: @|sites|::Companions,
+    companion: @|host_sites|::Sites,
     target: u8,
     policy: @mutable |providers|::Targeted,
     selected: @mutable SelectedRoots
@@ -442,8 +442,7 @@ public machine admit(
     policy.original = |tickets|::Receiver { .. };
     |providers|::clear(@mutable policy.requests);
     selected.count = 0;
-    selected.names.byte_len = 0;
-    selected.names.count = 0;
+    |source_names|::clear_names(@mutable selected.names);
     transition invocation {
         |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination,.. } -> {
             let ordinary: bool8 = match
@@ -457,7 +456,7 @@ public machine admit(
             };
             let owner: |tickets|::Owner = |tickets|::Owner {
                 invocation: session.last_activation,
-                fingerprint: companion.fingerprint
+                fingerprint: |host_sites|::fingerprint(companion)
             };
             let roots: @|tickets|::Activation = @session.host.roots;
             let local: bool8 = |installed|::pending(session) == 0;
@@ -468,18 +467,19 @@ public machine admit(
                 |installed|::request_free_receiver(companion, session, receiver_type) -> Admission::MissingBinding,
                 session.last_activation == 0 -> Admission::InvalidReceiver,
                 session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> Admission::InvalidReceiver,
-                session.host.roots.root_count != companion.roots.count || session.host.roots.committed == 0 -> Admission::MissingBinding,
+                session.host.roots.root_count != |host_sites|::root_count(companion) || session.host.roots.committed == 0 -> Admission::MissingBinding,
                 roots.enabled_unsafe_atoms.bits != 0 || roots.native_count != session.native.count -> Admission::UnsupportedRequests,
                 roots.group_count != session.groups.count || roots.group_count > roots.groups.length || roots.group_count > session.groups.rows.length ->
                     Admission::UnsupportedRequests,
-                roots.group_sites != companion.groups.count || roots.group_sites > companion.groups.rows.length -> Admission::UnsupportedRequests,
+                roots.group_sites != |host_sites|::group_count(companion) || roots.group_sites > |host_sites|::group_rows(companion).length ->
+                    Admission::UnsupportedRequests,
                 !|tickets|::returned_to(roots, owner) -> Admission::WrongOwner,
                 roots.native_count != 0 && !|tickets|::returned_to(roots, session.native.owner) -> Admission::WrongOwner,
                 roots.group_count != 0 && !|tickets|::returned_to(roots, session.groups.owner) -> Admission::WrongOwner,
                 local && !local_tickets_accounted(roots) -> Admission::UnaccountedTickets,
                 (!local || roots.provider_count != 0) && !|providers|::for_target(companion, @session.host, session.last_activation, session.host.roots.original, @session.providers, |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)), policy) ->
                     Admission::InvalidProviders,
-                !|executed|::retain(@session.host.roots, owner, @companion.roots.names.bytes[..], @companion.roots.names.starts[..], @companion.roots.names.lengths[..], companion.roots.names.count, companion.roots.names.byte_len, selected) ->
+                !|executed|::retain(@session.host.roots, owner, |host_sites|::root_name_bytes(companion), |host_sites|::root_name_starts(companion), |host_sites|::root_name_lengths(companion), |host_sites|::root_name_count(companion), |host_sites|::root_name_byte_len(companion), selected) ->
                     Admission::InvalidBindings,
                 _ -> Admission::Accepted
             }
@@ -615,7 +615,7 @@ public machine plan(
     invocation: |receiver|::Invocation,
     text: @[u8],
     roots: @|executed|::Executed,
-    expressions: @|values|::ExpressionTable,
+    expressions: @|source_page|::ExpressionTable,
     host: @|requests|::Host,
     candidates: @mutable |children|::Workspace,
     planning: @mutable Planning
@@ -686,7 +686,7 @@ machine validate_application(
 // An unexecuted call has no request and cannot contribute a binding.
 machine bind(
     roots: @|executed|::Executed,
-    expressions: @|values|::ExpressionTable,
+    expressions: @|source_page|::ExpressionTable,
     manifest: @mutable |planner|::ParsedBuildManifest,
     index: u64
 ) -> bool8
@@ -698,7 +698,7 @@ machine bind(
         _ -> {
             let row: |tickets|::Request = roots.rows[index];
             let resolved: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, row.slot));
-            let handle: |rel|::PageHandle = operand(expressions, row, 0, |rel|::PageHandle { .. });
+            let handle: |source_page|::PageHandle = operand(expressions, row, 0, |source_page|::PageHandle { .. });
             transition {
                 row.source_id != 0 || row.start >= row.end || handle.arena_index == 0 -> false,
                 resolved.error != |targets|::SLOT_RESOLVE_OK || !resolved.slot.exists -> false,
@@ -711,34 +711,35 @@ machine bind(
 }
 
 machine operand(
-    table: @|values|::ExpressionTable,
+    table: @|source_page|::ExpressionTable,
     row: |tickets|::Request,
     index: u64,
-    found: |rel|::PageHandle
-) -> |rel|::PageHandle
-    requires index <= |values|::EXPRESSION_CAPACITY
-    terminates by |values|::EXPRESSION_CAPACITY - index {
+    found: |source_page|::PageHandle
+) -> |source_page|::PageHandle
+    requires index <= |source_page|::EXPRESSION_CAPACITY
+    terminates by |source_page|::EXPRESSION_CAPACITY - index {
     transition {
         index == table.count -> found,
-        index >= |values|::EXPRESSION_CAPACITY || index >= table.nodes.length -> |rel|::PageHandle { .. },
+        index >= |source_page|::EXPRESSION_CAPACITY || index >= table.nodes.length -> |source_page|::PageHandle { .. },
         _ -> {
             // The variant test and payload must refer to the same value,
             // even when another operand uses a different table index.
-            let node: |values|::ExpressionNode = table.nodes[index];
+            let node: |source_page|::ExpressionNode = table.nodes[index];
             transition node {
-                |values|::ExpressionNode::Call { value } -> {
-                    let site: |rel|::SyntaxSourceSpan = value.target.source_span;
+                |source_page|::ExpressionNode::Call { value } -> {
+                    let site: |source_page|::SyntaxSourceSpan = value.target.source_span;
                     let start: u64 = value.arguments.start.arena_index as u64;
                     transition {
                         site.source_id != row.source_id || site.span.start != row.start || site.span.end != row.end -> operand(table, row, index + 1, found),
-                        found.arena_index != 0 || value.arguments.count != 3 || value.arguments.start.generation != 1 -> |rel|::PageHandle { .. },
-                        start == 0 || start + 1 >= table.expression_handles.length || start + 1 >= (table.handle_count as u64) -> |rel|::PageHandle { .. },
+                        found.arena_index != 0 || value.arguments.count != 3 || value.arguments.start.generation != 1 -> |source_page|::PageHandle { .. },
+                        start == 0 || start + 1 >= table.expression_handles.length || start + 1 >= (table.handle_count as u64) ->
+                            |source_page|::PageHandle { .. },
                         _ -> {
-                            let handle: |rel|::PageHandle = table.expression_handles[start + 1];
+                            let handle: |source_page|::PageHandle = table.expression_handles[start + 1];
                             let id: u64 = handle.arena_index as u64;
                             transition {
-                                handle.generation != 1 || id == 0 || id > table.count || id > table.nodes.length -> |rel|::PageHandle { .. },
-                                !(table.nodes[id - 1] in |values|::ExpressionNode::Name) -> |rel|::PageHandle { .. },
+                                handle.generation != 1 || id == 0 || id > table.count || id > table.nodes.length -> |source_page|::PageHandle { .. },
+                                !(table.nodes[id - 1] in |source_page|::ExpressionNode::Name) -> |source_page|::PageHandle { .. },
                                 _ -> operand(table, row, index + 1, handle)
                             }
                         }
@@ -757,7 +758,7 @@ public machine slot_error(
     planning: @Planning,
     roots: @|executed|::Executed,
     output: @mutable [u8],
-    repeated: @mutable |rel|::SyntaxSpan
+    repeated: @mutable |source_page|::ByteRange
 ) -> u64 {
     repeated.start = 0;
     repeated.end = 0;
@@ -810,7 +811,7 @@ machine write_conflicts(
     index: u64,
     output: @mutable [u8],
     cursor: u64,
-    repeated: @mutable |rel|::SyntaxSpan
+    repeated: @mutable |source_page|::ByteRange
 ) -> u64
     requires index <= indices.length
     terminates by indices.length - index {
@@ -868,7 +869,7 @@ machine duplicate(
     second: u64,
     slot: |targets|::EntrySlotInfo,
     output: @mutable [u8],
-    repeated: @mutable |rel|::SyntaxSpan
+    repeated: @mutable |source_page|::ByteRange
 ) -> u64 {
     transition {
         first >= roots.count || second >= roots.count || first >= roots.rows.length || second >= roots.rows.length -> 0,

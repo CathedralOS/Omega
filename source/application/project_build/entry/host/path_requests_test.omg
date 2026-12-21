@@ -61,17 +61,13 @@ public machine test_sibling_and_child_under_held_root()
     crashes? Trap {
     mutable host: |requests|::Host;
     host.registrations.owner.activation_id = 7;
-    let sibling: u64 = issue(@mutable host, "symbols", "../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table");
+    let sibling: u64 = issue(@mutable host, "entry", "../subsystems/compiler/facade/build_entry");
     let child: u64 = issue(@mutable host, "", "./commands/../inspection");
     mutable output: [u8; 192];
     match |paths|::resolve(@host, sibling, 8, "source/application", @mutable output[..]) {
         |paths|::Resolution::Selected { slot, alias, length } -> {
-            check(slot == 0 && |views|::view_bytes_equal(@host.text[..], alias, "symbols"));
-            check(|views|::view_bytes_equal(
-                @output[..],
-                |views|::FieldSpan { offset: 0, length: length },
-                "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table"
-            ));
+            check(slot == 0 && |views|::view_bytes_equal(@host.text[..], alias, "entry"));
+            check(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: length }, "source/subsystems/compiler/facade/build_entry"));
         },
         _ -> {
             crash Trap;

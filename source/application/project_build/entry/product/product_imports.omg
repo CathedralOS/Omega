@@ -4,10 +4,9 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 // import is relative to the Build file that executed the binding. Use its
 // parsed alias and path components, never a path supplied by the interpreter.
 use {compiler_facade}/source_imports.omg as imports;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_types.omg;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_inputs}/package_construction.omg as bytes;
@@ -25,7 +24,7 @@ public machine select_local(
     source_id: u64,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     roots: @|executed|::Executed,
     output: @mutable |authored|::EntryImports
 ) -> Selection {
@@ -49,13 +48,13 @@ public machine select_query(
     source_id: u64,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
-    operand: |types|::ProductOperands,
+    members: @[|source_page|::Identifier],
+    operand: |source_types|::ProductOperands,
     path: @[u8],
     output: @mutable |authored|::EntryImports
 ) -> Selection {
     |authored|::reset(output);
-    let call: |syntax|::SyntaxSourceSpan = operand.source_span;
+    let call: |source_page|::Location = operand.source_span;
     transition {
         call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> Selection::Refused,
         operand.provider.name != 0 -> Selection::Refused,
@@ -71,13 +70,13 @@ public machine select_requirement(
     source_id: u64,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
-    operand: |types|::ProductOperands,
-    names: @|symbols|::NamePool,
+    members: @[|source_page|::Identifier],
+    operand: |source_types|::ProductOperands,
+    names: @|source_names|::NamePool,
     output: @mutable |authored|::EntryImports
 ) -> Selection {
     |authored|::reset(output);
-    let call: |syntax|::SyntaxSourceSpan = operand.source_span;
+    let call: |source_page|::Location = operand.source_span;
     transition {
         call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> Selection::Refused,
         operand.provider.name != 0 -> Selection::Refused,
@@ -89,8 +88,8 @@ public machine select_requirement(
 // declaration path addresses a member on the selected Product page.
 public machine requirement_path<'page>(
     source: @'page [u8],
-    operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool
+    operand: |source_types|::ProductOperand,
+    names: @|source_names|::NamePool
 ) -> @'page [u8] {
     let start: u64 = operand.written.start;
     let end: u64 = operand.written.end;
@@ -124,15 +123,15 @@ public machine requirement_path<'page>(
 
 public machine spelling<'page>(
     source: @'page [u8],
-    operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool
+    operand: |source_types|::ProductOperand,
+    names: @|source_names|::NamePool
 ) -> @'page [u8] {
     verified_spelling(source, operand, |executed|::path(names, operand.name))
 }
 
 machine verified_spelling<'page>(
     source: @'page [u8],
-    operand: |types|::ProductOperand,
+    operand: |source_types|::ProductOperand,
     path: @[u8]
 ) -> @'page [u8] {
     let start: u64 = operand.written.start;
@@ -147,25 +146,25 @@ machine verified_spelling<'page>(
 // An executed selection belongs to the checked Build machine at its
 // original declaration span, even if another page repeats the name.
 machine owns_call(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     source: @[u8],
-    author: |syntax|::SyntaxSourceSpan
+    author: |source_page|::Location
 ) -> bool8 {
     let parent: u64 = (scope as u64) -| 1;
     let start: u64 = author.span.start;
     let end: u64 = author.span.end;
     transition {
-        !|symbols|::is_ok(resolved) || !resolved.has_file_selection || scope == 0 || scope > resolved.symbol_count -> false,
-        parent >= |symbols|::MAX_SYMBOLS || !resolved.module_in_build_scope[parent] || start >= end || end > source.length -> false,
+        !|source_names|::is_ok(resolved) || !|source_names|::has_file_selection(resolved) || scope == 0 || scope > |source_names|::count(resolved) -> false,
+        parent >= |source_names|::MAX_SYMBOLS || !|source_names|::build_scopes(resolved)[parent] || start >= end || end > source.length -> false,
         _ -> {
-            let name: u32 = |symbols|::lookup_name_id(@resolved.names, @source[start..end]);
-            let id: u32 = |symbols|::find_direct_child_in_namespace(resolved, scope, name, |symbols|::NS_VALUE);
+            let name: u32 = |source_names|::lookup_name_id(|source_names|::names(resolved), @source[start..end]);
+            let id: u32 = |source_names|::find_direct_child_in_namespace(resolved, scope, name, |source_names|::NS_VALUE);
             let slot: u64 = (id as u64) -| 1;
             transition {
-                id == 0 || slot >= |symbols|::MAX_SYMBOLS || resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE -> false,
+                id == 0 || slot >= |source_names|::MAX_SYMBOLS || |source_names|::kinds(resolved)[slot] != |source_names|::KIND_MACHINE -> false,
                 _ -> {
-                    let declaration: |syntax|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
+                    let declaration: |source_page|::Location = |source_names|::machine_location(resolved, slot);
                     declaration.source_id == author.source_id && declaration.span.start == start && declaration.span.end == end
                 }
             }
@@ -180,7 +179,7 @@ public machine select_operand(
     source_id: u64,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     path: @[u8],
     output: @mutable |authored|::EntryImports
 ) -> Selection {
@@ -198,7 +197,7 @@ public machine operand_import(
     source_id: u64,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     path: @[u8]
 ) -> u64 {
     transition {
@@ -212,7 +211,7 @@ public machine request_operand(
     source_id: u64,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     path: @[u8],
     allow_external: bool8,
     output: @mutable |authored|::EntryImports
@@ -260,8 +259,8 @@ public machine query_alias<'pool>(
     page: @|custody|::SourceFile,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
-    operand: |types|::ProductOperands,
+    members: @[|source_page|::Identifier],
+    operand: |source_types|::ProductOperands,
     path: @[u8]
 ) -> @'pool [u8] {
     let first: u64 = build.source.start;
@@ -305,7 +304,7 @@ machine local_alias_pools<'pool>(
                         ordinal >= items.length || selected.local_count != 1 || selected.used > selected.paths.length -> @build_pool[..0],
                         _ -> {
                             let location: |imports|::Route = |imports|::route(items[ordinal]);
-                            let alias: |syntax|::SyntaxSpan = |syntax|::SyntaxSpan { start: location.alias_start, end: location.alias_end };
+                            let alias: |source_page|::SyntaxSpan = |source_page|::SyntaxSpan { start: location.alias_start, end: location.alias_end };
                             mutable path: [u8; 4096];
                             mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
                             mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
@@ -336,7 +335,7 @@ machine valid_imports(
     source_id: u64,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier]
+    members: @[|source_page|::Identifier]
 ) -> bool8 {
     generation != 0 && items.length != 0 && items.length <= |authored|::IMPORT_CAPACITY && |imports|::valid(source, source_id, generation, items, members)
 }
@@ -346,7 +345,7 @@ machine request(
     source_id: u64,
     generation: u32,
     item: |imports|::Row,
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     ordinal: u64,
     allow_external: bool8,
     output: @mutable |authored|::EntryImports
@@ -403,7 +402,7 @@ machine collect(
     source_id: u64,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     roots: @|executed|::Executed,
     output: @mutable |authored|::EntryImports,
     i: u64

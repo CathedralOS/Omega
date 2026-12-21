@@ -1,3 +1,4 @@
+use {compiler_facade}/source_page.omg;
 // The first registered file is the active Product entry. Other registered
 // files precede its ordinary imports in the same checked source batch.
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
@@ -8,7 +9,7 @@ use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as pre
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 
 public data Pages<'a> [copy] {
     additional: @'a [|batch|::ParsedSource];
@@ -59,11 +60,11 @@ machine read_checked(
     let page: u64 = file.source_id.index;
     transition {
         binding.source_id != page || generation == 0 || binding.headers_only || binding.member_owner != 0 || binding.declarations_only -> false,
-        scope <= |symbols|::ROOT_SYMBOL || scope as u64 > |symbols|::MAX_SYMBOLS -> false,
+        scope <= |source_names|::ROOT_SYMBOL || scope as u64 > |source_names|::MAX_SYMBOLS -> false,
         !|packed|::read(additional, index, parsed) -> false,
         parsed.roots.count > parsed.roots.items.length || parsed.roots.count > binding.root_syms.length -> false,
-        parsed.roots.tables.text.count != 1 || parsed.roots.tables.text.sources[0].generation != generation -> false,
-        parsed.roots.tables.text.sources[0].text_len as u64 != file.source.len -> false,
+        !|source_page|::single_source(@parsed.roots) || |source_page|::generation(@parsed.roots) != generation -> false,
+        |source_page|::source_length(@parsed.roots) != file.source.len -> false,
         !unpack(typed_pages, prepared_pages, index, parsed.roots.tables.expressions.count, types, facts) -> false,
         _ ->
             !types.headers_only && types.member_owner == 0 && types.source_id == page && types.generation == generation && types.module_scope == scope

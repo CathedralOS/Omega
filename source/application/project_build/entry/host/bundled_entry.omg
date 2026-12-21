@@ -6,7 +6,7 @@ use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_bundled_build_store}/member.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use {source_admission}/custody.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/record_views.omg as views;
@@ -135,7 +135,7 @@ machine check_entry(
                 !equal(name, @pool[path.start..path.start + path.len]) || end > body.length -> Evidence::Refused,
                 _ -> {
                     let checked: |entries|::SelectedBuildDeclarationRow = |entries|::SelectedBuildDeclarationRow {
-                        is_machine_kind: kind == |symbols|::KIND_MACHINE,
+                        is_machine_kind: kind == |source_names|::KIND_MACHINE,
                         is_user_origin: page.origin == |custody|::SOURCE_ORIGIN_USER,
                         is_build_scope: page.dependency_scope == |provenance|::DEP_SCOPE_BUILD,
                         matches_package_root: page.package_root.len == 0,

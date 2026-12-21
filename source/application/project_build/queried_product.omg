@@ -13,9 +13,8 @@ use {source_admission}/custody.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_names.omg;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 
@@ -42,20 +41,21 @@ machine prepare(
             let generation: u32 = binding.generation;
             let count: u64 = product.parsed.roots.count;
             transition {
-                !product.resolved.has_file_selection || binding.module_scope != |symbols|::ROOT_SYMBOL || page.module_scope != binding.module_scope -> 0,
+                !|source_names|::has_file_selection(@product.resolved) || binding.module_scope != |source_names|::ROOT_SYMBOL || page.module_scope != binding.module_scope ->
+                    0,
                 page.source_id != binding.source_id || generation == 0 || page.generation != generation -> 0,
-                product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != generation -> 0,
-                !|subject|::matches_entry(member, binding.source_id, product.parsed.roots.tables.text.sources[0].text_len as u64) -> 0,
+                !|source_page|::single_source(@product.parsed.roots) || |source_page|::generation(@product.parsed.roots) != generation -> 0,
+                !|subject|::matches_entry(member, binding.source_id, |source_page|::source_length(@product.parsed.roots)) -> 0,
                 count > product.parsed.roots.items.length || root >= count || root >= product.parsed.roots.items.length || root >= binding.root_syms.length -> 0,
                 binding.headers_only != page.headers_only || binding.member_owner != page.member_owner -> 0,
                 binding.member_owner != 0 && (!binding.headers_only || binding.member_owner != owner) -> 0,
-                owner <= |symbols|::ROOT_SYMBOL || binding.root_syms[root] != owner -> 0,
+                owner <= |source_names|::ROOT_SYMBOL || binding.root_syms[root] != owner -> 0,
                 _ -> {
-                    let declaration: |parser|::Root = product.parsed.roots.items[root];
+                    let declaration: |source_page|::Root = product.parsed.roots.items[root];
                     |typing|::load_binding(binding, @mutable product.resolved);
                     |typing|::load_page(page, @mutable product.typed);
                     transition declaration {
-                        |parser|::Root::Trait { declaration as definition } -> {
+                        |source_page|::Root::Trait { declaration as definition } -> {
                             let n: u64 = product.parsed.roots.used as u64;
                             transition n <= product.parsed.roots.members.length && |formals|::prepare(
                                     member,
@@ -75,9 +75,9 @@ machine prepare(
                                 false -> 0
                             }
                         },
-                        |parser|::Root::Data { item } -> {
+                        |source_page|::Root::Data { item } -> {
                             transition item {
-                                |records|::DataItem::Definition { definition } -> {
+                                |source_page|::DataItem::Definition { definition } -> {
                                     |identities|::prepare_member(
                                         member,
                                         pool,
@@ -110,7 +110,7 @@ public machine resume(
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
     build: @|custody|::SourceFile,
-    author: @|parser|::ParsedRootItems,
+    author: @|source_page|::Declarations,
     member: @|custody|::SourceFile,
     pool: @[u8],
     binding: @|resolution|::ResolvedPage,
@@ -127,10 +127,10 @@ public machine resume(
     let used: u64 = author.used as u64;
     transition {
         count == 0 || count > execution.dependencies.calls.length || names > execution.identities.length -> refuse(@mutable execution.vm),
-        imports > author.imports.length || used > author.members.length || author.tables.text.count != 1 -> refuse(@mutable execution.vm),
-        (author.tables.text.sources[0].text_len as u64) != build.source.len -> refuse(@mutable execution.vm),
+        imports > author.imports.length || used > author.members.length || !|source_page|::single_source(author) -> refuse(@mutable execution.vm),
+        (|source_page|::source_length(author)) != build.source.len -> refuse(@mutable execution.vm),
         _ -> {
-            let generation: u32 = author.tables.text.sources[0].generation;
+            let generation: u32 = |source_page|::generation(author);
             let selection: |subject|::Subject = |subject|::select(
                 |build_publication|::sites(publication),
                 entry,

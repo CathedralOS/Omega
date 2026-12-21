@@ -6,28 +6,26 @@ use {build_evaluation_result}/executed_bindings.omg as executed;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {syntax_trees_text}/types/types.omg;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
 
 machine name(
-    id: |ids|::Identifier,
+    id: |source_page|::Identifier,
     generation: u32,
     file: @|custody|::SourceFile,
     source: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable
+    product: @|source_names|::Declarations
 ) -> u32 {
-    let span: |syntax|::SyntaxSpan = id.source_span.span;
+    let span: |source_page|::SyntaxSpan = id.source_span.span;
     transition {
-        id.kind != |ids|::IDENT_KIND_SOURCE_BACKED || id.source_gen != generation || id.source_span.source_id != file.source_id.index -> 0,
+        id.kind != |source_page|::IDENT_KIND_SOURCE_BACKED || id.source_gen != generation || id.source_span.source_id != file.source_id.index -> 0,
         span.start >= span.end || span.end > source.length -> 0,
-        _ -> |symbols|::lookup_name_id(@product.names, @source[span.start..span.end])
+        _ -> |source_names|::lookup_name_id(|source_names|::names(product), @source[span.start..span.end])
     }
 }
 
 machine module_scope(
-    aliases: @[|symbols|::FileAlias],
+    aliases: @[|source_names|::FileAlias],
     source: u64,
     alias: u32,
     found: u32,
@@ -45,7 +43,7 @@ machine module_scope(
 }
 
 machine attached(
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     scope: u32,
     carrier: u32,
     leaf: u32,
@@ -55,20 +53,20 @@ machine attached(
     terminates by remaining {
     let owner: u64 = (carrier as u64) -| 1;
     transition {
-        leaf == 0 || carrier == 0 || carrier > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS || product.symbol_kind[owner] != |symbols|::KIND_DATA ->
+        leaf == 0 || carrier == 0 || carrier > |source_names|::count(product) || owner >= |source_names|::MAX_SYMBOLS || |source_names|::kinds(product)[owner] != |source_names|::KIND_DATA ->
             false,
         remaining == 0 -> found,
         remaining > product.domains.length -> false,
         _ -> {
-            let row: |symbols|::MembershipDomain = product.domains[remaining - 1];
+            let row: |source_names|::MembershipDomain = product.domains[remaining - 1];
             let slot: u64 = (row.symbol as u64) -| 1;
             transition {
-                row.symbol == 0 || row.symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
-                row.leaf_name != leaf || product.symbol_parent[slot] != scope || row.owner_scope != product.symbol_parent[owner] || row.owner_name != product.symbol_name[owner] ->
+                row.symbol == 0 || row.symbol > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS -> false,
+                row.leaf_name != leaf || |source_names|::parents(product)[slot] != scope || row.owner_scope != |source_names|::parents(product)[owner] || row.owner_name != |source_names|::name_ids(product)[owner] ->
                     attached(product, scope, carrier, leaf, found, remaining - 1),
-                found || row.generic || product.symbol_kind[slot] != |symbols|::KIND_DOMAIN || product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION ->
+                found || row.generic || |source_names|::kinds(product)[slot] != |source_names|::KIND_DOMAIN || |source_names|::declaration_indices(product)[slot] == |source_names|::NO_ROOT_DECLARATION ->
                     false,
-                product.type_parameters[slot].count != 0 || product.generic_binders[slot].lifetimes != 0 -> false,
+                |source_names|::signature(product, slot).type_count != 0 || |source_names|::signature(product, slot).lifetimes != 0 -> false,
                 _ -> attached(product, scope, carrier, leaf, true, remaining - 1)
             }
         }
@@ -154,27 +152,27 @@ machine encode(
 machine select(
     file: @|custody|::SourceFile,
     source: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    table: @|types|::TypeReferenceTable,
+    product: @|source_names|::Declarations,
+    table: @|source_page|::TypeReferenceTable,
     generation: u32,
-    domain: |types|::DomainConstraint,
+    domain: |source_page|::DomainConstraint,
     carrier: u32,
     qualified: bool8,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> bool8 {
-    let path: |syntax|::PageHandleSpan = domain.name.path;
+    let path: |source_page|::PageHandleSpan = domain.name.path;
     let at: u64 = path.start.arena_index as u64;
     let count: u64 = product.file_alias_count;
     transition {
         domain.arguments.count != 0 || path.count != 1 || path.start.generation != generation || at == 0 || at > table.used || at > table.names.length -> false,
-        carrier == 0 || (carrier as u64) > product.symbol_name.length || count > product.file_aliases.length -> false,
+        carrier == 0 || (carrier as u64) > |source_names|::name_ids(product).length || count > product.file_aliases.length -> false,
         _ -> {
             let leaf: u32 = name(table.names[at - 1], generation, file, source, product);
             // A local domain can attach to an imported carrier. Only an
             // absent qualifier selects this page. A rejected import stays rejected.
-            let scope: u32 = match domain.name.qualifier.kind == |ids|::IDENT_KIND_MISSING {
-                true -> |symbols|::ROOT_SYMBOL,
+            let scope: u32 = match domain.name.qualifier.kind == |source_page|::IDENT_KIND_MISSING {
+                true -> |source_names|::ROOT_SYMBOL,
                 false -> {
                     let alias: u32 = name(domain.name.qualifier, generation, file, source, product);
                     module_scope(@product.file_aliases[..count], file.source_id.index, alias, 0, 0)
@@ -186,9 +184,9 @@ machine select(
                 _ ->
                     encode(
                         file,
-                        |executed|::path(@product.names, filename),
-                        |executed|::path(@product.names, product.symbol_name[(carrier - 1) as u64]),
-                        |executed|::path(@product.names, leaf),
+                        |executed|::path(|source_names|::names(product), filename),
+                        |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[(carrier - 1) as u64]),
+                        |executed|::path(|source_names|::names(product), leaf),
                         qualified,
                         output,
                         writer
@@ -269,8 +267,8 @@ machine insert(
 machine collect(
     file: @|custody|::SourceFile,
     source: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    table: @|types|::TypeReferenceTable,
+    product: @|source_names|::Declarations,
+    table: @|source_page|::TypeReferenceTable,
     generation: u32,
     carrier: u32,
     qualified: bool8,
@@ -327,12 +325,12 @@ machine write(
 public machine append(
     file: @|custody|::SourceFile,
     source: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    table: @|types|::TypeReferenceTable,
+    product: @|source_names|::Declarations,
+    table: @|source_page|::TypeReferenceTable,
     generation: u32,
     carrier: u32,
     qualified: bool8,
-    span: |syntax|::PageHandleSpan,
+    span: |source_page|::PageHandleSpan,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> bool8 {

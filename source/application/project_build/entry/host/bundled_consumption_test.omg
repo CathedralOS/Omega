@@ -2,12 +2,11 @@ use host/bundled_consumption.omg as consumed;
 use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
 use {build_inputs_build_execution_inputs}/build_imports.omg as imports;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
-use {symbol_table}/source_selection.omg as sources;
+use {compiler_facade}/source_names.omg;
 use host/bundled_entry.omg as entered;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_bundled_build_store}/member.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
 use {wire}/record_views.omg as views;
 
@@ -117,21 +116,21 @@ machine retain(
 ) -> |entered|::Evidence {
     let files: [|member|::Entry; 2] = members();
     let entry: |member|::EntryPath = |member|::EntryPath::Build { file: files[0] };
-    |entered|::retain(snapshot(), entry, selected(), candidate(), |symbols|::KIND_MACHINE, page(), page_bytes())
+    |entered|::retain(snapshot(), entry, selected(), candidate(), |source_names|::KIND_MACHINE, page(), page_bytes())
 }
 
 public machine test_child_commitment_requires_selected_pages()
     satisfies BundledConsumptionTests::run
     crashes? Trap {
     mutable work: |consumed|::Workspace;
-    mutable selection: |sources|::SourceSelection;
+    mutable selection: |source_names|::SourceSelection;
     mutable units: |prelude|::PreludeSources;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE];
     files[0] = page();
     let rows: [|member|::Entry; 2] = members();
     let evidence: |entered|::Evidence = retain();
     check(evidence in |entered|::Evidence::Entered);
-    selection.kind = |sources|::SEL_EXPLICIT;
+    selection.kind = |source_names|::SEL_EXPLICIT;
     selection.flag_len = files.length;
     check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Invalid);
     selection.flags[0] = true;
@@ -143,8 +142,8 @@ public machine test_child_must_retain_entry_bytes_and_valid_installed_ids()
     satisfies BundledConsumptionTests::run
     crashes? Trap {
     mutable work: |consumed|::Workspace;
-    mutable selection: |sources|::SourceSelection;
-    selection.kind = |sources|::SEL_ALL;
+    mutable selection: |source_names|::SourceSelection;
+    selection.kind = |source_names|::SEL_ALL;
     mutable units: |prelude|::PreludeSources;
     units.count = |prelude|::PRELUDE_UNIT_COUNT;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE];
@@ -208,8 +207,8 @@ machine copy(
 machine start_union(
     work: @mutable |consumed|::Workspace
 ) -> bool8 {
-    mutable selection: |sources|::SourceSelection;
-    selection.kind = |sources|::SEL_ALL;
+    mutable selection: |source_names|::SourceSelection;
+    selection.kind = |source_names|::SEL_ALL;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE];
     mutable pool: [u8; 393216];
     files[0] = page();
@@ -322,7 +321,7 @@ public machine test_product_union_authenticates_optional_core_on_every_batch()
 machine build_inputs(
     files: @mutable [|custody|::SourceFile],
     pool: @mutable [u8],
-    selection: @mutable |sources|::SourceSelection,
+    selection: @mutable |source_names|::SourceSelection,
     include_unsafe: bool8
 ) -> |prelude|::PreparedSources {
     mutable requests: |imports|::EntryImports;
@@ -340,7 +339,7 @@ machine build_inputs(
         true -> 2,
         false -> 1
     };
-    selection.kind = |sources|::SEL_EXPLICIT;
+    selection.kind = |source_names|::SEL_EXPLICIT;
     selection.flag_len = 1;
     selection.flags[0] = true;
     transition {
@@ -355,7 +354,7 @@ machine build_inputs(
 machine begin_suffix(
     files: @[|custody|::SourceFile],
     pool: @[u8],
-    selection: @|sources|::SourceSelection,
+    selection: @|source_names|::SourceSelection,
     prepared: @|prelude|::PreparedSources,
     work: @mutable |consumed|::Workspace
 ) -> |consumed|::Start {
@@ -371,7 +370,7 @@ public machine test_selected_build_core_is_reused_by_product()
     crashes? Trap {
     mutable work: |consumed|::Workspace;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 1];
-    mutable selection: |sources|::SourceSelection;
+    mutable selection: |source_names|::SourceSelection;
     mutable pool: [u8; 393216];
     let prepared: |prelude|::PreparedSources = build_inputs(@mutable files[..], @mutable pool[..], @mutable selection, false);
     let id: u64 = |prelude|::LOCAL_BASE;
@@ -404,7 +403,7 @@ public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes()
     crashes? Trap {
     mutable work: |consumed|::Workspace;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];
-    mutable selection: |sources|::SourceSelection;
+    mutable selection: |source_names|::SourceSelection;
     mutable pool: [u8; 393216];
     let prepared: |prelude|::PreparedSources = build_inputs(@mutable files[..], @mutable pool[..], @mutable selection, true);
     let first: u64 = |prelude|::LOCAL_BASE;
@@ -444,7 +443,7 @@ public machine test_build_helpers_share_the_pinned_product_source_set()
     crashes? Trap {
     mutable work: |consumed|::Workspace;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];
-    mutable selection: |sources|::SourceSelection;
+    mutable selection: |source_names|::SourceSelection;
     mutable pool: [u8; 393216];
     mutable prepared: |prelude|::PreparedSources = build_inputs(@mutable files[..], @mutable pool[..], @mutable selection, false);
     let id: u64 = |prelude|::LOCAL_BASE;

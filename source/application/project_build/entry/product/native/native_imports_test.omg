@@ -1,5 +1,4 @@
-use {lowered_program_names}/lowered_types.omg as published_types;
-use {lowered_program_names}/publication_facts.omg as published;
+use {compiler_facade}/product_facts.omg;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/returned_native_test.omg as returned;
 use host/installed_requests.omg as installed;
@@ -10,7 +9,7 @@ use product/product_imports_test.omg as pages;
 use product/product_imports.omg as deferred;
 use product/native/native_imports.omg as native;
 use product/native/native_declarations_test.omg as declarations;
-use {checked_program_to_psi}/production/build_requests.omg as source;
+use {compiler_facade}/host_sites.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs}/package_construction.omg as bytes;
@@ -19,9 +18,8 @@ use {omega_interpreter}/instructions/values.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source_imports.omg as imports;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
 
 public trait NativeImportSelectionTests {
     machine run(
@@ -34,19 +32,19 @@ public trait NativeImportSelectionTests {
 data Page {
     file: |custody|::SourceFile;
     items: [|imports|::Row; 2];
-    members: [|ids|::Identifier; 9];
-    resolved: |symbols|::ResolvedSyntaxSideTable;
+    members: [|source_page|::Identifier; 9];
+    resolved: |source_names|::Declarations;
 }
 
 machine page(
     input: @mutable Page,
     size: u64,
-    subsystem: |ids|::Identifier,
-    platforms: |ids|::Identifier,
-    platform: |ids|::Identifier,
-    architecture: |ids|::Identifier,
-    leaf: |ids|::Identifier,
-    alias: |ids|::Identifier
+    subsystem: |source_page|::Identifier,
+    platforms: |source_page|::Identifier,
+    platform: |source_page|::Identifier,
+    architecture: |source_page|::Identifier,
+    leaf: |source_page|::Identifier,
+    alias: |source_page|::Identifier
 ) {
     input.file.origin = |custody|::SOURCE_ORIGIN_USER;
     input.file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
@@ -65,7 +63,7 @@ machine page(
     ];
     input.items[0] = |imports|::declared(|pages|::name(5, 10), 0, 4, 1, |pages|::name(58, 64), |pages|::span(0, 64));
     input.items[1] = |imports|::declared(|imports|::local_root(), 4, 9, 1, alias, |pages|::span(66, alias.source_span.span.end));
-    |symbols|::init_side_table(@mutable input.resolved);
+    |source_names|::initialize(@mutable input.resolved);
     input.resolved.has_file_selection = true;
     input.resolved.module_in_build_scope[0] = true;
 }
@@ -73,44 +71,44 @@ machine page(
 machine author(
     input: @mutable Page,
     name: @[u8],
-    position: |syntax|::SyntaxSourceSpan
+    position: |source_page|::SyntaxSourceSpan
 )
     crashes? Trap {
-    let key: u32 = |symbols|::intern_name(@mutable input.resolved.names, name);
-    let id: u32 = |symbols|::insert_symbol_raw(
+    let key: u32 = |source_names|::intern_name(@mutable input.resolved.names, name);
+    let id: u32 = |source_names|::insert_symbol(
         @mutable input.resolved,
-        |symbols|::KIND_MACHINE,
-        |symbols|::ROOT_SYMBOL,
+        |source_names|::KIND_MACHINE,
+        |source_names|::ROOT_SYMBOL,
         key,
         true,
         0,
         position.span.start,
         position.span.end
     );
-    |pages|::check(id > 0 && (id as u64) <= |symbols|::MAX_SYMBOLS);
+    |pages|::check(id > 0 && (id as u64) <= |source_names|::MAX_SYMBOLS);
     input.resolved.machine_name_spans[(id - 1) as u64] = position;
 }
 
 machine install(
     b: @mutable |fixtures|::Buffers,
-    selecting: |syntax|::SyntaxSourceSpan,
-    call: |syntax|::SyntaxSourceSpan,
-    written: |syntax|::SyntaxSourceSpan,
+    selecting: |source_page|::SyntaxSourceSpan,
+    call: |source_page|::SyntaxSourceSpan,
+    written: |source_page|::SyntaxSourceSpan,
     path: @[u8]
 )
     crashes? Trap {
-    mutable operand: |published_types|::ProductOperands;
-    operand.source_span = |published|::Origin {
+    mutable operand: |product_facts|::ProductOperands;
+    operand.source_span = |product_facts|::Origin {
         source_id: call.source_id,
-        span: |published|::Range { start: call.span.start, end: call.span.end }
+        span: |product_facts|::Range { start: call.span.start, end: call.span.end }
     };
-    operand.subject.written = |published|::Range { start: written.span.start, end: written.span.end };
-    operand.subject.name = |published|::intern_name(@mutable b.companion.native_names, path);
-    b.companion.calls[0].request = |source|::Request::PrepareNative {
+    operand.subject.written = |product_facts|::Range { start: written.span.start, end: written.span.end };
+    operand.subject.name = |product_facts|::intern_name(@mutable b.companion.native_names, path);
+    b.companion.calls[0].request = |host_sites|::Request::PrepareNative {
         occurrence: 5,
-        selecting_machine: |published|::Origin {
+        selecting_machine: |product_facts|::Origin {
             source_id: selecting.source_id,
-            span: |published|::Range { start: selecting.span.start, end: selecting.span.end }
+            span: |product_facts|::Range { start: selecting.span.start, end: selecting.span.end }
         },
         operand: operand
     };
@@ -145,7 +143,7 @@ machine selects(
         @input.file,
         text,
         @input.resolved,
-        |symbols|::ROOT_SYMBOL,
+        |source_names|::ROOT_SYMBOL,
         1,
         @input.items[..],
         @input.members[..],
@@ -182,8 +180,8 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
         |pages|::name(98, 110),
         |pages|::name(118, 135)
     );
-    let original: |syntax|::SyntaxSourceSpan = |pages|::span(205, 220);
-    let other: |syntax|::SyntaxSourceSpan = |pages|::span(145, 164);
+    let original: |source_page|::SyntaxSourceSpan = |pages|::span(205, 220);
+    let other: |source_page|::SyntaxSourceSpan = |pages|::span(145, 164);
     author(@mutable input, "configure_time_host", other);
     author(@mutable input, "configure_clock", original);
     mutable fixture: |calls|::Fixture;
@@ -208,9 +206,9 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     selects(b, @input, text, 0, "time/platforms/linux/x86_64/clock_native.omg");
     |declarations|::verify(@b.session, @input.file, @input.resolved, @input.items[..], @input.members[..]);
     selects(b, @input, text, 1, "");
-    b.session.native.rows[0].declaration.selecting_machine = other;
+    b.session.native.rows[0].declaration.selecting_machine = |source_page|::location(other);
     selects(b, @input, text, 0, "");
-    b.session.native.rows[0].declaration.selecting_machine = original;
+    b.session.native.rows[0].declaration.selecting_machine = |source_page|::location(original);
     input.resolved.module_in_build_scope[0] = false;
     selects(b, @input, text, 0, "");
     input.resolved.module_in_build_scope[0] = true;
@@ -244,7 +242,7 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
         |pages|::name(101, 108),
         |pages|::name(116, 128)
     );
-    let position: |syntax|::SyntaxSourceSpan = |pages|::span(138, 166);
+    let position: |source_page|::SyntaxSourceSpan = |pages|::span(138, 166);
     author(@mutable input, "configure_uefi_boot_services", position);
     mutable fixture: |fields|::Fixture;
     |fields|::stage(@mutable fixture, b);

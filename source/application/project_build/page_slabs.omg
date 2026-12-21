@@ -6,7 +6,7 @@ use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use {symbol_table}/source_selection.omg as sources;
+use {compiler_facade}/source_names.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
@@ -28,7 +28,7 @@ public domain<T> T::InstalledPolicySlabMemory;
 public const DEFAULT_PAGE_CAPACITY: u64 = 64u64;
 public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
 public const PRODUCT_PAGE_CAPACITY: u64 = 2432u64;
-public const MAX_PAGE_CAPACITY: u64 = |sources|::SRC_MAX_FILES;
+public const MAX_PAGE_CAPACITY: u64 = |source_names|::SRC_MAX_FILES;
 
 // Stage code borrows only these tables. The owner keeps the backing
 // storage live until the final consumer returns.

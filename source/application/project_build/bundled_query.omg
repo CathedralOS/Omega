@@ -24,7 +24,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_bundled_build_store}/member.omg as members;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/source_page.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
@@ -61,7 +61,7 @@ public machine answer(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
     library: @|bundle|::Workspace,
@@ -106,7 +106,7 @@ machine answer_with_product(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
     library: @|bundle|::Workspace,
@@ -152,7 +152,7 @@ machine hosted<'bytes, 'members>(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
@@ -193,7 +193,7 @@ machine expanded_reply<'bytes, 'members>(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
@@ -258,7 +258,7 @@ public machine answer_captured<'bytes, 'members>(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
@@ -281,7 +281,7 @@ machine drive<'bytes, 'members>(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
@@ -355,7 +355,7 @@ machine select_query<'bytes, 'members>(
     length: u64,
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
@@ -410,7 +410,7 @@ machine reply_checked(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     input_additional: @[|batch|::ParsedSource],
     execution: @mutable |activation|::InterpreterWorkspace,
     work: @mutable Workspace,
@@ -767,7 +767,7 @@ machine reply(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    author: @|parser|::ParsedRootItems,
+    author: @|source_page|::Declarations,
     build: |custody|::SourceFile,
     member: |custody|::SourceFile,
     used: u64,
@@ -785,7 +785,7 @@ machine reply_with_typed_pages(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    author: @|parser|::ParsedRootItems,
+    author: @|source_page|::Declarations,
     build: |custody|::SourceFile,
     member: |custody|::SourceFile,
     used: u64,

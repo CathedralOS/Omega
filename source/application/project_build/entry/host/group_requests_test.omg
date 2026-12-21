@@ -1,15 +1,14 @@
-use {lowered_program_names}/publication_facts.omg as published;
+use {compiler_facade}/product_facts.omg;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
 use {psi_artifact_codec}/publication/declaration_tags.omg as decl;
 use product/group_imports_test.omg as selection;
 use host/group_requests.omg as adapter;
-use {checked_program_to_psi}/production/build_requests.omg as source;
+use {compiler_facade}/host_sites.omg;
 use {build_evaluation_host_results}/group_engines.omg as engines;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use activation/returned_groups.omg as returned;
-use {checked_program_to_psi}/production/root_bindings.omg as roots;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/receiver_inputs.omg as receiver;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -304,9 +303,9 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             let names: @[|prefix|::IdentitySlot] = @b.identities[..summary.identity_count];
             b.companion.entry_id = 1;
             b.companion.fingerprint = published.fingerprint;
-            b.companion.groups.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
-            b.companion.groups.rows[0].registration = |roots|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
-            b.companion.groups.rows[0].request.subject.name = |published|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
+            b.companion.groups.rows[0].prepare = |host_sites|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
+            b.companion.groups.rows[0].registration = |host_sites|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
+            b.companion.groups.rows[0].request.subject.name = |product_facts|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
             b.companion.groups.count = 1;
             check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], @b.tables.boundary_machines[..1]));
             let declared: @[|calling|::BoundaryMachineRow] = @b.tables.boundary_machines[..2];
@@ -339,7 +338,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             b.companion.groups.rows[1].registration.operation_id = 16;
             b.companion.groups.rows[1].request.provider.name = 2;
             check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
-            b.companion.groups.rows[1].request.provider.name = |published|::intern_name(@mutable b.companion.groups.names, "|suite|::setup");
+            b.companion.groups.rows[1].request.provider.name = |product_facts|::intern_name(@mutable b.companion.groups.names, "|suite|::setup");
             check(|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
             check(host.group_sites == 2 && host.count == 2);
             check(host.pairs[0].prepare.operation_id == 12 && host.pairs[1].commit.operation_id == 16);
@@ -458,7 +457,7 @@ machine exercise_engine(
     invocation: u64
 )
     crashes? Trap {
-    let calls: [|source|::Call; 1] = [|source|::Call { machine_id: 4, operation_id: 16, boundary_id: 9, request: |source|::Request::ConfigureTestEngine }];
+    let calls: [|host_sites|::Call; 1] = [|host_sites|::Call { machine_id: 4, operation_id: 16, boundary_id: 9, request: |host_sites|::Request::ConfigureTestEngine }];
     vm.waiting.call.site = |requests|::Site { machine_id: 4, operation_id: 16, boundary_id: 10 };
     check(|adapter|::setting_at(@calls[..], vm.waiting.call.site, 0) in |adapter|::Setting::Other);
     vm.waiting.call.site.boundary_id = 9;
@@ -497,7 +496,7 @@ machine exercise_expectations(
     invocation: u64
 )
     crashes? Trap {
-    let calls: [|source|::Call; 1] = [|source|::Call { machine_id: 4, operation_id: 17, boundary_id: 10, request: |source|::Request::ConfigureTestFixture }];
+    let calls: [|host_sites|::Call; 1] = [|host_sites|::Call { machine_id: 4, operation_id: 17, boundary_id: 10, request: |host_sites|::Request::ConfigureTestFixture }];
     vm.waiting.call.site = |requests|::Site { machine_id: 4, operation_id: 17, boundary_id: 10 };
     let setting: |adapter|::Setting = |adapter|::setting_at(@calls[..], vm.waiting.call.site, 0);
     check(setting in |adapter|::Setting::Fixture);
@@ -670,7 +669,7 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     crashes? Trap {
     let published: |publish|::CanonicalPublishResult = publish_registration(b);
     b.companion.groups.count = 1;
-    b.companion.groups.rows[0].request.subject.name = |published|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
+    b.companion.groups.rows[0].request.subject.name = |product_facts|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
     b.companion.groups.rows[0].selecting_machine.source_id = 1;
     b.companion.groups.rows[0].selecting_machine.span.start = 8;
     b.companion.groups.rows[0].selecting_machine.span.end = 13;
@@ -680,11 +679,11 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     b.companion.groups.rows[0].request.subject.applied = true;
     b.companion.groups.rows[0].request.subject.written.start = 32;
     b.companion.groups.rows[0].request.subject.written.end = 56;
-    b.companion.groups.rows[0].request.provider.name = |published|::intern_name(@mutable b.companion.groups.names, "|suite|::setup");
+    b.companion.groups.rows[0].request.provider.name = |product_facts|::intern_name(@mutable b.companion.groups.names, "|suite|::setup");
     b.companion.groups.rows[0].request.provider.written.start = 58;
     b.companion.groups.rows[0].request.provider.written.end = 72;
-    b.companion.groups.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
-    b.companion.groups.rows[0].registration = |roots|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
+    b.companion.groups.rows[0].prepare = |host_sites|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
+    b.companion.groups.rows[0].registration = |host_sites|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
     match invoke(b, published) {
         |receiver|::Invocation::Completed { root_id, tests_disabled,.. } -> {
             check(!tests_disabled && root_id != 0 && root_id == b.session.host.roots.original.root);
@@ -701,16 +700,16 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     b.companion.groups.rows[0].selecting_machine.source_id = 2;
     b.companion.groups.names.count = 0;
     b.companion.groups.names.byte_len = 0;
-    b.companion.groups.rows[0].request.subject.name = |published|::intern_name(@mutable b.companion.groups.names, "|other|::Tests::run");
-    b.companion.groups.rows[0].request.provider.name = |published|::intern_name(@mutable b.companion.groups.names, "|other|::setup");
+    b.companion.groups.rows[0].request.subject.name = |product_facts|::intern_name(@mutable b.companion.groups.names, "|other|::Tests::run");
+    b.companion.groups.rows[0].request.provider.name = |product_facts|::intern_name(@mutable b.companion.groups.names, "|other|::setup");
     check(b.session.groups.count == 1 && b.session.groups.owner.invocation == b.session.last_activation);
     let row: |returned|::Registration = b.session.groups.rows[0];
     check(row.selecting_machine.source_id == 1 && row.selecting_machine.span.start == 8 && row.selecting_machine.span.end == 13);
     check(!row.disabled && !row.private_filesystem && row.request.source_span.source_id == 1);
     check(row.request.subject.applied && row.request.subject.written.start == 32 && row.request.subject.written.end == 56);
     check(row.request.provider.written.start == 58 && row.request.provider.written.end == 72);
-    check(|symbols|::name_equals(@b.session.groups.names, row.request.subject.name, "|suite|::Tests::run") == true);
-    check(|symbols|::name_equals(@b.session.groups.names, row.request.provider.name, "|suite|::setup") == true);
+    check(|source_names|::name_equals(@b.session.groups.names, row.request.subject.name, "|suite|::Tests::run") == true);
+    check(|source_names|::name_equals(@b.session.groups.names, row.request.provider.name, "|suite|::setup") == true);
     b.companion.groups.rows[0].selecting_machine.source_id = 1;
     b.companion.groups.rows[0].registration.operation_id = 14;
     check(!(invoke(b, published) in |receiver|::Invocation::Completed));
@@ -721,10 +720,10 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
 machine span(
     begin: u64,
     end: u64
-) -> |published|::Origin {
-    |published|::Origin {
+) -> |product_facts|::Origin {
+    |product_facts|::Origin {
         source_id: 0,
-        span: |published|::Range { start: begin, end: end }
+        span: |product_facts|::Range { start: begin, end: end }
     }
 }
 
@@ -738,12 +737,12 @@ public machine test_executed_group_selects_the_issuing_pages_requirement_and_fix
     b.companion.groups.count = 1;
     b.companion.groups.rows[0].selecting_machine = span(56, 61);
     b.companion.groups.rows[0].request.source_span = span(95, 100);
-    b.companion.groups.rows[0].request.subject.name = |published|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
-    b.companion.groups.rows[0].request.subject.written = |published|::Range { start: 103, end: 122 };
-    b.companion.groups.rows[0].request.provider.name = |published|::intern_name(@mutable b.companion.groups.names, "|fx|::setup");
-    b.companion.groups.rows[0].request.provider.written = |published|::Range { start: 124, end: 135 };
-    b.companion.groups.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
-    b.companion.groups.rows[0].registration = |roots|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
+    b.companion.groups.rows[0].request.subject.name = |product_facts|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
+    b.companion.groups.rows[0].request.subject.written = |product_facts|::Range { start: 103, end: 122 };
+    b.companion.groups.rows[0].request.provider.name = |product_facts|::intern_name(@mutable b.companion.groups.names, "|fx|::setup");
+    b.companion.groups.rows[0].request.provider.written = |product_facts|::Range { start: 124, end: 135 };
+    b.companion.groups.rows[0].prepare = |host_sites|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
+    b.companion.groups.rows[0].registration = |host_sites|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
     check(invoke(b, published) in |receiver|::Invocation::Completed);
     b.companion.groups.names.count = 0;
     b.companion.groups.count = 0;

@@ -8,9 +8,7 @@ use {build_evaluation_host_results}/group_engines.omg as engines;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use host/request_text.omg;
 use {omega}/language/core/collections/byte_observation.omg as observation;
-use {checked_program_to_psi}/production/build_requests.omg as source;
-use {checked_program_to_psi}/production/group_bindings.omg as groups;
-use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {compiler_facade}/host_sites.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
@@ -200,7 +198,7 @@ machine result_reference(
 // expose a prefix or disturb a different selection installed earlier.
 public machine install(
     host: @mutable |tickets|::Activation,
-    publication: @|source|::Companions,
+    publication: @|host_sites|::Sites,
     summary: @|inspection|::ModuleSummary,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot],
@@ -232,7 +230,7 @@ public machine install(
 }
 
 machine site(
-    published: |roots|::Site
+    published: |host_sites|::Site
 ) -> |tickets|::Site {
     |tickets|::Site {
         machine_id: published.machine_id,
@@ -243,7 +241,7 @@ machine site(
 
 machine install_rows(
     host: @mutable |tickets|::Activation,
-    bindings: @[|groups|::Binding],
+    bindings: @[|host_sites|::GroupBinding],
     name_count: u32,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot],
@@ -256,7 +254,7 @@ machine install_rows(
     transition {
         index == bindings.length -> true,
         _ -> {
-            let row: |groups|::Binding = bindings[index];
+            let row: |host_sites|::GroupBinding = bindings[index];
             let requirement: u32 = row.request.subject.name;
             transition {
                 requirement == 0 || requirement > name_count || row.request.provider.name > name_count -> false,
@@ -407,7 +405,7 @@ data Setting [copy] {
 }
 
 machine setting_at(
-    rows: @[|source|::Call],
+    rows: @[|host_sites|::Call],
     site: |requests|::Site,
     index: u64
 ) -> Setting
@@ -417,9 +415,9 @@ machine setting_at(
         index == rows.length -> Setting::Other,
         rows[index].machine_id != site.machine_id || rows[index].operation_id != site.operation_id -> setting_at(rows, site, index + 1),
         rows[index].boundary_id != site.boundary_id -> Setting::Other,
-        rows[index].request in |source|::Request::ConfigureTestTag -> Setting::Tag,
-        rows[index].request in |source|::Request::ConfigureTestEngine -> Setting::Engine,
-        rows[index].request in |source|::Request::ConfigureTestFixture -> Setting::Fixture,
+        rows[index].request in |host_sites|::Request::ConfigureTestTag -> Setting::Tag,
+        rows[index].request in |host_sites|::Request::ConfigureTestEngine -> Setting::Engine,
+        rows[index].request in |host_sites|::Request::ConfigureTestFixture -> Setting::Fixture,
         _ -> Setting::Other
     }
 }

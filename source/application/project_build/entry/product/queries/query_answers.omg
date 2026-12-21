@@ -1,4 +1,4 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {compiler_facade}/product_facts.omg;
 use publication_inputs.omg as retained_inputs;
 // declaration_lookup::ProductScope and reflection::construction. The caller
 // selected a local alias in this Build file and admitted its Product page.
@@ -7,13 +7,13 @@ use publication_inputs.omg as retained_inputs;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_inputs}/package_construction.omg as bytes;
-use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {compiler_facade}/host_sites.omg;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
 use {wire}/codec_bytes.omg as wire;
 use {wire}/hashes/digest_encoder.omg as digest;
 use product/product_imports.omg as imports;
@@ -22,7 +22,7 @@ use product/product_imports.omg as imports;
 // declaration position is zero-based in the owner's semantic signature.
 public data Declaration [copy] {
     symbol: u32;
-    name: |syntax|::SyntaxSourceSpan;
+    name: |source_page|::SyntaxSourceSpan;
     identity: |records|::ByteSpan;
     application: |records|::ByteSpan;
     qualified_type: |records|::ByteSpan;
@@ -50,7 +50,7 @@ machine text<'a>(
 // Follow the whole symbol path, including a variant for a case field or
 // the enclosing boundary for a formal. A suffix match is insufficient.
 machine matches(
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     symbol: u32,
     path: @[u8],
     depth: u64,
@@ -59,15 +59,15 @@ machine matches(
     terminates by depth {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
-        depth == 0 || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+        depth == 0 || symbol == 0 || symbol > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS -> false,
         _ -> {
-            let name: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
-            let parent: u32 = product.symbol_parent[slot];
+            let name: @[u8] = |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[slot]);
+            let parent: u32 = |source_names|::parents(product)[slot];
             let start: u64 = path.length -| name.length;
             transition {
                 name.length == 0 || start > path.length || !|bytes|::bytes_equal(name, @path[start..]) -> false,
                 parent == module_scope -> start == 0,
-                parent <= |symbols|::ROOT_SYMBOL -> false,
+                parent <= |source_names|::ROOT_SYMBOL -> false,
                 start <= 2 || !|bytes|::bytes_equal(@path[start - 2..start], "::") -> false,
                 _ -> matches(product, parent, @path[..start - 2], depth - 1, module_scope)
             }
@@ -76,19 +76,19 @@ machine matches(
 }
 
 machine candidate(
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     path: @[u8],
     kind: u8,
     end: u64,
     found: u32
 ) -> u32 {
-    candidate_in_scope(product, path, kind, |symbols|::ROOT_SYMBOL, end, found)
+    candidate_in_scope(product, path, kind, |source_names|::ROOT_SYMBOL, end, found)
 }
 
 // The import alias already selects the file. Match the remaining path
 // up to that exact scope, even when other files spell it identically.
 machine candidate_in_scope(
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     path: @[u8],
     kind: u8,
     module_scope: u32,
@@ -98,8 +98,8 @@ machine candidate_in_scope(
     terminates by end {
     transition {
         end == 0 -> found,
-        end > |symbols|::MAX_SYMBOLS -> 0,
-        product.symbol_kind[end - 1] != kind || !matches(product, end as u32, path, 3, module_scope) ->
+        end > |source_names|::MAX_SYMBOLS -> 0,
+        |source_names|::kinds(product)[end - 1] != kind || !matches(product, end as u32, path, 3, module_scope) ->
             candidate_in_scope(product, path, kind, module_scope, end - 1, found),
         found != 0 -> 0,
         _ -> candidate_in_scope(product, path, kind, module_scope, end - 1, end as u32)
@@ -123,7 +123,7 @@ machine row(
 }
 
 machine checked(
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     rows: @[Declaration],
     id: u32,
     file: @|custody|::SourceFile,
@@ -134,9 +134,9 @@ machine checked(
     let start: u64 = entry.name.span.start;
     let end: u64 = entry.name.span.end;
     transition {
-        entry.symbol == 0 || id > product.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Declaration { .. },
+        entry.symbol == 0 || id > |source_names|::count(product) || index >= |source_names|::MAX_SYMBOLS -> Declaration { .. },
         entry.name.source_id != file.source_id.index || start >= end || end > source.length -> Declaration { .. },
-        !|symbols|::name_equals(@product.names, product.symbol_name[index], @source[start..end]) -> Declaration { .. },
+        !|source_names|::name_equals(|source_names|::names(product), |source_names|::name_ids(product)[index], @source[start..end]) -> Declaration { .. },
         _ -> entry
     }
 }
@@ -148,7 +148,7 @@ data Member [copy] {
 }
 
 machine resolve(
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     rows: @[Declaration],
     id: u32,
     file: @|custody|::SourceFile,
@@ -157,20 +157,21 @@ machine resolve(
     let index: u64 = (id as u64) -| 1;
     let absent: Member = Member { .. };
     transition {
-        id == 0 || index >= |symbols|::MAX_SYMBOLS -> absent,
+        id == 0 || index >= |source_names|::MAX_SYMBOLS -> absent,
         _ -> {
             let selected: Declaration = checked(product, rows, id, file, source);
-            let parent: u32 = product.symbol_parent[index];
+            let parent: u32 = |source_names|::parents(product)[index];
             let slot: u64 = (parent as u64) -| 1;
             transition {
-                selected.symbol == 0 || parent == 0 || slot >= |symbols|::MAX_SYMBOLS -> absent,
-                product.symbol_kind[index] == |symbols|::KIND_PARAMETER -> {
-                    let boundary: u32 = product.symbol_parent[slot];
+                selected.symbol == 0 || parent == 0 || slot >= |source_names|::MAX_SYMBOLS -> absent,
+                |source_names|::kinds(product)[index] == |source_names|::KIND_PARAMETER -> {
+                    let boundary: u32 = |source_names|::parents(product)[slot];
                     let outer: u64 = (boundary as u64) -| 1;
                     transition {
-                        selected.is_erased || product.symbol_kind[slot] != |symbols|::KIND_STATE || boundary == 0 || outer >= |symbols|::MAX_SYMBOLS -> absent,
-                        product.symbol_kind[outer] != |symbols|::KIND_TRAIT || !product.symbol_is_boundary_trait[outer] -> absent,
-                        product.type_parameters[outer].count != 0 || product.generic_binders[outer].lifetimes != 0 || product.type_parameters[slot].count != 0 ->
+                        selected.is_erased || |source_names|::kinds(product)[slot] != |source_names|::KIND_STATE || boundary == 0 || outer >= |source_names|::MAX_SYMBOLS ->
+                            absent,
+                        |source_names|::kinds(product)[outer] != |source_names|::KIND_TRAIT || !|source_names|::boundary_traits(product)[outer] -> absent,
+                        |source_names|::signature(product, outer).type_count != 0 || |source_names|::signature(product, outer).lifetimes != 0 || |source_names|::signature(product, slot).type_count != 0 ->
                             absent,
                         checked(product, rows, boundary, file, source).symbol == 0 -> absent,
                         _ -> Member {
@@ -181,9 +182,9 @@ machine resolve(
                     }
                 },
                 _ -> {
-                    let nested: bool8 = product.symbol_kind[slot] == |symbols|::KIND_VARIANT;
+                    let nested: bool8 = |source_names|::kinds(product)[slot] == |source_names|::KIND_VARIANT;
                     let data: u32 = match nested {
-                        true -> product.symbol_parent[slot],
+                        true -> |source_names|::parents(product)[slot],
                         false -> parent
                     };
                     let at: u64 = (data as u64) -| 1;
@@ -192,9 +193,9 @@ machine resolve(
                         false -> Declaration { .. }
                     };
                     transition {
-                        nested && (variant.symbol == 0 || product.symbol_kind[index] != |symbols|::KIND_FIELD) -> absent,
-                        data == 0 || at >= |symbols|::MAX_SYMBOLS || product.symbol_kind[at] != |symbols|::KIND_DATA -> absent,
-                        product.data_lifetime_count[at] != 0 || product.type_parameters[at].count != 0 -> absent,
+                        nested && (variant.symbol == 0 || |source_names|::kinds(product)[index] != |source_names|::KIND_FIELD) -> absent,
+                        data == 0 || at >= |source_names|::MAX_SYMBOLS || |source_names|::kinds(product)[at] != |source_names|::KIND_DATA -> absent,
+                        |source_names|::signature(product, at).data_lifetimes != 0 || |source_names|::signature(product, at).type_count != 0 -> absent,
                         _ -> Member {
                                 selected: selected,
                                 owner: checked(product, rows, data, file, source),
@@ -345,42 +346,42 @@ machine construct(
 // Locate the declaration before preparing its typed identity. This is a
 // lookup on the admitted local page. Only describe can issue the answer.
 public machine selected(
-    query: @|queries|::Query,
-    names: @|facts|::NamePool,
+    query: @|host_sites|::Query,
+    names: @|product_facts|::NamePool,
     alias: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable
+    product: @|source_names|::Declarations
 ) -> u32 {
-    let path: @[u8] = |facts|::path(names, query.operand.subject.name);
+    let path: @[u8] = |product_facts|::path(names, query.operand.subject.name);
     let local: @[u8] = |imports|::member(path, alias);
     let kind: u8 = match query.operation {
-        |ops|::BUILD_OP_PARAMETER_DESCRIPTION -> |symbols|::KIND_PARAMETER,
-        |ops|::BUILD_OP_FIELD_DESCRIPTION -> |symbols|::KIND_FIELD,
-        |ops|::BUILD_OP_CASE_DESCRIPTION -> |symbols|::KIND_VARIANT,
+        |ops|::BUILD_OP_PARAMETER_DESCRIPTION -> |source_names|::KIND_PARAMETER,
+        |ops|::BUILD_OP_FIELD_DESCRIPTION -> |source_names|::KIND_FIELD,
+        |ops|::BUILD_OP_CASE_DESCRIPTION -> |source_names|::KIND_VARIANT,
         _ -> 0
     };
     transition {
-        !|symbols|::is_ok(product) || kind == 0 || local.length == 0 || query.operand.subject.applied || query.operand.provider.name != 0 -> 0,
-        _ -> candidate(product, local, kind, product.symbol_count as u64, 0)
+        !|source_names|::is_ok(product) || kind == 0 || local.length == 0 || query.operand.subject.applied || query.operand.provider.name != 0 -> 0,
+        _ -> candidate(product, local, kind, |source_names|::count(product) as u64, 0)
     }
 }
 
 public machine describe(
-    query: @|queries|::Query,
-    names: @|facts|::NamePool,
+    query: @|host_sites|::Query,
+    names: @|product_facts|::NamePool,
     build: @|custody|::SourceFile,
     alias: @[u8],
     member: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     declarations: @[Declaration],
     identities: @[u8],
     source_pool: @[u8],
     payload: @mutable [u8]
 ) -> Answer {
     let source: @[u8] = text(source_pool, build.source);
-    let target: |syntax|::SyntaxSourceSpan = |retained_inputs|::origin(query.operand.source_span);
-    let author: |syntax|::SyntaxSourceSpan = |retained_inputs|::origin(query.selecting_machine);
-    let written: |syntax|::SyntaxSpan = |retained_inputs|::span(query.operand.subject.written);
-    let path: @[u8] = |facts|::path(names, query.operand.subject.name);
+    let target: |source_page|::Location = |retained_inputs|::origin(query.operand.source_span);
+    let author: |source_page|::Location = |retained_inputs|::origin(query.selecting_machine);
+    let written: |source_page|::ByteRange = |retained_inputs|::span(query.operand.subject.written);
+    let path: @[u8] = |product_facts|::path(names, query.operand.subject.name);
     transition {
         query.occurrence == 0 || query.result_type == 0 -> Answer::Refused,
         build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || member.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> Answer::Refused,
@@ -392,7 +393,7 @@ public machine describe(
         target.span.start >= target.span.end || target.span.end >= written.start || written.start >= written.end || written.end > source.length ->
             Answer::Refused,
         !|bytes|::bytes_equal(path, @source[written.start..written.end]) -> Answer::Refused,
-        declarations.length > |symbols|::MAX_SYMBOLS -> Answer::Refused,
+        declarations.length > |source_names|::MAX_SYMBOLS -> Answer::Refused,
         _ -> {
             let id: u32 = selected(query, names, alias, product);
             let selection: Member = resolve(product, declarations, id, member, text(source_pool, member.source));

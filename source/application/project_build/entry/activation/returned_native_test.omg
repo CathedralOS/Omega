@@ -8,7 +8,7 @@ use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_native_bindings}/locator_decoder.omg as decoder;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 
 public trait ReturnedNativeTests {
     machine run(
@@ -147,7 +147,7 @@ public machine test_repeated_native_selection_keeps_each_target_locator_and_the_
     check(buffers.session.native.pool.used == 2 && buffers.session.native.pool.bytes[1] == 66);
     check(first.declaration.occurrence == 5 && first.declaration.selecting_machine.source_id == 2);
     check(second.declaration.operand.source_span.span.start == 18 && second.declaration.operand.subject.written.start == 32);
-    let name: u32 = |symbols|::lookup_name_id(@buffers.session.native.names, "|io|::Read");
+    let name: u32 = |source_names|::lookup_name_id(@buffers.session.native.names, "|io|::Read");
     check(name != 0 && first.declaration.operand.subject.name == name && second.declaration.operand.subject.name == name);
     |installed|::clear(@mutable buffers.session);
     check(buffers.session.native.formation_count == 0 && buffers.session.native.count == 0 && buffers.session.native.owner.invocation == 0);
@@ -241,7 +241,7 @@ public machine test_unpaused_native_declaration_keeps_no_execution_ticket(
     |sites|::clear(@mutable buffers.session.host.native_bindings);
     check(buffers.session.native.count == 0 && buffers.session.native.formation_count == 1);
     check(buffers.session.native.owner.invocation == owner && buffers.session.host.roots.issued == 0);
-    let name: u32 = |symbols|::lookup_name_id(@buffers.session.native.names, "|io|::Read");
+    let name: u32 = |source_names|::lookup_name_id(@buffers.session.native.names, "|io|::Read");
     check(name != 0 && buffers.session.native.formations[0].declaration.operand.subject.name == name);
     check(buffers.session.native.formations[0].preparation == 1 && buffers.session.native.formations[0].site.operation_id == 9);
 }

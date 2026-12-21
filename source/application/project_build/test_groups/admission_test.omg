@@ -29,8 +29,7 @@ use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {symbol_table}/source_selection.omg as scopes;
+use {compiler_facade}/source_names.omg;
 
 public trait RegistrationTests {
     machine run()
@@ -75,7 +74,7 @@ machine prepare(
     };
     mutable additional: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolution|::ResolvedPage; 2];
-    mutable selection: |scopes|::SourceRoots;
+    mutable selection: |source_names|::SourceRoots;
     match build {
         true -> {
             output.file.path = |custody|::TextSpan { start: 0, len: 12 };
@@ -95,9 +94,9 @@ machine prepare(
             check(|syntax|::parse_page(@bytes[50..], 1, 2, @mutable additional[0].parsed) in |syntax|::ParseResult::Complete);
             check(|syntax|::parse_page(@bytes[29..50], 2, 3, @mutable additional[1].parsed) in |syntax|::ParseResult::Complete);
             selection.shared_count = 1;
-            selection.deferred_bodies = |scopes|::DeferredBodies::Imported;
+            selection.deferred_bodies = |source_names|::DeferredBodies::Imported;
             selection.namespace_count = 1;
-            selection.namespaces[0] = |scopes|::SourceNamespace { source_id: 2, name_start: 16, name_end: 21 };
+            selection.namespaces[0] = |source_names|::SourceNamespace { source_id: 2, name_start: 16, name_end: 21 };
         },
         false -> {
             output.file.path = |custody|::TextSpan { start: 12, len: 12 };
@@ -124,13 +123,13 @@ machine prepare(
 machine resolve_and_type(
     entry: @[u8],
     bytes: @[u8],
-    selection: |scopes|::SourceRoots,
+    selection: |source_names|::SourceRoots,
     additional: @[|batch|::ParsedSource],
     bindings: @mutable [|resolution|::ResolvedPage],
     output: @mutable Entry
 )
     crashes? Trap {
-    let imports: [|scopes|::SourceImportBinding; 0] = [];
+    let imports: [|source_names|::SourceImportBinding; 0] = [];
     check(|resolution|::resolve_imported_with_entry(
         entry,
         output.file,
@@ -265,8 +264,8 @@ machine machine_symbol(
     product: @Entry,
     name: @[u8]
 ) -> u32 {
-    let key: u32 = |symbols|::lookup_name_id(@product.workspace.resolved.names, name);
-    |symbols|::find_child_by_name_and_kind(@product.workspace.resolved, |symbols|::ROOT_SYMBOL, key, |symbols|::KIND_MACHINE)
+    let key: u32 = |source_names|::lookup_name_id(@product.workspace.resolved.names, name);
+    |source_names|::find_child_by_name_and_kind(@product.workspace.resolved, |source_names|::ROOT_SYMBOL, key, |source_names|::KIND_MACHINE)
 }
 
 machine publish(
@@ -514,9 +513,9 @@ machine exercise_product(
     crashes? Trap {
     mutable product: Entry;
     prepare(pool, false, 165, @mutable product);
-    let name: u32 = |symbols|::lookup_name_id(@build.workspace.resolved.names, "build");
-    let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build.workspace.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
-    check(issuer > 0 && (issuer as u64) <= |symbols|::MAX_SYMBOLS);
+    let name: u32 = |source_names|::lookup_name_id(@build.workspace.resolved.names, "build");
+    let issuer: u32 = |source_names|::find_child_by_name_and_kind(@build.workspace.resolved, |source_names|::ROOT_SYMBOL, name, |source_names|::KIND_MACHINE);
+    check(issuer > 0 && (issuer as u64) <= |source_names|::MAX_SYMBOLS);
     check(build.workspace.typed.selection_count == 2);
     mutable session: |installed|::Session;
     session.last_activation = 1;
@@ -533,19 +532,24 @@ machine exercise_product(
     mutable companion: |publication|::Sites;
     check(|fixture|::group_sites(@build.workspace, issuer, owner.fingerprint, "|suite|::Tests::alpha", "|suite|::Tests::beta", @mutable companion));
     check(|returned|::retain(@companion, @session.host.roots, 1, 9, 1, @mutable session.groups));
-    let trait_name: u32 = |symbols|::lookup_name_id(@product.workspace.resolved.names, "Tests");
-    let parent: u32 = |symbols|::find_child_by_name_and_kind(@product.workspace.resolved, |symbols|::ROOT_SYMBOL, trait_name, |symbols|::KIND_TRAIT);
-    let first: u32 = |symbols|::find_child_by_name_and_kind(
+    let trait_name: u32 = |source_names|::lookup_name_id(@product.workspace.resolved.names, "Tests");
+    let parent: u32 = |source_names|::find_child_by_name_and_kind(
         @product.workspace.resolved,
-        parent,
-        |symbols|::lookup_name_id(@product.workspace.resolved.names, "alpha"),
-        |symbols|::KIND_STATE
+        |source_names|::ROOT_SYMBOL,
+        trait_name,
+        |source_names|::KIND_TRAIT
     );
-    let second: u32 = |symbols|::find_child_by_name_and_kind(
+    let first: u32 = |source_names|::find_child_by_name_and_kind(
         @product.workspace.resolved,
         parent,
-        |symbols|::lookup_name_id(@product.workspace.resolved.names, "beta"),
-        |symbols|::KIND_STATE
+        |source_names|::lookup_name_id(@product.workspace.resolved.names, "alpha"),
+        |source_names|::KIND_STATE
+    );
+    let second: u32 = |source_names|::find_child_by_name_and_kind(
+        @product.workspace.resolved,
+        parent,
+        |source_names|::lookup_name_id(@product.workspace.resolved.names, "beta"),
+        |source_names|::KIND_STATE
     );
     check(first != 0 && second != 0 && first != second);
     mutable rows: [|policy|::AdmittedTestGroupRow; 2];
@@ -603,17 +607,17 @@ public machine test_selected_adapter_pairs_survive_repreparation()
     let first: u32 = machine_symbol(@product, "first");
     let second: u32 = machine_symbol(@product, "second");
     let adapter: u32 = machine_symbol(@product, "with_buf");
-    let parent: u32 = |symbols|::find_child_by_name_and_kind(
+    let parent: u32 = |source_names|::find_child_by_name_and_kind(
         @product.workspace.resolved,
-        |symbols|::ROOT_SYMBOL,
-        |symbols|::lookup_name_id(@product.workspace.resolved.names, "Checks"),
-        |symbols|::KIND_TRAIT
+        |source_names|::ROOT_SYMBOL,
+        |source_names|::lookup_name_id(@product.workspace.resolved.names, "Checks"),
+        |source_names|::KIND_TRAIT
     );
-    let requirement: u32 = |symbols|::find_child_by_name_and_kind(
+    let requirement: u32 = |source_names|::find_child_by_name_and_kind(
         @product.workspace.resolved,
         parent,
-        |symbols|::lookup_name_id(@product.workspace.resolved.names, "live"),
-        |symbols|::KIND_STATE
+        |source_names|::lookup_name_id(@product.workspace.resolved.names, "live"),
+        |source_names|::KIND_STATE
     );
     let selected: [|adapter_requests|::Request; 2] = [
         |adapter_requests|::Request { adapter: adapter, test: first },
@@ -635,14 +639,19 @@ machine check_direct_selection(
     product: @Entry
 )
     crashes? Trap {
-    let table: @|symbols|::ResolvedSyntaxSideTable = @product.workspace.resolved;
-    let owner: u32 = |symbols|::find_child_by_name_and_kind(
+    let table: @|source_names|::Declarations = @product.workspace.resolved;
+    let owner: u32 = |source_names|::find_child_by_name_and_kind(
         table,
-        |symbols|::ROOT_SYMBOL,
-        |symbols|::lookup_name_id(@table.names, "Direct"),
-        |symbols|::KIND_TRAIT
+        |source_names|::ROOT_SYMBOL,
+        |source_names|::lookup_name_id(@table.names, "Direct"),
+        |source_names|::KIND_TRAIT
     );
-    let member: u32 = |symbols|::find_child_by_name_and_kind(table, owner, |symbols|::lookup_name_id(@table.names, "check"), |symbols|::KIND_STATE);
+    let member: u32 = |source_names|::find_child_by_name_and_kind(
+        table,
+        owner,
+        |source_names|::lookup_name_id(@table.names, "check"),
+        |source_names|::KIND_STATE
+    );
     let symbol: u32 = machine_symbol(product, "direct");
     mutable publication: |frontend|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];

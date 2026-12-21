@@ -21,7 +21,7 @@ use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/source_page.omg;
 use {source_admission}/custody.omg;
 use {omega_interpreter}/engine.omg;
 use {wire}/codec_bytes.omg as codec;
@@ -93,7 +93,7 @@ machine answer(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    author: @|parser|::ParsedRootItems,
+    author: @|source_page|::Declarations,
     joined: |pages|::Pages,
     scratch: @|sources|::Workspace,
     scratch_slabs: @|page_slabs|::PageSlabs,
@@ -129,7 +129,7 @@ machine answer_with_typed_pages(
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    author: @|parser|::ParsedRootItems,
+    author: @|source_page|::Declarations,
     joined: |pages|::Pages,
     scratch: @|sources|::Workspace,
     typed_pages: @[|typing|::TypedPage],
@@ -199,7 +199,7 @@ machine drive_step(
     inventory: @|capture|::Inventory,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     build: @|sources|::Workspace,
     build_slabs: @|page_slabs|::PageSlabs,
     subject: @mutable |subject|::Subject,
@@ -255,7 +255,7 @@ machine drive_step_with_additional(
     inventory: @|capture|::Inventory,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     build: @|sources|::Workspace,
     build_additional: @[|batch|::ParsedSource],
     subject: @mutable |subject|::Subject,
@@ -349,7 +349,7 @@ machine drive_loop(
     inventory: @|capture|::Inventory,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     build: @|sources|::Workspace,
     build_slabs: @|page_slabs|::PageSlabs,
     subject: @mutable |subject|::Subject,
@@ -415,7 +415,7 @@ machine drive_with_product(
     inventory: @|capture|::Inventory,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     build: @|sources|::Workspace,
     build_slabs: @|page_slabs|::PageSlabs,
     subject: @mutable |subject|::Subject,
@@ -460,7 +460,7 @@ public machine drive(
     inventory: @|capture|::Inventory,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     build: @|sources|::Workspace,
     build_slabs: @|page_slabs|::PageSlabs,
     subject: @mutable |subject|::Subject,

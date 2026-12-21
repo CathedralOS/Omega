@@ -1,8 +1,7 @@
-use {checked_program}/checked_program_verdict.omg as verdict;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/product_code.omg;
+use {compiler_facade}/source_types.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use {omega_source}/source.omg as src;
 // Render each complete diagnostic once so the path and reason share the same
 // literal escaping and byte limit as other project errors.
@@ -128,7 +127,7 @@ public data Position [copy] {
 public machine position(
     source: @[u8],
     outcome: |frontend|::ParseThroughCheckResult,
-    lowered: @|ir|::LoweredProgram
+    lowered: @|product_code|::Program
 ) -> Position {
     mutable location: Position;
     match outcome {
@@ -152,8 +151,8 @@ public machine position(
             let id: u64 = refusal.inst_index as u64;
             let block: u64 = refusal.block_index as u64;
             match {
-                refusal.kind == |verdict|::CHECK_REFUSAL_POSTCONDITION && block > 0 && block <= lowered.block_count as u64 && block <= lowered.blocks.length -> {
-                    let site: |ir|::ExitOrigin = lowered.blocks[block - 1].exit_origin;
+                refusal.kind == |product_code|::CHECK_REFUSAL_POSTCONDITION && block > 0 && block <= lowered.block_count as u64 && block <= lowered.blocks.length -> {
+                    let site: |product_code|::ExitOrigin = lowered.blocks[block - 1].exit_origin;
                     match site.source_id == 0 && site.start < site.end && site.end <= source.length {
                         true -> {
                             location.length = |src|::format_source_position(source, site.start, @mutable location.bytes[..]);
@@ -162,7 +161,7 @@ public machine position(
                     }
                 },
                 id > 0 && id <= lowered.inst_count as u64 && id <= lowered.origins.length -> {
-                    let origin: |ir|::OperationOrigin = lowered.origins[id - 1];
+                    let origin: |product_code|::OperationOrigin = lowered.origins[id - 1];
                     match origin.source_id == 0 && origin.start < origin.end && origin.end <= source.length {
                         true -> {
                             location.length = |src|::format_source_position(source, origin.start, @mutable location.bytes[..]);
@@ -181,51 +180,60 @@ public machine position(
 // Trait operations are state symbols. Nested lexical scopes belong to
 // the declaration whose signature the compiler was reading.
 machine declaration(
-    table: @|symbols|::ResolvedSyntaxSideTable,
+    table: @|source_names|::Declarations,
     scope: u32,
     remaining: u32
 ) -> u64
     terminates by remaining {
     let slot: u64 = (scope as u64) -| 1;
     transition {
-        remaining == 0 || scope == 0 || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |symbols|::MAX_SYMBOLS,
+        remaining == 0 || scope == 0 || scope > |source_names|::count(table) || slot >= |source_names|::MAX_SYMBOLS -> |source_names|::MAX_SYMBOLS,
         _ -> {
-            let kind: u8 = table.symbol_kind[slot];
+            let kind: u8 = |source_names|::kinds(table)[slot];
             transition {
-                kind == |symbols|::KIND_TRAIT || kind == |symbols|::KIND_DATA || kind == |symbols|::KIND_MACHINE || kind == |symbols|::KIND_TYPE_ALIAS -> slot,
-                _ -> declaration(table, table.symbol_parent[slot], remaining - 1)
+                kind == |source_names|::KIND_TRAIT || kind == |source_names|::KIND_DATA || kind == |source_names|::KIND_MACHINE || kind == |source_names|::KIND_TYPE_ALIAS ->
+                    slot,
+                _ -> declaration(table, |source_names|::parents(table)[slot], remaining - 1)
             }
         }
     }
 }
 
 public machine report_resolution(
-    table: @|symbols|::ResolvedSyntaxSideTable,
-    refusal: |symbols|::ResolveRefusal,
+    table: @|source_names|::Declarations,
+    refusal: |source_names|::ResolveRefusal,
     path: @[u8],
     package_name: @[u8],
     location: Position
 ) -> bool8
     reaches |process|::StandardError {
-    let owner: u64 = declaration(table, refusal.lookup_scope, table.symbol_count);
+    let owner: u64 = declaration(table, refusal.lookup_scope, |source_names|::count(table));
     transition {
-        refusal.kind != |symbols|::REFUSAL_UNDECLARED_TYPE || owner >= |symbols|::MAX_SYMBOLS -> false,
+        refusal.kind != |source_names|::REFUSAL_UNDECLARED_TYPE || owner >= |source_names|::MAX_SYMBOLS -> false,
         location.length == 0 || location.length > location.bytes.length -> false,
         _ -> {
-            let context: @[u8] = match table.symbol_kind[owner] {
-                |symbols|::KIND_TRAIT -> "trait",
-                |symbols|::KIND_DATA -> "data declaration",
+            let context: @[u8] = match |source_names|::kinds(table)[owner] {
+                |source_names|::KIND_TRAIT -> "trait",
+                |source_names|::KIND_DATA -> "data declaration",
                 // An alias expansion is diagnosed at the written name itself.
-                |symbols|::KIND_TYPE_ALIAS -> "",
+                |source_names|::KIND_TYPE_ALIAS -> "",
                 _ -> "signature"
             };
-            render(@table.names, refusal.missing_name, table.symbol_name[owner], context, path, package_name, @location.bytes[..location.length])
+            render(
+                |source_names|::names(table),
+                refusal.missing_name,
+                |source_names|::name_ids(table)[owner],
+                context,
+                path,
+                package_name,
+                @location.bytes[..location.length]
+            )
         }
     }
 }
 
 machine render(
-    pool: @|symbols|::NamePool,
+    pool: @|source_names|::NamePool,
     unknown: u32,
     owner: u32,
     context: @[u8],
@@ -252,7 +260,7 @@ machine render(
 }
 
 machine name_text(
-    pool: @|symbols|::NamePool,
+    pool: @|source_names|::NamePool,
     id: u32
 ) -> @[u8] {
     let name: u64 = id as u64;
@@ -273,13 +281,13 @@ machine name_text(
 // Machine IDs identify specializations. Local IDs already identify a binding
 // in that specialization. Both ultimately name symbols in the same table.
 machine symbol_text(
-    table: @|symbols|::ResolvedSyntaxSideTable,
+    table: @|source_names|::Declarations,
     symbol: u32
 ) -> @[u8] {
     let id: u64 = symbol as u64;
-    transition id > 0 && id <= table.symbol_count as u64 && id <= table.symbol_name.length {
+    transition id > 0 && id <= |source_names|::count(table) as u64 && id <= |source_names|::name_ids(table).length {
         false -> "",
-        true -> name_text(@table.names, table.symbol_name[id - 1])
+        true -> name_text(|source_names|::names(table), |source_names|::name_ids(table)[id - 1])
     }
 }
 
@@ -305,24 +313,24 @@ machine carrier(
     ty: u32
 ) -> @[u8] {
     match ty {
-        |types|::TYPE_BOOL -> "bool",
-        |types|::TYPE_F32 -> "f32",
-        |types|::TYPE_F64 -> "f64",
-        |types|::TYPE_ADDRESS -> "address",
-        |types|::TYPE_U8 -> "u8",
-        |types|::TYPE_U16 -> "u16",
-        |types|::TYPE_U32 -> "u32",
-        |types|::TYPE_U64 -> "u64",
-        |types|::TYPE_I8 -> "i8",
-        |types|::TYPE_I16 -> "i16",
-        |types|::TYPE_I32 -> "i32",
-        |types|::TYPE_I64 -> "i64",
+        |source_types|::TYPE_BOOL -> "bool",
+        |source_types|::TYPE_F32 -> "f32",
+        |source_types|::TYPE_F64 -> "f64",
+        |source_types|::TYPE_ADDRESS -> "address",
+        |source_types|::TYPE_U8 -> "u8",
+        |source_types|::TYPE_U16 -> "u16",
+        |source_types|::TYPE_U32 -> "u32",
+        |source_types|::TYPE_U64 -> "u64",
+        |source_types|::TYPE_I8 -> "i8",
+        |source_types|::TYPE_I16 -> "i16",
+        |source_types|::TYPE_I32 -> "i32",
+        |source_types|::TYPE_I64 -> "i64",
         _ -> ""
     }
 }
 
 machine describe_domain(
-    table: @|symbols|::ResolvedSyntaxSideTable,
+    table: @|source_names|::Declarations,
     symbol: u32,
     output: @mutable [u8]
 ) -> u64 {
@@ -335,16 +343,16 @@ machine describe_domain(
 }
 
 public machine report_type(
-    table: @|symbols|::ResolvedSyntaxSideTable,
-    pool: @|types|::TypePool,
-    refusal: |types|::TypeRefusal,
+    table: @|source_names|::Declarations,
+    pool: @|source_types|::TypePool,
+    refusal: |source_types|::TypeRefusal,
     path: @[u8],
     package_name: @[u8],
     position: Position
 ) -> bool8
     reaches |process|::StandardError {
     transition refusal.evidence {
-        |types|::TypeEvidence::BindingDomain { expected, supplied, assigned } -> {
+        |source_types|::TypeEvidence::BindingDomain { expected, supplied, assigned } -> {
             mutable given: [u8; 4096];
             mutable wanted: [u8; 4096];
             let a: u64 = describe_domain(table, supplied, @mutable given[..]);
@@ -372,7 +380,7 @@ public machine report_type(
                 }
             }
         },
-        |types|::TypeEvidence::ArrayExtent { expected, supplied } -> {
+        |source_types|::TypeEvidence::ArrayExtent { expected, supplied } -> {
             mutable reason: [u8; 192];
             let a: u64 = |src|::append_bytes(@mutable reason[..], 0, "the destination of this array literal expects an array with ");
             let b: u64 = |src|::append_u64_decimal(@mutable reason[..], a, expected);
@@ -380,20 +388,20 @@ public machine report_type(
             let end: u64 = |src|::append_u64_decimal(@mutable reason[..], c, supplied);
             report_body(table, refusal, @reason[..end], path, package_name, position)
         },
-        |types|::TypeEvidence::None -> report_refinement(table, refusal, path, package_name, position),
+        |source_types|::TypeEvidence::None -> report_refinement(table, refusal, path, package_name, position),
         _ -> {
             let prefix: @[u8] = match refusal.evidence {
-                |types|::TypeEvidence::ExplicitIntegerLiteral -> "this literal has scalar carrier `",
+                |source_types|::TypeEvidence::ExplicitIntegerLiteral -> "this literal has scalar carrier `",
                 _ -> "this value has scalar carrier `"
             };
             let receiving: @[u8] = match refusal.evidence {
-                |types|::TypeEvidence::ExplicitIntegerLiteral -> "` but its context requires `",
-                |types|::TypeEvidence::Parameter -> "` but the parameter it is passed for requires `",
-                |types|::TypeEvidence::Result -> "` but the machine's result requires `",
-                |types|::TypeEvidence::Field -> "` but the field it initializes requires `",
-                |types|::TypeEvidence::Local -> "` but the local it initializes requires `",
-                |types|::TypeEvidence::Assigned -> "` but the place it is assigned to requires `",
-                |types|::TypeEvidence::ArrayElement -> "` but the array element it initializes requires `",
+                |source_types|::TypeEvidence::ExplicitIntegerLiteral -> "` but its context requires `",
+                |source_types|::TypeEvidence::Parameter -> "` but the parameter it is passed for requires `",
+                |source_types|::TypeEvidence::Result -> "` but the machine's result requires `",
+                |source_types|::TypeEvidence::Field -> "` but the field it initializes requires `",
+                |source_types|::TypeEvidence::Local -> "` but the local it initializes requires `",
+                |source_types|::TypeEvidence::Assigned -> "` but the place it is assigned to requires `",
+                |source_types|::TypeEvidence::ArrayElement -> "` but the array element it initializes requires `",
                 _ -> ""
             };
             let supplied: @[u8] = carrier(refusal.found_type);
@@ -402,7 +410,7 @@ public machine report_type(
             let end: u64 = match {
                 receiving.length > 0 && supplied.length > 0 && expected.length > 0 ->
                     join_message(@mutable reason[..], prefix, supplied, receiving, expected, "`: there is no implicit scalar conversion at a receiving type"),
-                refusal.evidence in |types|::TypeEvidence::Parameter -> data_argument_message(table, pool, refusal, @mutable reason[..]),
+                refusal.evidence in |source_types|::TypeEvidence::Parameter -> data_argument_message(table, pool, refusal, @mutable reason[..]),
                 _ -> 0
             };
             transition end > 0 && end <= reason.length {
@@ -416,16 +424,17 @@ public machine report_type(
 // Only distinct declared data types establish a nominal mismatch. Their
 // type IDs belong to the pool that refused this call.
 machine data_argument_message(
-    table: @|symbols|::ResolvedSyntaxSideTable,
-    pool: @|types|::TypePool,
-    refusal: |types|::TypeRefusal,
+    table: @|source_names|::Declarations,
+    pool: @|source_types|::TypePool,
+    refusal: |source_types|::TypeRefusal,
     reason: @mutable [u8]
 ) -> u64 {
-    let formal: u32 = |types|::type_data_a(pool, refusal.expected_type);
-    let actual: u32 = |types|::type_data_a(pool, refusal.found_type);
+    let formal: u32 = |source_types|::type_data_a(pool, refusal.expected_type);
+    let actual: u32 = |source_types|::type_data_a(pool, refusal.found_type);
     transition {
-        refusal.kind != |types|::TYPE_REFUSAL_TYPE_MISMATCH || formal == actual -> 0,
-        |types|::type_kind(pool, refusal.expected_type) != |types|::TY_KIND_DATA || |types|::type_kind(pool, refusal.found_type) != |types|::TY_KIND_DATA -> 0,
+        refusal.kind != |source_types|::TYPE_REFUSAL_TYPE_MISMATCH || formal == actual -> 0,
+        |source_types|::type_kind(pool, refusal.expected_type) != |source_types|::TY_KIND_DATA || |source_types|::type_kind(pool, refusal.found_type) != |source_types|::TY_KIND_DATA ->
+            0,
         _ -> {
             let expected: @[u8] = symbol_text(table, formal);
             let supplied: @[u8] = symbol_text(table, actual);
@@ -446,8 +455,8 @@ machine data_argument_message(
 }
 
 machine report_body(
-    table: @|symbols|::ResolvedSyntaxSideTable,
-    refusal: |types|::TypeRefusal,
+    table: @|source_names|::Declarations,
+    refusal: |source_types|::TypeRefusal,
     reason: @[u8],
     path: @[u8],
     package_name: @[u8],
@@ -477,17 +486,17 @@ machine report_body(
 }
 
 machine report_refinement(
-    table: @|symbols|::ResolvedSyntaxSideTable,
-    refusal: |types|::TypeRefusal,
+    table: @|source_names|::Declarations,
+    refusal: |source_types|::TypeRefusal,
     path: @[u8],
     package_name: @[u8],
     position: Position
 ) -> bool8
     reaches |process|::StandardError {
     let name: @[u8] = symbol_text(table, refusal.requirement_symbol);
-    let blocking: bool8 = refusal.kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING;
+    let blocking: bool8 = refusal.kind == |source_types|::TYPE_REFUSAL_REFINED_BLOCKING;
     transition {
-        !blocking && refusal.kind != |types|::TYPE_REFUSAL_REFINED_SUSPENSION -> false,
+        !blocking && refusal.kind != |source_types|::TYPE_REFUSAL_REFINED_SUSPENSION -> false,
         name.length == 0 || position.length == 0 || position.length > position.bytes.length -> false,
         _ -> {
             mutable message: [u8; 10240];
@@ -509,28 +518,28 @@ machine report_refinement(
 // The other operand can be substituted only for a literal call argument.
 machine bound_detail(
     workspace: @|frontend|::Stage06Workspace,
-    refusal: |verdict|::CheckRefusal,
+    refusal: |product_code|::CheckRefusal,
     formal: u64,
     output: @mutable [u8]
 ) -> u64
     ensures result <= output.length {
-    let program: @|ir|::LoweredProgram = @workspace.lowered;
+    let program: @|product_code|::Program = @workspace.lowered;
     let owner: u64 = refusal.machine_index as u64;
     let actual: u64 = refusal.related_id as u64;
     transition {
         owner == 0 || owner > program.machines.length || program.machines[owner - 1].entry_block != refusal.block_index -> 0,
         formal == 0 || formal > program.local_count as u64 || formal > program.locals.length -> 0,
-        actual == 0 || actual > program.inst_count as u64 || actual > program.insts.length || actual > workspace.verdict.ranges.length -> 0,
+        actual == 0 || actual > program.inst_count as u64 || actual > program.insts.length || actual > |product_code|::ranges(@workspace.verdict).length -> 0,
         _ -> {
-            let local: |ir|::LoweredLocal = program.locals[formal - 1];
-            let argument: |verdict|::Interval = workspace.verdict.ranges[actual - 1];
+            let local: |product_code|::Local = program.locals[formal - 1];
+            let argument: |product_code|::Interval = |product_code|::ranges(@workspace.verdict)[actual - 1];
             let op: u8 = program.insts[actual - 1].op;
             transition {
                 !local.is_param || !argument.known || argument.minimum != argument.maximum -> 0,
-                op != |ir|::OP_CONST_UINT && op != |ir|::OP_CONST_INT -> 0,
+                op != |product_code|::OP_CONST_UINT && op != |product_code|::OP_CONST_INT -> 0,
                 _ ->
                     match local.entry_range {
-                        |ir|::EntryRange::Bounded { minimum, maximum } -> {
+                        |product_code|::EntryRange::Bounded { minimum, maximum } -> {
                             let value: i128 = argument.minimum;
                             let comparison: u8 = match {
                                 value < minimum -> local.minimum_op,
@@ -538,9 +547,9 @@ machine bound_detail(
                                 _ -> 0
                             };
                             let endpoint: i128 = match comparison {
-                                |ir|::OP_LT -> maximum +% 1,
-                                |ir|::OP_GT -> minimum -% 1,
-                                |ir|::OP_LE -> maximum,
+                                |product_code|::OP_LT -> maximum +% 1,
+                                |product_code|::OP_GT -> minimum -% 1,
+                                |product_code|::OP_LE -> maximum,
                                 _ -> minimum
                             };
                             format_bound(output, symbol_text(@workspace.resolved, local.sym_id), comparison, value, endpoint)
@@ -561,11 +570,11 @@ machine format_bound(
 ) -> u64
     ensures result <= output.length {
     let relation: @[u8] = match comparison {
-        |ir|::OP_LT -> " < ",
-        |ir|::OP_LE -> " <= ",
-        |ir|::OP_GT -> " > ",
-        |ir|::OP_GE -> " >= ",
-        |ir|::OP_EQ -> " == ",
+        |product_code|::OP_LT -> " < ",
+        |product_code|::OP_LE -> " <= ",
+        |product_code|::OP_GT -> " > ",
+        |product_code|::OP_GE -> " >= ",
+        |product_code|::OP_EQ -> " == ",
         _ -> ""
     };
     transition {
@@ -617,14 +626,14 @@ machine format_bound(
 
 public machine report_requires(
     workspace: @|frontend|::Stage06Workspace,
-    refusal: |verdict|::CheckRefusal,
+    refusal: |product_code|::CheckRefusal,
     path: @[u8],
     package_name: @[u8],
     location: Position
 ) -> bool8
     reaches |process|::StandardError {
     transition refusal.evidence {
-        |verdict|::RefusalEvidence::Requires { callee, range_parameter } -> {
+        |product_code|::RefusalEvidence::Requires { callee, range_parameter } -> {
             let caller: @[u8] = machine_name(workspace, refusal.machine_index);
             let target: @[u8] = machine_name(workspace, callee);
             transition {
@@ -644,7 +653,7 @@ public machine report_requires(
 
 public machine report_exit(
     workspace: @|frontend|::Stage06Workspace,
-    refusal: |verdict|::CheckRefusal,
+    refusal: |product_code|::CheckRefusal,
     path: @[u8],
     package_name: @[u8],
     location: Position
@@ -653,10 +662,10 @@ public machine report_exit(
     let block: u64 = refusal.block_index as u64;
     let owner: @[u8] = machine_name(workspace, refusal.machine_index);
     transition {
-        refusal.kind != |verdict|::CHECK_REFUSAL_POSTCONDITION || location.length == 0 || location.length > location.bytes.length -> false,
+        refusal.kind != |product_code|::CHECK_REFUSAL_POSTCONDITION || location.length == 0 || location.length > location.bytes.length -> false,
         owner.length == 0 || block == 0 || block > workspace.lowered.block_count as u64 || block > workspace.lowered.blocks.length -> false,
         _ -> {
-            let site: |ir|::ExitOrigin = workspace.lowered.blocks[block - 1].exit_origin;
+            let site: |product_code|::ExitOrigin = workspace.lowered.blocks[block - 1].exit_origin;
             mutable message: [u8; 10240];
             mutable digits: [u8; 20];
             let count: u64 = match site.statement > 0 {
@@ -677,26 +686,26 @@ public machine report_exit(
 // Division, shifts, explicit policies and absent evidence have other causes.
 public machine report_operation(
     workspace: @|frontend|::Stage06Workspace,
-    refusal: |verdict|::CheckRefusal,
+    refusal: |product_code|::CheckRefusal,
     path: @[u8],
     package_name: @[u8],
     location: Position
 ) -> bool8
     reaches |process|::StandardError {
-    let program: @|ir|::LoweredProgram = @workspace.lowered;
+    let program: @|product_code|::Program = @workspace.lowered;
     let id: u64 = refusal.inst_index as u64;
     let block: u64 = refusal.block_index as u64;
     transition {
-        refusal.kind != |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && refusal.kind != |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> false,
+        refusal.kind != |product_code|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && refusal.kind != |product_code|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> false,
         location.length == 0 || location.length > location.bytes.length -> false,
         id == 0 || id > program.inst_count as u64 || id > program.insts.length || id > program.origins.length -> false,
         block == 0 || block > program.block_count as u64 || block > program.blocks.length -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = program.insts[id - 1];
+            let inst: |product_code|::Instruction = program.insts[id - 1];
             let owner: @[u8] = machine_name(workspace, refusal.machine_index);
             let local: u64 = program.origins[id - 1].initializer as u64;
-            let body: |ir|::LoweredBlock = program.blocks[block - 1];
-            let arithmetic: bool8 = refusal.kind == |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+            let body: |product_code|::Block = program.blocks[block - 1];
+            let arithmetic: bool8 = refusal.kind == |product_code|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
             let prefix: @[u8] = match arithmetic {
                 true -> "exact arithmetic in machine `",
                 false -> "cannot prove operation safety in machine `"
@@ -711,7 +720,7 @@ public machine report_operation(
                         false -> 0
                     }
                 },
-                body.terminator_kind == |ir|::TERM_RETURN && body.term_val_a == refusal.inst_index ->
+                body.terminator_kind == |product_code|::TERM_RETURN && body.term_val_a == refusal.inst_index ->
                     join_message(@mutable message[..], prefix, owner, "` state `entry` return value", "", ""),
                 _ -> join_message(@mutable message[..], prefix, owner, "` state `entry`", "", "")
             };
@@ -720,7 +729,8 @@ public machine report_operation(
                 arithmetic -> {
                     let ty: @[u8] = carrier(inst.type_id);
                     let head: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], count, " may overflow `");
-                    transition head.ok && ty.length > 0 && inst.imm_u64 == 0 && (inst.op == |ir|::OP_ADD || inst.op == |ir|::OP_SUB || inst.op == |ir|::OP_MUL) {
+                    transition head.ok && ty.length > 0 && inst.imm_u64 == 0 && (inst.op == |product_code|::OP_ADD || inst.op == |product_code|::OP_SUB
+                            || inst.op == |product_code|::OP_MUL) {
                         false -> false,
                         true ->
                             report_named(
@@ -736,7 +746,7 @@ public machine report_operation(
                 },
                 _ ->
                     match refusal.evidence {
-                        |verdict|::RefusalEvidence::ExactIndex { index, length } -> {
+                        |product_code|::RefusalEvidence::ExactIndex { index, length } -> {
                             mutable reason: [u8; 128];
                             let a: u64 = |src|::append_bytes(@mutable reason[..], 0, ": cannot prove index `");
                             let b: u64 = |src|::append_u64_decimal(@mutable reason[..], a, index);
@@ -752,7 +762,7 @@ public machine report_operation(
                                 @location.bytes[..location.length]
                             )
                         },
-                        |verdict|::RefusalEvidence::IndexExtent { length } -> {
+                        |product_code|::RefusalEvidence::IndexExtent { length } -> {
                             mutable reason: [u8; 128];
                             let start: u64 = |src|::append_bytes(@mutable reason[..], 0, ": cannot prove index is within length ");
                             let end: u64 = |src|::append_u64_decimal(@mutable reason[..], start, length);

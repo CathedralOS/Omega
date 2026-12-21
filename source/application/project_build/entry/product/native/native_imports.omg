@@ -12,13 +12,12 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source_imports.omg as imports;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
 
 machine same_span(
-    left: |syntax|::SyntaxSourceSpan,
-    right: |syntax|::SyntaxSourceSpan
+    left: |source_page|::Location,
+    right: |source_page|::Location
 ) -> bool8 {
     left.source_id == right.source_id && left.span.start == right.span.start && left.span.end == right.span.end
 }
@@ -57,7 +56,7 @@ machine current(
                         actual.operand.source_span,
                         expected.operand.source_span
                     ) && actual.operand.subject.written.start == expected.operand.subject.written.start && actual.operand.subject.written.end == expected.operand.subject.written.end
-                        && |symbols|::name_equals(@session.host.native_bindings.names, expected.operand.subject.name, path)
+                        && |source_names|::name_equals(@session.host.native_bindings.names, expected.operand.subject.name, path)
                 }
             }
         }
@@ -69,11 +68,11 @@ public machine select(
     index: u64,
     file: @|custody|::SourceFile,
     pool: @[u8],
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     output: @mutable |authored|::EntryImports
 ) -> |deferred|::Selection {
     |authored|::reset(output);
@@ -87,8 +86,8 @@ public machine select(
         _ -> {
             let source: @[u8] = @pool[start..start + size];
             let row: |returned|::Binding = session.native.rows[index];
-            let author: |syntax|::SyntaxSourceSpan = row.declaration.selecting_machine;
-            let call: |syntax|::SyntaxSourceSpan = row.declaration.operand.source_span;
+            let author: |source_page|::Location = row.declaration.selecting_machine;
+            let call: |source_page|::Location = row.declaration.operand.source_span;
             let path: @[u8] = |deferred|::spelling(source, row.declaration.operand.subject, @session.native.names);
             transition {
                 !current(session, index, row, path) -> |deferred|::Selection::Refused,

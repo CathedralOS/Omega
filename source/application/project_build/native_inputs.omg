@@ -24,12 +24,11 @@ use {build_entry}/product/product_imports.omg as imports;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/source_page.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as selected;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Page [copy] {
@@ -197,8 +196,8 @@ machine visit_loop(
             transition {
                 id >= live || live > inputs.files.length || !owner.present || |batch|::block_count(live) > typed_pages.length || id >= inputs.selection.flags.length ->
                     false,
-                inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != live || !inputs.selection.flags[id] -> false,
-                owner.source_id != id || owner.module_scope == |symbols|::SYMBOL_NONE -> false,
+                inputs.selection.kind != |source_names|::SEL_EXPLICIT || inputs.selection.flag_len != live || !inputs.selection.flags[id] -> false,
+                owner.source_id != id || owner.module_scope == |source_names|::SYMBOL_NONE -> false,
                 inputs.prepared.byte_count > inputs.pool.length || !author(build, row) || inputs.files[id].source_id.index != id -> false,
                 _ -> {
                     let generation: u32 = owner.generation;
@@ -263,14 +262,15 @@ machine author(
         _ -> {
             let symbol: u64 = build.lowered.machines[id - 1].sym_id as u64;
             transition {
-                symbol == 0 || symbol > build.resolved.symbol_count as u64 || symbol > |symbols|::MAX_SYMBOLS -> false,
+                symbol == 0 || symbol > |source_names|::count(@build.resolved) as u64 || symbol > |source_names|::MAX_SYMBOLS -> false,
                 _ -> {
                     let at: u64 = symbol - 1;
                     transition {
-                        at >= build.resolved.symbol_kind.length || at >= build.resolved.machine_name_spans.length -> false,
+                        at >= |source_names|::kinds(@build.resolved).length || at >= |source_names|::MAX_SYMBOLS -> false,
                         _ ->
-                            build.resolved.symbol_kind[at] == |symbols|::KIND_MACHINE && build.resolved.machine_name_spans[at].source_id == row.declaration.selecting_machine.source_id
-                                && build.resolved.machine_name_spans[at].span.start == row.declaration.selecting_machine.span.start && build.resolved.machine_name_spans[at].span.end == row.declaration.selecting_machine.span.end
+                            |source_names|::kinds(@build.resolved)[at] == |source_names|::KIND_MACHINE && |source_names|::machine_location(@build.resolved, at).source_id == row.declaration.selecting_machine.source_id
+                                && |source_names|::machine_location(@build.resolved, at).span.start == row.declaration.selecting_machine.span.start
+                                && |source_names|::machine_location(@build.resolved, at).span.end == row.declaration.selecting_machine.span.end
                     }
                 }
             }
@@ -279,9 +279,9 @@ machine author(
 }
 
 machine from_page(
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     row: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|source_names|::NamePool,
     inputs: @|sources|::Workspace,
     id: u64,
     generation: u32,
@@ -292,13 +292,12 @@ machine from_page(
     let used: u64 = inputs.prepared.byte_count;
     transition {
         id >= inputs.files.length || count > roots.imports.length || members > roots.members.length -> |imports|::Selection::Refused,
-        generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation -> |imports|::Selection::Refused,
+        generation == 0 || !|source_page|::single_source(roots) || |source_page|::generation(roots) != generation -> |imports|::Selection::Refused,
         _ -> {
             let start: u64 = inputs.files[id].source.start;
             let size: u64 = inputs.files[id].source.len;
             transition {
-                used > inputs.pool.length || start > used || size > used - start || size != roots.tables.text.sources[0].text_len as u64 ->
-                    |imports|::Selection::Refused,
+                used > inputs.pool.length || start > used || size > used - start || size != |source_page|::source_length(roots) -> |imports|::Selection::Refused,
                 _ ->
                     |imports|::select_requirement(
                         @inputs.pool[start..start + size],

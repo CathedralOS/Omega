@@ -8,8 +8,7 @@
 // pages so hosted commands run safely under default OS thread stacks.
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as data_items;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/source_page.omg;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
@@ -20,12 +19,6 @@ use {pm_dependency_declarations_projection}/projection_and_policy.omg as project
 use {compiler_facade}/build_edit.omg as layout;
 use {source_acquisition_selection}/selection.omg as utf8;
 use {compiler_facade}/source_imports.omg as use_items;
-use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
-use {syntax_trees_text}/statements/control_flow.omg as flow;
-use {syntax_trees_text}/storage/relocation.omg as rel;
-use {syntax_trees_text}/types/types.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/record_views.omg as views;
 
@@ -147,14 +140,14 @@ machine pool_append(
 machine append_identifier(
     target: @mutable TranslatedBuild,
     source: @[u8],
-    arena: @|ids|::IdentifierTextArena,
-    ident: |ids|::Identifier
+    arena: @|source_page|::IdentifierTextArena,
+    ident: |source_page|::Identifier
 ) -> |projection|::TextSpan {
     let start: u64 = ident.source_span.span.start;
     let end: u64 = ident.source_span.span.end;
     transition {
-        ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> pool_append(target, @source[start..end]),
-        ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && ident.owned_start <= arena.owned_len && ident.owned_len <= arena.owned_len - ident.owned_start ->
+        ident.kind == |source_page|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> pool_append(target, @source[start..end]),
+        ident.kind == |source_page|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && ident.owned_start <= arena.owned_len && ident.owned_len <= arena.owned_len - ident.owned_start ->
             pool_append(target, @arena.owned_bytes[ident.owned_start..ident.owned_start + ident.owned_len]),
         _ -> pool_append(target, @"" [..])
     }
@@ -163,8 +156,8 @@ machine append_identifier(
 machine append_path_joined_loop(
     target: @mutable TranslatedBuild,
     source: @[u8],
-    arena: @|ids|::IdentifierTextArena,
-    members: @[|ids|::Identifier],
+    arena: @|source_page|::IdentifierTextArena,
+    members: @[|source_page|::Identifier],
     start_slot: u64,
     count: u64,
     offset: u64
@@ -191,12 +184,12 @@ machine append_path_joined_loop(
 machine append_static_name(
     target: @mutable TranslatedBuild,
     source: @[u8],
-    arena: @|ids|::IdentifierTextArena,
-    members: @[|ids|::Identifier],
-    name: |types|::StaticName
+    arena: @|source_page|::IdentifierTextArena,
+    members: @[|source_page|::Identifier],
+    name: |source_page|::StaticName
 ) -> |projection|::TextSpan {
     let base: u64 = target.pool_used;
-    match name.qualifier.kind != |ids|::IDENT_KIND_MISSING {
+    match name.qualifier.kind != |source_page|::IDENT_KIND_MISSING {
         true -> {
             _ = pool_append(target, "|");
             _ = append_identifier(target, source, arena, name.qualifier);
@@ -222,7 +215,7 @@ machine append_static_name(
 // =========================================================================
 
 machine handle_to_expr_index(
-    handle: |rel|::PageHandle,
+    handle: |source_page|::PageHandle,
     expr_count: u64
 ) -> u64 {
     let slot_one: u64 = handle.arena_index as u64;
@@ -251,7 +244,7 @@ machine copy_struct_fields_loop(
     transition field_offset < field_count {
         false -> !target.overflowed,
         true -> {
-            let src_field: |values|::TableStructLiteralField = parsed.roots.tables.expressions.fields[field_base + field_offset];
+            let src_field: |source_page|::TableStructLiteralField = parsed.roots.tables.expressions.fields[field_base + field_offset];
             let field_name: |projection|::TextSpan = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, src_field.name);
             target.fields[out_start + field_offset] = |projection|::StructFieldNode {
                 name: field_name,
@@ -280,7 +273,7 @@ machine copy_call_args_loop(
     transition arg_offset < arg_count {
         false -> {},
         true -> {
-            let arg_handle: |rel|::PageHandle = parsed.roots.tables.expressions.expression_handles[handle_base + arg_offset];
+            let arg_handle: |source_page|::PageHandle = parsed.roots.tables.expressions.expression_handles[handle_base + arg_offset];
             target.args[out_start + arg_offset] = handle_to_expr_index(arg_handle, expr_count);
             copy_call_args_loop(parsed, target, handle_base, arg_count, arg_offset + 1u64, expr_count, out_start)
         }
@@ -303,8 +296,8 @@ machine translate_all_exprs_loop(
     transition expr_index < expr_count {
         false -> !target.overflowed,
         true -> {
-            let expr: |values|::ExpressionNode = parsed.roots.tables.expressions.nodes[expr_index];
-            let expr_span: |rel|::SyntaxSpan = parsed.roots.tables.expressions.spans[expr_index].span;
+            let expr: |source_page|::ExpressionNode = parsed.roots.tables.expressions.nodes[expr_index];
+            let expr_span: |source_page|::SyntaxSpan = parsed.roots.tables.expressions.spans[expr_index].span;
             let span_length: u64 = match expr_span.end >= expr_span.start {
                 true -> expr_span.end - expr_span.start,
                 false -> 0u64
@@ -312,22 +305,22 @@ machine translate_all_exprs_loop(
             target.expr_source_spans[expr_index] = |views|::FieldSpan { offset: expr_span.start, length: span_length };
             mutable node: |projection|::ExprNode = |projection|::empty_expr();
             match expr {
-                |values|::ExpressionNode::Name { name, members, application } -> {
+                |source_page|::ExpressionNode::Name { name, members, application } -> {
                     let seg_count: u64 = match members.count > 0u32 {
                         true -> members.count as u64,
                         false -> 1u64
                     };
                     let first_slot: u64 = members.start.arena_index as u64;
-                    let first_ident: |ids|::Identifier = match first_slot > 0u64 && first_slot <= parsed.roots.tables.expressions.path_members.length {
+                    let first_ident: |source_page|::Identifier = match first_slot > 0u64 && first_slot <= parsed.roots.tables.expressions.path_members.length {
                         true -> parsed.roots.tables.expressions.path_members[first_slot - 1u64],
                         false -> name
                     };
                     node.kind = |projection|::EXPR_NAME;
                     node.name_seg_count = seg_count;
                     node.name_first = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, first_ident);
-                    node.has_application = |values|::has_application(application) == true;
+                    node.has_application = |source_page|::has_application(application) == true;
                 },
-                |values|::ExpressionNode::String { byte_start, byte_end } -> {
+                |source_page|::ExpressionNode::String { byte_start, byte_end } -> {
                     let s_start: u64 = byte_start as u64;
                     let s_end: u64 = byte_end as u64;
                     let valid_range: bool8 = |layout|::valid_literal(parsed, s_start, s_end);
@@ -336,7 +329,7 @@ machine translate_all_exprs_loop(
                     node.str_val = pool_append(target, raw_slice);
                     node.str_valid_utf8 = valid_range && |utf8|::is_valid_utf8(raw_slice);
                 },
-                |values|::ExpressionNode::StructLiteral { value } -> {
+                |source_page|::ExpressionNode::StructLiteral { value } -> {
                     node.kind = |projection|::EXPR_STRUCT;
                     node.ctor_name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, value.constructor_name);
                     let src_first: u64 = value.fields.start.arena_index as u64;
@@ -362,7 +355,7 @@ machine translate_all_exprs_loop(
                             }
                     };
                 },
-                |values|::ExpressionNode::Call { value } -> {
+                |source_page|::ExpressionNode::Call { value } -> {
                     node.kind = |projection|::EXPR_CALL;
                     let has_recv: bool8 = value.receiver.arena_index != 0u32;
                     node.receiver_valid = has_recv;
@@ -399,7 +392,7 @@ machine translate_all_exprs_loop(
                             }
                     };
                 },
-                |values|::ExpressionNode::Borrow { expression } -> {
+                |source_page|::ExpressionNode::Borrow { expression } -> {
                     node.kind = |projection|::EXPR_BORROW;
                     node.borrow_is_exclusive = |semantics|::ref_access_is_exclusive(expression.access);
                     node.borrow_target = handle_to_expr_index(expression.target, expr_count);
@@ -433,23 +426,23 @@ machine translate_statements_loop(
     transition stmt_offset < stmt_count {
         false -> !target.overflowed,
         true -> {
-            let stmt_handle: |rel|::PageHandle = parsed.roots.tables.statements.handles[handle_base + stmt_offset];
+            let stmt_handle: |source_page|::PageHandle = parsed.roots.tables.statements.handles[handle_base + stmt_offset];
             let stmt_slot: u64 = stmt_handle.arena_index as u64;
             mutable out_stmt: |projection|::StmtNode = |projection|::empty_stmt();
             match stmt_slot > 0u64 && stmt_slot <= (parsed.roots.tables.statements.count as u64) && stmt_slot <= parsed.roots.tables.statements.statements.length {
                 false -> {},
                 true -> {
-                    let node: |flow|::StatementNode = parsed.roots.tables.statements.statements[stmt_slot - 1u64];
+                    let node: |source_page|::StatementNode = parsed.roots.tables.statements.statements[stmt_slot - 1u64];
                     let expr_count: u64 = target.expr_count;
                     match node {
-                        |flow|::StatementNode::Call { value } -> {
+                        |source_page|::StatementNode::Call { value } -> {
                             let call_idx: u64 = handle_to_expr_index(value.expression, expr_count);
                             out_stmt.kind = |projection|::STMT_CALL;
                             out_stmt.expr_valid = call_idx < expr_count;
                             out_stmt.expr = call_idx;
                             out_stmt.discards_result = value.discards_result == true;
                         },
-                        |flow|::StatementNode::LocalData { value } -> {
+                        |source_page|::StatementNode::LocalData { value } -> {
                             out_stmt.kind = |projection|::STMT_LOCAL;
                             out_stmt.local_name = append_identifier(target, source, @parsed.roots.tables.statements.generated_names, value.name);
                             out_stmt.local_is_mutable = value.is_mutable == true;
@@ -481,7 +474,7 @@ machine translate_machine_item(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
     target: @mutable TranslatedBuild,
-    decl: |machine_decls|::Machine
+    decl: |source_page|::Machine
 ) -> |projection|::RootItem {
     mutable item: |projection|::RootItem = |projection|::empty_item();
     item.kind = |projection|::ITEM_MACHINE;
@@ -532,30 +525,30 @@ machine translate_machine_item(
     let param_count: u64 = decl.parameters.count as u64;
     item.entry_param_count = param_count;
     let param_first: u64 = decl.parameters.start.arena_index as u64;
-    match param_count >= 1u64 && param_first > 0u64 && param_first <= parsed.roots.parameters.items.length {
+    match param_count >= 1u64 && param_first > 0u64 && param_first <= |source_page|::TYPE_NODE_CAPACITY {
         false -> {},
         true -> {
-            let param0: |machine_decls|::StateParameterNode = parsed.roots.parameters.items[param_first - 1u64];
+            let param0: |source_page|::Parameter = |source_page|::parameter(|source_page|::parameters(@parsed.roots.parameters)[param_first - 1u64]);
             item.param_is_const = param0.is_const == true;
             item.param_name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, param0.name);
             let type_slot: u64 = param0.type_reference.arena_index as u64;
             match type_slot > 0u64 && type_slot <= parsed.roots.tables.type_references.count && type_slot <= parsed.roots.tables.type_references.nodes.length {
                 false -> {},
                 true -> {
-                    let type_node: |types|::TypeReferenceNode = parsed.roots.tables.type_references.nodes[type_slot - 1u64];
+                    let type_node: |source_page|::TypeReferenceNode = parsed.roots.tables.type_references.nodes[type_slot - 1u64];
                     match type_node {
-                        |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
+                        |source_page|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
                             item.param_is_ref = true;
-                            item.param_has_lifetime = lifetime.kind != |ids|::IDENT_KIND_MISSING;
+                            item.param_has_lifetime = lifetime.kind != |source_page|::IDENT_KIND_MISSING;
                             item.param_is_exclusive = |semantics|::ref_access_is_exclusive(access);
                             item.param_is_readable = |semantics|::ref_access_is_readable(access);
                             let ref_slot: u64 = referee.arena_index as u64;
                             match ref_slot > 0u64 && ref_slot <= parsed.roots.tables.type_references.count && ref_slot <= parsed.roots.tables.type_references.nodes.length {
                                 false -> {},
                                 true -> {
-                                    let ref_node: |types|::TypeReferenceNode = parsed.roots.tables.type_references.nodes[ref_slot - 1u64];
+                                    let ref_node: |source_page|::TypeReferenceNode = parsed.roots.tables.type_references.nodes[ref_slot - 1u64];
                                     match ref_node {
-                                        |types|::TypeReferenceNode::Named { name } -> {
+                                        |source_page|::TypeReferenceNode::Named { name } -> {
                                             item.param_referee_name = append_static_name(
                                                 target,
                                                 source,
@@ -649,32 +642,32 @@ machine translate_roots_loop(
     transition root_index < parsed.roots.count {
         false -> !target.overflowed,
         true -> {
-            let root: |parser|::Root = parsed.roots.items[root_index];
+            let root: |source_page|::Root = parsed.roots.items[root_index];
             let translated_item: |projection|::RootItem = match root {
-                |parser|::Root::Data { item } -> {
+                |source_page|::Root::Data { item } -> {
                     mutable r: |projection|::RootItem = |projection|::empty_item();
                     r.kind = |projection|::ITEM_DATA;
-                    let name_id: |ids|::Identifier = match item {
-                        |data_items|::DataItem::Definition { definition } -> definition.name,
-                        |data_items|::DataItem::Alias { definition } -> definition.name
+                    let name_id: |source_page|::Identifier = match item {
+                        |source_page|::DataItem::Definition { definition } -> definition.name,
+                        |source_page|::DataItem::Alias { definition } -> definition.name
                     };
                     r.name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, name_id);
                     r
                 },
-                |parser|::Root::Domain { declaration } -> {
+                |source_page|::Root::Domain { declaration } -> {
                     mutable r: |projection|::RootItem = |projection|::empty_item();
                     r.kind = |projection|::ITEM_DOMAIN;
                     r.name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, declaration.name);
                     r
                 },
-                |parser|::Root::Trait { declaration } -> {
+                |source_page|::Root::Trait { declaration } -> {
                     mutable r: |projection|::RootItem = |projection|::empty_item();
                     r.kind = |projection|::ITEM_TRAIT;
                     r.name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, declaration.name);
                     r
                 },
-                |parser|::Root::Use { index } -> translate_use_item(source, parsed, target, index),
-                |parser|::Root::Machine { declaration } -> translate_machine_item(source, parsed, target, declaration),
+                |source_page|::Root::Use { index } -> translate_use_item(source, parsed, target, index),
+                |source_page|::Root::Machine { declaration } -> translate_machine_item(source, parsed, target, declaration),
                 _ -> |projection|::empty_item()
             };
             let item_slot: u64 = target.item_count;

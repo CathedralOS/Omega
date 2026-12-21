@@ -354,6 +354,13 @@ fn facade_driver(owner: &str, provider: &str, name: &str, imported: Option<&str>
                 matches!(
                     path,
                     "driver/source_batch/inspection.omg"
+                        | "driver/source_batch/host_sites.omg"
+                        | "driver/source_batch/product_facts.omg"
+                        | "driver/source_batch/product_code.omg"
+                        | "driver/source_batch/source_names.omg"
+                        | "driver/source_batch/source_types.omg"
+                        | "driver/source_batch/source_page.omg"
+                        | "driver/source_batch/source_messages.omg"
                         | "driver/source_batch/complexity.omg"
                         | "driver/source_batch/machine_selection.omg"
                         | "driver/source_batch/parse_diagnostics.omg"
@@ -530,20 +537,6 @@ fn application_boundaries(
     subsystems: &[source_graph::Module],
     violations: &mut Vec<String>,
 ) {
-    const COMPILER: &str = "source/subsystems/compiler/";
-    let internal = |directory: &str| {
-        directory.strip_prefix(COMPILER).is_some_and(|relative| {
-            under(
-                relative,
-                &[
-                    "source-to-psi/pipeline",
-                    "psi-to-code/pipeline",
-                    "psi-to-code/driver/canonical_native_pipeline",
-                ],
-            ) || (under(relative, &["source-to-psi/representations"])
-                && !under(relative, &["source-to-psi/representations/source-files"]))
-        })
-    };
     let providers: Vec<_> = subsystems
         .iter()
         .filter_map(|module| {
@@ -554,27 +547,8 @@ fn application_boundaries(
         .collect();
     for module in source_graph::read_tree(root, "source/application", violations) {
         let file = &module.file;
-        let facade_only = under(
-            file,
-            &[
-                "source/application/commands/rewrite",
-                "source/application/commands/complexity",
-                "source/application/project_build/source_to_native",
-            ],
-        );
-        let private_package = |directory: &str| {
-            under(
-                directory,
-                &[
-                    "source/subsystems/compiler/source-to-psi/pipeline/00_ingest",
-                    "source/subsystems/compiler/source-to-psi/representations/tokens",
-                    "source/subsystems/compiler/psi-to-code/pipeline",
-                    "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline",
-                ],
-            ) || (facade_only && internal(directory))
-        };
         for dependency in &module.paths {
-            if private_package(&dependency.directory) {
+            if private_compiler_path(&dependency.directory) {
                 violations.push(format!(
                     "{file}:{}: application registers private compiler package '{}' directly",
                     dependency.site, dependency.directory
@@ -587,11 +561,56 @@ fn application_boundaries(
             };
             if providers.iter().any(|(provider, directory)| {
                 *provider == name
-                    && (private_package(directory)
-                        || (facade_only && internal(&format!("{directory}/{}", import.path))))
+                    && (private_compiler_path(directory)
+                        || private_compiler_path(&format!("{directory}/{}", import.path)))
             }) {
                 violations.push(format!("{file}:{}: application imports private compiler module '{{{name}}}/{}' directly", import.line, import.path));
             }
         }
     }
+}
+
+fn private_compiler_path(directory: &str) -> bool {
+    directory
+        .strip_prefix("source/subsystems/compiler/")
+        .is_some_and(|relative| {
+            under(
+                relative,
+                &[
+                    "source-to-psi/pipeline",
+                    "psi-to-code/pipeline",
+                    "psi-to-code/driver/canonical_native_pipeline",
+                ],
+            ) || (under(relative, &["source-to-psi/representations"])
+                && !under(relative, &["source-to-psi/representations/source-files"]))
+        })
+}
+
+#[test]
+fn application_uses_public_compiler_packages() {
+    for path in [
+        "pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg",
+        "pipeline/03_check/07_checked-program-to-psi/production/build_requests.omg",
+        "representations/syntax-trees",
+        "representations/symbol-resolved-trees/symbol-table",
+        "representations/typed-trees/type_records/type_system_indices",
+        "representations/prepared-source",
+        "representations/lowered-program",
+        "representations/checked-program",
+    ] {
+        assert!(
+            private_compiler_path(&format!("source/subsystems/compiler/source-to-psi/{path}")),
+            "{path}"
+        );
+    }
+    assert!(!private_compiler_path(
+        "source/subsystems/compiler/source-to-psi/representations/source-files/custody"
+    ));
+    assert!(!private_compiler_path("source/subsystems/compiler/facade"));
+    let findings = source_violations(&crate::repo_root().expect("repository root"));
+    let application: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.starts_with("source/application/"))
+        .collect();
+    assert!(application.is_empty(), "{application:#?}");
 }

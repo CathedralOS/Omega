@@ -1,7 +1,7 @@
 // build/evaluation/host/bindings/native_bindings/locator.rs. The checked
 // site supplies the type and widths. Only the waiting VM supplies a value.
 use host/native_function_fields.omg as functions;
-use {checked_program_to_psi}/production/native_selections.omg as native;
+use {compiler_facade}/host_sites.omg;
 use {compiler_foundation}/semantic-records/source/source_records.omg as source;
 use host/binding_arguments.omg as binding;
 use host/native_imports.omg as imports;
@@ -31,7 +31,7 @@ public data Locator [copy] {
 public data Published [copy] {
     site: |tickets|::Site;
     storage: u64;
-    locator: |native|::Locator;
+    locator: |host_sites|::Locator;
 }
 
 // The activation owns the prefix of rows named by host.native_count.
@@ -116,12 +116,12 @@ machine read(
     records: @[|catalog|::StructuralRow],
     vm: @|storage|::InterpreterState,
     home: |storage|::PlaceBinding,
-    published: |native|::Locator,
+    published: |host_sites|::Locator,
     bytes: @mutable [u8],
     start: u64
 ) -> Locator {
     transition published {
-        |native|::Locator::Import { object_length, symbol_length, version_length } -> {
+        |host_sites|::Locator::Import { object_length, symbol_length, version_length } -> {
             let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: object_length, w1: symbol_length, w2: version_length };
             let budget: |snapshot|::BudgetResult = |snapshot|::compute_widths_budget(widths.w0, widths.w1, widths.w2);
             transition {
@@ -135,7 +135,7 @@ machine read(
                 }
             }
         },
-        |native|::Locator::FunctionField ->
+        |host_sites|::Locator::FunctionField ->
             match |functions|::read(semantic, identities, records, vm, home, bytes, start) {
                 |functions|::Result::Read { value, end } -> Locator::FunctionField { value: value, end: end },
                 _ -> Locator::Invalid

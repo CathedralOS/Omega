@@ -7,10 +7,8 @@ use product/declarations/group_declarations_test.omg as fixtures;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source_imports.omg as imports;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
 
 machine clock_build(
 ) -> @[u8]
@@ -21,11 +19,11 @@ machine clock_build(
 machine select(
     session: @|installed|::Session,
     build: @|custody|::SourceFile,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     page: @|fixtures|::Page,
-    definition: |machines|::TraitDefinition
+    definition: |source_page|::TraitDefinition
 ) -> |declarations|::Selection {
     let build_pool: @[u8] = clock_build();
     let product_pool: @[u8] = "/p/time/platforms/linux/x86_64/clock_native.omguse calling.omg as abi;\nuse clock.omg as clock;\nuse calling/platforms/posix/byte_view_calling.omg as byte_views;\n\n// Linux x86-64 timed waiting uses `poll(NULL, 0, timeout_ms)`.\n// Unlike libc's `nfds_t`, the raw kernel syscall (`fs/select.c`) takes an\n// `unsigned int` descriptor count and a signed `int` timeout in milliseconds.\n// https://man7.org/linux/man-pages/man2/poll.2.html\n\n// Raw `poll` syscall trait bound in `system/build.omg`.\nboundary trait LinuxClockWait: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {\n    machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32)\n    reaches\n        |clock|::Clock\n    blocks?\n;\n}\n";
@@ -34,7 +32,7 @@ machine select(
         0,
         build,
         resolved,
-        |symbols|::ROOT_SYMBOL,
+        |source_names|::ROOT_SYMBOL,
         1,
         items,
         members,
@@ -55,9 +53,9 @@ machine select(
 machine verify(
     session: @|installed|::Session,
     original: @|custody|::SourceFile,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier]
+    members: @[|source_page|::Identifier]
 )
     crashes? Trap {
     mutable build: |custody|::SourceFile = $original;
@@ -74,19 +72,19 @@ machine verify(
     page.file.path = |custody|::TextSpan { start: 0, len: 47 };
     page.file.source = |custody|::TextSpan { start: 47, len: 666 };
     page.names[0] = |fixtures|::name(7, 542, 546);
-    let first: |syntax|::PageHandleSpan = |syntax|::page_handle_span(0, 1, 7);
-    mutable definition: |machines|::TraitDefinition = |machines|::TraitDefinition {
+    let first: |source_page|::PageHandleSpan = |source_page|::page_handle_span(0, 1, 7);
+    mutable definition: |source_page|::TraitDefinition = |source_page|::TraitDefinition {
         name: |fixtures|::name(7, 458, 472),
         machines: first,
         is_boundary: true,
         ..
     };
     page.signatures.used = 1;
-    page.signatures.items[0] = |machines|::Machine { path: first, bodyless: true, boundary: true, .. };
-    let owner: u32 = |fixtures|::insert(@mutable page, "LinuxClockWait", |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, 0, 458);
+    page.signatures.items[0] = |source_page|::Machine { path: first, bodyless: true, boundary: true, .. };
+    let owner: u32 = |fixtures|::insert(@mutable page, "LinuxClockWait", |source_names|::KIND_TRAIT, |source_names|::ROOT_SYMBOL, 0, 458);
     page.roots[0] = owner;
-    let symbol: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 542);
-    |fixtures|::check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS);
+    let symbol: u32 = |fixtures|::insert(@mutable page, "poll", |source_names|::KIND_STATE, owner, 0, 542);
+    |fixtures|::check(owner > 0 && (owner as u64) <= |source_names|::MAX_SYMBOLS);
     |fixtures|::check(symbol > 0 && (symbol as u64) <= page.typed.boundary_owner.length);
     let outer: u64 = (owner - 1) as u64;
     let slot: u64 = (symbol - 1) as u64;
@@ -112,14 +110,14 @@ machine verify(
     page.product.type_parameters[slot] = first;
     |fixtures|::check(|requirements|::binders(page.signatures.items[0], first, 0, 7) in |requirements|::Requirement::Generic);
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
-    |fixtures|::check(|requirements|::binders(page.signatures.items[0], |syntax|::page_handle_span(1, 2, 7), 0, 7) in |requirements|::Requirement::Invalid);
+    |fixtures|::check(|requirements|::binders(page.signatures.items[0], |source_page|::page_handle_span(1, 2, 7), 0, 7) in |requirements|::Requirement::Invalid);
     |fixtures|::check(|requirements|::binders(page.signatures.items[0], first, 0, 8) in |requirements|::Requirement::Invalid);
-    page.signatures.items[0].generics.type_parameters = |syntax|::PageHandleSpan { .. };
-    page.product.type_parameters[slot] = |syntax|::PageHandleSpan { .. };
+    page.signatures.items[0].generics.type_parameters = |source_page|::PageHandleSpan { .. };
+    page.product.type_parameters[slot] = |source_page|::PageHandleSpan { .. };
     page.product.symbol_decl_index[slot] = 1;
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
     page.product.symbol_decl_index[slot] = 0;
-    page.typed.boundary_owner[slot] = |symbols|::ROOT_SYMBOL;
+    page.typed.boundary_owner[slot] = |source_names|::ROOT_SYMBOL;
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
     page.typed.boundary_owner[slot] = owner;
     page.product.symbol_is_boundary_trait[outer] = false;
@@ -155,8 +153,8 @@ machine verify(
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Requirement);
 
     // Two symbols match the complete owner and method path.
-    let duplicate: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 542);
-    |fixtures|::check(duplicate != symbol && |symbols|::is_ok(@page.product));
+    let duplicate: u32 = |fixtures|::insert(@mutable page, "poll", |source_names|::KIND_STATE, owner, 0, 542);
+    |fixtures|::check(duplicate != symbol && |source_names|::is_ok(@page.product));
     |fixtures|::check(duplicate > 0 && (duplicate as u64) <= page.typed.boundary_owner.length);
     page.typed.boundary_owner[(duplicate - 1) as u64] = owner;
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);

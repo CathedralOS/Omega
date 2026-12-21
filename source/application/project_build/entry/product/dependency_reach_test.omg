@@ -1,17 +1,15 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {compiler_facade}/product_facts.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_inputs_build_execution_inputs}/local_sources.omg;
 use product/service_declarations.omg as services;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_facade}/source_imports.omg as imports;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {compiler_facade}/source_page.omg;
 use host/dependency_ceilings.omg as ceilings;
 use product/dependency_reach.omg as reach;
 use host/package_closure.omg as packages;
-use {checked_program}/checked_program_verdict.omg as checked;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/product_code.omg;
+use {compiler_facade}/source_names.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {wire}/codec_bytes.omg as bytes;
@@ -34,13 +32,13 @@ machine expect(
 }
 
 machine declare(
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    resolved: @mutable |source_names|::Declarations,
     parent: u32,
     kind: u8,
     spelling: @[u8]
 ) -> u32 {
-    let name: u32 = |symbols|::intern_name(@mutable resolved.names, spelling);
-    |symbols|::insert_symbol_raw(resolved, kind, parent, name, true, 0, 0, 0)
+    let name: u32 = |source_names|::intern_name(@mutable resolved.names, spelling);
+    |source_names|::insert_symbol(resolved, kind, parent, name, true, 0, 0, 0)
 }
 
 public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling()
@@ -48,8 +46,8 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     crashes? Trap {
     let hosted: |reach|::Selection = |reach|::Selection { registered: true, target: |targets|::PROFILE_LINUX_X64 };
     mutable graph: |packages|::Closure;
-    mutable program: |ir|::LoweredProgram;
-    mutable verdict: |checked|::CheckedProgramVerdict;
+    mutable program: |product_code|::Program;
+    mutable verdict: |product_code|::Verdict;
     mutable scratch: |canonical|::CanonicalPublishInput;
     graph.root.bytes[0] = 1;
     graph.packages[0] = graph.root;
@@ -62,30 +60,30 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     graph.edges[0].alias_len = 4;
     graph.used = 8;
     expect(|bytes|::patch_bytes(@mutable graph.aliases[..], 0, "leafalso"));
-    let scope: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MODULE, "leaf");
-    let filename: u32 = |facts|::intern_name(@mutable program.types.publication.names, "leaf.omg");
+    let scope: u32 = frozen_declaration(@mutable program.types.publication, 0, |source_names|::KIND_MODULE, "leaf");
+    let filename: u32 = |product_facts|::intern_name(@mutable program.types.publication.names, "leaf.omg");
     program.types.publication.imported_file_count = 1;
-    program.types.publication.imported_files[0] = |facts|::ModuleFile {
+    program.types.publication.imported_files[0] = |product_facts|::ModuleFile {
         scope: scope,
         filename: filename,
-        owner: |facts|::FileOwner::Package {
+        owner: |product_facts|::FileOwner::Package {
             key: |provenance|::PackageKeyIdentity { digest: graph.packages[1].bytes }
         }
     };
-    let service: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_TRAIT, "Exit");
-    program.machines[0].sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "start");
-    program.machines[1].sym_id = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_MACHINE, "live");
-    program.machines[2].sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "pure");
+    let service: u32 = frozen_declaration(@mutable program.types.publication, 0, |source_names|::KIND_TRAIT, "Exit");
+    program.machines[0].sym_id = frozen_declaration(@mutable program.types.publication, 0, |source_names|::KIND_MACHINE, "start");
+    program.machines[1].sym_id = frozen_declaration(@mutable program.types.publication, scope, |source_names|::KIND_MACHINE, "live");
+    program.machines[2].sym_id = frozen_declaration(@mutable program.types.publication, 0, |source_names|::KIND_MACHINE, "pure");
     program.machine_count = 3;
     program.reach.counts[0] = 1;
     program.reach.counts[1] = 1;
     program.reach.symbols[0] = service as u64;
-    program.reach.symbols[|ir|::MAX_SERVICE_REACH] = service as u64;
+    program.reach.symbols[|product_code|::MAX_SERVICE_REACH] = service as u64;
     verdict.admitted = true;
     verdict.checked_machine_count = 3;
     verdict.calls.count = 2;
-    verdict.calls.edges[0] = |checked|::CheckedCall { caller_slot: 0, callee_slot: 1 };
-    verdict.calls.edges[1] = |checked|::CheckedCall { caller_slot: 1, callee_slot: 1 };
+    verdict.calls.edges[0] = |product_code|::CheckedCall { caller_slot: 0, callee_slot: 1 };
+    verdict.calls.edges[1] = |product_code|::CheckedCall { caller_slot: 1, callee_slot: 1 };
     expect(|reach|::check(@graph, hosted, @program, @verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
     match |reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) {
         |reach|::Result::Exceeded { edge, service as atom, caller, callee } ->
@@ -120,21 +118,21 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     // Only a reached body needs a backing. The checked graph already
     // contains the selected body edge, including its service use.
-    let member: u32 = frozen_declaration(@mutable program.types.publication, service, |symbols|::KIND_STATE, "exit");
+    let member: u32 = frozen_declaration(@mutable program.types.publication, service, |source_names|::KIND_STATE, "exit");
     program.types.boundary_count = 1;
     program.types.boundary_applications[0].symbol = member;
     program.machines[0].block_count = 1;
     program.block_count = 1;
     program.blocks[0].inst_count = 1;
     program.inst_count = 1;
-    program.insts[0].op = |ir|::OP_BOUNDARY_CALL;
+    program.insts[0].op = |product_code|::OP_BOUNDARY_CALL;
     program.insts[0].arg_a = 1;
     expect(|reach|::check(@graph, hosted, @program, @verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
     match |reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) {
         |reach|::Result::Unbacked { member as missing } -> expect(missing == member),
         _ -> expect(false)
     };
-    |ir|::record_boundary_provider_selection(@mutable program, member, 2);
+    |product_code|::record_boundary_provider_selection(@mutable program, member, 2);
     expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     program.boundary_provider_selection_count = 0;
     program.native_binding_count = 1;
@@ -142,8 +140,8 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     expect(|reach|::check(@graph, |reach|::Selection { registered: false, target: hosted.target }, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     // A native call has no callee body, but an imported requirement
     // still crosses the package edge and carries its own service row.
-    let interface: u32 = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_TRAIT, "Shutdown");
-    let imported: u32 = frozen_declaration(@mutable program.types.publication, interface, |symbols|::KIND_STATE, "exit");
+    let interface: u32 = frozen_declaration(@mutable program.types.publication, scope, |source_names|::KIND_TRAIT, "Shutdown");
+    let imported: u32 = frozen_declaration(@mutable program.types.publication, interface, |source_names|::KIND_STATE, "exit");
     match {
         imported == 0 || (imported as u64) > program.types.boundary_owner.length -> expect(false),
         _ -> {
@@ -167,7 +165,7 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     // Sealed stream calls get backing from Alpha alone. Changing the
     // backing cannot widen the missing grant through the second alias.
     let alpha: |reach|::Selection = |reach|::Selection { registered: true, target: |targets|::PROFILE_ALPHA_BOOTSTRAP };
-    let write: u32 = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_MACHINE, "byte");
+    let write: u32 = frozen_declaration(@mutable program.types.publication, scope, |source_names|::KIND_MACHINE, "byte");
     program.types.publication.primitives.write_byte.primitive = write;
     program.types.publication.primitives.write_byte.service = service;
     program.reach.counts[1] = 1;
@@ -225,7 +223,7 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
     expect(|bytes|::patch_bytes(@mutable graph.ceilings.names[..], 0, "|t|::Time"));
     let source: @[u8] = "use {leaf}/clock.omg as t;";
     mutable items: [|imports|::Row; 1];
-    mutable members: [|ids|::Identifier; 1] = [name(11, 16)];
+    mutable members: [|source_page|::Identifier; 1] = [name(11, 16)];
     items[0] = |imports|::declared(name(5, 9), 0, 1, 1, name(24, 25), span(0, 25));
     mutable files: |authored|::EntryImports;
     expect(|local_sources|::begin("main.omg", @mutable files));
@@ -235,9 +233,9 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
     match graph.ceilings.services[0].identity {
         |ceilings|::Identity::Selected { page, member } -> {
             expect(page == 1);
-            mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-            let scope: u32 = declare(@mutable resolved, 0, |symbols|::KIND_MODULE, "clock");
-            let service: u32 = declare(@mutable resolved, scope, |symbols|::KIND_TRAIT, "Time");
+            mutable resolved: |source_names|::Declarations;
+            let scope: u32 = declare(@mutable resolved, 0, |source_names|::KIND_MODULE, "clock");
+            let service: u32 = declare(@mutable resolved, scope, |source_names|::KIND_TRAIT, "Time");
             expect(|services|::resolve(@resolved, scope, @graph.ceilings.names[..], member) == 0);
             match service > 0 && (service as u64) <= resolved.symbol_is_boundary_trait.length {
                 false -> {
@@ -260,29 +258,29 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
     machine span(
         start: u64,
         end: u64
-    ) -> |rel|::SyntaxSourceSpan {
-        |rel|::SyntaxSourceSpan {
+    ) -> |source_page|::SyntaxSourceSpan {
+        |source_page|::SyntaxSourceSpan {
             source_id: 0,
-            span: |rel|::SyntaxSpan { start: start, end: end }
+            span: |source_page|::SyntaxSpan { start: start, end: end }
         }
     }
 
     machine name(
         start: u64,
         end: u64
-    ) -> |ids|::Identifier {
-        |ids|::ident_source_backed(1, span(start, end))
+    ) -> |source_page|::Identifier {
+        |source_page|::ident_source_backed(1, span(start, end))
     }
 }
 
 machine frozen_declaration(
-    facts_table: @mutable |facts|::Publication,
+    facts_table: @mutable |product_facts|::Publication,
     parent: u32,
     kind: u8,
     spelling: @[u8]
 ) -> u32 {
     let slot: u64 = facts_table.symbol_count as u64;
-    let name: u32 = |facts|::intern_name(@mutable facts_table.names, spelling);
+    let name: u32 = |product_facts|::intern_name(@mutable facts_table.names, spelling);
     transition {
         name == 0 || slot >= facts_table.symbol_kind.length || slot >= facts_table.symbol_parent.length || slot >= facts_table.symbol_name.length -> 0,
         _ -> {

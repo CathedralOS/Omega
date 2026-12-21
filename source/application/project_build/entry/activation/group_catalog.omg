@@ -1,9 +1,10 @@
+use {compiler_facade}/source_page.omg;
 // Project one returned Build activation into the selector's immutable text
 // pool. Slot i is always execution ordinal i, even for disabled groups.
 use activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_foundation}/test-selection/selection.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use {wire}/record_views.omg as views;
 
 public data Catalog {
@@ -26,11 +27,11 @@ public machine prepare(
     output.tag_count = 0;
     let count: u64 = registrations.count;
     let tags: u64 = registrations.tags.count;
-    let names: u64 = registrations.names.byte_len as u64;
+    let names: u64 = |source_names|::byte_count(@registrations.names);
     let bytes: u64 = registrations.tags.used;
     transition {
         operands.length > 196607 || operands.length > output.text.length || count > registrations.rows.length || count > output.groups.length -> false,
-        names > registrations.names.bytes.length || names > output.text.length - operands.length || (registrations.names.count as u64) > |symbols|::MAX_NAMES ->
+        names > |source_names|::bytes(@registrations.names).length || names > output.text.length - operands.length || |source_names|::name_count(@registrations.names) > |source_names|::MAX_NAMES ->
             false,
         tags > registrations.tags.rows.length || tags > output.tags.length || bytes > registrations.tags.bytes.length || bytes > output.text.length - (operands.length + names) ->
             false,
@@ -43,7 +44,7 @@ public machine prepare(
                 !index_groups(registrations, @sizes[..count], operands.length, @mutable output.groups[..count], 0, 0) -> false,
                 !index_tags(rows, base, bytes, @mutable output.groups[..count], @mutable output.tags[..tags], 0) -> false,
                 !copy_text(operands, @mutable output.text[..operands.length]) -> false,
-                !copy_text(@registrations.names.bytes[..names], @mutable output.text[operands.length..base]) -> false,
+                !copy_text(@|source_names|::bytes(@registrations.names)[..names], @mutable output.text[operands.length..base]) -> false,
                 !copy_text(@registrations.tags.bytes[..bytes], @mutable output.text[base..]) -> false,
                 _ -> {
                     output.used = base + bytes;
@@ -100,7 +101,7 @@ machine index_groups(
         _ -> {
             let row: |returned|::Registration = registrations.rows[i];
             let name: |selection|::Text = requirement(@registrations.names, row.request.subject.name);
-            transition row.request.subject.applied || name.start >= name.end || name.end > |symbols|::MAX_NAME_BYTES {
+            transition row.request.subject.applied || name.start >= name.end || name.end > |source_names|::MAX_NAME_BYTES {
                 true -> false,
                 false -> {
                     groups[i] = |selection|::Group {
@@ -117,20 +118,14 @@ machine index_groups(
 
 // Build retains the import path, but the CLI names the final Trait::method.
 public machine requirement(
-    names: @|symbols|::NamePool,
+    names: @|source_names|::NamePool,
     id: u32
 ) -> |selection|::Text {
-    let slot: u64 = (id as u64) -| 1;
-    transition {
-        id == 0 || id > names.count || slot >= names.starts.length || slot >= names.lengths.length -> |selection|::Text { .. },
-        _ -> {
-            let start: u64 = names.starts[slot] as u64;
-            let end: u64 = start + (names.lengths[slot] as u64);
-            transition start >= end || end >(names.byte_len as u64) || end > names.bytes.length {
-                true -> |selection|::Text { .. },
-                false -> components(@names.bytes[..], end, start, start, start)
-            }
-        }
+    let range: |source_page|::ByteRange = |source_names|::name_range(names, id);
+    let path: @[u8] = |source_names|::bytes(names);
+    transition range.start >= range.end || range.end > path.length {
+        true -> |selection|::Text { .. },
+        false -> components(path, range.end, range.start, range.start, range.start)
     }
 
     machine components(

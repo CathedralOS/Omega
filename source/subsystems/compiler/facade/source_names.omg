@@ -1,0 +1,346 @@
+use source_page.omg;
+use {compiler_source_to_psi}/driver/source_batch/source_names.omg as driver;
+
+// Declaration lookup and selection within a resolved source batch.
+public const CALL_PRODUCT: u8 = |driver|::CALL_PRODUCT;
+public data FileAlias = |driver|::FileAlias;
+public data ImplementationHead = |driver|::ImplementationHead;
+public const KIND_BUILTIN_TYPE: u8 = |driver|::KIND_BUILTIN_TYPE;
+public const KIND_CONFORMANCE: u8 = |driver|::KIND_CONFORMANCE;
+public const KIND_CONSTANT: u8 = |driver|::KIND_CONSTANT;
+public const KIND_DATA: u8 = |driver|::KIND_DATA;
+public const KIND_DOMAIN: u8 = |driver|::KIND_DOMAIN;
+public const KIND_FIELD: u8 = |driver|::KIND_FIELD;
+public const KIND_MACHINE: u8 = |driver|::KIND_MACHINE;
+public const KIND_MODULE: u8 = |driver|::KIND_MODULE;
+public const KIND_PARAMETER: u8 = |driver|::KIND_PARAMETER;
+public const KIND_STATE: u8 = |driver|::KIND_STATE;
+public const KIND_TRAIT: u8 = |driver|::KIND_TRAIT;
+public const KIND_TYPE_ALIAS: u8 = |driver|::KIND_TYPE_ALIAS;
+public const KIND_VARIANT: u8 = |driver|::KIND_VARIANT;
+public const MAX_NAMES: u64 = |driver|::MAX_NAMES;
+public const MAX_NAME_BYTES: u64 = |driver|::MAX_NAME_BYTES;
+public const MAX_SYMBOLS: u64 = |driver|::MAX_SYMBOLS;
+public data MembershipDomain = |driver|::MembershipDomain;
+public const NO_ROOT_DECLARATION: u32 = |driver|::NO_ROOT_DECLARATION;
+public const NS_TYPE: u32 = |driver|::NS_TYPE;
+public const NS_VALUE: u32 = |driver|::NS_VALUE;
+public data NamePool = |driver|::NamePool;
+public data ProviderAlias = |driver|::ProviderAlias;
+public const REFUSAL_CAPACITY: u8 = |driver|::REFUSAL_CAPACITY;
+public const REFUSAL_DEPTH_LIMIT: u8 = |driver|::REFUSAL_DEPTH_LIMIT;
+public const REFUSAL_DUPLICATE_DECLARATION: u8 = |driver|::REFUSAL_DUPLICATE_DECLARATION;
+public const REFUSAL_INVALID_HANDLE: u8 = |driver|::REFUSAL_INVALID_HANDLE;
+public const REFUSAL_UNDECLARED_IDENTIFIER: u8 = |driver|::REFUSAL_UNDECLARED_IDENTIFIER;
+public const REFUSAL_UNDECLARED_TYPE: u8 = |driver|::REFUSAL_UNDECLARED_TYPE;
+public const ROOT_SYMBOL: u32 = |driver|::ROOT_SYMBOL;
+public data ResolveRefusal = |driver|::ResolveRefusal;
+public data Declarations = |driver|::Declarations;
+public const SYMBOL_NONE: u32 = |driver|::SYMBOL_NONE;
+
+public machine find_child_by_decl_and_kind(
+    resolved: @Declarations,
+    parent_symbol: u32,
+    decl_index: u32,
+    kind: u8
+) -> u32 {
+    |driver|::find_child_by_decl_and_kind(resolved, parent_symbol, decl_index, kind)
+}
+
+public machine find_child_by_name_and_kind(
+    resolved: @Declarations,
+    parent_symbol: u32,
+    name_id: u32,
+    kind: u8
+) -> u32 {
+    |driver|::find_child_by_name_and_kind(resolved, parent_symbol, name_id, kind)
+}
+
+public machine find_direct_child_in_namespace(
+    resolved: @Declarations,
+    parent_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    |driver|::find_direct_child_in_namespace(resolved, parent_symbol, name_id, namespace_mask)
+}
+
+public machine first_child_symbol(
+    resolved: @Declarations,
+    parent_symbol: u32
+) -> u32 {
+    |driver|::first_child_symbol(resolved, parent_symbol)
+}
+
+public machine initialize(
+    resolved: @mutable Declarations
+) {
+    |driver|::initialize(resolved)
+}
+
+public machine insert_symbol(
+    resolved: @mutable Declarations,
+    kind: u8,
+    parent_symbol: u32,
+    name_id: u32,
+    is_public: bool8,
+    decl_index: u32,
+    span_start: u64,
+    span_end: u64
+) -> u32 {
+    |driver|::insert_symbol(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end)
+}
+
+public machine intern_name(
+    pool: @mutable NamePool,
+    text: @[u8]
+) -> u32 {
+    |driver|::intern_name(pool, text)
+}
+
+public machine is_ok(
+    resolved: @Declarations
+) -> bool8 {
+    |driver|::is_ok(resolved)
+}
+
+public machine lookup_lexical(
+    resolved: @Declarations,
+    scope_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    |driver|::lookup_lexical(resolved, scope_symbol, name_id, namespace_mask)
+}
+
+public machine lookup_name_id(
+    pool: @NamePool,
+    text: @[u8]
+) -> u32 {
+    |driver|::lookup_name_id(pool, text)
+}
+
+public machine name_equals(
+    pool: @NamePool,
+    name_id: u32,
+    target: @[u8]
+) -> bool8 {
+    |driver|::name_equals(pool, name_id, target)
+}
+
+public machine next_sibling_symbol(
+    resolved: @Declarations,
+    symbol: u32
+) -> u32 {
+    |driver|::next_sibling_symbol(resolved, symbol)
+}
+
+public data DeferredBodies = |driver|::DeferredBodies;
+public const SEL_ALL: u8 = |driver|::SEL_ALL;
+public const SEL_EXPLICIT: u8 = |driver|::SEL_EXPLICIT;
+public const SRC_MAX_FILES: u64 = |driver|::SRC_MAX_FILES;
+public data SourceImportBinding = |driver|::SourceImportBinding;
+public data SourceNamespace = |driver|::SourceNamespace;
+public data SourceRoots = |driver|::SourceRoots;
+public data SourceSelection = |driver|::SourceSelection;
+
+public machine source_selection_includes(
+    sel: @SourceSelection,
+    source_id: u32
+) -> bool8 {
+    |driver|::source_selection_includes(sel, source_id)
+}
+
+public machine names(
+    declarations: @Declarations
+) -> @NamePool {
+    |driver|::names(declarations)
+}
+
+public machine count(
+    declarations: @Declarations
+) -> u32 {
+    |driver|::count(declarations)
+}
+
+public machine kinds(
+    declarations: @Declarations
+) -> @[u8; MAX_SYMBOLS] {
+    |driver|::kinds(declarations)
+}
+
+public machine name_ids(
+    declarations: @Declarations
+) -> @[u32; MAX_SYMBOLS] {
+    |driver|::name_ids(declarations)
+}
+
+public machine parents(
+    declarations: @Declarations
+) -> @[u32; MAX_SYMBOLS] {
+    |driver|::parents(declarations)
+}
+
+public machine declaration_indices(
+    declarations: @Declarations
+) -> @[u32; MAX_SYMBOLS] {
+    |driver|::declaration_indices(declarations)
+}
+
+public machine filenames(
+    declarations: @Declarations
+) -> @[u32; MAX_SYMBOLS] {
+    |driver|::filenames(declarations)
+}
+
+public machine build_scopes(
+    declarations: @Declarations
+) -> @[bool8; MAX_SYMBOLS] {
+    |driver|::build_scopes(declarations)
+}
+
+public machine visibility(
+    declarations: @Declarations
+) -> @[bool8; MAX_SYMBOLS] {
+    |driver|::visibility(declarations)
+}
+
+public machine boundary_traits(
+    declarations: @Declarations
+) -> @[bool8; MAX_SYMBOLS] {
+    |driver|::boundary_traits(declarations)
+}
+
+public machine invoked_requirements(
+    declarations: @Declarations
+) -> @[bool8; MAX_SYMBOLS] {
+    |driver|::invoked_requirements(declarations)
+}
+
+public machine has_file_selection(
+    declarations: @Declarations
+) -> bool8 {
+    |driver|::has_file_selection(declarations)
+}
+
+public machine spelling(
+    resolved: @Declarations,
+    symbol: u32
+) -> @[u8] {
+    |driver|::spelling(resolved, symbol)
+}
+
+public machine request_provider_members(
+    resolved: @mutable Declarations,
+    provider: u32
+) {
+    |driver|::request_provider_members(resolved, provider)
+}
+
+public machine pending_bodies(
+    resolved: @Declarations
+) -> bool8 {
+    |driver|::pending_bodies(resolved)
+}
+
+public machine complete_body(
+    resolved: @Declarations,
+    slot: u64
+) -> bool8 {
+    |driver|::complete_body(resolved, slot)
+}
+
+public data Signature [copy] {
+    parameter_start: u32;
+    parameter_count: u32;
+    free: bool8;
+    group: u32;
+    type_count: u32;
+    lifetimes: u32;
+    data_lifetimes: u32;
+}
+
+public machine signature(
+    declarations: @Declarations,
+    slot: u64
+) -> Signature
+    requires slot < MAX_SYMBOLS {
+    let row: |driver|::Signature = |driver|::signature(declarations, slot);
+    Signature {
+        parameter_start: row.parameter_start,
+        parameter_count: row.parameter_count,
+        free: row.free,
+        group: row.group,
+        type_count: row.type_count,
+        lifetimes: row.lifetimes,
+        data_lifetimes: row.data_lifetimes
+    }
+}
+
+public machine machine_span(
+    declarations: @Declarations,
+    slot: u64
+) -> |source_page|::SyntaxSourceSpan
+    requires slot < MAX_SYMBOLS {
+    |driver|::machine_span(declarations, slot)
+}
+
+public machine binders(
+    declarations: @Declarations,
+    slot: u64
+) -> |source_page|::PageHandleSpan
+    requires slot < MAX_SYMBOLS {
+    |driver|::binders(declarations, slot)
+}
+
+public machine machine_location(
+    declarations: @Declarations,
+    slot: u64
+) -> |source_page|::Location
+    requires slot < MAX_SYMBOLS {
+    |source_page|::location(machine_span(declarations, slot))
+}
+
+public machine clear_names(
+    names: @mutable NamePool
+) {
+    |driver|::clear_names(names);
+}
+
+public machine empty(
+    names: @NamePool
+) -> bool8 {
+    |driver|::empty(names)
+}
+
+public machine bounded(
+    names: @NamePool
+) -> bool8 {
+    |driver|::bounded(names)
+}
+
+public machine name_count(
+    names: @NamePool
+) -> u64 {
+    |driver|::name_count(names)
+}
+
+public machine byte_count(
+    names: @NamePool
+) -> u64 {
+    |driver|::byte_count(names)
+}
+
+public machine bytes(
+    names: @NamePool
+) -> @[u8] {
+    |driver|::bytes(names)
+}
+
+public machine name_range(
+    names: @NamePool,
+    id: u32
+) -> |source_page|::ByteRange {
+    let range: |driver|::NameRange = |driver|::name_range(names, id);
+    |source_page|::ByteRange { start: range.start, end: range.end }
+}

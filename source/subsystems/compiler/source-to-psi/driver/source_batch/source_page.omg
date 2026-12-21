@@ -1,0 +1,227 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/statements/control_flow.omg as statements;
+use {syntax_trees_text}/storage/owner.omg as retained;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as references;
+
+// Source page storage, declaration handles and retained text.
+public data DataItem = |records|::DataItem;
+public data Declarations = |parser|::ParsedRootItems;
+public const ROOT_ITEM_CAPACITY: u64 = |parser|::ROOT_ITEM_CAPACITY;
+public data Root = |parser|::Root;
+public data DataDefinition = |declarations|::DataDefinition;
+public data DataField = |declarations|::DataField;
+public data DataMember = |declarations|::DataMember;
+public const EXPRESSION_CAPACITY: u64 = |expressions|::EXPRESSION_CAPACITY;
+public data ExpressionNode = |expressions|::ExpressionNode;
+public data ExpressionTable = |expressions|::ExpressionTable;
+public data StaticSymbolApplication = |expressions|::StaticSymbolApplication;
+public data TableCallExpression = |expressions|::TableCallExpression;
+public data TableStructLiteral = |expressions|::TableStructLiteral;
+public data TableStructLiteralField = |expressions|::TableStructLiteralField;
+
+public machine has_application(
+    application: StaticSymbolApplication
+) -> bool8 {
+    |expressions|::has_application(application)
+}
+
+public const IDENT_KIND_MISSING: u8 = |identifiers|::IDENT_KIND_MISSING;
+public const IDENT_KIND_OWNED: u8 = |identifiers|::IDENT_KIND_OWNED;
+public const IDENT_KIND_SOURCE_BACKED: u8 = |identifiers|::IDENT_KIND_SOURCE_BACKED;
+public data Identifier = |identifiers|::Identifier;
+public data IdentifierTextArena = |identifiers|::IdentifierTextArena;
+
+public machine ident_join_path_with(
+    source: @[u8],
+    arena: @mutable IdentifierTextArena,
+    members: @[Identifier],
+    separator: @[u8]
+) -> Identifier {
+    |identifiers|::ident_join_path_with(source, arena, members, separator)
+}
+
+public machine ident_missing(
+) -> Identifier {
+    |identifiers|::ident_missing()
+}
+
+public machine ident_source_backed(
+    source_gen: u32,
+    source_span: SyntaxSourceSpan
+) -> Identifier {
+    |identifiers|::ident_source_backed(source_gen, source_span)
+}
+
+public data Machine = |machines|::Machine;
+public data MachinePage = |machines|::MachinePage;
+public data ParameterPage = |machines|::ParameterPage;
+public data StateParameterNode = |machines|::StateParameterNode;
+public data TraitDefinition = |machines|::TraitDefinition;
+public data StatementNode = |statements|::StatementNode;
+public const RETAINED_SOURCE_ARENA_INDEX: u32 = |retained|::RETAINED_SOURCE_ARENA_INDEX;
+public data RetainedSourceEntry = |retained|::RetainedSourceEntry;
+public data RetainedSourceHandle = |retained|::RetainedSourceHandle;
+public data TextOwner = |retained|::SyntaxTextOwner;
+
+public machine owner_init(
+    owner: @mutable TextOwner
+)
+    ensures owner.count == 0u64 {
+    |retained|::owner_init(owner)
+}
+
+public machine owner_lookup(
+    owner: @TextOwner,
+    handle: RetainedSourceHandle
+) -> RetainedSourceEntry {
+    |retained|::owner_lookup(owner, handle)
+}
+
+public machine owner_retain(
+    owner: @mutable TextOwner,
+    generation: u32,
+    text_offset: u32,
+    text_len: u32
+) -> RetainedSourceHandle {
+    |retained|::owner_retain(owner, generation, text_offset, text_len)
+}
+
+public data PageHandle = |spans|::PageHandle;
+public data PageHandleSpan = |spans|::PageHandleSpan;
+public data SyntaxSourceSpan = |spans|::SyntaxSourceSpan;
+public data SyntaxSpan = |spans|::SyntaxSpan;
+
+public machine page_handle_span(
+    first: u32,
+    end: u32,
+    generation: u32
+) -> PageHandleSpan {
+    |spans|::page_handle_span(first, end, generation)
+}
+
+public machine same_source_span(
+    left: SyntaxSourceSpan,
+    right: SyntaxSourceSpan
+) -> bool8 {
+    |spans|::same_source_span(left, right)
+}
+
+public data Tables = |trees|::SyntaxTreeTables;
+
+public machine clear(
+    tables: @mutable Tables
+) {
+    |trees|::clear(tables)
+}
+
+public data DomainConstraint = |references|::DomainConstraint;
+public data StaticName = |references|::StaticName;
+public const TYPE_NODE_CAPACITY: u64 = |references|::TYPE_NODE_CAPACITY;
+public data TypeReferenceNode = |references|::TypeReferenceNode;
+public data TypeReferenceTable = |references|::TypeReferenceTable;
+
+public machine insert_reference(
+    table: @mutable TypeReferenceTable,
+    generation: u32,
+    node: TypeReferenceNode
+) -> PageHandle {
+    |references|::insert(table, generation, node)
+}
+
+public machine expressions_of(
+    page: @Declarations
+) -> @ExpressionTable {
+    @page.tables.expressions
+}
+
+public machine single_source(
+    page: @Declarations
+) -> bool8 {
+    page.tables.text.count == 1
+}
+
+public machine generation(
+    page: @Declarations
+) -> u32 {
+    match single_source(page) {
+        true -> page.tables.text.sources[0].generation,
+        false -> 0
+    }
+}
+
+public machine source_length(
+    page: @Declarations
+) -> u64 {
+    match single_source(page) {
+        true -> page.tables.text.sources[0].text_len as u64,
+        false -> 0
+    }
+}
+
+public machine retained_text(
+    page: @Declarations
+) -> @TextOwner {
+    @page.tables.text
+}
+
+public data Coordinates [copy] {
+    source_id: u64;
+    start: u64;
+    end: u64;
+}
+
+public machine coordinates(
+    source: SyntaxSourceSpan
+) -> Coordinates {
+    Coordinates {
+        source_id: source.source_id,
+        start: source.span.start,
+        end: source.span.end
+    }
+}
+
+public data Parameter [copy] {
+    name: Identifier;
+    type_reference: PageHandle;
+    is_const: bool8;
+    is_mutable: bool8;
+    is_erased: bool8;
+}
+
+public machine parameter(
+    node: StateParameterNode
+) -> Parameter {
+    let row: StateParameterNode = node;
+    Parameter {
+        name: row.name,
+        type_reference: row.type_reference,
+        is_const: row.is_const,
+        is_mutable: row.is_mutable,
+        is_erased: row.is_erased
+    }
+}
+
+public machine restricted(
+    node: StateParameterNode
+) -> bool8 {
+    node.is_mutable || node.is_const || node.is_erased
+}
+
+public machine parameters(
+    page: @ParameterPage
+) -> @[StateParameterNode; TYPE_NODE_CAPACITY] {
+    @page.items
+}
+
+public machine parameter_count(
+    page: @ParameterPage
+) -> u64 {
+    page.used as u64
+}

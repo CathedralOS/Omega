@@ -1,3 +1,4 @@
+use {compiler_facade}/source_names.omg;
 // The roster stores Product-wide symbols. Recover each symbol's source
 // page from that same checked Product, both in preflight and at execution.
 use product_pages.omg;
@@ -115,10 +116,10 @@ machine valid_adapter<'a>(
 ) -> bool8 {
     let id: u64 = row.symbol as u64;
     transition {
-        id == 0 || id > product.resolved.machine_name_spans.length -> false,
-        product.resolved.machine_name_spans[id - 1].source_id == binding.source_id ->
+        id == 0 || id > |source_names|::MAX_SYMBOLS -> false,
+        |source_names|::machine_location(@product.resolved, id - 1).source_id == binding.source_id ->
             |frontend|::valid_test_adapter(source, binding, row.requirement, row.symbol, row.adapter, product),
-        _ -> valid_imported_adapter(pages, product.resolved.machine_name_spans[id - 1].source_id, row, product)
+        _ -> valid_imported_adapter(pages, |source_names|::machine_location(@product.resolved, id - 1).source_id, row, product)
     }
 }
 
@@ -171,9 +172,9 @@ public machine publish<'a>(
     let id: u64 = symbol as u64;
     let refused: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
     transition {
-        id == 0 || id > product.resolved.machine_name_spans.length -> refused,
+        id == 0 || id > |source_names|::MAX_SYMBOLS -> refused,
         _ -> {
-            let page: u64 = product.resolved.machine_name_spans[id - 1].source_id;
+            let page: u64 = |source_names|::machine_location(@product.resolved, id - 1).source_id;
             transition {
                 adapter != 0 && page == binding.source_id ->
                     |frontend|::publish_checked_adapter(source, binding, requirement, symbol, adapter, target, product, workspace, output),

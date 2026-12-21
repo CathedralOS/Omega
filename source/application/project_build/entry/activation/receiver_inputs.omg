@@ -24,7 +24,7 @@ use activation/returned_tests.omg as tests;
 use activation/returned_native.omg as native;
 use activation/returned_groups.omg as groups;
 use activation/returned_providers.omg as providers;
-use {checked_program_to_psi}/production/build_requests.omg as source;
+use {compiler_facade}/host_sites.omg;
 use host/installed_requests.omg as installed;
 
 public data Invocation [copy] {
@@ -193,7 +193,7 @@ public machine invoke_compiled_build(
     artifact: @[u8],
     fingerprint: [u8; 32],
     selected: u64,
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     session: @mutable |installed|::Session,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
@@ -234,7 +234,7 @@ machine launch(
     artifact: @[u8],
     fingerprint: [u8; 32],
     selected: u64,
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     session: @mutable |installed|::Session,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
@@ -346,7 +346,7 @@ machine launch(
 // The proof path belongs to the initial receiver, even across helper calls.
 machine advance(
     artifact: @[u8],
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     session: @mutable |installed|::Session,
     step: |engine|::RecordStart,
     summary: |inspection|::ModuleSummary,
@@ -506,7 +506,7 @@ machine retain(
 // It can return a new pause immediately, including the same source site.
 public machine after_query(
     artifact: @[u8],
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     session: @mutable |installed|::Session,
     activation: u64,
     serial: u64,
@@ -524,7 +524,7 @@ public machine after_query(
     let summary: |inspection|::ModuleSummary = vm.waiting.summary;
     let valid: bool8 = serial != 0 && serial == session.query_serial && serial == session.host.last_serial && activation != 0 && activation == session.last_activation
         && activation == session.host.registrations.owner.activation_id && session.host.roots.active && |closed|::digest32_eq(
-        @companion.fingerprint,
+        |host_sites|::fingerprint_bytes(companion),
         @summary.identity.program_fingerprint
     );
     session.query_serial = 0;

@@ -1,15 +1,14 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {compiler_facade}/product_facts.omg;
 use publication_inputs.omg as retained_inputs;
 // The source companion pairs native calls by a one-based preparation
 // row. Runtime tickets are shared with the other Build operations.
 use host/native_requests.omg as adapter;
 use host/native_imports.omg as text;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_types.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {checked_program_to_psi}/production/build_requests.omg as source;
-use {checked_program_to_psi}/production/native_selections.omg as native;
+use {compiler_facade}/host_sites.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/record_requests.omg as requests;
@@ -19,8 +18,8 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 
 public data Declaration [copy] {
     occurrence: u32;
-    selecting_machine: |syntax|::SyntaxSourceSpan;
-    operand: |types|::ProductOperands;
+    selecting_machine: |source_page|::Location;
+    operand: |source_types|::ProductOperands;
 }
 
 public data Selection [copy] {
@@ -28,13 +27,13 @@ public data Selection [copy] {
     declaration: Declaration;
     site: |tickets|::Site;
     storage: u64;
-    locator: |native|::Locator;
+    locator: |host_sites|::Locator;
 }
 
 public data Bindings {
     count: u64;
     owner: |tickets|::Owner;
-    names: |symbols|::NamePool;
+    names: |source_names|::NamePool;
     // Native.index selects the declaration. The Build publication may
     // already be reused when Product scope resolves the retained name.
     selections: [Selection; |tickets|::MAX_BINDING_PAIRS];
@@ -48,21 +47,20 @@ public machine clear(
 ) {
     bindings.count = 0;
     bindings.owner = |tickets|::Owner { .. };
-    bindings.names.count = 0;
-    bindings.names.byte_len = 0;
+    |source_names|::clear_names(@mutable bindings.names);
     bindings.pool.used = 0;
 }
 
 machine retain(
-    request: |source|::Request,
-    original: @|facts|::NamePool,
-    names: @mutable |symbols|::NamePool
+    request: |host_sites|::Request,
+    original: @|product_facts|::NamePool,
+    names: @mutable |source_names|::NamePool
 ) -> Declaration {
     transition request {
-        |source|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
-            let path: @[u8] = |facts|::path(original, operand.subject.name);
-            mutable saved: |types|::ProductOperands = |retained_inputs|::operands(operand);
-            saved.subject.name = |symbols|::intern_name(names, path);
+        |host_sites|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
+            let path: @[u8] = |product_facts|::path(original, operand.subject.name);
+            mutable saved: |source_types|::ProductOperands = |retained_inputs|::operands(operand);
+            saved.subject.name = |source_names|::intern_name(names, path);
             Declaration {
                 occurrence: occurrence,
                 selecting_machine: |retained_inputs|::origin(selecting_machine),
@@ -74,7 +72,7 @@ machine retain(
 }
 
 machine site(
-    row: |source|::Call
+    row: |host_sites|::Call
 ) -> |tickets|::Site {
     |tickets|::Site {
         machine_id: row.machine_id,
@@ -89,20 +87,23 @@ machine site(
 public machine dormant(
     bindings: @mutable Bindings,
     host: @mutable |tickets|::Activation,
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     invocation: u64,
     root: u64,
     receiver: u64
 ) -> bool8 {
-    let count: u64 = companion.count;
+    let count: u64 = |host_sites|::call_count(companion);
     transition {
-        count > companion.calls.length || companion.refused || bindings.count != 0 || host.active || host.returned -> false,
-        !has_native(@companion.calls[..count], 0) -> true,
+        count > |host_sites|::calls(companion).length || |host_sites|::refused(companion) || bindings.count != 0 || host.active || host.returned -> false,
+        !has_native(@|host_sites|::calls(companion)[..count], 0) -> true,
         root == 0 || receiver == 0 || invocation == 0 -> false,
         _ -> {
             |tickets|::begin(
                 host,
-                |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint },
+                |tickets|::Owner {
+                    invocation: invocation,
+                    fingerprint: |host_sites|::fingerprint(companion)
+                },
                 |tickets|::Receiver { root: root, record_type: receiver }
             );
             install(bindings, host, companion)
@@ -110,14 +111,14 @@ public machine dormant(
     }
 
     machine has_native(
-        calls: @[|source|::Call],
+        calls: @[|host_sites|::Call],
         index: u64
     ) -> bool8
         requires index <= calls.length
         terminates by calls.length - index {
         transition {
             index == calls.length -> false,
-            calls[index].request in |source|::Request::PrepareNative || calls[index].request in |source|::Request::CommitNative -> true,
+            calls[index].request in |host_sites|::Request::PrepareNative || calls[index].request in |host_sites|::Request::CommitNative -> true,
             _ -> has_native(calls, index + 1)
         }
     }
@@ -126,15 +127,16 @@ public machine dormant(
 public machine install(
     bindings: @mutable Bindings,
     host: @mutable |tickets|::Activation,
-    companion: @|source|::Companions
+    companion: @|host_sites|::Sites
 ) -> bool8 {
     let prior: u64 = host.count;
     transition {
-        !host.active || host.native_sites != 0 || host.issued != 0 || companion.refused || companion.count > companion.calls.length -> false,
-        !|closed|::digest32_eq(@host.owner.fingerprint, @companion.fingerprint) -> false,
+        !host.active || host.native_sites != 0 || host.issued != 0 || |host_sites|::refused(companion) || |host_sites|::call_count(companion) > |host_sites|::calls(companion).length ->
+            false,
+        !|closed|::digest32_eq(@host.owner.fingerprint, |host_sites|::fingerprint_bytes(companion)) -> false,
         _ -> {
             clear(bindings);
-            transition collect(bindings, host, companion, 0, 0) {
+            transition collect(bindings, host, companion, |host_sites|::call_count(companion), 0, 0) {
                 false -> {
                     // Discard this suffix without losing earlier service or root pairs.
                     |tickets|::discard_unissued_pairs(host, prior);
@@ -154,19 +156,20 @@ public machine install(
     machine collect(
         bindings: @mutable Bindings,
         host: @mutable |tickets|::Activation,
-        companion: @|source|::Companions,
+        companion: @|host_sites|::Sites,
+        count: u64,
         index: u64,
         prepared: u64
     ) -> bool8
-        requires index <= companion.count
-        terminates by companion.count - index {
+        requires index <= count
+        terminates by count - index {
         transition {
-            index == companion.count -> prepared == host.native_sites,
-            index >= companion.calls.length -> false,
+            index == count -> prepared == host.native_sites,
+            index >= |host_sites|::calls(companion).length -> false,
             _ -> {
-                let row: |source|::Call = companion.calls[index];
+                let row: |host_sites|::Call = |host_sites|::calls(companion)[index];
                 transition row.request {
-                    |source|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
+                    |host_sites|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
                         transition {
                             occurrence == 0 || prepared >= bindings.selections.length || operand.provider.name != 0 -> false,
                             selecting_machine.source_id != operand.source_span.source_id || selecting_machine.span.start >= selecting_machine.span.end -> false,
@@ -174,21 +177,21 @@ public machine install(
                                 false,
                             operand.source_span.span.end >= operand.subject.written.start || operand.subject.written.start >= operand.subject.written.end ->
                                 false,
-                            |facts|::path(@companion.native_names, operand.subject.name).length == 0 -> false,
-                            _ -> collect(bindings, host, companion, index + 1, prepared + 1)
+                            |product_facts|::path(|host_sites|::native_names(companion), operand.subject.name).length == 0 -> false,
+                            _ -> collect(bindings, host, companion, count, index + 1, prepared + 1)
                         }
                     },
-                    |source|::Request::CommitNative { occurrence, preparation, storage, locator } -> {
+                    |host_sites|::Request::CommitNative { occurrence, preparation, storage, locator } -> {
                         let slot: u64 = host.native_sites;
                         transition {
-                            preparation == 0 || preparation > index || preparation > companion.calls.length || storage == 0 -> false,
-                            slot >= bindings.selections.length || locator in |native|::Locator::Invalid -> false,
+                            preparation == 0 || preparation > index || preparation > |host_sites|::calls(companion).length || storage == 0 -> false,
+                            slot >= bindings.selections.length || locator in |host_sites|::Locator::Invalid -> false,
                             _ -> {
-                                let earlier: |source|::Call = companion.calls[preparation - 1];
-                                let declaration: Declaration = retain(earlier.request, @companion.native_names, @mutable bindings.names);
+                                let earlier: |host_sites|::Call = |host_sites|::calls(companion)[preparation - 1];
+                                let declaration: Declaration = retain(earlier.request, |host_sites|::native_names(companion), @mutable bindings.names);
                                 let kind: u8 = match locator {
-                                    |native|::Locator::FunctionField -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
-                                    |native|::Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
+                                    |host_sites|::Locator::FunctionField -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
+                                    |host_sites|::Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
                                     _ -> |vocabulary|::EXT_BIND_FOREIGN
                                 };
                                 transition {
@@ -202,13 +205,13 @@ public machine install(
                                             storage: storage,
                                             locator: locator
                                         };
-                                        collect(bindings, host, companion, index + 1, prepared)
+                                        collect(bindings, host, companion, count, index + 1, prepared)
                                     }
                                 }
                             }
                         }
                     },
-                    _ -> collect(bindings, host, companion, index + 1, prepared)
+                    _ -> collect(bindings, host, companion, count, index + 1, prepared)
                 }
             }
         }

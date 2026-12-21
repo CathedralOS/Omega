@@ -16,9 +16,8 @@ use {build_entry}/product/product_imports.omg as imports;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {symbol_table}/source_selection.omg as selected;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_names.omg;
 use {source_admission}/custody.omg;
 
 public data Request [copy] {
@@ -30,7 +29,7 @@ public machine request(
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
     execution: @|activation|::InterpreterWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @|sources|::Workspace,
     slabs: @|page_slabs|::PageSlabs,
     output: @mutable |authored|::EntryImports
@@ -54,7 +53,7 @@ public machine request(
 machine locate(
     call: |queries|::Selection,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @|sources|::Workspace,
     slabs: @|page_slabs|::PageSlabs,
     output: @mutable |authored|::EntryImports
@@ -67,7 +66,7 @@ machine locate(
 machine locate_in_slabs(
     call: |queries|::Selection,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @|sources|::Workspace,
     additional: @[|batch|::ParsedSource],
     typed_pages: @[|typing|::TypedPage],
@@ -81,10 +80,10 @@ machine locate_in_slabs(
             let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
             transition {
                 id >= count || count > inputs.files.length || !owner.present || |batch|::block_count(count) > typed_pages.length -> Request::Refused,
-                inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != count -> Request::Refused,
+                inputs.selection.kind != |source_names|::SEL_EXPLICIT || inputs.selection.flag_len != count -> Request::Refused,
                 id >= inputs.selection.flags.length || !inputs.selection.flags[id] -> Request::Refused,
                 owner.source_id != id -> Request::Refused,
-                owner.module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
+                owner.module_scope == |source_names|::SYMBOL_NONE -> Request::Refused,
                 id == 0 ->
                     from_page(call, serial, id, publication, roots, @inputs.files[id], @inputs.pool[..], inputs.prepared.byte_count, owner.generation, output),
                 !|packed|::read(additional, id - 1, @mutable restored.parsed) -> Request::Refused,
@@ -111,7 +110,7 @@ machine from_page(
     serial: u64,
     id: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     file: @|custody|::SourceFile,
     pool: @[u8],
     used: u64,
@@ -126,8 +125,8 @@ machine from_page(
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
             Request::Refused,
         used > pool.length || start > used || length > used - start -> Request::Refused,
-        generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation -> Request::Refused,
-        (roots.tables.text.sources[0].text_len as u64) != length || count > roots.imports.length || members > roots.members.length -> Request::Refused,
+        generation == 0 || !|source_page|::single_source(roots) || |source_page|::generation(roots) != generation -> Request::Refused,
+        (|source_page|::source_length(roots)) != length || count > roots.imports.length || members > roots.members.length -> Request::Refused,
         _ -> {
             transition |lookup|::project(
                     call,

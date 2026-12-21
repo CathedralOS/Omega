@@ -9,14 +9,13 @@ use {wire}/record_views.omg as views;
 use product/declarations/provider_declarations.omg as providers;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_types.omg;
 use product/product_imports.omg as product;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs}/package_construction.omg as bytes;
 use {compiler_facade}/source_imports.omg as imports;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_names.omg;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 
@@ -41,18 +40,18 @@ machine check(
 machine span(
     start: u64,
     end: u64
-) -> |rel|::SyntaxSourceSpan {
-    |rel|::SyntaxSourceSpan {
+) -> |source_page|::SyntaxSourceSpan {
+    |source_page|::SyntaxSourceSpan {
         source_id: 0,
-        span: |rel|::SyntaxSpan { start: start, end: end }
+        span: |source_page|::SyntaxSpan { start: start, end: end }
     }
 }
 
 machine name(
     start: u64,
     end: u64
-) -> |ids|::Identifier {
-    |ids|::ident_source_backed(1, span(start, end))
+) -> |source_page|::Identifier {
+    |source_page|::ident_source_backed(1, span(start, end))
 }
 
 public machine test_only_the_executed_alias_selects_a_deferred_local_file()
@@ -62,12 +61,12 @@ public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     mutable roots: |executed|::Executed;
     mutable output: |authored|::EntryImports;
     output.package_count = 1;
-    mutable members: [|ids|::Identifier; 3] = [name(4, 7), name(17, 20), name(21, 25)];
+    mutable members: [|source_page|::Identifier; 3] = [name(4, 7), name(17, 20), name(21, 25)];
     mutable items: [|imports|::Row; 2];
     items[0] = |imports|::declared(|imports|::local_root(), 0, 1, 1, name(4, 7), span(0, 11));
     items[1] = |imports|::declared(|imports|::local_root(), 1, 3, 1, name(33, 36), span(13, 36));
-    let slot: u32 = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::ProgramEntry");
-    let implementation: u32 = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    let slot: u32 = |source_names|::intern_name(@mutable roots.names, "linux_x86_64::ProgramEntry");
+    let implementation: u32 = |source_names|::intern_name(@mutable roots.names, "|app|::main");
     roots.rows[0] = |tickets|::Request {
         source_id: 0,
         start: 38,
@@ -82,17 +81,17 @@ public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     check(output.used == 12 && |bytes|::bytes_equal(@output.paths[..12], "src/main.omg"));
     roots.count = 2;
     roots.rows[1] = roots.rows[0];
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::start");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::start");
     check(|product|::select_local(source, 0, 1, @items[..], @members[..], @roots, @mutable output) in |product|::Selection::Local);
     check(output.count == 2 && output.local_count == 1 && output.edges[1].ordinal == 1);
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|old|::other");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|old|::other");
     check(|product|::select_local(source, 0, 1, @items[..], @members[..], @roots, @mutable output) in |product|::Selection::Local);
     check(output.count == 2 && output.local_count == 2 && output.edges[0].ordinal == 1 && output.edges[1].ordinal == 0);
     check(output.used == 19 && |bytes|::bytes_equal(@output.paths[12..19], "old.omg"));
     roots.rows[1].source_id = 1;
     refused(source, @items[..], @members[..], @roots, @mutable output);
     roots.rows[1] = roots.rows[0];
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|absent|::other");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|absent|::other");
     refused(source, @items[..], @members[..], @roots, @mutable output);
     roots.count = 1;
     roots.rows[0].source_id = 9;
@@ -109,9 +108,9 @@ public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     items[1] = |imports|::declared(|imports|::local_root(), 1, 4, 1, name(33, 36), span(13, 36));
     refused(source, @items[..], @members[..], @roots, @mutable output);
     items[1] = |imports|::declared(|imports|::local_root(), 1, 3, 1, name(33, 36), span(13, 36));
-    roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::");
+    roots.rows[0].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::");
     refused(source, @items[..], @members[..], @roots, @mutable output);
-    roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|old|::entry");
+    roots.rows[0].implementation = |source_names|::intern_name(@mutable roots.names, "|old|::entry");
     check(|product|::select_local(source, 0, 1, @items[..], @members[..], @roots, @mutable output) in |product|::Selection::Local);
     check(|bytes|::bytes_equal(|product|::selected_path(@output), "old.omg"));
     roots.count = 0;
@@ -121,7 +120,7 @@ public machine test_only_the_executed_alias_selects_a_deferred_local_file()
 machine refused(
     source: @[u8],
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     roots: @|executed|::Executed,
     output: @mutable |authored|::EntryImports
 )
@@ -134,18 +133,18 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     satisfies ProductImportTests::run
     crashes? Trap {
     let source: @[u8] = "use old.omg; use src/main.omg as app; |reflect|::parameter(|app|::Ops::run::this)";
-    mutable names: |symbols|::NamePool;
+    mutable names: |source_names|::NamePool;
     mutable output: |authored|::EntryImports;
     output.entry_length = 3;
     output.package_count = 1;
-    mutable members: [|ids|::Identifier; 3] = [name(4, 7), name(17, 20), name(21, 25)];
+    mutable members: [|source_page|::Identifier; 3] = [name(4, 7), name(17, 20), name(21, 25)];
     mutable items: [|imports|::Row; 2];
     items[0] = |imports|::declared(|imports|::local_root(), 0, 1, 1, name(4, 7), span(0, 11));
     items[1] = |imports|::declared(|imports|::local_root(), 1, 3, 1, name(33, 36), span(13, 36));
-    mutable operand: |types|::ProductOperands;
-    operand.source_span = span(38, 58);
-    operand.subject.name = |symbols|::intern_name(@mutable names, "|app|::Ops::run::this");
-    operand.subject.written = |rel|::SyntaxSpan { start: 59, end: 80 };
+    mutable operand: |source_types|::ProductOperands;
+    operand.source_span = |source_page|::location(span(38, 58));
+    operand.subject.name = |source_names|::intern_name(@mutable names, "|app|::Ops::run::this");
+    operand.subject.written = |source_page|::ByteRange { start: 59, end: 80 };
     let selected: |product|::Selection = |product|::select_query(
         source,
         0,
@@ -212,10 +211,10 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     check(|product|::select_query(source, 0, 2, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
     operand.subject.applied = true;
     let applied: @[u8] = "use old.omg; use src/main.omg as app; Build::bind_native::<|app|::Ops::run < |app|::Work::call >>(builder, target, locator);";
-    mutable binding: |types|::ProductOperands = operand;
-    binding.subject.name = |symbols|::intern_name(@mutable names, "|app|::Ops::run");
-    binding.source_span = span(38, 56);
-    binding.subject.written = |rel|::SyntaxSpan { start: 59, end: 96 };
+    mutable binding: |source_types|::ProductOperands = operand;
+    binding.subject.name = |source_names|::intern_name(@mutable names, "|app|::Ops::run");
+    binding.source_span = |source_page|::location(span(38, 56));
+    binding.subject.written = |source_page|::ByteRange { start: 59, end: 96 };
     let path: @[u8] = |product|::requirement_path(applied, binding.subject, @names);
     check(|bytes|::bytes_equal(|product|::member(path, "app"), "Ops::run"));
     binding.subject.applied = false;
@@ -232,7 +231,7 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     binding.subject.written.end = 95;
     check(|product|::select_requirement(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output) in |product|::Selection::Refused);
     binding.subject.written.end = 96;
-    binding.subject.name = |symbols|::intern_name(@mutable names, "|old|::Ops::run");
+    binding.subject.name = |source_names|::intern_name(@mutable names, "|old|::Ops::run");
     check(|product|::select_requirement(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
     check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
@@ -240,7 +239,7 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     items[1] = |imports|::declared(name(17, 20), 1, 3, 1, name(33, 36), span(13, 36));
     check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
     items[1] = |imports|::declared(|imports|::local_root(), 1, 3, 1, name(33, 36), span(13, 36));
-    operand.subject.name = |symbols|::intern_name(@mutable names, "|old|::Ops::run::this");
+    operand.subject.name = |source_names|::intern_name(@mutable names, "|old|::Ops::run::this");
     check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
 }
@@ -250,7 +249,7 @@ public machine test_child_uses_installed_path_from_the_issuing_import()
     crashes? Trap {
     let source: @[u8] = "use old.omg; use {omega}/language/core/process/process_exit.omg as proc;";
     mutable output: |authored|::EntryImports;
-    let members: [|ids|::Identifier; 5] = [
+    let members: [|source_page|::Identifier; 5] = [
         name(4, 7),
         name(25, 33),
         name(34, 38),
@@ -286,7 +285,7 @@ public machine test_service_import_belongs_to_the_returning_build()
     satisfies ProductImportTests::run
     crashes? Trap {
     let source: @[u8] = "use {sys}/clock.omg as s;";
-    let members: [|ids|::Identifier; 1] = [name(10, 15)];
+    let members: [|source_page|::Identifier; 1] = [name(10, 15)];
     mutable items: [|imports|::Row; 1];
     items[0] = |imports|::declared(name(5, 8), 0, 1, 1, name(23, 24), span(0, 24));
     mutable closure: |packages|::Closure;

@@ -6,6 +6,7 @@
 // edits (`--check`, exit 1) or calls commit.omg to check the disk version and write.
 // All large buffers live in OS virtual memory (`VirtualMemoryHost`).
 
+use {compiler_facade}/product_code.omg;
 use arguments/build_inputs.omg as capture;
 use arguments/invocation.omg as args;
 use commands/rewrite/commit.omg;
@@ -748,7 +749,7 @@ machine stage_product(
                                             },
                                         _ -> {
                                             // Retain the other captures, but force a fresh parse and check of the edited Product.
-                                            ws.bound.checked.verdict.admitted = false;
+                                            |product_code|::invalidate(@mutable ws.bound.checked.verdict);
                                             StagedProduct::Changed {
                                                 name_start: name_start,
                                                 end: end,

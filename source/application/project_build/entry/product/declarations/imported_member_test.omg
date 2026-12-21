@@ -1,4 +1,4 @@
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use product/declarations/imported_member.omg as imported;
 use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg as bindings;
 use {build_evaluation_result}/executed_bindings.omg as executed;
@@ -10,17 +10,17 @@ use {omega_source_text}/source_text.omg;
 
 public trait ImportedMemberTests {
     machine run(
-        product: @mutable |symbols|::ResolvedSyntaxSideTable
+        product: @mutable |source_names|::Declarations
     )
         crashes? Trap;
 }
 
-public data MemberTest = machine(product: @mutable |symbols|::ResolvedSyntaxSideTable) crashes? Trap;
+public data MemberTest = machine(product: @mutable |source_names|::Declarations) crashes? Trap;
 
 public machine with_product<const Test: MemberTest>()
     crashes? Trap {
-    mutable product: |symbols|::ResolvedSyntaxSideTable;
-    |symbols|::init_side_table(@mutable product);
+    mutable product: |source_names|::Declarations;
+    |source_names|::initialize(@mutable product);
     Test(@mutable product);
 }
 
@@ -38,15 +38,15 @@ machine check(
 }
 
 machine declare(
-    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    product: @mutable |source_names|::Declarations,
     name: @[u8],
     source: u64,
     parent: u32
 ) -> u32
     crashes? Trap {
-    let id: u32 = |symbols|::intern_name(@mutable product.names, name);
-    let symbol: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MACHINE, parent, id, false, 0, 8, 8 +| name.length);
-    check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS);
+    let id: u32 = |source_names|::intern_name(@mutable product.names, name);
+    let symbol: u32 = |source_names|::insert_symbol(product, |source_names|::KIND_MACHINE, parent, id, false, 0, 8, 8 +| name.length);
+    check(symbol > 0 && (symbol as u64) <= |source_names|::MAX_SYMBOLS);
     let i: u64 = (symbol - 1) as u64;
     product.machine_name_spans[i].source_id = source;
     product.machine_name_spans[i].span.start = 8;
@@ -70,8 +70,8 @@ machine plan(
     roots: @mutable |executed|::Executed,
     member: @[u8]
 ) {
-    let slot: u32 = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::ProgramEntry");
-    let implementation: u32 = |symbols|::intern_name(@mutable roots.names, member);
+    let slot: u32 = |source_names|::intern_name(@mutable roots.names, "linux_x86_64::ProgramEntry");
+    let implementation: u32 = |source_names|::intern_name(@mutable roots.names, member);
     roots.rows[0] = |tickets|::Request {
         source_id: 0,
         start: 8,
@@ -89,7 +89,7 @@ public machine pages(
     let page: |imported|::Page = |imported|::Page {
         file: $member,
         alias: |custody|::TextSpan { start: 0, len: length },
-        scope: |symbols|::ROOT_SYMBOL
+        scope: |source_names|::ROOT_SYMBOL
     };
     [page, page, page]
 }
@@ -98,7 +98,7 @@ machine collect(
     roots: @|executed|::Executed,
     build_file: @|custody|::SourceFile,
     member: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     missing: @mutable |imported|::MissingMember,
     output: @mutable |bindings|::AdmittedRootBindingTable
 ) -> u8 {
@@ -107,15 +107,15 @@ machine collect(
 }
 
 public machine test_only_the_selected_local_product_supplies_the_executed_roots(
-    product: @mutable |symbols|::ResolvedSyntaxSideTable
+    product: @mutable |source_names|::Declarations
 )
     satisfies ImportedMemberTests::run
     crashes? Trap {
-    let main: u32 = declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
+    let main: u32 = declare(product, "main", 0, |source_names|::ROOT_SYMBOL);
     _ = declare(product, "start", 0, main);
-    _ = declare(product, "start", 8, |symbols|::ROOT_SYMBOL);
-    let wanted: u32 = declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
-    _ = declare(product, "start", 9, |symbols|::ROOT_SYMBOL);
+    _ = declare(product, "start", 8, |source_names|::ROOT_SYMBOL);
+    let wanted: u32 = declare(product, "start", 0, |source_names|::ROOT_SYMBOL);
+    _ = declare(product, "start", 9, |source_names|::ROOT_SYMBOL);
     mutable roots: |executed|::Executed;
     plan(@mutable roots, "|app|::start");
     let build_file: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_BUILD);
@@ -123,8 +123,8 @@ public machine test_only_the_selected_local_product_supplies_the_executed_roots(
     mutable missing: |imported|::MissingMember;
     mutable result: |bindings|::AdmittedRootBindingTable;
     roots.rows[1] = roots.rows[0];
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[1].slot = |source_names|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::main");
     roots.count = 2;
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_OK);
     check(result.count == 2 && result.rows[0].implementation_symbol_id == (wanted as u64) && result.rows[1].implementation_symbol_id == (main as u64));
@@ -136,24 +136,24 @@ public machine test_only_the_selected_local_product_supplies_the_executed_roots(
     member.source_id = |source_text|::source_id_new(7);
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
     member.source_id = |source_text|::source_id_new(0);
-    _ = declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
+    _ = declare(product, "start", 0, |source_names|::ROOT_SYMBOL);
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_AMBIGUOUS);
     check(result.count == 0);
 }
 
 public machine test_equal_names_bind_to_their_own_entry_modules(
-    product: @mutable |symbols|::ResolvedSyntaxSideTable
+    product: @mutable |source_names|::Declarations
 )
     satisfies ImportedMemberTests::run
     crashes? Trap {
-    let primary: u32 = declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
-    let scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
+    let primary: u32 = declare(product, "start", 0, |source_names|::ROOT_SYMBOL);
+    let scope: u32 = |source_names|::insert_symbol(product, |source_names|::KIND_MODULE, |source_names|::ROOT_SYMBOL, 0, false, 0, 0, 0);
     let secondary: u32 = declare(product, "start", 1, scope);
     mutable roots: |executed|::Executed;
     plan(@mutable roots, "|app|::start");
     roots.rows[1] = roots.rows[0];
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|alt|::start");
+    roots.rows[1].slot = |source_names|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|alt|::start");
     roots.count = 2;
     let author: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_BUILD);
     let member: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_PRODUCT);
@@ -165,22 +165,22 @@ public machine test_equal_names_bind_to_their_own_entry_modules(
     mutable result: |bindings|::AdmittedRootBindingTable;
     check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_OK);
     check(result.count == 2 && result.rows[0].implementation_symbol_id == (primary as u64) && result.rows[1].implementation_symbol_id == (secondary as u64));
-    _ = declare(product, "other", 0, |symbols|::ROOT_SYMBOL);
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|alt|::other");
+    _ = declare(product, "other", 0, |source_names|::ROOT_SYMBOL);
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|alt|::other");
     check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     check(missing.index == 1 && result.count == 0);
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|alt|::start");
-    bound[1].scope = |symbols|::ROOT_SYMBOL;
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|alt|::start");
+    bound[1].scope = |source_names|::ROOT_SYMBOL;
     check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
     check(result.count == 0);
 }
 
 public machine test_foreign_or_missing_paths_never_fall_back_to_main(
-    product: @mutable |symbols|::ResolvedSyntaxSideTable
+    product: @mutable |source_names|::Declarations
 )
     satisfies ImportedMemberTests::run
     crashes? Trap {
-    _ = declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
+    _ = declare(product, "main", 0, |source_names|::ROOT_SYMBOL);
     mutable roots: |executed|::Executed;
     mutable build_file: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_BUILD);
     mutable member: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_PRODUCT);
@@ -189,18 +189,18 @@ public machine test_foreign_or_missing_paths_never_fall_back_to_main(
     plan(@mutable roots, "|app|::absent");
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     check(missing.index == 0 && result.count == 0);
-    _ = |symbols|::intern_name(@mutable product.names, "absent");
+    _ = |source_names|::intern_name(@mutable product.names, "absent");
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     check(missing.index == 0 && result.count == 0);
     // The first spelling is interned for a non-machine. A second,
     // unknown spelling cannot replace its occurrence in the diagnostic.
     roots.rows[1] = roots.rows[0];
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::unknown");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::unknown");
     roots.count = 2;
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     check(missing.index == 0 && result.count == 0);
     roots.rows[2] = roots.rows[1];
-    roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[0].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::main");
     roots.rows[1] = roots.rows[0];
     roots.count = 3;
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
@@ -211,7 +211,7 @@ public machine test_foreign_or_missing_paths_never_fall_back_to_main(
     plan(@mutable roots, "main");
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     plan(@mutable roots, "|app|::main");
-    roots.rows[0].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::Other");
+    roots.rows[0].slot = |source_names|::intern_name(@mutable roots.names, "linux_x86_64::Other");
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_SLOT_MISMATCH);
     plan(@mutable roots, "|app|::main");
     build_file.source_id.index = 2;

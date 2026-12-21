@@ -1,7 +1,7 @@
 use host/query_product.omg as named;
 use host/installed_requests.omg as installed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {checked_program_to_psi}/production/build_requests.omg as companion;
+use {compiler_facade}/host_sites.omg;
 use {source_admission}/custody.omg;
 use {omega_interpreter}/engine.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as tables;
@@ -287,7 +287,7 @@ machine exercise(
     semantic: @[u8],
     ids: @[|prefix|::IdentitySlot],
     tables: @|tables|::ModuleCatalogTables,
-    publication: @|companion|::Companions,
+    publication: @|host_sites|::Sites,
     session: @mutable |installed|::Session,
     vm: @mutable |storage|::InterpreterState,
     root: u64

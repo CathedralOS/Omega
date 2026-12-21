@@ -1,8 +1,7 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {compiler_facade}/product_facts.omg;
 // Merge the source pair into the interpreter's single ordered list. Keep
 // the original row order for registration occurrences in the activation.
-use {checked_program_to_psi}/production/group_bindings.omg as groups;
-use {checked_program_to_psi}/production/build_requests.omg as source;
+use {compiler_facade}/host_sites.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
@@ -12,7 +11,7 @@ use host/binding_sites.omg as bindings;
 use host/group_requests.omg as adapter;
 
 machine collect(
-    rows: @|groups|::Bindings,
+    rows: @|host_sites|::GroupBindings,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -24,13 +23,13 @@ machine collect(
         index == rows.count -> true,
         calls.length - count < 2 -> false,
         _ -> {
-            let row: |groups|::Binding = rows.rows[index];
+            let row: |host_sites|::GroupBinding = rows.rows[index];
             transition {
                 row.prepare.machine_id != row.registration.machine_id || row.prepare.operation_id >= row.registration.operation_id || row.prepare.boundary_id == row.registration.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
-                |facts|::path(@rows.names, row.request.subject.name).length == 0 -> false,
-                row.request.provider.name != 0 && |facts|::path(@rows.names, row.request.provider.name).length == 0 -> false,
+                |product_facts|::path(@rows.names, row.request.subject.name).length == 0 -> false,
+                row.request.provider.name != 0 && |product_facts|::path(@rows.names, row.request.provider.name).length == 0 -> false,
                 !|bindings|::insert(calls, row.prepare, count) || !|bindings|::insert(calls, row.registration, count +| 1) -> false,
                 _ -> collect(rows, calls, count +| 2, index + 1)
             }
@@ -40,7 +39,7 @@ machine collect(
 
 machine install(
     host: @mutable |tickets|::Activation,
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     semantic: @[u8],
@@ -49,14 +48,14 @@ machine install(
     let types: u64 = summary.counts.structural_type_count;
     let declarations: u64 = summary.counts.boundary_machine_count;
     transition {
-        companion.groups.count == 0 -> true,
+        |host_sites|::group_count(companion) == 0 -> true,
         types > tables.structural_types.length || declarations > tables.boundary_machines.length -> false,
         _ -> |adapter|::install(host, companion, summary, semantic, names, @tables.structural_types[..types], @tables.boundary_machines[..declarations])
     }
 }
 
 machine contains(
-    rows: @[|groups|::Binding],
+    rows: @[|host_sites|::GroupBinding],
     site: |requests|::Site,
     index: u64
 ) -> bool8

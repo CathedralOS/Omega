@@ -1,0 +1,32 @@
+use {compiler_source_to_psi}/driver/source_batch/source_messages.omg as driver;
+
+public machine resolve_refusal_label(
+    kind: u8
+) -> @[u8] {
+    |driver|::resolve_refusal_label(kind)
+}
+
+public machine source_check_error(
+    outcome: |driver|::Outcome
+) -> @[u8] {
+    |driver|::source_check_error(outcome)
+}
+
+public machine build_preparation_error(
+    kind: u8,
+    installed: bool8
+) -> @[u8] {
+    |driver|::build_preparation_error(kind, installed)
+}
+
+public machine build_lowering_error(
+    kind: u8
+) -> @[u8] {
+    |driver|::build_lowering_error(kind)
+}
+
+public machine build_verification_error(
+    kind: u8
+) -> @[u8] {
+    |driver|::build_verification_error(kind)
+}

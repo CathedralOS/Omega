@@ -6,7 +6,7 @@ use {build_entry}/host/package_closure.omg as packages;
 use {build_entry}/host/bundled_entry.omg as entered;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {build_entry}/build_entry.omg as entry;
-use {syntax_trees_text}/expressions/values.omg;
+use {compiler_facade}/source_page.omg;
 use {cli_options}/subcommands.omg as tokens;
 use {compiler_facade}/source_declarations.omg;
 use arguments/build_inputs.omg as capture;
@@ -21,11 +21,10 @@ use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
 use {pm_bundled_build_store}/member.omg;
 use {omega_source}/source.omg as text;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_types.omg;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 // The command owns the original parse (source 0, generation 1). Only the
 // additional selected files need fresh syntax pages. Keep the full selection
 // intact for name resolution and checking.
@@ -36,7 +35,6 @@ use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as sources;
 
 const FILE_CAPACITY: u64 = 1 + |prelude|::FILE_CAPACITY;
 
@@ -89,7 +87,7 @@ public data Workspace {
     source_length: u64;
     retained: u64;
     files: [|custody|::SourceFile; FILE_CAPACITY];
-    selection: |sources|::SourceSelection;
+    selection: |source_names|::SourceSelection;
     prepared: |prelude|::PreparedSources;
     entry_binding: |resolver|::ResolvedPage;
 }
@@ -437,7 +435,7 @@ public machine retain_snapshot<'stage, 'library>(
 // child. Retain the import of each newly returned service before then.
 public machine capture_services(
     inputs: @Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     graph: @mutable |packages|::Closure,
     first: u64
 ) -> bool8 {
@@ -1240,7 +1238,7 @@ public machine page_imports<'stage, 'library>(
     requires index <= |authored|::IMPORT_CAPACITY
     terminates by |authored|::IMPORT_CAPACITY - index {
     let product: bool8 = !(origin in Origin::Build);
-    let roots: @|parser|::ParsedRootItems = @page.roots;
+    let roots: @|source_page|::Declarations = @page.roots;
     transition |source_declarations|::page_import(page, source_id, generation, index, product, imports.capture_only) {
         |source_declarations|::Import::End -> true,
         |source_declarations|::Import::Invalid -> false,
@@ -1311,15 +1309,22 @@ machine scan_literals(
     future: @mutable Reservations,
     index: u64
 ) -> bool8
-    requires index <= |values|::EXPRESSION_CAPACITY
-    terminates by |values|::EXPRESSION_CAPACITY - index {
+    requires index <= |source_page|::EXPRESSION_CAPACITY
+    terminates by |source_page|::EXPRESSION_CAPACITY - index {
     let used: u64 = |literals|::literal_extent(parsed);
     transition {
         index == parsed.roots.tables.expressions.count -> true,
-        index >= |values|::EXPRESSION_CAPACITY || index >= parsed.roots.tables.expressions.nodes.length || !|literals|::valid_literal(parsed, 0, used) -> false,
+        index >= |source_page|::EXPRESSION_CAPACITY || index >= parsed.roots.tables.expressions.nodes.length || !|literals|::valid_literal(parsed, 0, used) ->
+            false,
         _ -> {
             let decoded: @[u8] = |literals|::literal(parsed, 0, used);
-            let literal: |entry|::SuccessorLiteral = |entry|::successor_literal(source, decoded, @parsed.roots.tables.expressions, generation, index);
+            let literal: |entry|::SuccessorLiteral = |entry|::successor_literal(
+                source,
+                decoded,
+                |source_page|::expressions_of(@parsed.roots),
+                generation,
+                index
+            );
             let ok: bool8 = match literal {
                 |entry|::SuccessorLiteral::Absent -> true,
                 |entry|::SuccessorLiteral::Present { start, end } -> {
@@ -1477,7 +1482,7 @@ machine scan_successor(
 }
 
 machine select_range(
-    selection: @mutable |sources|::SourceSelection,
+    selection: @mutable |source_names|::SourceSelection,
     first: u64,
     end: u64,
     index: u64
@@ -1499,7 +1504,7 @@ machine select_range(
 public machine parse_supplied(
     workspace: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
-    selection: @|sources|::SourceSelection,
+    selection: @|source_names|::SourceSelection,
     prepared: @mutable |prelude|::PreparedSources
 ) -> |batch|::BatchResult
     crashes? Trap {
@@ -1508,7 +1513,7 @@ public machine parse_supplied(
     let used: u64 = prepared.byte_count;
     transition {
         workspace.captured.product || first == 0 || first > end || workspace.prepared.byte_count > used -> |batch|::BatchResult::InvalidSource,
-        selection.kind != |sources|::SEL_EXPLICIT || selection.flag_len != end -> |batch|::BatchResult::InvalidSource,
+        selection.kind != |source_names|::SEL_EXPLICIT || selection.flag_len != end -> |batch|::BatchResult::InvalidSource,
         _ -> {
             let parsed: |batch|::BatchResult = parse_range(workspace, slabs, first, end, used);
             transition parsed {
@@ -1528,7 +1533,7 @@ public machine parse_supplied(
     machine attach(
         workspace: @Workspace,
         additional: @[|batch|::ParsedSource],
-        selection: @|sources|::SourceSelection,
+        selection: @|source_names|::SourceSelection,
         prepared: @mutable |prelude|::PreparedSources,
         id: u64,
         end: u64
@@ -1573,7 +1578,7 @@ public machine parse_range(
     crashes? Trap {
     let additional: @mutable [|batch|::ParsedSource] = @mutable slabs.additional[..];
     transition {
-        first == 0 || first > end || end > workspace.files.length || used > workspace.pool.length || end > |sources|::SRC_MAX_FILES ->
+        first == 0 || first > end || end > workspace.files.length || used > workspace.pool.length || end > |source_names|::SRC_MAX_FILES ->
             |batch|::BatchResult::InvalidSource,
         first == end -> |batch|::BatchResult::Complete { count: 0 },
         end > 1 && |packed|::blocks_for(end - 1) > additional.length -> |batch|::BatchResult::PageCapacity,
@@ -1716,7 +1721,7 @@ public machine prepare(
                 resolution_stratum: |custody|::STRATUM_BASE,
                 ..
             };
-            workspace.selection.kind = |sources|::SEL_EXPLICIT;
+            workspace.selection.kind = |source_names|::SEL_EXPLICIT;
             workspace.selection.flag_len = first;
             select_range(@mutable workspace.selection, 0, first, 0);
             let prepared: |prelude|::PreparedSources = |build|::prepare_build_sources(
@@ -1762,19 +1767,19 @@ public machine additional_count(
 // Only the declaration page shares the entry module. Keep the remaining
 // pages in selection order so each import resolves in its own file scope.
 public machine resolve_entry(
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+    resolved: @mutable |source_names|::Declarations
 ) -> |resolver|::ModuleResult {
     resolve_selected(roots, inputs, slabs, resolved, false)
 }
 
 public machine resolve_selected(
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    resolved: @mutable |source_names|::Declarations,
     declarations_only: bool8
 ) -> |resolver|::ModuleResult {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
@@ -1800,7 +1805,7 @@ public machine resolve_selected(
         // A standalone file may import itself without another source page.
         (count == 0 && import_count != 0 && !inputs.captured.product) || (count > 0 && import_count == 0 && (!inputs.captured.product || inputs.prepared.roots.private_count != count)) ->
             |resolver|::ModuleResult::InvalidPage { index: 1 },
-        declarations_only && (!inputs.files[0].has_package_identity || !|provenance|::package_key_is_valid(inputs.files[0].package_identity) || inputs.files[0].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || inputs.files[0].origin != |custody|::SOURCE_ORIGIN_USER || inputs.files[0].resolution_stratum != |custody|::STRATUM_BASE || (inputs.prepared.roots.deferred_bodies in |sources|::DeferredBodies::Imported) || inputs.prepared.roots.shared_count != 0 || inputs.prepared.roots.namespace_count != 0) ->
+        declarations_only && (!inputs.files[0].has_package_identity || !|provenance|::package_key_is_valid(inputs.files[0].package_identity) || inputs.files[0].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || inputs.files[0].origin != |custody|::SOURCE_ORIGIN_USER || inputs.files[0].resolution_stratum != |custody|::STRATUM_BASE || (inputs.prepared.roots.deferred_bodies in |source_names|::DeferredBodies::Imported) || inputs.prepared.roots.shared_count != 0 || inputs.prepared.roots.namespace_count != 0) ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
         declarations_only ->
             |resolver|::resolve_imported_headers(
@@ -1834,7 +1839,7 @@ public machine resolve_selected(
 public machine complete_deferred_bodies(
     inputs: @Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+    resolved: @mutable |source_names|::Declarations
 ) -> |resolver|::ModuleResult {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     let used: u64 = inputs.prepared.byte_count;
@@ -1848,21 +1853,21 @@ public machine complete_deferred_bodies(
 }
 
 public machine type_entry(
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
-    typed: @mutable |types|::TypedSyntaxSideTable
+    resolved: @mutable |source_names|::Declarations,
+    typed: @mutable |source_types|::Signatures
 ) -> |typing|::ModuleResult {
     type_selected(roots, inputs, slabs, resolved, typed, false)
 }
 
 public machine type_selected(
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inputs: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
-    typed: @mutable |types|::TypedSyntaxSideTable,
+    resolved: @mutable |source_names|::Declarations,
+    typed: @mutable |source_types|::Signatures,
     declarations_only: bool8
 ) -> |typing|::ModuleResult {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
@@ -1904,8 +1909,8 @@ public machine type_selected(
 public machine select_entry(
     plan: @|planner|::SelectedStage,
     inputs: @mutable Workspace,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures
 ) -> |execution|::BuildMachineSelectResult {
     let entry: |admission|::Entry = |admission|::select(
         resolved,

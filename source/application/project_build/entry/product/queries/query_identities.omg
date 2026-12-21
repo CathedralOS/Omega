@@ -9,25 +9,21 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/declarations.omg as decl;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/owner.omg as retained;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {syntax_trees_text}/syntax_trees.omg as trees;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 
 public machine authored(
-    name: |ids|::Identifier,
+    name: |source_page|::Identifier,
     file: @|custody|::SourceFile,
     source: @[u8],
     generation: u32,
-    names: @|symbols|::NamePool,
+    names: @|source_names|::NamePool,
     id: u32
 ) -> bool8 {
-    let span: |syntax|::SyntaxSpan = name.source_span.span;
-    name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_gen == generation && name.source_span.source_id == file.source_id.index && span.start < span.end
-        && span.end <= source.length && |symbols|::name_equals(names, id, @source[span.start..span.end])
+    let span: |source_page|::SyntaxSpan = name.source_span.span;
+    name.kind == |source_page|::IDENT_KIND_SOURCE_BACKED && name.source_gen == generation && name.source_span.source_id == file.source_id.index
+        && span.start < span.end && span.end <= source.length && |source_names|::name_equals(names, id, @source[span.start..span.end])
 }
 
 machine span(
@@ -40,12 +36,12 @@ machine span(
 // Signature encoders that explicitly require a builtin must not accept a
 // nominal record, even when that record has a scalar representation.
 public machine builtin_type(
-    reference: |syntax|::PageHandle,
+    reference: |source_page|::PageHandle,
     generation: u32,
     qualified: bool8,
-    tables: @|trees|::SyntaxTreeTables,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|source_page|::Tables,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     expected: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
@@ -104,10 +100,10 @@ machine encode(
 public machine prepare(
     file: @|custody|::SourceFile,
     source_pool: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    tables: @|trees|::SyntaxTreeTables,
-    definition: |decl|::DataDefinition,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    tables: @|source_page|::Tables,
+    definition: |source_page|::DataDefinition,
     selected: u32,
     rows: @mutable [|answers|::Declaration],
     identities: @mutable [u8]
@@ -116,16 +112,16 @@ public machine prepare(
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };
     let slot: u64 = (selected as u64) -| 1;
-    let first: |syntax|::PageHandle = definition.members.start;
+    let first: |source_page|::PageHandle = definition.members.start;
     let base: u64 = (first.arena_index as u64) -| 1;
     let limit: u64 = base + (definition.members.count as u64);
-    let handle: |retained|::RetainedSourceHandle = |retained|::RetainedSourceHandle {
-        arena_index: |retained|::RETAINED_SOURCE_ARENA_INDEX,
+    let handle: |source_page|::RetainedSourceHandle = |source_page|::RetainedSourceHandle {
+        arena_index: |source_page|::RETAINED_SOURCE_ARENA_INDEX,
         generation: first.generation
     };
-    let page: |retained|::RetainedSourceEntry = |retained|::owner_lookup(@tables.text, handle);
+    let page: |source_page|::RetainedSourceEntry = |source_page|::owner_lookup(@tables.text, handle);
     transition {
-        !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length ->
+        !|source_names|::is_ok(product) || !|source_types|::is_ok(typed) || selected == 0 || selected > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS || slot >= |source_types|::symbol_types(typed).length ->
             false,
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) ->
             false,
@@ -134,41 +130,42 @@ public machine prepare(
         limit > tables.data_member_count || limit > tables.data_members.length || definition.quotient.carrier.arena_index != 0 -> false,
         definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> false,
         _ -> {
-            let owner: u32 = product.symbol_parent[slot];
+            let owner: u32 = |source_names|::parents(product)[slot];
             let outer: u64 = (owner as u64) -| 1;
-            let at: u64 = product.symbol_decl_index[slot] as u64;
+            let at: u64 = |source_names|::declaration_indices(product)[slot] as u64;
             let source: @[u8] = @source_pool[file.source.start..file.source.start + file.source.len];
             transition {
-                owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS || outer >= typed.sym_types.length || outer >= typed.data_parameters.length ->
+                owner <= |source_names|::ROOT_SYMBOL || owner > |source_names|::count(product) || outer >= |source_names|::MAX_SYMBOLS || outer >= |source_types|::symbol_types(typed).length || outer >= |source_types|::MAX_TYPED_SYMBOLS ->
                     false,
-                product.symbol_kind[outer] != |symbols|::KIND_DATA || product.symbol_parent[outer] != |symbols|::ROOT_SYMBOL || product.symbol_is_public[outer] != definition.is_public ->
+                |source_names|::kinds(product)[outer] != |source_names|::KIND_DATA || |source_names|::parents(product)[outer] != |source_names|::ROOT_SYMBOL || |source_names|::visibility(product)[outer] != definition.is_public ->
                     false,
-                typed.data_parameters[outer].arguments != 0 || typed.data_parameters[outer].lifetimes != 0 || product.data_lifetime_count[outer] != 0 || product.type_parameters[outer].count != 0 ->
+                |source_types|::parameterized(typed, outer) || |source_names|::signature(product, outer).data_lifetimes != 0 || |source_names|::signature(product, outer).type_count != 0 ->
                     false,
-                |typing|::type_kind(@typed.pool, typed.sym_types[outer]) != |typing|::TY_KIND_DATA || |typing|::type_data_a(@typed.pool, typed.sym_types[outer]) != owner ->
+                |source_types|::type_kind(|source_types|::pool(typed), |source_types|::symbol_types(typed)[outer]) != |source_types|::TY_KIND_DATA || |source_types|::type_data_a(|source_types|::pool(typed), |source_types|::symbol_types(typed)[outer]) != owner ->
                     false,
-                !authored(definition.name, file, source, first.generation, @product.names, product.symbol_name[outer]) -> false,
+                !authored(definition.name, file, source, first.generation, |source_names|::names(product), |source_names|::name_ids(product)[outer]) -> false,
                 at < base || at >= limit || at >= tables.data_members.length -> false,
                 _ -> {
                     mutable writer: |encoding|::Writer = |encoding|::start();
                     mutable parent: |answers|::Declaration = |answers|::Declaration { symbol: owner, name: definition.name.source_span, .. };
                     mutable child: |answers|::Declaration = |answers|::Declaration { symbol: selected, position: at - base, .. };
                     let valid: bool8 = match tables.data_members[at] {
-                        |decl|::DataMember::Field { value } -> {
+                        |source_page|::DataMember::Field { value } -> {
                             field(file, source, first.generation, tables, product, typed, value, slot, @mutable child, identities, @mutable writer)
                         },
-                        |decl|::DataMember::Variant { identity, name, payload,.. } -> {
+                        |source_page|::DataMember::Variant { identity, name, payload,.. } -> {
                             child.name = name.source_span;
                             child.has_stable_number = identity.some;
                             child.stable_number = identity.value;
-                            product.symbol_kind[slot] == |symbols|::KIND_VARIANT && typed.sym_types[slot] == typed.sym_types[outer] && slot < typed.variant_owner.length
-                                && slot < typed.variant_arity.length && typed.variant_owner[slot] == owner && typed.variant_arity[slot] == payload.count
-                                && authored(name, file, source, first.generation, @product.names, product.symbol_name[slot])
+                            |source_names|::kinds(product)[slot] == |source_names|::KIND_VARIANT && |source_types|::symbol_types(typed)[slot] == |source_types|::symbol_types(typed)[outer]
+                                && slot < |source_types|::variant_owners(typed).length && slot < |source_types|::variant_arities(typed).length
+                                && |source_types|::variant_owners(typed)[slot] == owner && |source_types|::variant_arities(typed)[slot] == payload.count
+                                && authored(name, file, source, first.generation, |source_names|::names(product), |source_names|::name_ids(product)[slot])
                         }
                     };
                     transition {
                         !valid -> false,
-                        !encode(file, source_pool, |executed|::path(@product.names, product.symbol_name[outer]), |executed|::path(@product.names, product.symbol_name[slot]), @mutable parent, @mutable child, identities, @mutable writer) ->
+                        !encode(file, source_pool, |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[outer]), |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[slot]), @mutable parent, @mutable child, identities, @mutable writer) ->
                             false,
                         _ -> {
                             rows[0] = parent;
@@ -186,18 +183,19 @@ machine field(
     file: @|custody|::SourceFile,
     source: @[u8],
     generation: u32,
-    tables: @|trees|::SyntaxTreeTables,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    value: |decl|::DataField,
+    tables: @|source_page|::Tables,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    value: |source_page|::DataField,
     slot: u64,
     child: @mutable |answers|::Declaration,
     identities: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> bool8 {
     transition {
-        slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || product.symbol_kind[slot] != |symbols|::KIND_FIELD -> false,
-        !authored(value.name, file, source, generation, @product.names, product.symbol_name[slot]) -> false,
+        slot >= |source_names|::MAX_SYMBOLS || slot >= |source_types|::symbol_types(typed).length || |source_names|::kinds(product)[slot] != |source_names|::KIND_FIELD ->
+            false,
+        !authored(value.name, file, source, generation, |source_names|::names(product), |source_names|::name_ids(product)[slot]) -> false,
         _ -> {
             child.name = value.name.source_span;
             child.has_stable_number = value.identity.some;
@@ -211,7 +209,7 @@ machine field(
                 tables,
                 product,
                 typed,
-                typed.sym_types[slot],
+                |source_types|::symbol_types(typed)[slot],
                 identities,
                 writer
             );
@@ -225,10 +223,10 @@ machine field(
 public machine prepare_member(
     file: @|custody|::SourceFile,
     source_pool: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    tables: @|trees|::SyntaxTreeTables,
-    definition: |decl|::DataDefinition,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    tables: @|source_page|::Tables,
+    definition: |source_page|::DataDefinition,
     selected: u32,
     rows: @mutable [|answers|::Declaration],
     identities: @mutable [u8]
@@ -239,27 +237,27 @@ public machine prepare_member(
     rows[2] = |answers|::Declaration { .. };
     let slot: u64 = (selected as u64) -| 1;
     transition {
-        selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+        selected == 0 || selected > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS -> 0,
         _ -> {
-            let parent: u32 = product.symbol_parent[slot];
+            let parent: u32 = |source_names|::parents(product)[slot];
             let owner: u64 = (parent as u64) -| 1;
             transition {
-                parent <= |symbols|::ROOT_SYMBOL || parent > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS -> 0,
-                product.symbol_kind[owner] != |symbols|::KIND_VARIANT ->
+                parent <= |source_names|::ROOT_SYMBOL || parent > |source_names|::count(product) || owner >= |source_names|::MAX_SYMBOLS -> 0,
+                |source_names|::kinds(product)[owner] != |source_names|::KIND_VARIANT ->
                     match prepare(file, source_pool, product, typed, tables, definition, selected, rows, identities) {
                         true -> 2,
                         false -> 0
                     },
                 _ -> {
                     mutable enclosing: [|answers|::Declaration; 2];
-                    let index: u64 = product.symbol_decl_index[owner] as u64;
+                    let index: u64 = |source_names|::declaration_indices(product)[owner] as u64;
                     transition {
                         index >= tables.data_members.length || !prepare(file, source_pool, product, typed, tables, definition, parent, @mutable enclosing[..], identities) ->
                             0,
                         file.source.start > source_pool.length || file.source.len > source_pool.length - file.source.start -> 0,
                         _ -> {
                             transition tables.data_members[index] {
-                                |decl|::DataMember::Variant { payload,.. } ->
+                                |source_page|::DataMember::Variant { payload,.. } ->
                                     payload_field(
                                         file,
                                         @source_pool[file.source.start..file.source.start + file.source.len],
@@ -286,11 +284,11 @@ public machine prepare_member(
 machine payload_field(
     file: @|custody|::SourceFile,
     source: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    tables: @|trees|::SyntaxTreeTables,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    tables: @|source_page|::Tables,
     generation: u32,
-    payload: |syntax|::PageHandleSpan,
+    payload: |source_page|::PageHandleSpan,
     selected: u32,
     enclosing: @[|answers|::Declaration; 2],
     rows: @mutable [|answers|::Declaration],
@@ -300,20 +298,20 @@ machine payload_field(
     let slot: u64 = (selected as u64) -| 1;
     let base: u64 = (payload.start.arena_index as u64) -| 1;
     let end: u64 = base + (payload.count as u64);
-    let at: u64 = match slot < |symbols|::MAX_SYMBOLS {
-        true -> product.symbol_decl_index[slot] as u64,
+    let at: u64 = match slot < |source_names|::MAX_SYMBOLS {
+        true -> |source_names|::declaration_indices(product)[slot] as u64,
         false -> 0
     };
     let path: |records|::ByteSpan = enclosing[1].identity;
     transition {
-        selected == 0 || slot >= |symbols|::MAX_SYMBOLS || payload.start.arena_index == 0 || payload.start.generation != generation -> 0,
+        selected == 0 || slot >= |source_names|::MAX_SYMBOLS || payload.start.arena_index == 0 || payload.start.generation != generation -> 0,
         end > tables.payload_field_count || end > tables.payload_fields.length || at < base || at >= end || at >= tables.payload_fields.length -> 0,
         path.len == 0 || path.start > identities.length || path.len > identities.length - path.start -> 0,
         _ -> {
             mutable writer: |encoding|::Writer = |encoding|::Writer { ok: true, length: path.start + path.len };
             mutable child: |answers|::Declaration = |answers|::Declaration { symbol: selected, position: at - base, .. };
             |encoding|::append(identities, @mutable writer, "::");
-            |encoding|::append(identities, @mutable writer, |executed|::path(@product.names, product.symbol_name[slot]));
+            |encoding|::append(identities, @mutable writer, |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[slot]));
             child.identity = span(path.start, writer.length);
             transition {
                 !writer.ok || !field(file, source, payload.start.generation, tables, product, typed, tables.payload_fields[at], slot, @mutable child, identities, @mutable writer) ->

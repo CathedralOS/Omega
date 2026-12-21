@@ -10,11 +10,9 @@ use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source_imports.omg as imports;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/owner.omg as retained;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 
 public data Selection [copy] {
     case Refused;
@@ -27,22 +25,22 @@ public machine select(
     session: @|installed|::Session,
     index: u64,
     build: @|custody|::SourceFile,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     build_pool: @[u8],
     product_pool: @[u8],
     file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    text: @|retained|::SyntaxTextOwner,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    text: @|source_page|::TextOwner,
     roots: @[u32],
     root: u64,
-    definition: |machines|::TraitDefinition,
-    signatures: @|machines|::MachinePage,
-    names: @[|ids|::Identifier]
+    definition: |source_page|::TraitDefinition,
+    signatures: @|source_page|::MachinePage,
+    names: @[|source_page|::Identifier]
 ) -> Selection {
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
@@ -65,9 +63,9 @@ public machine select(
                 @mutable request
             );
             let alias: @[u8] = |deferred|::local_alias_pools(build_pool, product_pool, build, file, items, result, @request);
-            let operand: |typing|::ProductOperand = session.native.rows[index].declaration.operand.subject;
+            let operand: |source_types|::ProductOperand = session.native.rows[index].declaration.operand.subject;
             let path: @[u8] = |deferred|::member(|executed|::path(@session.native.names, operand.name), alias);
-            let symbol: u32 = |lookup|::candidate(product, path, |symbols|::KIND_STATE, product.symbol_count as u64, 0);
+            let symbol: u32 = |lookup|::candidate(product, path, |source_names|::KIND_STATE, |source_names|::count(product) as u64, 0);
             let owner: u32 = roots[root];
             let source: @[u8] = @product_pool[start..start + size];
             transition {

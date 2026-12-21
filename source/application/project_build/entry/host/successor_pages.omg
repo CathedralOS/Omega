@@ -5,7 +5,7 @@ use host/successor_libraries.omg as libraries;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as scope;
+use {compiler_facade}/source_names.omg;
 use {wire}/codec_bytes.omg as codec;
 
 public data Result [copy] {
@@ -20,7 +20,7 @@ public machine install(
     root: @[u8],
     files: @mutable [|custody|::SourceFile],
     pool: @mutable [u8],
-    chosen: @mutable |scope|::SourceSelection,
+    chosen: @mutable |source_names|::SourceSelection,
     prepared: @mutable |prelude|::PreparedSources
 ) -> Result {
     let count: u64 = prepared.file_count;
@@ -31,7 +31,7 @@ public machine install(
             transition {
                 prepared.units.status != |prelude|::PRELUDE_OK || count > files.length || used > pool.length || index > prepared.imports.length ->
                     Result::Refused,
-                chosen.kind != |scope|::SEL_EXPLICIT || chosen.flag_len != count || count > chosen.flags.length -> Result::Refused,
+                chosen.kind != |source_names|::SEL_EXPLICIT || chosen.flag_len != count || count > chosen.flags.length -> Result::Refused,
                 source_id >= count || (generation as u64) != source_id +| 1 || root.length == 0 -> Result::Refused,
                 file.directory || file.start >= file.end || file.end > snapshot.length || file.body > file.limit || file.limit > snapshot.length ->
                     Result::Refused,
@@ -139,7 +139,7 @@ machine write_page(
 }
 
 machine occupied(
-    bindings: @[|scope|::SourceImportBinding],
+    bindings: @[|source_names|::SourceImportBinding],
     source: u64,
     ordinal: u64,
     index: u64
@@ -154,7 +154,7 @@ machine occupied(
 }
 
 machine commit(
-    edge: |scope|::SourceImportBinding,
+    edge: |source_names|::SourceImportBinding,
     count: u64,
     used: u64,
     prepared: @mutable |prelude|::PreparedSources

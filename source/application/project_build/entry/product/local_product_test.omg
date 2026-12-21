@@ -1,14 +1,12 @@
-use {lowered_program_names}/publication_facts.omg as published_names;
+use {compiler_facade}/product_facts.omg;
 use host/installed_requests.omg as installed;
 use product/declarations/imported_member.omg as imported;
 use host/provider_requests.omg as selections;
 use host/provider_requests_test.omg as provider_fixture;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {checked_program_to_psi}/production/provider_bindings.omg as published;
-use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {compiler_facade}/host_sites.omg;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_evaluation_activation}/project_and_providers.omg as role;
 use activation/receiver_inputs.omg as receiver;
@@ -17,7 +15,7 @@ use product/local_product.omg as local;
 use product/declarations/provider_declarations.omg as declarations;
 use product/declarations/imported_member_test.omg as fixture;
 use {build_evaluation_result}/executed_bindings.omg as executed;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {backend_target}/target_profile.omg as targets;
@@ -238,7 +236,7 @@ machine provider_activation(
 ) -> |receiver|::Invocation
     terminates?
     crashes? Trap {
-    mutable row: |published|::Binding = |provider_fixture|::stage(@mutable storage.vm);
+    mutable row: |host_sites|::ProviderBinding = |provider_fixture|::stage(@mutable storage.vm);
     row.request.source_span.source_id = 4;
     row.request.source_span.span.start = 30;
     row.request.source_span.span.end = 45;
@@ -246,8 +244,8 @@ machine provider_activation(
     row.request.subject.written.end = 63;
     row.request.provider.written.start = 65;
     row.request.provider.written.end = 78;
-    row.request.subject.name = |published_names|::intern_name(@mutable storage.companion.providers.names, "|app|::Provider");
-    row.request.provider.name = |published_names|::intern_name(@mutable storage.companion.providers.names, "|app|::Actual");
+    row.request.subject.name = |product_facts|::intern_name(@mutable storage.companion.providers.names, "|app|::Provider");
+    row.request.provider.name = |product_facts|::intern_name(@mutable storage.companion.providers.names, "|app|::Actual");
     storage.companion.providers.rows[0] = row;
     storage.companion.providers.count = 1;
     |binding|::pair(@mutable storage.companion.roots);
@@ -300,7 +298,7 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
     |fixture|::check(selected.count == 1 && policy.requests.count == 1 && policy.target == |catalog|::TARGET_LINUX_X86_64);
     |fixture|::check(|providers|::applies(policy.requests.rows[0], policy.target));
-    |fixture|::check(|symbols|::name_equals(@policy.requests.names, policy.requests.rows[0].request.provider.name, "|app|::Actual") == true);
+    |fixture|::check(|source_names|::name_equals(@policy.requests.names, policy.requests.rows[0].request.provider.name, "|app|::Actual") == true);
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_MACOS_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
     |fixture|::check(selected.count == 1 && policy.requests.count == 1 && !|providers|::applies(policy.requests.rows[0], policy.target));
     storage.session.providers.rows[0].request.provider.written.end = 72;
@@ -421,9 +419,9 @@ machine select(
     author: @|custody|::SourceFile,
     alias: @[u8],
     member: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    parameters: @[|machines|::StateParameterNode],
-    typed: @|types|::TypedSyntaxSideTable,
+    product: @|source_names|::Declarations,
+    parameters: @[|source_page|::StateParameterNode],
+    typed: @|source_types|::Signatures,
     target: u8,
     index: u64
 ) -> |local|::Selection {
@@ -437,27 +435,27 @@ machine select(
 
 public trait LocalProductTests {
     machine run(
-        product: @mutable |symbols|::ResolvedSyntaxSideTable
+        product: @mutable |source_names|::Declarations
     )
         crashes? Trap;
 }
 
 public machine test_two_targets_select_different_local_machines(
-    product: @mutable |symbols|::ResolvedSyntaxSideTable
+    product: @mutable |source_names|::Declarations
 )
     satisfies LocalProductTests::run
     crashes? Trap {
-    let primary: u32 = |fixture|::declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
-    let other: u32 = |fixture|::declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
-    mutable parameters: [|machines|::StateParameterNode; 1];
-    mutable typed: |types|::TypedSyntaxSideTable;
-    |types|::init_typed_side_table(@mutable typed);
-    |fixture|::check(primary > 0 && (primary as u64) <= typed.sym_types.length && (primary as u64) <= |symbols|::MAX_SYMBOLS);
-    |fixture|::check(other > 0 && (other as u64) <= typed.sym_types.length && (other as u64) <= |symbols|::MAX_SYMBOLS);
+    let primary: u32 = |fixture|::declare(product, "main", 0, |source_names|::ROOT_SYMBOL);
+    let other: u32 = |fixture|::declare(product, "start", 0, |source_names|::ROOT_SYMBOL);
+    mutable parameters: [|source_page|::StateParameterNode; 1];
+    mutable typed: |source_types|::Signatures;
+    |source_types|::initialize(@mutable typed);
+    |fixture|::check(primary > 0 && (primary as u64) <= typed.sym_types.length && (primary as u64) <= |source_names|::MAX_SYMBOLS);
+    |fixture|::check(other > 0 && (other as u64) <= typed.sym_types.length && (other as u64) <= |source_names|::MAX_SYMBOLS);
     let main_row: u64 = (primary - 1) as u64;
     let start_row: u64 = (other - 1) as u64;
     product.machine_overloads[main_row].parameters = 1;
-    let unit: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_UNIT);
+    let unit: u32 = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_MACHINE, 0, 0, |source_types|::TYPE_UNIT);
     typed.sym_types[main_row] = unit;
     typed.sym_types[start_row] = unit;
     let build_file: |custody|::SourceFile = |fixture|::file(|provenance|::DEP_SCOPE_BUILD);
@@ -465,8 +463,8 @@ public machine test_two_targets_select_different_local_machines(
     mutable roots: |executed|::Executed;
     |fixture|::plan(@mutable roots, "|app|::start");
     roots.rows[1] = roots.rows[0];
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[1].slot = |source_names|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::main");
     roots.count = 2;
     match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::Selected { slot, symbol } -> |fixture|::check(slot.owner == |targets|::PROFILE_LINUX_X64 && symbol == (other as u64)),
@@ -486,7 +484,7 @@ public machine test_two_targets_select_different_local_machines(
     // An Alpha binding is selected by its executed slot, even when
     // another target has an earlier binding on the same source page.
     let apple: u32 = roots.rows[1].slot;
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
+    roots.rows[1].slot = |source_names|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
     match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_ALPHA_BOOTSTRAP, 1) {
         |local|::Selection::Selected { slot, symbol } -> |fixture|::check(slot.owner == |targets|::PROFILE_ALPHA_BOOTSTRAP && symbol == (primary as u64)),
         _ -> {
@@ -496,7 +494,7 @@ public machine test_two_targets_select_different_local_machines(
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_ALPHA_BOOTSTRAP, 0) in |local|::Selection::Refused);
     roots.rows[1].slot = apple;
     // Target selection cannot hide a malformed binding for another profile.
-    typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_U32);
+    typed.sym_types[main_row] = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_MACHINE, 0, 0, |source_types|::TYPE_U32);
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::UnexpectedResult);
     typed.sym_types[main_row] = unit;
     product.machine_overloads[main_row].parameter_count = 1;
@@ -509,7 +507,7 @@ public machine test_two_targets_select_different_local_machines(
     };
     product.machine_overloads[main_row].parameter_count = 0;
     // An invalid binding for macOS must also invalidate the Linux request.
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::absent");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::absent");
     match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::Unknown { index } -> |fixture|::check(index == 1 && |targets|::bytes_eq(|local|::implementation(@roots, index), "|app|::absent")),
         _ -> {
@@ -519,8 +517,8 @@ public machine test_two_targets_select_different_local_machines(
     roots.rows[1].slot = roots.rows[0].slot;
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Unknown);
     |fixture|::check(|local|::implementation(@roots, roots.count).length == 0);
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[1].slot = |source_names|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
     match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::WrongArity { problem } -> |fixture|::check(problem.expected == 1 && problem.actual == 0),
         _ -> {
@@ -536,17 +534,17 @@ public machine test_two_targets_select_different_local_machines(
         }
     };
     product.machine_overloads[start_row].parameter_count = 0;
-    let bytes: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
-    let text: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, bytes, |types|::REF_ACCESS_SHARED, 0);
-    let texts: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, text, 0, 0);
-    let arguments: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, texts, |types|::REF_ACCESS_SHARED, 0);
+    let bytes: u32 = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_SLICE, |source_types|::TYPE_U8, 0, 0);
+    let text: u32 = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_REFERENCE, bytes, |source_types|::REF_ACCESS_SHARED, 0);
+    let texts: u32 = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_SLICE, text, 0, 0);
+    let arguments: u32 = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_REFERENCE, texts, |source_types|::REF_ACCESS_SHARED, 0);
     product.machine_overloads[main_row].parameter_count = 1;
     let wrong: u32 = typed.pool.args_count;
-    |fixture|::check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64) == true);
-    typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, wrong, 1, |types|::TYPE_UNIT);
+    |fixture|::check(|source_types|::append_type_arg(@mutable typed.pool, |source_types|::TYPE_U64) == true);
+    typed.sym_types[main_row] = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_MACHINE, wrong, 1, |source_types|::TYPE_UNIT);
     match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::WrongArguments { name, index, actual, mode } ->
-            |fixture|::check(name.end == 12 && index == 1 && actual == |types|::TYPE_U64 && !mode && |targets|::bytes_eq(
+            |fixture|::check(name.end == 12 && index == 1 && actual == |source_types|::TYPE_U64 && !mode && |targets|::bytes_eq(
                 |local|::slot_path(@roots, index),
                 "linux_x86_64::CliEntry"
             )),
@@ -555,22 +553,28 @@ public machine test_two_targets_select_different_local_machines(
         }
     };
     let start: u32 = typed.pool.args_count;
-    |fixture|::check(|types|::append_type_arg(@mutable typed.pool, arguments) == true);
-    typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, start, 1, |types|::TYPE_UNIT);
+    |fixture|::check(|source_types|::append_type_arg(@mutable typed.pool, arguments) == true);
+    typed.sym_types[main_row] = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_MACHINE, start, 1, |source_types|::TYPE_UNIT);
     |fixture|::check(|local|::process_argument(@typed.pool, typed.sym_types[main_row]) == arguments);
-    |fixture|::check(|local|::process_argument(@typed.pool, unit) == |types|::TYPE_NONE);
-    let mutable_text: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, bytes, |types|::REF_ACCESS_MUTABLE, 0);
-    let mutable_texts: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, mutable_text, 0, 0);
-    let wrong_inner: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, mutable_texts, |types|::REF_ACCESS_SHARED, 0);
-    let wrong_outer: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, texts, |types|::REF_ACCESS_MUTABLE, 0);
+    |fixture|::check(|local|::process_argument(@typed.pool, unit) == |source_types|::TYPE_NONE);
+    let mutable_text: u32 = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_REFERENCE, bytes, |source_types|::REF_ACCESS_MUTABLE, 0);
+    let mutable_texts: u32 = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_SLICE, mutable_text, 0, 0);
+    let wrong_inner: u32 = |source_types|::intern_type(
+        @mutable typed.pool,
+        |source_types|::TY_KIND_REFERENCE,
+        mutable_texts,
+        |source_types|::REF_ACCESS_SHARED,
+        0
+    );
+    let wrong_outer: u32 = |source_types|::intern_type(@mutable typed.pool, |source_types|::TY_KIND_REFERENCE, texts, |source_types|::REF_ACCESS_MUTABLE, 0);
     mutable label: [u8; 32];
     let written: u64 = |local|::argument_type(@typed.pool, wrong_inner, @mutable label[..]);
     |fixture|::check(written == 16 && |targets|::bytes_eq(@label[..16], "@[@mutable [u8]]"));
     |fixture|::check(|local|::argument_type(@typed.pool, wrong_inner, @mutable label[..15]) == 0);
-    |fixture|::check(|local|::argument_type(@typed.pool, |types|::TYPE_U64, @mutable label[..]) == 3 && |targets|::bytes_eq(@label[..3], "u64"));
+    |fixture|::check(|local|::argument_type(@typed.pool, |source_types|::TYPE_U64, @mutable label[..]) == 3 && |targets|::bytes_eq(@label[..3], "u64"));
     let test_types: [u32; 3] = [wrong_inner, wrong_outer, text];
     check_arguments(@mutable typed.pool, @test_types[..], 0);
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_arm64::CliEntry");
+    roots.rows[1].slot = |source_names|::intern_name(@mutable roots.names, "linux_arm64::CliEntry");
     // The x64 target must reject an inadmissible ARM64 binding too.
     parameters[0].is_const = true;
     match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
@@ -596,12 +600,12 @@ public machine test_two_targets_select_different_local_machines(
     };
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_ARM64, 0) in |local|::Selection::Refused);
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Selected);
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
+    roots.rows[1].slot = |source_names|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
     roots.rows[0].slot = roots.rows[1].slot;
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::ProgramEntry");
-    roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::start");
+    roots.rows[1].slot = |source_names|::intern_name(@mutable roots.names, "linux_x86_64::ProgramEntry");
+    roots.rows[0].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::start");
     roots.count = 1;
     match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::Selected { slot, symbol } ->
@@ -628,7 +632,7 @@ public machine test_two_targets_select_different_local_machines(
 }
 
 machine check_arguments(
-    pool: @mutable |types|::TypePool,
+    pool: @mutable |source_types|::TypePool,
     invalid: @[u32],
     index: u64
 )
@@ -639,9 +643,9 @@ machine check_arguments(
         false -> {},
         true -> {
             let start: u32 = pool.args_count;
-            |fixture|::check(|types|::append_type_arg(pool, invalid[index]) == true);
-            let signature: u32 = |types|::intern_type(pool, |types|::TY_KIND_MACHINE, start, 1, |types|::TYPE_UNIT);
-            |fixture|::check(signature != |types|::TYPE_NONE && |local|::process_argument(pool, signature) == |types|::TYPE_NONE);
+            |fixture|::check(|source_types|::append_type_arg(pool, invalid[index]) == true);
+            let signature: u32 = |source_types|::intern_type(pool, |source_types|::TY_KIND_MACHINE, start, 1, |source_types|::TYPE_UNIT);
+            |fixture|::check(signature != |source_types|::TYPE_NONE && |local|::process_argument(pool, signature) == |source_types|::TYPE_NONE);
             check_arguments(pool, invalid, index + 1)
         }
     }
@@ -663,7 +667,7 @@ machine plan(
     request: |planner|::BuildPlanRequest,
     target: u8,
     roots: @|executed|::Executed,
-    expressions: @|values|::ExpressionTable,
+    expressions: @|source_page|::ExpressionTable,
     test: @mutable ApplicationPlan
 ) -> |local|::PlanResult {
     let invocation: |receiver|::Invocation = |receiver|::Invocation::Completed {
@@ -679,13 +683,13 @@ machine plan(
 public machine test_plan_requires_the_executed_build_operand()
     satisfies LocalPlanTests::run
     crashes? Trap {
-    mutable expressions: |values|::ExpressionTable;
+    mutable expressions: |source_page|::ExpressionTable;
     mutable test: ApplicationPlan;
     mutable roots: |executed|::Executed;
     |fixture|::plan(@mutable roots, "|app|::start");
     let entry: |planner|::EntryDeclarations = |planner|::EntryDeclarations { free_build_machine_count: 1, .. };
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    mutable call: |values|::TableCallExpression = |values|::TableCallExpression { .. };
+    mutable call: |source_page|::TableCallExpression = |source_page|::TableCallExpression { .. };
     call.target.source_span.span.start = 8;
     call.target.source_span.span.end = 12;
     call.arguments.start.arena_index = 1;
@@ -693,13 +697,13 @@ public machine test_plan_requires_the_executed_build_operand()
     call.arguments.count = 3;
     expressions.count = 4;
     expressions.handle_count = 3;
-    expressions.nodes[0] = |values|::ExpressionNode::Call { value: call };
-    expressions.nodes[1] = |values|::ExpressionNode::Name { .. };
-    expressions.nodes[2] = |values|::ExpressionNode::Name { .. };
-    expressions.nodes[3] = |values|::ExpressionNode::Name { .. };
-    expressions.expression_handles[0] = |rel|::PageHandle { arena_index: 2, generation: 1 };
-    expressions.expression_handles[1] = |rel|::PageHandle { arena_index: 3, generation: 1 };
-    expressions.expression_handles[2] = |rel|::PageHandle { arena_index: 4, generation: 1 };
+    expressions.nodes[0] = |source_page|::ExpressionNode::Call { value: call };
+    expressions.nodes[1] = |source_page|::ExpressionNode::Name { .. };
+    expressions.nodes[2] = |source_page|::ExpressionNode::Name { .. };
+    expressions.nodes[3] = |source_page|::ExpressionNode::Name { .. };
+    expressions.expression_handles[0] = |source_page|::PageHandle { arena_index: 2, generation: 1 };
+    expressions.expression_handles[1] = |source_page|::PageHandle { arena_index: 3, generation: 1 };
+    expressions.expression_handles[2] = |source_page|::PageHandle { arena_index: 4, generation: 1 };
     let target: u8 = |targets|::PROFILE_LINUX_X64;
     |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
     |fixture|::check(test.product.validated.evaluated_settings.tests_disabled);
@@ -726,12 +730,12 @@ public machine test_plan_requires_the_executed_build_operand()
     |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_MACOS_ARM64, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
     check_message(@test.product, @roots, false, "selected target `macos_arm64` has no bound required root slot `macos_arm64::ProgramEntry`");
     roots.rows[1] = roots.rows[0];
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[1].implementation = |source_names|::intern_name(@mutable roots.names, "|app|::main");
     roots.rows[1].start = 24;
     roots.rows[1].end = 28;
     call.target.source_span.span.start = 24;
     call.target.source_span.span.end = 28;
-    expressions.nodes[4] = |values|::ExpressionNode::Call { value: call };
+    expressions.nodes[4] = |source_page|::ExpressionNode::Call { value: call };
     expressions.count = 5;
     roots.count = 2;
     let repeated: |local|::PlanResult = plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test);
@@ -742,12 +746,12 @@ public machine test_plan_requires_the_executed_build_operand()
         }
     );
     check_message(@test.product, @roots, true, "root slot `linux_x86_64::ProgramEntry` is already bound to `|app|::start`; it cannot also bind `|app|::main`");
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
+    roots.rows[1].slot = |source_names|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
     |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_ALPHA_BOOTSTRAP, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
     |fixture|::check(test.product.validated.binding_count == 1 && test.product.validated.binding_indices[0] == 1);
     |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
     |fixture|::check(test.product.validated.binding_count == 1 && test.product.validated.binding_indices[0] == 0);
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
+    roots.rows[1].slot = |source_names|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
     |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
     check_message(
         @test.product,
@@ -777,7 +781,7 @@ public machine test_plan_requires_the_executed_build_operand()
     |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
     expressions.nodes[1] = expressions.nodes[0];
     |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
-    expressions.nodes[1] = |values|::ExpressionNode::Name { .. };
+    expressions.nodes[1] = |source_page|::ExpressionNode::Name { .. };
     |staged|::collect_bundles(@mutable test.children);
     |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::NeedsPackages);
     |fixture|::check(test.product.validated.status == |planner|::PLAN_OK && test.product.validated.binding_count == 1 && test.product.validated.bundled_dependency_count == 2);
@@ -794,7 +798,7 @@ machine check_message(
 )
     crashes? Trap {
     mutable text: [u8; 256];
-    mutable repeated: |rel|::SyntaxSpan = |rel|::SyntaxSpan { start: 1, end: 2 };
+    mutable repeated: |source_page|::ByteRange = |source_page|::ByteRange { start: 1, end: 2 };
     |fixture|::check(|local|::slot_error(planning, roots, @mutable text[..8], @mutable repeated) == 0);
     |fixture|::check(repeated.start == 0 && repeated.end == 0);
     let size: u64 = |local|::slot_error(planning, roots, @mutable text[..], @mutable repeated);

@@ -1,16 +1,13 @@
 // The interpreter orders all sites by machine and operation. Stage 07
 // publishes root, provider and group pairs separately from ordinary calls.
 // Mark both endpoints of each pair, then check the remaining sequence.
-use {checked_program_to_psi}/production/build_requests.omg as source;
-use {checked_program_to_psi}/production/root_bindings.omg as roots;
-use {checked_program_to_psi}/production/provider_bindings.omg as providers;
-use {checked_program_to_psi}/production/group_bindings.omg as groups;
+use {compiler_facade}/host_sites.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 
 // One-based ordinary call index. Zero also covers a pause on a pair.
 public machine ordinary(
-    publication: @|source|::Companions,
+    publication: @|host_sites|::Sites,
     sites: @[|requests|::Site],
     requested: |requests|::Site
 ) -> u64 {
@@ -30,7 +27,7 @@ public machine ordinary(
 }
 
 machine mark_pairs(
-    publication: @|source|::Companions,
+    publication: @|host_sites|::Sites,
     sites: @[|requests|::Site],
     paired: @mutable [bool8],
     index: u64,
@@ -44,21 +41,21 @@ machine mark_pairs(
     transition {
         index == count -> true,
         index < roots_count && index < publication.roots.rows.length -> {
-            let row: |roots|::Binding = publication.roots.rows[index];
+            let row: |host_sites|::RootBinding = publication.roots.rows[index];
             transition mark(sites, paired, row.prepare, row.bind) {
                 false -> false,
                 true -> mark_pairs(publication, sites, paired, index + 1, count)
             }
         },
         index >= roots_count && provider < publication.providers.count && provider < publication.providers.rows.length -> {
-            let row: |providers|::Binding = publication.providers.rows[provider];
+            let row: |host_sites|::ProviderBinding = publication.providers.rows[provider];
             transition mark(sites, paired, row.prepare, row.select) {
                 false -> false,
                 true -> mark_pairs(publication, sites, paired, index + 1, count)
             }
         },
         index >= roots_count && provider >= publication.providers.count && registration < publication.groups.count && registration < publication.groups.rows.length -> {
-            let row: |groups|::Binding = publication.groups.rows[registration];
+            let row: |host_sites|::GroupBinding = publication.groups.rows[registration];
             transition mark(sites, paired, row.prepare, row.registration) {
                 false -> false,
                 true -> mark_pairs(publication, sites, paired, index + 1, count)
@@ -71,8 +68,8 @@ machine mark_pairs(
 machine mark(
     sites: @[|requests|::Site],
     paired: @mutable [bool8],
-    first: |roots|::Site,
-    last: |roots|::Site
+    first: |host_sites|::Site,
+    last: |host_sites|::Site
 ) -> bool8 {
     transition {
         first.machine_id != last.machine_id || first.operation_id >= last.operation_id || first.boundary_id == last.boundary_id -> false,
@@ -93,7 +90,7 @@ machine mark(
 
 machine find(
     sites: @[|requests|::Site],
-    wanted: |roots|::Site,
+    wanted: |host_sites|::Site,
     first: u64,
     end: u64
 ) -> u64
@@ -117,7 +114,7 @@ machine find(
 }
 
 machine scan(
-    rows: @[|source|::Call],
+    rows: @[|host_sites|::Call],
     sites: @[|requests|::Site],
     paired: @[bool8],
     requested: |requests|::Site,
@@ -139,7 +136,7 @@ machine scan(
                 paired[index] -> scan(rows, sites, paired, requested, index + 1, cursor, found),
                 cursor >= rows.length -> 0,
                 _ -> {
-                    let row: |source|::Call = rows[cursor];
+                    let row: |host_sites|::Call = rows[cursor];
                     transition {
                         row.machine_id != site.machine_id || row.operation_id != site.operation_id || row.boundary_id != site.boundary_id -> 0,
                         requested.machine_id == site.machine_id && requested.operation_id == site.operation_id && requested.boundary_id == site.boundary_id ->

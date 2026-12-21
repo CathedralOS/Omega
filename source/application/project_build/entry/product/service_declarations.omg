@@ -6,8 +6,8 @@ use host/dependency_ceilings.omg as ceilings;
 use product/product_imports.omg as operands;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_facade}/source_imports.omg as imports;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_names.omg;
 use {wire}/record_views.omg as views;
 
 use {build_inputs}/dependency_graph.omg as graph;
@@ -18,7 +18,7 @@ use {wire}/codec_bytes.omg as bytes;
 public machine capture(
     source: @[u8],
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     table: @mutable |ceilings|::Table,
     first: u64
 ) -> bool8 {
@@ -29,7 +29,7 @@ public machine capture(
 machine collect(
     source: @[u8],
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     table: @mutable |ceilings|::Table,
     index: u64,
     count: u64
@@ -62,7 +62,7 @@ machine collect(
 machine capture_file(
     source: @[u8],
     item: |imports|::Row,
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     table: @mutable |ceilings|::Table,
     index: u64,
     begin: u64,
@@ -81,10 +81,10 @@ machine capture_file(
         first >= last || last > members.length || root > stop || stop > source.length || (!local && root == stop) -> false,
         _ -> {
             let length: u64 = |operands|::member(@table.names[begin..end], @source[alias..limit]).length;
-            mutable arena: |ids|::IdentifierTextArena;
-            let path: |ids|::Identifier = |ids|::ident_join_path_with(source, @mutable arena, @members[first..last], "/");
+            mutable arena: |source_page|::IdentifierTextArena;
+            let path: |source_page|::Identifier = |source_page|::ident_join_path_with(source, @mutable arena, @members[first..last], "/");
             transition {
-                length == 0 || length > end - begin || path.kind != |ids|::IDENT_KIND_OWNED || arena.owned_len == 0 || arena.owned_len > arena.owned_bytes.length ->
+                length == 0 || length > end - begin || path.kind != |source_page|::IDENT_KIND_OWNED || arena.owned_len == 0 || arena.owned_len > arena.owned_bytes.length ->
                     false,
                 _ -> {
                     let start: u64 = table.used;
@@ -220,22 +220,23 @@ machine reserve_file(
 }
 
 public machine resolve(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     names: @[u8],
     member: |views|::FieldSpan
 ) -> u32 {
     let end: u64 = member.offset +| member.length;
     transition {
-        member.offset >= end || end > names.length || scope == 0 || scope > resolved.symbol_count -> 0,
+        member.offset >= end || end > names.length || scope == 0 || scope > |source_names|::count(resolved) -> 0,
         _ -> {
-            let name: u32 = |symbols|::lookup_name_id(@resolved.names, @names[member.offset..end]);
-            let symbol: u32 = |symbols|::find_child_by_name_and_kind(resolved, scope, name, |symbols|::KIND_TRAIT);
+            let name: u32 = |source_names|::lookup_name_id(|source_names|::names(resolved), @names[member.offset..end]);
+            let symbol: u32 = |source_names|::find_child_by_name_and_kind(resolved, scope, name, |source_names|::KIND_TRAIT);
             let slot: u64 = (symbol as u64) -| 1;
             transition {
-                name == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-                !resolved.symbol_is_public[slot] || !resolved.symbol_is_boundary_trait[slot] || resolved.symbol_parent[slot] != scope -> 0,
-                resolved.type_parameters[slot].count != 0 || resolved.generic_binders[slot].lifetimes != 0 -> 0,
+                name == 0 || symbol <= |source_names|::ROOT_SYMBOL || symbol > |source_names|::count(resolved) || slot >= |source_names|::MAX_SYMBOLS -> 0,
+                !|source_names|::visibility(resolved)[slot] || !|source_names|::boundary_traits(resolved)[slot] || |source_names|::parents(resolved)[slot] != scope ->
+                    0,
+                |source_names|::signature(resolved, slot).type_count != 0 || |source_names|::signature(resolved, slot).lifetimes != 0 -> 0,
                 _ -> symbol
             }
         }

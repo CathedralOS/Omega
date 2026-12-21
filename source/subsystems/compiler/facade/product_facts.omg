@@ -1,0 +1,67 @@
+use source_page.omg;
+use {compiler_source_to_psi}/driver/source_batch/product_facts.omg as driver;
+
+// Published names, owners and operands used by the Build host.
+public data BuildSelection = |driver|::BuildSelection;
+public data OperandTypes = |driver|::OperandTypes;
+public data ProductOperand = |driver|::ProductOperand;
+public data ProductOperands = |driver|::ProductOperands;
+public data FileOwner = |driver|::FileOwner;
+public data ModuleFile = |driver|::ModuleFile;
+public data NamePool = |driver|::NamePool;
+public data Origin = |driver|::Origin;
+public data Publication = |driver|::Publication;
+public data Range = |driver|::Range;
+
+public machine bounded(
+    names: @NamePool
+) -> bool8 {
+    |driver|::bounded(names)
+}
+
+public machine intern_name(
+    destination: @mutable NamePool,
+    text: @[u8]
+) -> u32 {
+    |driver|::intern_name(destination, text)
+}
+
+public machine matches_text(
+    pool: @NamePool,
+    name_id: u32,
+    target: @[u8]
+) -> bool8 {
+    |driver|::matches_text(pool, name_id, target)
+}
+
+public machine owner(
+    bindings: @Primitives,
+    symbol: u32
+) -> u32 {
+    |driver|::owner(bindings, symbol)
+}
+
+public machine path(
+    names: @NamePool,
+    id: u32
+) -> @[u8] {
+    |driver|::path(names, id)
+}
+
+public data Primitives = |driver|::Primitives;
+
+public machine origin(
+    location: Origin
+) -> |source_page|::Location {
+    let row: |driver|::Coordinates = |driver|::origin(location);
+    |source_page|::Location {
+        source_id: row.source_id,
+        span: |source_page|::ByteRange { start: row.start, end: row.end }
+    }
+}
+
+public machine span(
+    range: Range
+) -> |source_page|::ByteRange {
+    |source_page|::ByteRange { start: |driver|::start(range), end: |driver|::end(range) }
+}

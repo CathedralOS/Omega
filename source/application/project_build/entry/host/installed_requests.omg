@@ -1,7 +1,7 @@
 // Bind the source companion to this publication before lending the plan.
 // The interpreter receives only identities. The application alone knows
 // which dependency operation each source declaration selected.
-use {checked_program_to_psi}/production/build_requests.omg as source;
+use {compiler_facade}/host_sites.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
@@ -92,60 +92,60 @@ machine same_fingerprint(
 }
 
 machine without_sites(
-    companion: @|source|::Companions
+    companion: @|host_sites|::Sites
 ) -> bool8 {
-    companion.count == 0 && companion.roots.count == 0 && companion.providers.count == 0 && companion.groups.count == 0
+    |host_sites|::call_count(companion) == 0 && |host_sites|::root_count(companion) == 0 && |host_sites|::provider_count(companion) == 0 && |host_sites|::group_count(companion) == 0
 }
 
 // A Build that never needs the host has no ticket owner. Its publication
 // and receiver still belong to the launch. The activation counter can
 // describe a previous Build on the same workspace.
 public machine request_free_receiver(
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     session: @Session,
     receiver: u64
 ) -> bool8 {
     let roots: @|tickets|::Activation = @session.host.roots;
-    !companion.refused && companion.entry_id != 0 && without_sites(companion) && session.call_count == 0 && session.host.receiver_type == receiver
+    !|host_sites|::refused(companion) && |host_sites|::entry_id(companion) != 0 && without_sites(companion) && session.call_count == 0 && session.host.receiver_type == receiver
         && roots.original.root == 0 && roots.original.record_type == 0 && roots.root_count == 0 && roots.issued == 0 && roots.committed == 0 && same_fingerprint(
-        @companion.fingerprint,
+        |host_sites|::fingerprint_bytes(companion),
         @session.program.program_fingerprint,
         0
     )
 }
 
 public machine install(
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     entry: u64,
     fingerprint: @[u8; 32],
     session: @mutable Session
 ) -> bool8 {
     clear(session);
-    let count: u64 = companion.count;
-    let roots: u64 = companion.roots.count;
-    let providers: u64 = companion.providers.count;
-    let group_count: u64 = companion.groups.count;
+    let count: u64 = |host_sites|::call_count(companion);
+    let roots: u64 = |host_sites|::root_count(companion);
+    let providers: u64 = |host_sites|::provider_count(companion);
+    let group_count: u64 = |host_sites|::group_count(companion);
     let last: u64 = session.last_activation;
     mutable rows: RowCounts;
     transition {
-        companion.refused -> false,
-        entry == 0 || companion.entry_id != entry -> false,
-        !same_fingerprint(@companion.fingerprint, fingerprint, 0) -> false,
-        count > companion.calls.length || count > session.calls.length -> false,
+        |host_sites|::refused(companion) -> false,
+        entry == 0 || |host_sites|::entry_id(companion) != entry -> false,
+        !same_fingerprint(|host_sites|::fingerprint_bytes(companion), fingerprint, 0) -> false,
+        count > |host_sites|::calls(companion).length || count > session.calls.length -> false,
         roots > session.host.roots.pairs.length || roots > session.host.roots.roots.length -> false,
-        providers > session.host.roots.pairs.length - roots || providers > companion.providers.rows.length -> false,
-        group_count > session.host.roots.pairs.length - roots - providers || group_count > session.host.roots.groups.length || group_count > companion.groups.rows.length ->
+        providers > session.host.roots.pairs.length - roots || providers > |host_sites|::provider_rows(companion).length -> false,
+        group_count > session.host.roots.pairs.length - roots - providers || group_count > session.host.roots.groups.length || group_count > |host_sites|::group_rows(companion).length ->
             false,
         roots + providers + group_count >(session.calls.length - count) / 2 -> false,
         without_sites(companion) -> true,
         last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> false,
-        !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..], @mutable rows, 0) -> false,
+        !collect(@|host_sites|::calls(companion)[..count], @mutable session.calls[..count], @mutable session.host.sites[..], @mutable rows, 0) -> false,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> false,
         rows.native_preparations != rows.native_commits || rows.native_commits > session.host.native_bindings.selections.length -> false,
         rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> false,
-        !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> false,
-        !|selected|::collect_providers(@companion.providers, @mutable session.calls[..], count + roots * 2, 0) -> false,
-        !|groups|::collect(@companion.groups, @mutable session.calls[..], count + (roots + providers) * 2, 0) -> false,
+        !|bindings|::collect(|host_sites|::roots(companion), @mutable session.calls[..], count, 0) -> false,
+        !|selected|::collect_providers(|host_sites|::providers(companion), @mutable session.calls[..], count + roots * 2, 0) -> false,
+        !|groups|::collect(|host_sites|::groups(companion), @mutable session.calls[..], count + (roots + providers) * 2, 0) -> false,
         _ -> {
             session.last_activation = last + 1;
             session.host.registrations.owner.activation_id = last + 1;
@@ -172,7 +172,7 @@ data RowCounts {
 }
 
 machine collect(
-    source_calls: @[|source|::Call],
+    source_calls: @[|host_sites|::Call],
     calls: @mutable [|requests|::Site],
     sites: @mutable [|dependencies|::Site],
     rows: @mutable RowCounts,
@@ -184,63 +184,63 @@ machine collect(
         index == source_calls.length -> true,
         index >= calls.length -> false,
         _ -> {
-            let row: |source|::Call = source_calls[index];
+            let row: |host_sites|::Call = source_calls[index];
             let site: |requests|::Site = |requests|::Site {
                 machine_id: row.machine_id,
                 operation_id: row.operation_id,
                 boundary_id: row.boundary_id
             };
             let kind: |dependencies|::Source = match row.request {
-                |source|::Request::RegisterPath -> |dependencies|::Source::Path,
-                |source|::Request::RegisterBundled -> |dependencies|::Source::Bundled,
-                |source|::Request::RegisterGit -> |dependencies|::Source::Git,
+                |host_sites|::Request::RegisterPath -> |dependencies|::Source::Path,
+                |host_sites|::Request::RegisterBundled -> |dependencies|::Source::Bundled,
+                |host_sites|::Request::RegisterGit -> |dependencies|::Source::Git,
                 // Only registration calls have a dependency descriptor.
                 _ -> |dependencies|::Source::Unknown
             };
             transition {
-                row.machine_id == 0 || row.operation_id == 0 || row.boundary_id == 0 || row.request in |source|::Request::Unsupported -> false,
+                row.machine_id == 0 || row.operation_id == 0 || row.boundary_id == 0 || row.request in |host_sites|::Request::Unsupported -> false,
                 index > 0 && calls[index - 1].machine_id > row.machine_id -> false,
                 index > 0 && calls[index - 1].machine_id == row.machine_id && calls[index - 1].operation_id >= row.operation_id -> false,
                 _ -> {
                     calls[index] = site;
                     let accepted: bool8 = match row.request {
-                        |source|::Request::PrepareService { .. } -> {
+                        |host_sites|::Request::PrepareService { .. } -> {
                             rows.services = rows.services +| 1;
                             true
                         },
-                        |source|::Request::DescribeService { .. } -> {
+                        |host_sites|::Request::DescribeService { .. } -> {
                             rows.descriptions = rows.descriptions +| 1;
                             true
                         },
-                        |source|::Request::PrepareProductService { .. } -> {
+                        |host_sites|::Request::PrepareProductService { .. } -> {
                             rows.product_services = rows.product_services +| 1;
                             true
                         },
-                        |source|::Request::DescribeProductService { .. } -> {
+                        |host_sites|::Request::DescribeProductService { .. } -> {
                             rows.product_descriptions = rows.product_descriptions +| 1;
                             true
                         },
-                        |source|::Request::PrepareNative { .. } -> {
+                        |host_sites|::Request::PrepareNative { .. } -> {
                             rows.native_preparations = rows.native_preparations +| 1;
                             true
                         },
-                        |source|::Request::CommitNative { .. } -> {
+                        |host_sites|::Request::CommitNative { .. } -> {
                             rows.native_commits = rows.native_commits +| 1;
                             true
                         },
-                        |source|::Request::PrepareUnsafe { .. } -> {
+                        |host_sites|::Request::PrepareUnsafe { .. } -> {
                             rows.unsafe_preparations = rows.unsafe_preparations +| 1;
                             true
                         },
-                        |source|::Request::EnableUnsafe { .. } -> {
+                        |host_sites|::Request::EnableUnsafe { .. } -> {
                             rows.unsafe_selections = rows.unsafe_selections +| 1;
                             true
                         },
-                        |source|::Request::ConfigureTestTag -> true,
-                        |source|::Request::ConfigureTestEngine -> true,
-                        |source|::Request::ConfigureTestFixture -> true,
-                        |source|::Request::ProductQuery { .. } -> true,
-                        |source|::Request::ExtendReach -> {
+                        |host_sites|::Request::ConfigureTestTag -> true,
+                        |host_sites|::Request::ConfigureTestEngine -> true,
+                        |host_sites|::Request::ConfigureTestFixture -> true,
+                        |host_sites|::Request::ProductQuery { .. } -> true,
+                        |host_sites|::Request::ExtendReach -> {
                             rows.extends = true;
                             true
                         },

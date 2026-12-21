@@ -1,4 +1,4 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {compiler_facade}/product_facts.omg;
 // The launcher has authenticated the source companion and module together.
 // Services and unsafe selections share the activation's tickets. Pair by
 // source occurrence in the emitted machine and check both the operation
@@ -6,7 +6,6 @@ use {lowered_program_names}/publication_facts.omg as facts;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {wire}/codec_bytes.omg as codec;
 use {build_host_requests}/workspace_catalogs.omg as paths;
-use {lowered_program_names}/lowered_types.omg as types;
 use host/dependency_requests.omg as dependencies;
 use host/binding_arguments.omg as binding;
 use {build_host_requests}/dependency_options.omg as options;
@@ -15,14 +14,14 @@ use {omega_interpreter}/record_requests.omg as requests;
 use {psi_declaration_encoding}/tags.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_evaluation_host_results}/service_catalog.omg as reflection;
-use {checked_program_to_psi}/production/build_requests.omg as source;
+use {compiler_facade}/host_sites.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 
 public machine install(
     host: @mutable |tickets|::Activation,
-    publication: @|source|::Companions,
+    publication: @|host_sites|::Sites,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     semantic: @[u8],
@@ -100,7 +99,7 @@ machine retain_name(
 }
 
 machine site(
-    call: |source|::Call
+    call: |host_sites|::Call
 ) -> |tickets|::Site {
     |tickets|::Site {
         machine_id: call.machine_id,
@@ -111,8 +110,8 @@ machine site(
 
 machine pair(
     host: @mutable |tickets|::Activation,
-    calls: @[|source|::Call],
-    names: @|facts|::NamePool,
+    calls: @[|host_sites|::Call],
+    names: @|product_facts|::NamePool,
     index: u64,
     prepared: u64,
     committed: u64
@@ -122,11 +121,11 @@ machine pair(
     transition index == calls.length {
         true -> prepared == committed,
         false -> {
-            let row: |source|::Call = calls[index];
-            let prepare: bool8 = (row.request in |source|::Request::PrepareService) || (row.request in |source|::Request::PrepareProductService)
-                || (row.request in |source|::Request::PrepareUnsafe);
-            let commit: bool8 = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService)
-                || (row.request in |source|::Request::EnableUnsafe);
+            let row: |host_sites|::Call = calls[index];
+            let prepare: bool8 = (row.request in |host_sites|::Request::PrepareService) || (row.request in |host_sites|::Request::PrepareProductService)
+                || (row.request in |host_sites|::Request::PrepareUnsafe);
+            let commit: bool8 = (row.request in |host_sites|::Request::DescribeService) || (row.request in |host_sites|::Request::DescribeProductService)
+                || (row.request in |host_sites|::Request::EnableUnsafe);
             transition {
                 prepare && prepared >= host.pairs.length -> false,
                 prepare -> pair(host, calls, names, index + 1, prepared + 1, committed),
@@ -140,15 +139,15 @@ machine pair(
 
 machine install_pair(
     host: @mutable |tickets|::Activation,
-    calls: @[|source|::Call],
-    names: @|facts|::NamePool,
-    row: |source|::Call
+    calls: @[|host_sites|::Call],
+    names: @|product_facts|::NamePool,
+    row: |host_sites|::Call
 ) -> bool8 {
     let prepare: |tickets|::Site = preparation(calls, row, 0, |tickets|::Site { .. });
     transition row.request {
-        |source|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, prepare, site(row), occurrence, service),
-        |source|::Request::EnableUnsafe { occurrence, atom } -> |tickets|::install_unsafe(host, prepare, site(row), occurrence, atom),
-        |source|::Request::DescribeProductService { occurrence, operand } -> {
+        |host_sites|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, prepare, site(row), occurrence, service),
+        |host_sites|::Request::EnableUnsafe { occurrence, atom } -> |tickets|::install_unsafe(host, prepare, site(row), occurrence, atom),
+        |host_sites|::Request::DescribeProductService { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
             transition {
                 // The Product currently retains the entry Build's import page.
@@ -179,8 +178,8 @@ machine install_pair(
 }
 
 machine same_subject(
-    first: |types|::ProductOperands,
-    second: |types|::ProductOperands
+    first: |product_facts|::ProductOperands,
+    second: |product_facts|::ProductOperands
 ) -> bool8 {
     first.source_span.source_id == second.source_span.source_id && first.source_span.span.start == second.source_span.span.start && first.source_span.span.end == second.source_span.span.end
         && first.subject.name == second.subject.name && first.subject.written.start == second.subject.written.start && first.subject.written.end == second.subject.written.end
@@ -188,8 +187,8 @@ machine same_subject(
 }
 
 machine preparation(
-    calls: @[|source|::Call],
-    commit: |source|::Call,
+    calls: @[|host_sites|::Call],
+    commit: |host_sites|::Call,
     index: u64,
     found: |tickets|::Site
 ) -> |tickets|::Site
@@ -198,17 +197,17 @@ machine preparation(
     transition index == calls.length {
         true -> found,
         false -> {
-            let row: |source|::Call = calls[index];
+            let row: |host_sites|::Call = calls[index];
             let id: u32 = match row.request {
-                |source|::Request::PrepareService { occurrence,.. } -> occurrence,
-                |source|::Request::PrepareProductService { occurrence,.. } -> occurrence,
-                |source|::Request::PrepareUnsafe { occurrence,.. } -> occurrence,
+                |host_sites|::Request::PrepareService { occurrence,.. } -> occurrence,
+                |host_sites|::Request::PrepareProductService { occurrence,.. } -> occurrence,
+                |host_sites|::Request::PrepareUnsafe { occurrence,.. } -> occurrence,
                 _ -> 0
             };
             let selected: u32 = match commit.request {
-                |source|::Request::DescribeService { occurrence,.. } -> occurrence,
-                |source|::Request::DescribeProductService { occurrence,.. } -> occurrence,
-                |source|::Request::EnableUnsafe { occurrence,.. } -> occurrence,
+                |host_sites|::Request::DescribeService { occurrence,.. } -> occurrence,
+                |host_sites|::Request::DescribeProductService { occurrence,.. } -> occurrence,
+                |host_sites|::Request::EnableUnsafe { occurrence,.. } -> occurrence,
                 _ -> 0
             };
             transition {
@@ -221,23 +220,23 @@ machine preparation(
 }
 
 machine same_selection(
-    first: |source|::Request,
-    last: |source|::Request
+    first: |host_sites|::Request,
+    last: |host_sites|::Request
 ) -> bool8 {
     transition first {
-        |source|::Request::PrepareService { service,.. } ->
+        |host_sites|::Request::PrepareService { service,.. } ->
             match last {
-                |source|::Request::DescribeService { service as id,.. } -> service == id,
+                |host_sites|::Request::DescribeService { service as id,.. } -> service == id,
                 _ -> false
             },
-        |source|::Request::PrepareProductService { operand,.. } ->
+        |host_sites|::Request::PrepareProductService { operand,.. } ->
             match last {
-                |source|::Request::DescribeProductService { operand as selected,.. } -> same_subject(operand, selected),
+                |host_sites|::Request::DescribeProductService { operand as selected,.. } -> same_subject(operand, selected),
                 _ -> false
             },
-        |source|::Request::PrepareUnsafe { atom,.. } ->
+        |host_sites|::Request::PrepareUnsafe { atom,.. } ->
             match last {
-                |source|::Request::EnableUnsafe { atom as selected,.. } -> atom == selected,
+                |host_sites|::Request::EnableUnsafe { atom as selected,.. } -> atom == selected,
                 _ -> false
             },
         _ -> false
@@ -290,7 +289,7 @@ public machine describe(
 // the pause, including when a nonempty home contains the wrong type.
 public machine extend(
     host: @mutable |tickets|::Activation,
-    selected: |source|::Call,
+    selected: |host_sites|::Call,
     vm: @|storage|::InterpreterState
 ) -> |requests|::Reply {
     let call: |requests|::Pending = vm.waiting.call;
@@ -300,7 +299,7 @@ public machine extend(
         identity: 0
     };
     transition {
-        !host.active || !(selected.request in |source|::Request::ExtendReach) -> denied,
+        !host.active || !(selected.request in |host_sites|::Request::ExtendReach) -> denied,
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.receiver_root != host.original.root -> denied,
         !|closed|::digest32_eq(@host.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> denied,
         selected.machine_id != call.site.machine_id || selected.operation_id != call.site.operation_id || selected.boundary_id != call.site.boundary_id ->

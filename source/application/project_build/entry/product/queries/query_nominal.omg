@@ -7,11 +7,9 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/types/types.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 
 public machine named(
     output: @mutable [u8],
@@ -31,12 +29,12 @@ public machine named(
 // Only direct named builtins have this identity. A constrained type, an
 // alias or an application can have the same carrier and a different name.
 public machine builtin_type(
-    reference: |syntax|::PageHandle,
+    reference: |source_page|::PageHandle,
     generation: u32,
     qualified: bool8,
-    tables: @|trees|::SyntaxTreeTables,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|source_page|::Tables,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     expected: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
@@ -46,19 +44,24 @@ public machine builtin_type(
     transition {
         reference.arena_index == 0 || reference.generation != generation || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length ->
             empty,
-        !(tables.type_references.nodes[slot] in |types|::TypeReferenceNode::Named) -> empty,
-        slot >= typed.type_ref_types.length || slot >= product.type_syms.length || expected == 0 || expected != typed.type_ref_types[slot] -> empty,
+        !(tables.type_references.nodes[slot] in |source_page|::TypeReferenceNode::Named) -> empty,
+        slot >= |source_types|::reference_types(typed).length || slot >= product.type_syms.length || expected == 0 || expected != |source_types|::reference_types(typed)[slot] ->
+            empty,
         _ -> {
             let symbol: u32 = product.type_syms[slot];
             let at: u64 = (symbol as u64) -| 1;
-            let atom: |builtin|::AtomResult = |builtin|::atom_from_ordinal(at -| (|symbols|::ROOT_SYMBOL as u64));
+            let atom: |builtin|::AtomResult = |builtin|::atom_from_ordinal(at -| (|source_names|::ROOT_SYMBOL as u64));
             mutable spelling: [u8; 32];
             let n: u64 = |builtin|::atom_symbol_name(atom.atom, @mutable spelling[..]);
             transition {
-                symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || at >= |symbols|::MAX_SYMBOLS || at >= typed.sym_types.length -> empty,
-                product.symbol_kind[at] != |symbols|::KIND_BUILTIN_TYPE || product.symbol_parent[at] != |symbols|::ROOT_SYMBOL -> empty,
-                product.symbol_decl_index[at] != |symbols|::NO_ROOT_DECLARATION || typed.sym_types[at] != expected -> empty,
-                !atom.found || n == 0 || n > spelling.length || !|symbols|::name_equals(@product.names, product.symbol_name[at], @spelling[..n]) -> empty,
+                symbol <= |source_names|::ROOT_SYMBOL || symbol > |source_names|::count(product) || at >= |source_names|::MAX_SYMBOLS || at >= |source_types|::symbol_types(typed).length ->
+                    empty,
+                |source_names|::kinds(product)[at] != |source_names|::KIND_BUILTIN_TYPE || |source_names|::parents(product)[at] != |source_names|::ROOT_SYMBOL ->
+                    empty,
+                |source_names|::declaration_indices(product)[at] != |source_names|::NO_ROOT_DECLARATION || |source_types|::symbol_types(typed)[at] != expected ->
+                    empty,
+                !atom.found || n == 0 || n > spelling.length || !|source_names|::name_equals(|source_names|::names(product), |source_names|::name_ids(product)[at], @spelling[..n]) ->
+                    empty,
                 !qualified -> named(output, writer, @spelling[..n]),
                 _ -> {
                     let length: u64 = |builtin|::atom_identity(atom.atom, @mutable spelling[..]);
@@ -83,7 +86,7 @@ public machine builtin_type(
 }
 
 machine imported(
-    aliases: @[|symbols|::FileAlias],
+    aliases: @[|source_names|::FileAlias],
     importer: u64,
     scope: u32,
     index: u64
@@ -99,19 +102,19 @@ machine imported(
 
 machine filename(
     file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     scope: u32
 ) -> u32 {
     let slot: u64 = (scope as u64) -| 1;
     let count: u64 = product.file_alias_count;
     transition {
-        !product.has_file_selection || product.active_module != |symbols|::ROOT_SYMBOL -> 0,
-        scope == 0 || scope > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-        product.module_contract[slot] || product.module_is_foundation[slot] || product.module_in_build_scope[slot] -> 0,
-        scope == |symbols|::ROOT_SYMBOL -> product.module_filename[slot],
-        product.symbol_kind[slot] != |symbols|::KIND_MODULE || count > product.file_aliases.length -> 0,
+        !|source_names|::has_file_selection(product) || product.active_module != |source_names|::ROOT_SYMBOL -> 0,
+        scope == 0 || scope > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS -> 0,
+        product.module_contract[slot] || product.module_is_foundation[slot] || |source_names|::build_scopes(product)[slot] -> 0,
+        scope == |source_names|::ROOT_SYMBOL -> |source_names|::filenames(product)[slot],
+        |source_names|::kinds(product)[slot] != |source_names|::KIND_MODULE || count > product.file_aliases.length -> 0,
         !imported(@product.file_aliases[..count], file.source_id.index, scope, 0) -> 0,
-        _ -> product.module_filename[slot]
+        _ -> |source_names|::filenames(product)[slot]
     }
 }
 
@@ -119,12 +122,12 @@ machine filename(
 // An alias or a constrained type must retain its full application.
 public machine parameter(
     file: @|custody|::SourceFile,
-    reference: |syntax|::PageHandle,
+    reference: |source_page|::PageHandle,
     generation: u32,
     qualified: bool8,
-    tables: @|trees|::SyntaxTreeTables,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|source_page|::Tables,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     expected: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
@@ -132,27 +135,35 @@ public machine parameter(
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
     let index: u64 = (reference.arena_index as u64) -| 1;
     transition {
-        |typing|::type_kind(@typed.pool, expected) != |typing|::TY_KIND_DATA ->
+        |source_types|::type_kind(|source_types|::pool(typed), expected) != |source_types|::TY_KIND_DATA ->
             builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer),
         !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) || file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT ->
             empty,
         reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
             empty,
-        !(tables.type_references.nodes[index] in |types|::TypeReferenceNode::Named) -> empty,
-        index >= product.type_syms.length || index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected -> empty,
+        !(tables.type_references.nodes[index] in |source_page|::TypeReferenceNode::Named) -> empty,
+        index >= product.type_syms.length || index >= |source_types|::reference_types(typed).length || |source_types|::reference_types(typed)[index] != expected ->
+            empty,
         _ -> {
             let symbol: u32 = product.type_syms[index];
             let slot: u64 = (symbol as u64) -| 1;
             transition {
-                symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.data_parameters.length ->
+                symbol <= |source_names|::ROOT_SYMBOL || symbol > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS || slot >= |source_types|::symbol_types(typed).length || slot >= |source_types|::MAX_TYPED_SYMBOLS ->
                     empty,
-                product.symbol_kind[slot] != |symbols|::KIND_DATA || product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION -> empty,
-                product.data_lifetime_count[slot] != 0 || product.type_parameters[slot].count != 0 || typed.data_parameters[slot].arguments != 0 || typed.data_parameters[slot].lifetimes != 0 ->
+                |source_names|::kinds(product)[slot] != |source_names|::KIND_DATA || |source_names|::declaration_indices(product)[slot] == |source_names|::NO_ROOT_DECLARATION ->
                     empty,
-                typed.sym_types[slot] != expected || |typing|::type_data_a(@typed.pool, expected) != symbol -> empty,
+                |source_names|::signature(product, slot).data_lifetimes != 0 || |source_names|::signature(product, slot).type_count != 0 || |source_types|::parameterized(typed, slot) ->
+                    empty,
+                |source_types|::symbol_types(typed)[slot] != expected || |source_types|::type_data_a(|source_types|::pool(typed), expected) != symbol -> empty,
                 _ -> {
-                    let id: u32 = filename(file, product, product.symbol_parent[slot]);
-                    write_name(file, |executed|::path(@product.names, id), |executed|::path(@product.names, product.symbol_name[slot]), output, writer)
+                    let id: u32 = filename(file, product, |source_names|::parents(product)[slot]);
+                    write_name(
+                        file,
+                        |executed|::path(|source_names|::names(product), id),
+                        |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[slot]),
+                        output,
+                        writer
+                    )
                 }
             }
         }

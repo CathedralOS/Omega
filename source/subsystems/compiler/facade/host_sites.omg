@@ -1,0 +1,184 @@
+use {compiler_source_to_psi}/driver/source_batch/host_sites.omg as driver;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use product_facts.omg as facts;
+
+// Build requests and bindings carried by a published product.
+
+public machine service_name(
+    resolved: @|facts|::Publication,
+    owner: u32,
+    key: [u8; 32],
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Name {
+    |driver|::service_name(resolved, owner, key, input)
+}
+
+public data Call = |driver|::Call;
+public data Sites = |driver|::Sites;
+public data Request = |driver|::Request;
+
+public machine native_action(
+    resolved: @|facts|::Publication,
+    typed: @|facts|::OperandTypes,
+    occurrence: u32,
+    application: u32
+) -> Action {
+    |driver|::native_action(resolved, typed, occurrence, application)
+}
+
+public data GroupBinding = |driver|::GroupBinding;
+public data GroupBindings = |driver|::GroupBindings;
+public data Action = |driver|::Action;
+public data Locator = |driver|::Locator;
+public data Query = |driver|::Query;
+public data ProviderBinding = |driver|::ProviderBinding;
+public data ProviderBindings = |driver|::ProviderBindings;
+public data Choice = |driver|::Choice;
+
+public machine provider_choice(
+    shape: @ProviderShape,
+    storage: u64,
+    active: u64
+) -> Choice {
+    |driver|::provider_choice(shape, storage, active)
+}
+
+public data ProviderShape = |driver|::ProviderShape;
+public data RootBinding = |driver|::RootBinding;
+public data RootBindings = |driver|::RootBindings;
+public data Site = |driver|::Site;
+public data Name = |driver|::Name;
+
+public machine push_declaration_path(
+    resolved: @|facts|::Publication,
+    symbol: u32,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Name {
+    |driver|::push_declaration_path(resolved, symbol, input)
+}
+
+public machine fingerprint(
+    sites: @Sites
+) -> [u8; 32] {
+    |driver|::fingerprint(sites)
+}
+
+public machine entry_id(
+    sites: @Sites
+) -> u64 {
+    |driver|::entry_id(sites)
+}
+
+public machine refused(
+    sites: @Sites
+) -> bool8 {
+    |driver|::refused(sites)
+}
+
+public machine call_count(
+    sites: @Sites
+) -> u64 {
+    |driver|::call_count(sites)
+}
+
+public machine calls(
+    sites: @Sites
+) -> @[Call] {
+    |driver|::calls(sites)
+}
+
+public machine native_names(
+    sites: @Sites
+) -> @|facts|::NamePool {
+    |driver|::native_names(sites)
+}
+
+public machine provider_names(
+    sites: @Sites
+) -> @|facts|::NamePool {
+    |driver|::provider_names(sites)
+}
+
+public machine groups(
+    sites: @Sites
+) -> @GroupBindings {
+    |driver|::groups(sites)
+}
+
+public machine group_count(
+    sites: @Sites
+) -> u64 {
+    |driver|::group_count(sites)
+}
+
+public machine group_rows(
+    sites: @Sites
+) -> @[GroupBinding] {
+    |driver|::group_rows(sites)
+}
+
+public machine providers(
+    sites: @Sites
+) -> @ProviderBindings {
+    |driver|::providers(sites)
+}
+
+public machine provider_count(
+    sites: @Sites
+) -> u64 {
+    |driver|::provider_count(sites)
+}
+
+public machine provider_rows(
+    sites: @Sites
+) -> @[ProviderBinding] {
+    |driver|::provider_rows(sites)
+}
+
+public machine roots(
+    sites: @Sites
+) -> @RootBindings {
+    |driver|::roots(sites)
+}
+
+public machine root_count(
+    sites: @Sites
+) -> u64 {
+    |driver|::root_count(sites)
+}
+
+public machine root_name_bytes(
+    sites: @Sites
+) -> @[u8] {
+    |driver|::root_name_bytes(sites)
+}
+
+public machine root_name_starts(
+    sites: @Sites
+) -> @[u32] {
+    |driver|::root_name_starts(sites)
+}
+
+public machine root_name_lengths(
+    sites: @Sites
+) -> @[u16] {
+    |driver|::root_name_lengths(sites)
+}
+
+public machine root_name_count(
+    sites: @Sites
+) -> u32 {
+    |driver|::root_name_count(sites)
+}
+
+public machine root_name_byte_len(
+    sites: @Sites
+) -> u32 {
+    |driver|::root_name_byte_len(sites)
+}
+
+public machine fingerprint_bytes(
+    sites: @Sites
+) -> @[u8; 32] {
+    |driver|::fingerprint_bytes(sites)
+}

@@ -9,10 +9,9 @@ use {pm_dependency_declarations_edit}/identity.omg;
 use host/successor_return.omg as predecessor;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as scope;
+use {compiler_facade}/source_names.omg;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {compiler_facade}/source_page.omg;
 use host/successor_libraries.omg as libraries;
 use host/successor_supply.omg as supply;
 use host/successor_pages.omg as pages;
@@ -548,8 +547,8 @@ public machine test_successor_uses_the_normalized_dependency_alias_for_each_impo
     mutable plan: |planner|::ValidatedBuildPlan;
     check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
     mutable input: |authored|::EntryImports;
-    let path: [|ids|::Identifier; 1] = [name(13, 22)];
-    let root: |ids|::Identifier = name(5, 11);
+    let path: [|source_page|::Identifier; 1] = [name(13, 22)];
+    let root: |source_page|::Identifier = name(5, 11);
     check(|authored|::request("use {system}/time_host.omg;", 5, 6, root, @path[..], 7, @mutable input));
     check(|authored|::request("use {clocks}/time_host.omg as timer;", 5, 6, root, @path[..], 8, @mutable input));
     check(|supplied|::select(@plan, @input, 0) in |supplied|::Selection::Direct);
@@ -586,8 +585,8 @@ public machine test_successor_uses_the_normalized_dependency_alias_for_each_impo
     machine name(
         start: u64,
         end: u64
-    ) -> |ids|::Identifier {
-        |ids|::ident_source_backed(6, |rel|::SyntaxSourceSpan { source_id: 5, span: |rel|::SyntaxSpan { start: start, end: end } })
+    ) -> |source_page|::Identifier {
+        |source_page|::ident_source_backed(6, |source_page|::SyntaxSourceSpan { source_id: 5, span: |source_page|::SyntaxSpan { start: start, end: end } })
     }
 }
 
@@ -933,14 +932,14 @@ machine request(
     ordinal: u64,
     imports: @mutable |authored|::EntryImports
 ) -> bool8 {
-    let part: [|ids|::Identifier; 1] = [name(7 +| length, end)];
+    let part: [|source_page|::Identifier; 1] = [name(7 +| length, end)];
     |authored|::request(source, 25, 26, name(5, 5 +| length), @part[..], ordinal, imports)
 
     machine name(
         start: u64,
         end: u64
-    ) -> |ids|::Identifier {
-        |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start, end: end } })
+    ) -> |source_page|::Identifier {
+        |source_page|::ident_source_backed(26, |source_page|::SyntaxSourceSpan { source_id: 25, span: |source_page|::SyntaxSpan { start: start, end: end } })
     }
 }
 
@@ -952,13 +951,13 @@ machine supplied_pages(
 )
     crashes? Trap {
     mutable files: [|custody|::SourceFile; 28];
-    mutable chosen: |scope|::SourceSelection;
+    mutable chosen: |source_names|::SourceSelection;
     mutable prepared: |prelude|::PreparedSources;
     mutable pool: [u8; 128];
     check(|codec|::patch_bytes(@mutable pool[..], 0, "old"));
     prepared.file_count = 26;
     prepared.byte_count = 3;
-    chosen.kind = |scope|::SEL_EXPLICIT;
+    chosen.kind = |source_names|::SEL_EXPLICIT;
     chosen.flag_len = 26;
     chosen.flags[25] = true;
     files[25].source_id.index = 25;
@@ -995,8 +994,8 @@ machine supplied_file(
 )
     crashes? Trap {
     mutable files: [|custody|::SourceFile; 27];
-    mutable chosen: |scope|::SourceSelection;
-    chosen.kind = |scope|::SEL_EXPLICIT;
+    mutable chosen: |source_names|::SourceSelection;
+    chosen.kind = |source_names|::SEL_EXPLICIT;
     chosen.flag_len = files.length;
     chosen.flags[25] = true;
     chosen.flags[3] = true;
@@ -1049,7 +1048,7 @@ machine supplied_batch(
 )
     crashes? Trap {
     mutable files: [|custody|::SourceFile; 29];
-    mutable chosen: |scope|::SourceSelection;
+    mutable chosen: |source_names|::SourceSelection;
     mutable pool: [u8; 128];
     mutable prepared: |prelude|::PreparedSources;
     mutable next: |batch|::Extension;
@@ -1057,7 +1056,7 @@ machine supplied_batch(
     check(|codec|::patch_bytes(@mutable pool[..], 0, "old"));
     prepared.file_count = 27;
     prepared.byte_count = 3;
-    chosen.kind = |scope|::SEL_EXPLICIT;
+    chosen.kind = |source_names|::SEL_EXPLICIT;
     chosen.flag_len = 27;
     chosen.flags[25] = true;
     chosen.flags[26] = true;
@@ -1069,7 +1068,7 @@ machine supplied_batch(
     files[26] = files[25];
     files[26].source_id.index = 26;
     prepared.import_count = 1;
-    prepared.imports[0] = |scope|::SourceImportBinding {
+    prepared.imports[0] = |source_names|::SourceImportBinding {
         importer_source_id: 26,
         import_ordinal: 0,
         declaration_source_id: 25
@@ -1291,15 +1290,15 @@ machine capture_time_import(
     table: @mutable |ceilings|::Table
 ) -> bool8 {
     let src: @[u8] = "use {system}/time/time_host.omg;";
-    let members: [|ids|::Identifier; 2] = [name(13, 17), name(18, 27)];
-    let items: [|imports|::Row; 1] = [|imports|::declared(name(5, 11), 0, 2, 1, members[1], |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: src.length } })];
+    let members: [|source_page|::Identifier; 2] = [name(13, 17), name(18, 27)];
+    let items: [|imports|::Row; 1] = [|imports|::declared(name(5, 11), 0, 2, 1, members[1], |source_page|::SyntaxSourceSpan { source_id: 0, span: |source_page|::SyntaxSpan { start: 0, end: src.length } })];
     |services|::capture(src, @items[..], @members[..], table, 0)
 
     machine name(
         start: u64,
         end: u64
-    ) -> |ids|::Identifier {
-        |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
+    ) -> |source_page|::Identifier {
+        |source_page|::ident_source_backed(1, |source_page|::SyntaxSourceSpan { source_id: 0, span: |source_page|::SyntaxSpan { start: start, end: end } })
     }
 }
 

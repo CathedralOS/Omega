@@ -17,11 +17,10 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
 use {source_admission}/custody.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {prepared_source}/prepared_syntax_side_table.omg as prep;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/product_code.omg;
+use {compiler_facade}/source_types.omg;
 use {backend_target}/target_profile.omg as targets;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -66,7 +65,7 @@ public machine captured_file(
 public machine begin(
     workspace: @mutable Workspace
 ) {
-    workspace.checked.verdict.admitted = false;
+    |product_code|::invalidate(@mutable workspace.checked.verdict);
     workspace.files.used = 0;
     workspace.file_count = 0;
     workspace.primary = 0;
@@ -146,7 +145,7 @@ public data Preparation [copy] {
     case WrongType;
     case InvalidParameters;
     case CheckFailed(outcome: |frontend|::ParseThroughCheckResult);
-    case ImportedResolution(source_id: u64, refusal: |symbols|::ResolveRefusal);
+    case ImportedResolution(source_id: u64, refusal: |source_names|::ResolveRefusal);
     case PageCapacity;
     case PageAllocationFailed(pages: u64);
     case InvalidSources;
@@ -210,7 +209,7 @@ data Imports [copy] {
 
 machine select_imports(
     inputs: @|build|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     workspace: @mutable Workspace
 ) -> Imports {
     workspace.machine_id = 0;
@@ -219,7 +218,7 @@ machine select_imports(
     workspace.unknown = workspace.selected.count;
     workspace.wrong_arguments = workspace.selected.count;
     workspace.wrong_mode = false;
-    workspace.argument_type = |types|::TYPE_NONE;
+    workspace.argument_type = |source_types|::TYPE_NONE;
     let length: u64 = inputs.source_length;
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
@@ -264,7 +263,7 @@ machine captured(
 ) -> Member {
     match workspace.primary != primary {
         true -> {
-            workspace.checked.verdict.admitted = false;
+            |product_code|::invalidate(@mutable workspace.checked.verdict);
         },
         false -> {}
     };
@@ -278,7 +277,7 @@ machine captured(
 public machine capture_entry(
     frozen: bool8,
     inputs: @|build|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     workspace: @mutable Workspace
@@ -309,7 +308,7 @@ public machine capture_entry(
 // Build. No path from the owner record is interpreted as a host path.
 public machine capture_snapshot(
     inputs: @|build|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     bytes: @[u8],
     entries: @[|member|::Entry],
     workspace: @mutable Workspace
@@ -368,18 +367,18 @@ machine same_members(
 }
 
 machine capture_modes(
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     output: @mutable |product|::Parameters
 ) -> bool8 {
-    let count: u64 = roots.parameters.used as u64;
-    count <= roots.parameters.items.length && |product|::capture_modes(@roots.parameters.items[..count], output)
+    let count: u64 = |source_page|::parameter_count(@roots.parameters);
+    count <= |source_page|::TYPE_NODE_CAPACITY && |product|::capture_modes(@|source_page|::parameters(@roots.parameters)[..count], output)
 }
 
 // Rejoin each binding to its own module, including when two entry
 // declarations have identical spellings. Product page zero is primary.
 machine binding_pages(
     imports: @|authored|::EntryImports,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     primary: u64,
     pages: @|build|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
@@ -395,7 +394,7 @@ machine binding_pages(
 
 machine binding_pages_loop(
     imports: @|authored|::EntryImports,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     primary: u64,
     pages: @|build|::Workspace,
     additional: @[|batch|::ParsedSource],
@@ -430,7 +429,7 @@ machine binding_pages_loop(
                         file: pages.files[page],
                         alias: |custody|::TextSpan { start: start, len: end -| start },
                         scope: match page == 0 {
-                            true -> |symbols|::ROOT_SYMBOL,
+                            true -> |source_names|::ROOT_SYMBOL,
                             false -> additional_bindings[page - 1].module_scope
                         }
                     };
@@ -450,7 +449,7 @@ machine binding_pages_loop(
 // source checks as a directly selected file. Recheck every target slot.
 public machine select_entry(
     inputs: @|build|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     pages: @|build|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
     target: u8,
@@ -476,7 +475,7 @@ public machine select_entry(
         _ -> {
             let source: @[u8] = @workspace.pool[start..start + length];
             transition {
-                !workspace.checked.verdict.admitted -> Preparation::InvalidSource,
+                !|product_code|::admitted(@workspace.checked.verdict) -> Preparation::InvalidSource,
                 !capture_modes(@workspace.checked.parsed.roots, @mutable parameters[0]) -> Preparation::InvalidParameters,
                 _ -> {
                     let planned_index: u64 = match workspace.planning.validated.binding_count == 1 {
@@ -544,31 +543,30 @@ public machine select_entry(
 // specialization. A parameter on a different helper cannot supply it.
 machine cli_parameter(
     checked: @|frontend|::Stage06Workspace,
-    row: |ir|::LoweredMachine,
+    row: |product_code|::Machine,
     machine_index: u64,
     pos: u64
 ) -> bool8 {
     let parameter: u64 = row.param_start as u64;
     let symbol: u64 = row.sym_id as u64;
     transition {
-        symbol == 0 || symbol > checked.typed.sym_types.length || symbol > |symbols|::MAX_SYMBOLS -> false,
+        symbol == 0 || symbol > |source_types|::symbol_types(@checked.typed).length || symbol > |source_names|::MAX_SYMBOLS -> false,
         machine_index >= checked.lowered.residual_requires.length || checked.lowered.residual_requires[machine_index] -> false,
         row.param_count != 1 || row.param_start != row.local_start || row.local_count == 0 -> false,
         parameter >= checked.lowered.locals.length || parameter >= (checked.lowered.local_count as u64) -> false,
-        pos == 0 || pos >(checked.parsed.roots.parameters.used as u64) || pos > checked.parsed.roots.parameters.items.length -> false,
+        pos == 0 || pos >(|source_page|::parameter_count(@checked.parsed.roots.parameters)) || pos > |source_page|::TYPE_NODE_CAPACITY -> false,
         _ -> {
-            let local_row: |ir|::LoweredLocal = checked.lowered.locals[parameter];
+            let local_row: |product_code|::Local = checked.lowered.locals[parameter];
             let formal: u64 = local_row.sym_id as u64;
-            let argument: u32 = |product|::process_argument(@checked.typed.pool, checked.typed.sym_types[symbol - 1]);
+            let argument: u32 = |product|::process_argument(|source_types|::pool(@checked.typed), |source_types|::symbol_types(@checked.typed)[symbol - 1]);
             transition {
-                argument == |types|::TYPE_NONE || !local_row.is_param || local_row.is_mutable || local_row.type_id != argument -> false,
-                !(local_row.entry_range in |ir|::EntryRange::Unrestricted) -> false,
-                formal == 0 || formal >(checked.resolved.symbol_count as u64) || formal > |symbols|::MAX_SYMBOLS || formal > checked.typed.sym_types.length ->
+                argument == |source_types|::TYPE_NONE || !local_row.is_param || local_row.is_mutable || local_row.type_id != argument -> false,
+                !(local_row.entry_range in |product_code|::EntryRange::Unrestricted) -> false,
+                formal == 0 || formal >(|source_names|::count(@checked.resolved) as u64) || formal > |source_names|::MAX_SYMBOLS || formal > |source_types|::symbol_types(@checked.typed).length ->
                     false,
-                checked.resolved.symbol_kind[formal - 1] != |symbols|::KIND_PARAMETER || checked.resolved.symbol_parent[formal - 1] != row.sym_id || checked.typed.sym_types[formal - 1] != argument ->
+                |source_names|::kinds(@checked.resolved)[formal - 1] != |source_names|::KIND_PARAMETER || |source_names|::parents(@checked.resolved)[formal - 1] != row.sym_id || |source_types|::symbol_types(@checked.typed)[formal - 1] != argument ->
                     false,
-                _ ->
-                    !checked.parsed.roots.parameters.items[pos - 1].is_erased && !checked.parsed.roots.parameters.items[pos - 1].is_const && !checked.parsed.roots.parameters.items[pos - 1].is_mutable
+                _ -> !|source_page|::restricted(|source_page|::parameters(@checked.parsed.roots.parameters)[pos - 1])
             }
         }
     }
@@ -584,27 +582,27 @@ machine entry_id(
     output: @mutable |custody|::TextSpan
 ) -> u64 {
     transition {
-        !|ir|::is_ok(@checked.lowered) || checked.verdict.checked_machine_count != checked.lowered.machine_count -> 0,
-        !checked.verdict.admitted || symbol == 0 || symbol >(checked.resolved.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS -> 0,
+        !|product_code|::is_ok(@checked.lowered) || !|product_code|::covers(@checked.verdict, @checked.lowered) -> 0,
+        symbol == 0 || symbol >(|source_names|::count(@checked.resolved) as u64) || symbol > |source_names|::MAX_SYMBOLS -> 0,
         _ -> {
             let index: u64 = symbol - 1;
-            let root: u64 = checked.resolved.symbol_decl_index[index] as u64;
-            let first: u64 = checked.resolved.machine_name_spans[index].span.start;
-            let end: u64 = checked.resolved.machine_name_spans[index].span.end;
-            let spec: u32 = |prep|::find_monomorphic_spec(@checked.prepared.specs, symbol as u32);
-            let id: u32 = |ir|::find_machine_by_spec(@checked.lowered, spec);
+            let root: u64 = |source_names|::declaration_indices(@checked.resolved)[index] as u64;
+            let first: u64 = |source_names|::machine_location(@checked.resolved, index).span.start;
+            let end: u64 = |source_names|::machine_location(@checked.resolved, index).span.end;
+            let spec: u32 = |product_code|::find_monomorphic_spec(@checked.prepared.specs, symbol as u32);
+            let id: u32 = |product_code|::find_machine_by_spec(@checked.lowered, spec);
             transition {
                 root >= checked.parsed.roots.count || root >= checked.parsed.roots.items.length -> 0,
-                first >= end || end > source.length || !|symbols|::name_equals(@checked.resolved.names, checked.resolved.symbol_name[index], @source[first..end]) ->
+                first >= end || end > source.length || !|source_names|::name_equals(|source_names|::names(@checked.resolved), |source_names|::name_ids(@checked.resolved)[index], @source[first..end]) ->
                     0,
-                spec == |prep|::SPEC_NONE || id == |ir|::MACHINE_NONE || id > checked.lowered.machine_count || (id as u64) > checked.lowered.machines.length ->
+                spec == |product_code|::SPEC_NONE || id == |product_code|::MACHINE_NONE || id > checked.lowered.machine_count || (id as u64) > checked.lowered.machines.length ->
                     0,
                 _ -> {
-                    let row: |ir|::LoweredMachine = checked.lowered.machines[(id - 1) as u64];
+                    let row: |product_code|::Machine = checked.lowered.machines[(id - 1) as u64];
                     let limit: u64 = (row.block_start as u64) + (row.block_count as u64);
-                    let item: |parser|::Root = checked.parsed.roots.items[root];
+                    let item: |source_page|::Root = checked.parsed.roots.items[root];
                     let body: bool8 = match item {
-                        |parser|::Root::Machine { declaration } -> {
+                        |source_page|::Root::Machine { declaration } -> {
                             match {
                                 declaration.bodyless || declaration.boundary || declaration.parameters.count != row.param_count -> false,
                                 slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP ->
@@ -615,7 +613,7 @@ machine entry_id(
                         _ -> false
                     };
                     transition {
-                        !body || row.spec_id != spec || (row.sym_id as u64) != symbol || row.param_count != (slot.visible_param_count as u32) || row.return_type != |types|::TYPE_UNIT ->
+                        !body || row.spec_id != spec || (row.sym_id as u64) != symbol || row.param_count != (slot.visible_param_count as u32) || row.return_type != |source_types|::TYPE_UNIT ->
                             0,
                         row.entry_block <= row.block_start || (row.entry_block as u64) > limit || limit >(checked.lowered.block_count as u64) -> 0,
                         slot.schema != |targets|::ENTRY_SCHEMA_LINUX_CLI_APP && !|frontend|::has_checked_application_entry(checked, @source[first..end]) -> 0,

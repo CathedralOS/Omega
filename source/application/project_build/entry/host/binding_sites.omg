@@ -1,9 +1,9 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {compiler_facade}/product_facts.omg;
 // Stage 07 emits machines and operations in increasing order. Root pairs
 // are grouped by selection, while dependency rows follow the emission
 // order. Rebuild the exact order required by the interpreter, including
 // the calls in paths that this activation will never take.
-use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {compiler_facade}/host_sites.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
@@ -11,7 +11,7 @@ use {omega_interpreter}/engine.omg;
 
 machine insert(
     calls: @mutable [|requests|::Site],
-    site: |roots|::Site,
+    site: |host_sites|::Site,
     index: u64
 ) -> bool8
     terminates by index {
@@ -34,7 +34,7 @@ machine insert(
 }
 
 public machine collect(
-    roots: @|roots|::Bindings,
+    roots: @|host_sites|::RootBindings,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -48,9 +48,9 @@ public machine collect(
         // particular slice offered by the caller before either is inserted.
         count > |publish|::BUILD_MAX_CALL_SITES - 2 || count >= calls.length || count + 1 >= calls.length -> false,
         _ -> {
-            let row: |roots|::Binding = roots.rows[index];
+            let row: |host_sites|::RootBinding = roots.rows[index];
             transition {
-                row.request.source_span.span.start >= row.request.source_span.span.end || |facts|::path(@roots.names, row.request.slot).length == 0 || |facts|::path(@roots.names, row.request.implementation).length == 0 ->
+                row.request.source_span.span.start >= row.request.source_span.span.end || |product_facts|::path(@roots.names, row.request.slot).length == 0 || |product_facts|::path(@roots.names, row.request.implementation).length == 0 ->
                     false,
                 row.prepare.machine_id != row.bind.machine_id || row.prepare.operation_id >= row.bind.operation_id || row.prepare.boundary_id == row.bind.boundary_id ->
                     false,
@@ -62,7 +62,7 @@ public machine collect(
 }
 
 machine site(
-    row: |roots|::Site
+    row: |host_sites|::Site
 ) -> |tickets|::Site {
     |tickets|::Site {
         machine_id: row.machine_id,
@@ -72,7 +72,7 @@ machine site(
 }
 
 machine install(
-    rows: @[|roots|::Binding],
+    rows: @[|host_sites|::RootBinding],
     host: @mutable |tickets|::Activation,
     index: u64
 ) -> bool8
@@ -81,7 +81,7 @@ machine install(
     transition index == rows.length {
         true -> true,
         false -> {
-            let row: |roots|::Binding = rows[index];
+            let row: |host_sites|::RootBinding = rows[index];
             let request: |tickets|::Request = |tickets|::Request {
                 source_id: row.request.source_span.source_id,
                 start: row.request.source_span.span.start,
@@ -107,7 +107,7 @@ machine install(
 // first pause is in a callee or is for an unrelated dependency. A Build
 // that never pauses cannot have executed a binding.
 public machine start(
-    roots: @|roots|::Bindings,
+    roots: @|host_sites|::RootBindings,
     host: @mutable |tickets|::Activation,
     invocation: u64,
     fingerprint: [u8; 32],

@@ -5,16 +5,15 @@ use product/product_imports.omg as imports;
 use activation/returned_providers.omg as providers;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_types.omg;
 
 use {source_admission}/custody.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_facade}/source_imports.omg as syntax;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {compiler_facade}/source_page.omg;
 
 // Local lookup joins each selected page to the Product entry. Anchor
 // that entry to the validated root so a consistent foreign set of pages
@@ -42,7 +41,7 @@ public machine owns_entry(
 
 public data Page [copy] {
     case Refused;
-    case Selected(index: u64, alias: |rel|::SyntaxSpan);
+    case Selected(index: u64, alias: |source_page|::SyntaxSpan);
 }
 
 // The Build import and the Product entry can have different aliases for
@@ -52,9 +51,9 @@ public machine select(
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     items: @[|syntax|::Row],
-    members: @[|ids|::Identifier],
-    request: |types|::ProductOperands,
-    names: @|symbols|::NamePool,
+    members: @[|source_page|::Identifier],
+    request: |source_types|::ProductOperands,
+    names: @|source_names|::NamePool,
     product_pool: @[u8],
     files: @[|custody|::SourceFile]
 ) -> Page {
@@ -80,7 +79,7 @@ public machine select(
                                     let route: |syntax|::Route = |syntax|::route(items[ordinal]);
                                     Page::Selected {
                                         index: index,
-                                        alias: |rel|::SyntaxSpan { start: route.alias_start, end: route.alias_end }
+                                        alias: |source_page|::SyntaxSpan { start: route.alias_start, end: route.alias_end }
                                     }
                                 },
                                 false -> Page::Refused
@@ -148,24 +147,25 @@ public data Resolution [copy] {
 machine operand(
     build: @[u8],
     alias: @[u8],
-    name: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    name: |source_types|::ProductOperand,
+    names: @|source_names|::NamePool,
+    product: @|source_names|::Declarations,
     scope: u32,
     roots: @[u32],
     kind: u8
 ) -> u32 {
     let path: @[u8] = |imports|::spelling(build, name, names);
     let member: @[u8] = |imports|::member(path, alias);
-    let id: u32 = |symbols|::lookup_name_id(@product.names, member);
-    let symbol: u32 = |symbols|::find_child_by_name_and_kind(product, scope, id, kind);
+    let id: u32 = |source_names|::lookup_name_id(|source_names|::names(product), member);
+    let symbol: u32 = |source_names|::find_child_by_name_and_kind(product, scope, id, kind);
     let slot: u64 = (symbol as u64) -| 1;
     transition {
-        member.length == 0 || id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-        product.symbol_parent[slot] != scope || product.symbol_name[slot] != id || product.symbol_kind[slot] != kind -> 0,
-        product.type_parameters[slot].count != 0 -> 0,
+        member.length == 0 || id == 0 || symbol <= |source_names|::ROOT_SYMBOL || symbol > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS ->
+            0,
+        |source_names|::parents(product)[slot] != scope || |source_names|::name_ids(product)[slot] != id || |source_names|::kinds(product)[slot] != kind -> 0,
+        |source_names|::signature(product, slot).type_count != 0 -> 0,
         _ -> {
-            let index: u64 = product.symbol_decl_index[slot] as u64;
+            let index: u64 = |source_names|::declaration_indices(product)[slot] as u64;
             match index < roots.length && roots[index] == symbol {
                 true -> symbol,
                 false -> 0
@@ -181,35 +181,36 @@ public machine resolve(
     build: @[u8],
     source_id: u64,
     alias: @[u8],
-    request: |types|::ProductOperands,
-    names: @|symbols|::NamePool,
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    request: |source_types|::ProductOperands,
+    names: @|source_names|::NamePool,
+    product: @|source_names|::Declarations,
     page: u64,
     scope: u32,
     roots: @[u32]
 ) -> Resolution {
     let module_slot: u64 = (scope as u64) -| 1;
     transition {
-        !|symbols|::is_ok(product) || !product.has_file_selection || scope == 0 || scope > product.symbol_count || module_slot >= |symbols|::MAX_SYMBOLS ->
+        !|source_names|::is_ok(product) || !|source_names|::has_file_selection(product) || scope == 0 || scope > |source_names|::count(product) || module_slot >= |source_names|::MAX_SYMBOLS ->
             Resolution::InvalidSubject,
-        (scope != |symbols|::ROOT_SYMBOL && product.symbol_kind[module_slot] != |symbols|::KIND_MODULE) || product.module_in_build_scope[module_slot] ->
+        (scope != |source_names|::ROOT_SYMBOL && |source_names|::kinds(product)[module_slot] != |source_names|::KIND_MODULE) || |source_names|::build_scopes(product)[module_slot] ->
             Resolution::InvalidSubject,
         request.source_span.source_id != source_id || request.source_span.span.start >= request.source_span.span.end || request.source_span.span.end >= request.subject.written.start ->
             Resolution::InvalidSubject,
         request.subject.written.end >= request.provider.written.start -> Resolution::InvalidProvider,
         _ -> {
-            let subject: u32 = operand(build, alias, request.subject, names, product, scope, roots, |symbols|::KIND_TRAIT);
-            let provider: u32 = operand(build, alias, request.provider, names, product, scope, roots, |symbols|::KIND_CONFORMANCE);
+            let subject: u32 = operand(build, alias, request.subject, names, product, scope, roots, |source_names|::KIND_TRAIT);
+            let provider: u32 = operand(build, alias, request.provider, names, product, scope, roots, |source_names|::KIND_CONFORMANCE);
             let outer: u64 = (subject as u64) -| 1;
             let slot: u64 = (provider as u64) -| 1;
             transition {
-                subject == 0 || outer >= product.symbol_is_boundary_trait.length || !product.symbol_is_boundary_trait[outer] -> Resolution::InvalidSubject,
+                subject == 0 || outer >= |source_names|::boundary_traits(product).length || !|source_names|::boundary_traits(product)[outer] ->
+                    Resolution::InvalidSubject,
                 provider == 0 || slot >= product.implementation_heads.length -> Resolution::InvalidProvider,
                 _ -> {
-                    let head: |symbols|::ImplementationHead = product.implementation_heads[slot];
+                    let head: |source_names|::ImplementationHead = product.implementation_heads[slot];
                     transition {
                         head.source_id != page || head.qualifier != 0 || head.name == 0 -> Resolution::InvalidProvider,
-                        |symbols|::lookup_lexical(product, provider, head.name, |symbols|::NS_TYPE) != subject -> Resolution::Mismatch,
+                        |source_names|::lookup_lexical(product, provider, head.name, |source_names|::NS_TYPE) != subject -> Resolution::Mismatch,
                         _ -> Resolution::Selected { subject: subject, provider: provider }
                     }
                 }
@@ -242,7 +243,7 @@ public machine include(
         Resolution::Selected { subject, provider } -> {
             transition {
                 count > choices.rows.length || target >= |catalog|::TARGET_COUNT -> false,
-                subject <= |symbols|::ROOT_SYMBOL || provider <= |symbols|::ROOT_SYMBOL || subject == provider -> false,
+                subject <= |source_names|::ROOT_SYMBOL || provider <= |source_names|::ROOT_SYMBOL || subject == provider -> false,
                 !(row.scope in |tickets|::ProviderScope::Product) -> false,
                 row.target != |catalog|::TARGET_NONE && row.target >= |catalog|::TARGET_COUNT -> false,
                 row.mode != |catalog|::COMP_MODE_FUSED && row.mode != |catalog|::COMP_MODE_INDEPENDENT -> false,

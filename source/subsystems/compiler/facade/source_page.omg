@@ -1,0 +1,222 @@
+use {compiler_source_to_psi}/driver/source_batch/source_page.omg as driver;
+
+// Source page storage, declaration handles and retained text.
+public data DataItem = |driver|::DataItem;
+public data Declarations = |driver|::Declarations;
+public const ROOT_ITEM_CAPACITY: u64 = |driver|::ROOT_ITEM_CAPACITY;
+public data Root = |driver|::Root;
+public data DataDefinition = |driver|::DataDefinition;
+public data DataField = |driver|::DataField;
+public data DataMember = |driver|::DataMember;
+public const EXPRESSION_CAPACITY: u64 = |driver|::EXPRESSION_CAPACITY;
+public data ExpressionNode = |driver|::ExpressionNode;
+public data ExpressionTable = |driver|::ExpressionTable;
+public data StaticSymbolApplication = |driver|::StaticSymbolApplication;
+public data TableCallExpression = |driver|::TableCallExpression;
+public data TableStructLiteral = |driver|::TableStructLiteral;
+public data TableStructLiteralField = |driver|::TableStructLiteralField;
+
+public machine has_application(
+    application: StaticSymbolApplication
+) -> bool8 {
+    |driver|::has_application(application)
+}
+
+public const IDENT_KIND_MISSING: u8 = |driver|::IDENT_KIND_MISSING;
+public const IDENT_KIND_OWNED: u8 = |driver|::IDENT_KIND_OWNED;
+public const IDENT_KIND_SOURCE_BACKED: u8 = |driver|::IDENT_KIND_SOURCE_BACKED;
+public data Identifier = |driver|::Identifier;
+public data IdentifierTextArena = |driver|::IdentifierTextArena;
+
+public machine ident_join_path_with(
+    source: @[u8],
+    arena: @mutable IdentifierTextArena,
+    members: @[Identifier],
+    separator: @[u8]
+) -> Identifier {
+    |driver|::ident_join_path_with(source, arena, members, separator)
+}
+
+public machine ident_missing(
+) -> Identifier {
+    |driver|::ident_missing()
+}
+
+public machine ident_source_backed(
+    source_gen: u32,
+    source_span: SyntaxSourceSpan
+) -> Identifier {
+    |driver|::ident_source_backed(source_gen, source_span)
+}
+
+public data Machine = |driver|::Machine;
+public data MachinePage = |driver|::MachinePage;
+public data ParameterPage = |driver|::ParameterPage;
+public data StateParameterNode = |driver|::StateParameterNode;
+public data TraitDefinition = |driver|::TraitDefinition;
+public data StatementNode = |driver|::StatementNode;
+public const RETAINED_SOURCE_ARENA_INDEX: u32 = |driver|::RETAINED_SOURCE_ARENA_INDEX;
+public data RetainedSourceEntry = |driver|::RetainedSourceEntry;
+public data RetainedSourceHandle = |driver|::RetainedSourceHandle;
+public data TextOwner = |driver|::TextOwner;
+
+public machine owner_init(
+    owner: @mutable TextOwner
+) {
+    |driver|::owner_init(owner)
+}
+
+public machine owner_lookup(
+    owner: @TextOwner,
+    handle: RetainedSourceHandle
+) -> RetainedSourceEntry {
+    |driver|::owner_lookup(owner, handle)
+}
+
+public machine owner_retain(
+    owner: @mutable TextOwner,
+    generation: u32,
+    text_offset: u32,
+    text_len: u32
+) -> RetainedSourceHandle {
+    |driver|::owner_retain(owner, generation, text_offset, text_len)
+}
+
+public data PageHandle = |driver|::PageHandle;
+public data PageHandleSpan = |driver|::PageHandleSpan;
+public data SyntaxSourceSpan = |driver|::SyntaxSourceSpan;
+public data SyntaxSpan = |driver|::SyntaxSpan;
+
+public machine page_handle_span(
+    first: u32,
+    end: u32,
+    generation: u32
+) -> PageHandleSpan {
+    |driver|::page_handle_span(first, end, generation)
+}
+
+public machine same_source_span(
+    left: SyntaxSourceSpan,
+    right: SyntaxSourceSpan
+) -> bool8 {
+    |driver|::same_source_span(left, right)
+}
+
+public data Tables = |driver|::Tables;
+
+public machine clear(
+    tables: @mutable Tables
+) {
+    |driver|::clear(tables)
+}
+
+public data DomainConstraint = |driver|::DomainConstraint;
+public data StaticName = |driver|::StaticName;
+public const TYPE_NODE_CAPACITY: u64 = |driver|::TYPE_NODE_CAPACITY;
+public data TypeReferenceNode = |driver|::TypeReferenceNode;
+public data TypeReferenceTable = |driver|::TypeReferenceTable;
+
+public machine insert_reference(
+    table: @mutable TypeReferenceTable,
+    generation: u32,
+    node: TypeReferenceNode
+) -> PageHandle {
+    |driver|::insert_reference(table, generation, node)
+}
+
+public machine expressions_of(
+    page: @Declarations
+) -> @ExpressionTable {
+    |driver|::expressions_of(page)
+}
+
+public machine single_source(
+    page: @Declarations
+) -> bool8 {
+    |driver|::single_source(page)
+}
+
+public machine generation(
+    page: @Declarations
+) -> u32 {
+    |driver|::generation(page)
+}
+
+public machine source_length(
+    page: @Declarations
+) -> u64 {
+    |driver|::source_length(page)
+}
+
+public machine retained_text(
+    page: @Declarations
+) -> @TextOwner {
+    |driver|::retained_text(page)
+}
+
+// A retained location has no page handle or dependency on parser storage.
+public data ByteRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data Location [copy] {
+    source_id: u64;
+    span: ByteRange;
+}
+
+public machine same_location(
+    left: Location,
+    right: Location
+) -> bool8 {
+    left.source_id == right.source_id && left.span.start == right.span.start && left.span.end == right.span.end
+}
+
+public machine location(
+    source: SyntaxSourceSpan
+) -> Location {
+    let coordinates: |driver|::Coordinates = |driver|::coordinates(source);
+    Location {
+        source_id: coordinates.source_id,
+        span: ByteRange { start: coordinates.start, end: coordinates.end }
+    }
+}
+
+public data Parameter [copy] {
+    name: Identifier;
+    type_reference: PageHandle;
+    is_const: bool8;
+    is_mutable: bool8;
+    is_erased: bool8;
+}
+
+public machine parameter(
+    node: StateParameterNode
+) -> Parameter {
+    let row: |driver|::Parameter = |driver|::parameter(node);
+    Parameter {
+        name: row.name,
+        type_reference: row.type_reference,
+        is_const: row.is_const,
+        is_mutable: row.is_mutable,
+        is_erased: row.is_erased
+    }
+}
+
+public machine restricted(
+    node: StateParameterNode
+) -> bool8 {
+    |driver|::restricted(node)
+}
+
+public machine parameters(
+    page: @ParameterPage
+) -> @[StateParameterNode; TYPE_NODE_CAPACITY] {
+    |driver|::parameters(page)
+}
+
+public machine parameter_count(
+    page: @ParameterPage
+) -> u64 {
+    |driver|::parameter_count(page)
+}

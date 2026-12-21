@@ -14,51 +14,51 @@ use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/source_page.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_types.omg;
 
 machine same_operand(
-    original: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
-    saved: |types|::ProductOperand,
-    retained: @|symbols|::NamePool
+    original: |source_types|::ProductOperand,
+    names: @|source_names|::NamePool,
+    saved: |source_types|::ProductOperand,
+    retained: @|source_names|::NamePool
 ) -> bool8 {
     transition {
         original.applied || saved.applied || original.written.start != saved.written.start || original.written.end != saved.written.end -> false,
         original.name == 0 -> saved.name == 0,
-        _ -> |symbols|::name_equals(retained, saved.name, |executed|::path(names, original.name)) == true
+        _ -> |source_names|::name_equals(retained, saved.name, |executed|::path(names, original.name)) == true
     }
 }
 
 // The returned names were copied before the publication could be reused.
 // Compare both original spellings before using a selection as its signature.
 machine formation(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|source_types|::Signatures,
     generation: u32,
-    saved: |types|::ProductOperands,
-    names: @|symbols|::NamePool,
+    saved: |source_types|::ProductOperands,
+    names: @|source_names|::NamePool,
     end: u64,
     found: u64
 ) -> u64
     terminates by end {
     transition {
         end == 0 -> found,
-        end > typed.selections.length -> 0,
+        end > |source_types|::selections(typed).length -> 0,
         _ -> {
-            let row: |types|::BuildSelection = typed.selections[end - 1];
-            let span: |syntax|::SyntaxSourceSpan = row.operands.source_span;
+            let row: |source_types|::BuildSelection = |source_types|::selections(typed)[end - 1];
+            let authored: |source_types|::ProductOperands = |source_types|::authored_operands(row);
+            let span: |source_page|::Location = authored.source_span;
             transition {
-                row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_TEST_GROUP_REGISTRATION ->
+                row.route.kind != |source_names|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_TEST_GROUP_REGISTRATION ->
                     formation(typed, generation, saved, names, end - 1, found),
                 span.source_id != saved.source_span.source_id || span.span.start != saved.source_span.span.start || span.span.end != saved.source_span.span.end ->
                     formation(typed, generation, saved, names, end - 1, found),
-                found != 0 || row.protocol != |ops|::SEL_PROTO_REGISTER_TEST_GROUP || row.builder.generation != generation || !|types|::valid_test_group(typed, row) ->
+                found != 0 || row.protocol != |ops|::SEL_PROTO_REGISTER_TEST_GROUP || row.builder.generation != generation || !|source_types|::valid_test_group(typed, row) ->
                     0,
-                !same_operand(row.operands.subject, @typed.selection_names, saved.subject, names) || !same_operand(row.operands.provider, @typed.selection_names, saved.provider, names) ->
+                !same_operand(authored.subject, @typed.selection_names, saved.subject, names) || !same_operand(authored.provider, @typed.selection_names, saved.provider, names) ->
                     0,
                 _ -> formation(typed, generation, saved, names, end - 1, end)
             }
@@ -69,8 +69,8 @@ machine formation(
 machine author(
     pool: @[u8],
     file: @|custody|::SourceFile,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    span: |syntax|::SyntaxSourceSpan
+    resolved: @|source_names|::Declarations,
+    span: |source_page|::Location
 ) -> u32 {
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
@@ -79,8 +79,8 @@ machine author(
         span.span.start >= span.span.end || span.span.end > size -> 0,
         _ -> {
             let source: @[u8] = @pool[start..start + size];
-            let key: u32 = |symbols|::lookup_name_id(@resolved.names, @source[span.span.start..span.span.end]);
-            |symbols|::find_direct_child_in_namespace(resolved, |symbols|::ROOT_SYMBOL, key, |symbols|::NS_VALUE)
+            let key: u32 = |source_names|::lookup_name_id(|source_names|::names(resolved), @source[span.span.start..span.span.end]);
+            |source_names|::find_direct_child_in_namespace(resolved, |source_names|::ROOT_SYMBOL, key, |source_names|::NS_VALUE)
         }
     }
 }
@@ -96,13 +96,13 @@ machine select(
     index: u64,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    roots: @|source_page|::Declarations,
+    resolved: @|source_names|::Declarations,
     product_pool: @[u8],
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
-    parsed: @|parser|::ParsedRootItems,
+    parsed: @|source_page|::Declarations,
     root: u64,
     required: bool8
 ) -> u32
@@ -116,14 +116,14 @@ machine select(
         root == count || count > parsed.items.length || count > binding.root_syms.length -> 0,
         imports > roots.imports.length || members > roots.members.length || names > parsed.members.length -> 0,
         _ -> {
-            let item: |parser|::Root = parsed.items[root];
+            let item: |source_page|::Root = parsed.items[root];
             let projected: Projection = match item {
-                |parser|::Root::Trait { declaration as definition } ->
+                |source_page|::Root::Trait { declaration as definition } ->
                     match required {
                         true -> Projection::Selected { root: |declarations|::Root::Trait { definition: definition } },
                         false -> Projection::Skip
                     },
-                |parser|::Root::Machine { declaration as body } ->
+                |source_page|::Root::Machine { declaration as body } ->
                     match required {
                         false -> Projection::Selected { root: |declarations|::Root::Machine { declaration: body } },
                         true -> Projection::Skip
@@ -138,8 +138,8 @@ machine select(
                         index,
                         build,
                         resolved,
-                        |symbols|::ROOT_SYMBOL,
-                        roots.tables.text.sources[0].generation,
+                        |source_names|::ROOT_SYMBOL,
+                        |source_page|::generation(roots),
                         @roots.imports[..imports],
                         @roots.members[..members],
                         build_pool,
@@ -147,7 +147,7 @@ machine select(
                         file,
                         @product.resolved,
                         @product.typed,
-                        @parsed.tables.text,
+                        |source_page|::retained_text(parsed),
                         @binding.root_syms[..count],
                         root,
                         declaration,
@@ -198,7 +198,7 @@ machine refused(
 machine same_entry(
     pool: @[u8],
     file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable
+    product: @|source_names|::Declarations
 ) -> bool8 {
     mutable path: [u8; 4096];
     mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
@@ -206,7 +206,7 @@ machine same_entry(
     let name: |custody|::LogicalFilenameResult = |custody|::logical_filename($file, pool, @mutable path[..], @mutable starts[..], @mutable lengths[..]);
     transition {
         name.status != |custody|::CUSTODY_OK || name.written == 0 || name.written > path.length -> false,
-        _ -> |symbols|::name_equals(@product.names, product.module_filename[0], @path[..name.written]) == true
+        _ -> |source_names|::name_equals(|source_names|::names(product), |source_names|::filenames(product)[0], @path[..name.written]) == true
     }
 }
 
@@ -217,9 +217,9 @@ public machine admit(
     session: @|installed|::Session,
     pool: @[u8],
     build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    roots: @|source_page|::Declarations,
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -235,9 +235,9 @@ public machine admit_pools(
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    roots: @|source_page|::Declarations,
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     product_pool: @[u8],
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,
@@ -287,9 +287,9 @@ public machine admit_pages<'a>(
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    roots: @|source_page|::Declarations,
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     product_pool: @[u8],
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,
@@ -317,14 +317,14 @@ public machine admit_pages<'a>(
     transition {
         n == 0 || n != session.host.roots.group_count || !|group_imports|::owns_imports(session, build) -> refused(|policy|::DECL_ACTIVATION_MISSING),
         n > session.groups.rows.length || n > rows.length || n > events.length || n > output.length -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
-        !|types|::is_ok(typed) || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation == 0 || (roots.tables.text.sources[0].text_len as u64) != build.source.len ->
+        !|source_types|::is_ok(typed) || !|source_page|::single_source(roots) || |source_page|::generation(roots) == 0 || (|source_page|::source_length(roots)) != build.source.len ->
             refused(|policy|::DECL_FORMATION_MISSING),
         !mapped || !same_entry(product_pool, file, @product.resolved) -> refused(|policy|::DECL_OPERAND_INVALID),
-        binding.source_id != file.source_id.index || binding.module_scope != |symbols|::ROOT_SYMBOL || binding.generation == 0 ->
+        binding.source_id != file.source_id.index || binding.module_scope != |source_names|::ROOT_SYMBOL || binding.generation == 0 ->
             refused(|policy|::DECL_OPERAND_INVALID),
         page.source_id != binding.source_id || page.module_scope != binding.module_scope || page.generation != binding.generation ->
             refused(|policy|::DECL_OPERAND_INVALID),
-        product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != page.generation ->
+        !|source_page|::single_source(@product.parsed.roots) || |source_page|::generation(@product.parsed.roots) != page.generation ->
             refused(|policy|::DECL_OPERAND_INVALID),
         _ -> {
             let status: u8 = collect(
@@ -364,8 +364,8 @@ machine additional<'a>(
     index: u64,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    roots: @|source_page|::Declarations,
+    resolved: @|source_names|::Declarations,
     product: @|frontend|::Stage06Workspace,
     pages: |product_pages|::Pages<'a>,
     slot: u64,
@@ -400,13 +400,13 @@ machine operands(
     index: u64,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    roots: @|source_page|::Declarations,
+    resolved: @|source_names|::Declarations,
     product_pool: @[u8],
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
-    parsed: @|parser|::ParsedRootItems,
+    parsed: @|source_page|::Declarations,
     fixture: bool8
 ) -> Operands {
     let requirement: u32 = select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, 0, true);
@@ -421,9 +421,9 @@ machine collect<'a>(
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    roots: @|source_page|::Declarations,
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     product_pool: @[u8],
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,
@@ -441,7 +441,7 @@ machine collect<'a>(
         index >= rows.length || index >= session.groups.rows.length -> |policy|::DECL_CAPACITY_EXCEEDED,
         _ -> {
             let row: |returned|::Registration = session.groups.rows[index];
-            let request: u64 = formation(typed, roots.tables.text.sources[0].generation, row.request, @session.groups.names, typed.selection_count, 0);
+            let request: u64 = formation(typed, |source_page|::generation(roots), row.request, @session.groups.names, |source_types|::selection_count(typed), 0);
             let issuer: u32 = author(build_pool, build, resolved, row.selecting_machine);
             let fixture: bool8 = row.request.provider.name != 0;
             let selected: Operands = match input {
@@ -450,13 +450,13 @@ machine collect<'a>(
                 _ -> operands(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, @product.parsed.roots, fixture)
             };
             transition {
-                request == 0 || request > typed.selections.length -> |policy|::DECL_OCCURRENCE_MISSING,
+                request == 0 || request > |source_types|::selections(typed).length -> |policy|::DECL_OCCURRENCE_MISSING,
                 issuer == 0 -> |policy|::DECL_AUTHOR_INVALID,
                 selected.requirement == 0 || (fixture && selected.adapter == 0) -> |policy|::DECL_OPERAND_INVALID,
                 _ -> {
-                    let original: |types|::BuildSelection = typed.selections[request - 1];
-                    let occurrence: |syntax|::SyntaxSourceSpan = original.operands.source_span;
-                    let saved: |syntax|::SyntaxSourceSpan = row.request.source_span;
+                    let original: |source_types|::BuildSelection = |source_types|::selections(typed)[request - 1];
+                    let occurrence: |source_page|::Location = |source_types|::authored_operands(original).source_span;
+                    let saved: |source_page|::Location = row.request.source_span;
                     let authored: |policy|::AuthoredFormationRow = |policy|::AuthoredFormationRow {
                         occurrence: |policy|::DeclarationOccurrenceKey {
                             source_id: occurrence.source_id,
@@ -469,8 +469,8 @@ machine collect<'a>(
                         primary_symbol_id: selected.requirement as u64,
                         adapter_symbol_id: selected.adapter as u64,
                         operation: |policy|::OP_TEST_GROUP_REGISTRATION,
-                        author_in_build_scope: resolved.module_in_build_scope[0],
-                        shape_valid: |types|::valid_test_group(typed, original),
+                        author_in_build_scope: |source_names|::build_scopes(resolved)[0],
+                        shape_valid: |source_types|::valid_test_group(typed, original),
                         ..
                     };
                     insert(rows, index, authored);

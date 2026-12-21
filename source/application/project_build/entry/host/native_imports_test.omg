@@ -1,5 +1,5 @@
 use host/native_requests_test.omg as native_test;
-use {checked_program_to_psi}/production/native_selections.omg as native;
+use {compiler_facade}/host_sites.omg;
 use activation/receiver_inputs_test.omg as fixtures;
 use host/native_imports.omg as imports;
 use host/native_requests.omg as adapter;
@@ -181,7 +181,7 @@ machine stage(
     f.published = |adapter|::Published {
         site: |tickets|::Site { machine_id: 1, operation_id: 9, boundary_id: 4 },
         storage: 8,
-        locator: |native|::Locator::Import {
+        locator: |host_sites|::Locator::Import {
             object_length: widths.w0,
             symbol_length: widths.w1,
             version_length: widths.w2
@@ -278,15 +278,15 @@ public machine test_elf_binding_retains_the_realpath_coordinates_until_the_next_
     write(@mutable buffers.vm, f.path, 6, "GLIBC_2.", 0);
     check(!commit(@mutable f, @buffers.vm));
     write(@mutable buffers.vm, f.path, 6, "GLIBC_2.3", 8);
-    f.published.locator = |native|::Locator::Import { object_length: 8, symbol_length: 8, version_length: 9 };
+    f.published.locator = |host_sites|::Locator::Import { object_length: 8, symbol_length: 8, version_length: 9 };
     check(!commit(@mutable f, @buffers.vm));
-    f.published.locator = |native|::Locator::Import {
+    f.published.locator = |host_sites|::Locator::Import {
         object_length: 18446744073709551615,
         symbol_length: 8,
         version_length: 9
     };
     check(!commit(@mutable f, @buffers.vm));
-    f.published.locator = |native|::Locator::Import { object_length: 9, symbol_length: 8, version_length: 9 };
+    f.published.locator = |host_sites|::Locator::Import { object_length: 9, symbol_length: 8, version_length: 9 };
     buffers.vm.array_shapes[0].element = 9;
     check(!commit(@mutable f, @buffers.vm));
     buffers.vm.array_shapes[0].element = 10;

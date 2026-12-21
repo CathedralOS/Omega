@@ -1,51 +1,36 @@
 // Retained Build results outlive the checked program. Copy only the
 // selected spelling into the receiving pool and preserve its source range.
-use {lowered_program_names}/publication_facts.omg as facts;
-use {lowered_program_names}/lowered_types.omg as lowered;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/product_facts.omg;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 
 public machine keep(
-    original: @|facts|::NamePool,
+    original: @|product_facts|::NamePool,
     name: u32,
-    output: @mutable |symbols|::NamePool
+    output: @mutable |source_names|::NamePool
 ) -> u32 {
-    let text: @[u8] = |facts|::path(original, name);
+    let text: @[u8] = |product_facts|::path(original, name);
     transition text.length == 0 {
         true -> 0,
-        false -> |symbols|::intern_name(output, text)
+        false -> |source_names|::intern_name(output, text)
     }
 }
 
 public machine span(
-    range: |facts|::Range
-) -> |syntax|::SyntaxSpan {
-    |syntax|::SyntaxSpan { start: range.start, end: range.end }
+    range: |product_facts|::Range
+) -> |source_page|::ByteRange {
+    |product_facts|::span(range)
 }
 
 public machine origin(
-    location: |facts|::Origin
-) -> |syntax|::SyntaxSourceSpan {
-    |syntax|::SyntaxSourceSpan { source_id: location.source_id, span: span(location.span) }
-}
-
-machine operand(
-    item: |lowered|::ProductOperand
-) -> |types|::ProductOperand {
-    |types|::ProductOperand {
-        name: item.name,
-        written: span(item.written),
-        applied: item.applied
-    }
+    location: |product_facts|::Origin
+) -> |source_page|::Location {
+    |product_facts|::origin(location)
 }
 
 public machine operands(
-    row: |lowered|::ProductOperands
-) -> |types|::ProductOperands {
-    |types|::ProductOperands {
-        source_span: origin(row.source_span),
-        subject: operand(row.subject),
-        provider: operand(row.provider)
-    }
+    row: |product_facts|::ProductOperands
+) -> |source_types|::ProductOperands {
+    |source_types|::published_operands(row)
 }

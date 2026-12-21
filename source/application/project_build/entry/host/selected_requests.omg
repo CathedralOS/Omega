@@ -1,8 +1,7 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {compiler_facade}/product_facts.omg;
 // A checked Build has one interpreter cursor. Only the source companion
 // distinguishes a dependency receipt from a service reference or reach set.
-use {checked_program_to_psi}/production/build_requests.omg as source;
-use {checked_program_to_psi}/production/provider_bindings.omg as providers;
+use {compiler_facade}/host_sites.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/engine.omg;
@@ -23,7 +22,7 @@ use host/native_sites.omg as native;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 
 machine collect_providers(
-    rows: @|providers|::Bindings,
+    rows: @|host_sites|::ProviderBindings,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -35,12 +34,13 @@ machine collect_providers(
         index == rows.count -> true,
         calls.length - count < 2 -> false,
         _ -> {
-            let row: |providers|::Binding = rows.rows[index];
+            let row: |host_sites|::ProviderBinding = rows.rows[index];
             transition {
                 row.prepare.machine_id != row.select.machine_id || row.prepare.operation_id >= row.select.operation_id || row.prepare.boundary_id == row.select.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
-                |facts|::path(@rows.names, row.request.subject.name).length == 0 || |facts|::path(@rows.names, row.request.provider.name).length == 0 -> false,
+                |product_facts|::path(@rows.names, row.request.subject.name).length == 0 || |product_facts|::path(@rows.names, row.request.provider.name).length == 0 ->
+                    false,
                 !|bindings|::insert(calls, row.prepare, count) || !|bindings|::insert(calls, row.select, count +| 1) -> false,
                 _ -> collect_providers(rows, calls, count +| 2, index + 1)
             }
@@ -51,7 +51,7 @@ machine collect_providers(
 // The entry receiver is first known when an instruction actually pauses.
 // A helper may run first. All bindings still share the original receiver.
 machine start(
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     host: @mutable |dependencies|::Host,
     step: |engine|::RecordStart,
     summary: @|inspection|::ModuleSummary,
@@ -61,12 +61,12 @@ machine start(
 ) -> bool8 {
     let invocation: u64 = host.registrations.owner.activation_id;
     let receiver: u64 = host.receiver_type;
-    let count: u64 = companion.count;
-    let selections: u64 = companion.providers.count;
+    let count: u64 = |host_sites|::call_count(companion);
+    let selections: u64 = |host_sites|::provider_count(companion);
     transition {
-        count > companion.calls.length || host.site_count > count || selections > companion.providers.rows.length -> false,
-        !|bindings|::start(@companion.roots, @mutable host.roots, invocation, companion.fingerprint, receiver, step) -> false,
-        selections == 0 && host.site_count == count && companion.groups.count == 0 -> true,
+        count > |host_sites|::calls(companion).length || host.site_count > count || selections > |host_sites|::provider_rows(companion).length -> false,
+        !|bindings|::start(|host_sites|::roots(companion), @mutable host.roots, invocation, |host_sites|::fingerprint(companion), receiver, step) -> false,
+        selections == 0 && host.site_count == count && |host_sites|::group_count(companion) == 0 -> true,
         _ -> {
             transition step {
                 |engine|::RecordStart::Finished { invocation as outcome } ->
@@ -75,11 +75,14 @@ machine start(
                         true -> |native|::dormant(@mutable host.native_bindings, @mutable host.roots, companion, invocation, outcome.root_id, receiver)
                     },
                 |engine|::RecordStart::Requested { call } -> {
-                    match companion.roots.count == 0 {
+                    match |host_sites|::root_count(companion) == 0 {
                         true ->
                             |tickets|::begin(
                                 @mutable host.roots,
-                                |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint },
+                                |tickets|::Owner {
+                                    invocation: invocation,
+                                    fingerprint: |host_sites|::fingerprint(companion)
+                                },
                                 |tickets|::Receiver { root: call.receiver_root, record_type: receiver }
                             ),
                         false -> {}
@@ -89,7 +92,7 @@ machine start(
                         host.site_count != count && !|services|::install(@mutable host.roots, companion, summary, tables, semantic, names) -> false,
                         !|groups|::install(@mutable host.roots, companion, summary, tables, semantic, names) -> false,
                         host.site_count != count && !|native|::install(@mutable host.native_bindings, @mutable host.roots, companion) -> false,
-                        _ -> install_providers(@mutable host.roots, @companion.providers.rows[..selections], 0)
+                        _ -> install_providers(@mutable host.roots, @|host_sites|::provider_rows(companion)[..selections], 0)
                     }
                 }
             }
@@ -98,7 +101,7 @@ machine start(
 
     machine install_providers(
         host: @mutable |tickets|::Activation,
-        rows: @[|providers|::Binding],
+        rows: @[|host_sites|::ProviderBinding],
         index: u64
     ) -> bool8
         requires index <= rows.length
@@ -112,7 +115,7 @@ machine start(
 }
 
 machine response(
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     host: @mutable |dependencies|::Host,
     artifact: @[u8],
     semantic: @[u8],
@@ -121,21 +124,22 @@ machine response(
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response {
     let call: |requests|::Pending = vm.waiting.call;
-    let count: u64 = companion.count;
-    let selections: u64 = companion.providers.count;
-    let setting: |group_response|::Setting = match call.result_tag == |tags|::CALL_RESULT_UNIT && count <= companion.calls.length {
-        true -> |group_response|::setting_at(@companion.calls[..count], call.site, 0),
+    let count: u64 = |host_sites|::call_count(companion);
+    let selections: u64 = |host_sites|::provider_count(companion);
+    let setting: |group_response|::Setting = match call.result_tag == |tags|::CALL_RESULT_UNIT && count <= |host_sites|::calls(companion).length {
+        true -> |group_response|::setting_at(@|host_sites|::calls(companion)[..count], call.site, 0),
         false -> |group_response|::Setting::Other
     };
     transition {
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |binding_response|::refuse(),
-        count > companion.calls.length || selections > companion.providers.rows.length -> |binding_response|::refuse(),
-        companion.groups.count > companion.groups.rows.length -> |binding_response|::refuse(),
-        |groups|::contains (@companion.groups.rows[..companion.groups.count], call.site, 0) -> {
+        count > |host_sites|::calls(companion).length || selections > |host_sites|::provider_rows(companion).length -> |binding_response|::refuse(),
+        |host_sites|::group_count(companion) > |host_sites|::group_rows(companion).length -> |binding_response|::refuse(),
+        |groups|::contains (@|host_sites|::group_rows(companion)[..|host_sites|::group_count(companion)], call.site, 0) -> {
             host.last_serial = call.serial;
             |group_response|::respond(@mutable host.roots, host.registrations.owner.activation_id, vm)
         },
-        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count -> structural(@companion.calls[..count], host, artifact, vm, 0),
+        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count ->
+            structural(@|host_sites|::calls(companion)[..count], host, artifact, vm, 0),
         !(setting in |group_response|::Setting::Other) -> {
             host.last_serial = call.serial;
             match |group_response|::configure(@mutable host.roots, host.registrations.owner.activation_id, setting, semantic, types, vm) {
@@ -146,7 +150,7 @@ machine response(
         call.result_tag == |tags|::CALL_RESULT_UNIT && host.native_bindings.count > 0 -> {
             let invocation: u64 = host.registrations.owner.activation_id;
             transition |native|::commit(@mutable host.native_bindings, @mutable host.roots, invocation, semantic, identities, types, vm) {
-                |native|::Outcome::Other -> commit(@companion.providers.rows[..selections], host, artifact, vm, 0),
+                |native|::Outcome::Other -> commit(@|host_sites|::provider_rows(companion)[..selections], host, artifact, vm, 0),
                 |native|::Outcome::Refused -> |binding_response|::refuse(),
                 |native|::Outcome::Committed -> {
                     host.last_serial = call.serial;
@@ -154,13 +158,13 @@ machine response(
                 }
             }
         },
-        call.result_tag == |tags|::CALL_RESULT_UNIT && selections > 0 -> commit(@companion.providers.rows[..selections], host, artifact, vm, 0),
+        call.result_tag == |tags|::CALL_RESULT_UNIT && selections > 0 -> commit(@|host_sites|::provider_rows(companion)[..selections], host, artifact, vm, 0),
         _ -> |dependencies|::response(host, artifact, vm)
     }
 }
 
 machine structural(
-    rows: @[|source|::Call],
+    rows: @[|host_sites|::Call],
     host: @mutable |dependencies|::Host,
     artifact: @[u8],
     vm: @|storage|::InterpreterState,
@@ -172,14 +176,14 @@ machine structural(
     transition index == rows.length {
         true -> |binding_response|::refuse(),
         false -> {
-            let row: |source|::Call = rows[index];
+            let row: |host_sites|::Call = rows[index];
             transition {
                 row.machine_id != call.site.machine_id || row.operation_id != call.site.operation_id -> structural(rows, host, artifact, vm, index + 1),
                 row.boundary_id != call.site.boundary_id || call.result_scalar != 0 -> |binding_response|::refuse(),
-                (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService) || (row.request in |source|::Request::ExtendReach) -> {
+                (row.request in |host_sites|::Request::DescribeService) || (row.request in |host_sites|::Request::DescribeProductService) || (row.request in |host_sites|::Request::ExtendReach) -> {
                     host.last_serial = call.serial;
                     let invocation: u64 = host.registrations.owner.activation_id;
-                    let reply: |requests|::Reply = match row.request in |source|::Request::ExtendReach {
+                    let reply: |requests|::Reply = match row.request in |host_sites|::Request::ExtendReach {
                         true -> |services|::extend(@mutable host.roots, row, vm),
                         false -> |services|::describe(@mutable host.roots, invocation, vm)
                     };
@@ -192,7 +196,7 @@ machine structural(
 }
 
 machine commit(
-    rows: @[|providers|::Binding],
+    rows: @[|host_sites|::ProviderBinding],
     host: @mutable |dependencies|::Host,
     artifact: @[u8],
     vm: @|storage|::InterpreterState,
@@ -229,7 +233,7 @@ machine commit(
 // A query has no registration slot. Its author and the result layout are
 // checked against the actual waiting call before yielding to the planner.
 machine can_pause(
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     host: @|dependencies|::Host,
     calls: @[|requests|::Site],
     waiting: @|requests|::Waiting
@@ -239,7 +243,7 @@ machine can_pause(
         !call.aggregate || call.serial <= host.last_serial || !host.roots.active -> false,
         host.roots.owner.invocation != host.registrations.owner.activation_id || host.receiver_type != host.roots.original.record_type -> false,
         call.receiver_root != host.roots.original.root -> false,
-        _ -> |queries|::select(companion, companion.entry_id, calls, waiting) in |queries|::Selection::Selected
+        _ -> |queries|::select(companion, |host_sites|::entry_id(companion), calls, waiting) in |queries|::Selection::Selected
     }
 }
 
@@ -265,7 +269,7 @@ machine finish_step(
 }
 
 machine drive_verified(
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     host: @mutable |dependencies|::Host,
     binding: @[u8; 32],
     artifact: @[u8],
@@ -301,7 +305,7 @@ machine drive_verified(
 }
 
 public machine drive(
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     host: @mutable |dependencies|::Host,
     artifact: @[u8],
     semantic: @[u8],

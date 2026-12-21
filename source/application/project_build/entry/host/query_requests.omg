@@ -1,18 +1,17 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {compiler_facade}/product_facts.omg;
 use publication_inputs.omg as retained_inputs;
 use product/product_imports.omg as deferred;
 use {compiler_facade}/source_imports.omg as imports;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {compiler_facade}/source_page.omg;
 // A declaration request has no run-time arguments. Only the source
 // companion retained by the launcher can identify its Product operand.
-use {checked_program_to_psi}/production/build_requests.omg as source;
-use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {compiler_facade}/host_sites.omg;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {omega_interpreter}/engine.omg;
 use host/query_results.omg as results;
 use host/query_sites.omg as roster;
 use product/queries/query_answers.omg as answers;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use {source_admission}/custody.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/record_requests.omg as requests;
@@ -24,11 +23,11 @@ use {psi_declaration_encoding}/tags.omg;
 
 public data Selection [copy] {
     case Refused;
-    case Selected(serial: u64, query: |queries|::Query);
+    case Selected(serial: u64, query: |host_sites|::Query);
 }
 
 public machine select(
-    publication: @|source|::Companions,
+    publication: @|host_sites|::Sites,
     entry: u64,
     sites: @[|requests|::Site],
     waiting: @|requests|::Waiting
@@ -47,7 +46,7 @@ public machine select(
                 false -> Selection::Refused,
                 true ->
                     match publication.calls[index - 1].request {
-                        |source|::Request::ProductQuery { query } -> {
+                        |host_sites|::Request::ProductQuery { query } -> {
                             let operand: u32 = query.operand.subject.name;
                             transition {
                                 query.occurrence == 0 || query.result_type != call.result_type || (query.operation != |ops|::BUILD_OP_PARAMETER_DESCRIPTION && query.operation != |ops|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |ops|::BUILD_OP_CASE_DESCRIPTION) ->
@@ -72,7 +71,7 @@ public machine select(
 // bytes and canonical identity pool are independent of the Build module.
 // Neither a query name nor the layout of its result authorizes an import.
 machine prepare(
-    publication: @|source|::Companions,
+    publication: @|host_sites|::Sites,
     entry: u64,
     sites: @[|requests|::Site],
     waiting: @|requests|::Waiting,
@@ -82,9 +81,9 @@ machine prepare(
     build: @|custody|::SourceFile,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     member: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     declarations: @[|answers|::Declaration],
     identities: @[u8],
     source_pool: @[u8],
@@ -105,7 +104,7 @@ machine prepare(
                 items,
                 members,
                 |retained_inputs|::operands(query.operand),
-                |facts|::path(@publication.service_names, query.operand.subject.name)
+                |product_facts|::path(@publication.service_names, query.operand.subject.name)
             );
             transition {
                 alias.length == 0 -> 0,
@@ -147,14 +146,14 @@ machine prepare(
 public machine resume(
     artifact: @[u8],
     entry: u64,
-    publication: @|source|::Companions,
+    publication: @|host_sites|::Sites,
     sites: @[|requests|::Site],
     build: @|custody|::SourceFile,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     member: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     declarations: @[|answers|::Declaration],
     identities: @[u8],
     source_pool: @[u8],

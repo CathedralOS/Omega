@@ -11,18 +11,16 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/source_page.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_types.omg;
 
 // Both offsets are zero-based. The names are relative to the Product file.
 public data Anchor [copy] {
     valid: bool8;
-    owner: |syntax|::SyntaxSourceSpan;
-    member: |syntax|::SyntaxSourceSpan;
+    owner: |source_page|::SyntaxSourceSpan;
+    member: |source_page|::SyntaxSourceSpan;
     root: u64;
     position: u64;
     evidence: |contracts|::Evidence;
@@ -31,7 +29,7 @@ public data Anchor [copy] {
 public machine resolve(
     package: [u8; 32],
     row: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|source_names|::NamePool,
     scratch: @mutable |query|::Workspace,
     scratch_slabs: @|page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
@@ -45,7 +43,7 @@ public machine resolve(
 machine resolve_with_typed_pages(
     package: [u8; 32],
     row: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|source_names|::NamePool,
     scratch: @mutable |query|::Workspace,
     typed_pages: @[|typing|::TypedPage],
     product: @mutable |frontend|::Stage03Workspace,
@@ -73,13 +71,13 @@ machine resolve_with_typed_pages(
                 // package ownership independently of the trait visibility flag.
                 !|provenance|::package_key_eq(file.package_identity, |provenance|::PackageKeyIdentity { digest: package }) -> missing,
                 binding.source_id != 0 || !|subject|::matches_entry(@file, binding.source_id, length) -> missing,
-                !binding.headers_only || binding.member_owner != 0 || !page.headers_only || page.member_owner != 0 || binding.module_scope != |symbols|::ROOT_SYMBOL || page.module_scope != binding.module_scope ->
+                !binding.headers_only || binding.member_owner != 0 || !page.headers_only || page.member_owner != 0 || binding.module_scope != |source_names|::ROOT_SYMBOL || page.module_scope != binding.module_scope ->
                     missing,
                 page.source_id != binding.source_id || generation == 0 || page.generation != generation -> missing,
-                product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != generation -> missing,
-                (product.parsed.roots.tables.text.sources[0].text_len as u64) != length -> missing,
-                !|symbols|::is_ok(@product.resolved) || !|types|::is_ok(@product.typed) -> missing,
-                !product.resolved.has_file_selection || product.resolved.module_in_build_scope[0] -> missing,
+                !|source_page|::single_source(@product.parsed.roots) || |source_page|::generation(@product.parsed.roots) != generation -> missing,
+                (|source_page|::source_length(@product.parsed.roots)) != length -> missing,
+                !|source_names|::is_ok(@product.resolved) || !|source_types|::is_ok(@product.typed) -> missing,
+                !|source_names|::has_file_selection(@product.resolved) || |source_names|::build_scopes(@product.resolved)[0] -> missing,
                 _ -> {
                     let local: @[u8] = requirement(row.declaration, names, @scratch.selected, @scratch.inputs.pool[..captured], file, scratch.captured.files[1]);
                     let split: u64 = delimiter(local, 58, 0);
@@ -116,16 +114,16 @@ machine resolve_with_typed_pages(
 // using its local path. Applied operands require a checked application.
 machine requirement<'pool>(
     declaration: |sites|::Declaration,
-    names: @|symbols|::NamePool,
+    names: @|source_names|::NamePool,
     selected: @|authored|::EntryImports,
     pool: @'pool [u8],
     file: |custody|::SourceFile,
     build: |custody|::SourceFile
 ) -> @'pool [u8] {
     let empty: @[u8] = @pool[..0];
-    let call: |syntax|::SyntaxSourceSpan = declaration.operand.source_span;
-    let author: |syntax|::SyntaxSourceSpan = declaration.selecting_machine;
-    let written: |syntax|::SyntaxSpan = declaration.operand.subject.written;
+    let call: |source_page|::Location = declaration.operand.source_span;
+    let author: |source_page|::Location = declaration.selecting_machine;
+    let written: |source_page|::ByteRange = declaration.operand.subject.written;
     let start: u64 = build.source.start;
     let size: u64 = build.source.len;
     let edge: |authored|::Occurrence = selected.edges[0];
@@ -184,38 +182,40 @@ machine locate(
     file: @|custody|::SourceFile,
     source: @[u8],
     binding: @|resolution|::ResolvedPage,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    roots: @|source_page|::Declarations,
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     output: @mutable [u8],
     work: @mutable |contracts|::Storage
 ) -> Anchor {
     let missing: Anchor = Anchor { .. };
-    let trait_name: u32 = |symbols|::lookup_name_id(@resolved.names, service);
-    let owner: u32 = |symbols|::find_child_by_name_and_kind(resolved, |symbols|::ROOT_SYMBOL, trait_name, |symbols|::KIND_TRAIT);
+    let trait_name: u32 = |source_names|::lookup_name_id(|source_names|::names(resolved), service);
+    let owner: u32 = |source_names|::find_child_by_name_and_kind(resolved, |source_names|::ROOT_SYMBOL, trait_name, |source_names|::KIND_TRAIT);
     let outer: u64 = (owner as u64) -| 1;
     transition {
-        owner <= |symbols|::ROOT_SYMBOL || owner > resolved.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> missing,
-        resolved.symbol_name[outer] != trait_name || !resolved.symbol_is_boundary_trait[outer] -> missing,
-        resolved.type_parameters[outer].count != 0 || resolved.generic_binders[outer].lifetimes != 0 -> missing,
+        owner <= |source_names|::ROOT_SYMBOL || owner > |source_names|::count(resolved) || outer >= |source_names|::MAX_SYMBOLS -> missing,
+        |source_names|::name_ids(resolved)[outer] != trait_name || !|source_names|::boundary_traits(resolved)[outer] -> missing,
+        |source_names|::signature(resolved, outer).type_count != 0 || |source_names|::signature(resolved, outer).lifetimes != 0 -> missing,
         _ -> {
-            let root: u64 = resolved.symbol_decl_index[outer] as u64;
-            let leaf: u32 = |symbols|::lookup_name_id(@resolved.names, name);
-            let state: u32 = |symbols|::find_child_by_name_and_kind(resolved, owner, leaf, |symbols|::KIND_STATE);
+            let root: u64 = |source_names|::declaration_indices(resolved)[outer] as u64;
+            let leaf: u32 = |source_names|::lookup_name_id(|source_names|::names(resolved), name);
+            let state: u32 = |source_names|::find_child_by_name_and_kind(resolved, owner, leaf, |source_names|::KIND_STATE);
             let slot: u64 = (state as u64) -| 1;
             transition {
-                root >= roots.count || roots.count > roots.items.length || root >= |parser|::ROOT_ITEM_CAPACITY -> missing,
-                |typing|::lookup_root(resolved, @binding.root_syms[..], root, |symbols|::KIND_TRAIT) != owner -> missing,
-                state == 0 || state > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> missing,
+                root >= roots.count || roots.count > roots.items.length || root >= |source_page|::ROOT_ITEM_CAPACITY -> missing,
+                |typing|::lookup_root(resolved, @binding.root_syms[..], root, |source_names|::KIND_TRAIT) != owner -> missing,
+                state == 0 || state > |source_names|::count(resolved) || slot >= |source_names|::MAX_SYMBOLS || slot >= |source_types|::symbol_types(typed).length ->
+                    missing,
                 // Capture validates the binders against the frozen signature.
                 // A generic declaration cannot supply closed execution evidence.
-                applied && resolved.type_parameters[slot].count == 0 -> missing,
-                resolved.symbol_name[slot] != leaf || resolved.machine_overloads[slot].group != 0 || resolved.symbol_parent[slot] != owner -> missing,
-                |types|::type_kind(@typed.pool, typed.sym_types[slot]) != |types|::TY_KIND_MACHINE -> missing,
+                applied && |source_names|::signature(resolved, slot).type_count == 0 -> missing,
+                |source_names|::name_ids(resolved)[slot] != leaf || |source_names|::signature(resolved, slot).group != 0 || |source_names|::parents(resolved)[slot] != owner ->
+                    missing,
+                |source_types|::type_kind(|source_types|::pool(typed), |source_types|::symbol_types(typed)[slot]) != |source_types|::TY_KIND_MACHINE -> missing,
                 _ -> {
-                    let item: |parser|::Root = roots.items[root];
+                    let item: |source_page|::Root = roots.items[root];
                     match item {
-                        |parser|::Root::Trait { declaration } ->
+                        |source_page|::Root::Trait { declaration } ->
                             signature(file, source, binding.generation, roots, resolved, typed, root, declaration, owner, state, output, work),
                         _ -> missing
                     }
@@ -229,35 +229,35 @@ machine signature(
     file: @|custody|::SourceFile,
     source: @[u8],
     generation: u32,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    roots: @|source_page|::Declarations,
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     root: u64,
-    definition: |machines|::TraitDefinition,
+    definition: |source_page|::TraitDefinition,
     owner: u32,
     state: u32,
     output: @mutable [u8],
     work: @mutable |contracts|::Storage
 ) -> Anchor {
     let missing: Anchor = Anchor { .. };
-    let first: |syntax|::PageHandle = definition.machines.start;
+    let first: |source_page|::PageHandle = definition.machines.start;
     let base: u64 = (first.arena_index as u64) -| 1;
     let slot: u64 = (state as u64) -| 1;
     let used: u64 = roots.used as u64;
     transition {
-        slot >= |symbols|::MAX_SYMBOLS || used > roots.members.length -> missing,
+        slot >= |source_names|::MAX_SYMBOLS || used > roots.members.length -> missing,
         _ -> {
-            let at: u64 = resolved.symbol_decl_index[slot] as u64;
+            let at: u64 = |source_names|::declaration_indices(resolved)[slot] as u64;
             transition {
                 at < base || at >= roots.signatures.items.length -> missing,
                 _ -> {
-                    let method: |machines|::Machine = roots.signatures.items[at];
+                    let method: |source_page|::Machine = roots.signatures.items[at];
                     let index: u64 = (method.path.start.arena_index as u64) -| 1;
                     transition {
                         index >= used || index >= roots.members.length -> missing,
-                        resolved.machine_overloads[slot].parameters != method.parameters.start.arena_index || resolved.machine_overloads[slot].parameter_count != method.parameters.count ->
+                        |source_names|::signature(resolved, slot).parameter_start != method.parameters.start.arena_index || |source_names|::signature(resolved, slot).parameter_count != method.parameters.count ->
                             missing,
-                        !|syntax|::same_source_span(resolved.machine_name_spans[slot], roots.members[index].source_span) -> missing,
+                        !|source_page|::same_source_span(|source_names|::machine_span(resolved, slot), roots.members[index].source_span) -> missing,
                         _ -> {
                             let evidence: |contracts|::Evidence = |contracts|::capture(
                                 file,

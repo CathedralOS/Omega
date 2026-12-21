@@ -1,0 +1,243 @@
+use {compiler_source_to_psi}/driver/source_batch/product_facts.omg as facts;
+use source_page.omg;
+use {compiler_source_to_psi}/driver/source_batch/source_types.omg as driver;
+
+// Signature queries for product selection and registered tests.
+public data BuildSelection = |driver|::BuildSelection;
+public const REF_ACCESS_MUTABLE: u32 = |driver|::REF_ACCESS_MUTABLE;
+public const REF_ACCESS_SHARED: u32 = |driver|::REF_ACCESS_SHARED;
+public const TYPE_ADDRESS: u32 = |driver|::TYPE_ADDRESS;
+public const TYPE_BOOL: u32 = |driver|::TYPE_BOOL;
+public const TYPE_F32: u32 = |driver|::TYPE_F32;
+public const TYPE_F64: u32 = |driver|::TYPE_F64;
+public const TYPE_I16: u32 = |driver|::TYPE_I16;
+public const TYPE_I32: u32 = |driver|::TYPE_I32;
+public const TYPE_I64: u32 = |driver|::TYPE_I64;
+public const TYPE_I8: u32 = |driver|::TYPE_I8;
+public const TYPE_NONE: u32 = |driver|::TYPE_NONE;
+public const TYPE_REFUSAL_REFINED_BLOCKING: u8 = |driver|::TYPE_REFUSAL_REFINED_BLOCKING;
+public const TYPE_REFUSAL_REFINED_SUSPENSION: u8 = |driver|::TYPE_REFUSAL_REFINED_SUSPENSION;
+public const TYPE_REFUSAL_TYPE_MISMATCH: u8 = |driver|::TYPE_REFUSAL_TYPE_MISMATCH;
+public const TYPE_REFUSAL_UNDECLARED_TYPE: u8 = |driver|::TYPE_REFUSAL_UNDECLARED_TYPE;
+public const TYPE_U16: u32 = |driver|::TYPE_U16;
+public const TYPE_U32: u32 = |driver|::TYPE_U32;
+public const TYPE_U64: u32 = |driver|::TYPE_U64;
+public const TYPE_U8: u32 = |driver|::TYPE_U8;
+public const TYPE_UNIT: u32 = |driver|::TYPE_UNIT;
+public const TY_KIND_BOOL: u8 = |driver|::TY_KIND_BOOL;
+public const TY_KIND_CONST_IMPLEMENTATION: u8 = |driver|::TY_KIND_CONST_IMPLEMENTATION;
+public const TY_KIND_DATA: u8 = |driver|::TY_KIND_DATA;
+public const TY_KIND_FLOAT: u8 = |driver|::TY_KIND_FLOAT;
+public const TY_KIND_GENERIC_INSTANCE: u8 = |driver|::TY_KIND_GENERIC_INSTANCE;
+public const TY_KIND_INT: u8 = |driver|::TY_KIND_INT;
+public const TY_KIND_MACHINE: u8 = |driver|::TY_KIND_MACHINE;
+public const TY_KIND_REFERENCE: u8 = |driver|::TY_KIND_REFERENCE;
+public const TY_KIND_SLICE: u8 = |driver|::TY_KIND_SLICE;
+public data TypeEvidence = |driver|::TypeEvidence;
+public data TypePool = |driver|::TypePool;
+public data TypeRefusal = |driver|::TypeRefusal;
+public data Signatures = |driver|::Signatures;
+
+public machine append_type_arg(
+    pool: @mutable TypePool,
+    arg_type: u32
+) -> bool8 {
+    |driver|::append_type_arg(pool, arg_type)
+}
+
+public machine initialize(
+    typed: @mutable Signatures
+) {
+    |driver|::initialize(typed)
+}
+
+public machine intern_type(
+    pool: @mutable TypePool,
+    kind: u8,
+    data_a: u32,
+    data_b: u32,
+    data_c: u32
+) -> u32 {
+    |driver|::intern_type(pool, kind, data_a, data_b, data_c)
+}
+
+public machine is_ok(
+    typed: @Signatures
+) -> bool8 {
+    |driver|::is_ok(typed)
+}
+
+public machine type_data_a(
+    pool: @TypePool,
+    type_id: u32
+) -> u32 {
+    |driver|::type_data_a(pool, type_id)
+}
+
+public machine type_data_b(
+    pool: @TypePool,
+    type_id: u32
+) -> u32 {
+    |driver|::type_data_b(pool, type_id)
+}
+
+public machine type_data_c(
+    pool: @TypePool,
+    type_id: u32
+) -> u32 {
+    |driver|::type_data_c(pool, type_id)
+}
+
+public machine type_kind(
+    pool: @TypePool,
+    type_id: u32
+) -> u8 {
+    |driver|::type_kind(pool, type_id)
+}
+
+public machine valid_test_group(
+    typed: @Signatures,
+    row: BuildSelection
+) -> bool8 {
+    |driver|::valid_test_group(typed, row)
+}
+
+// Retained requests own their names in the activation's pool.
+public data ProductOperand [copy] {
+    name: u32;
+    written: |source_page|::ByteRange;
+    applied: bool8;
+}
+
+public data ProductOperands [copy] {
+    source_span: |source_page|::Location;
+    subject: ProductOperand;
+    provider: ProductOperand;
+}
+
+machine operand(
+    item: |facts|::Operand
+) -> ProductOperand {
+    ProductOperand {
+        name: item.name,
+        written: |source_page|::ByteRange { start: item.start, end: item.end },
+        applied: item.applied
+    }
+}
+
+machine selection(
+    row: |facts|::Selection
+) -> ProductOperands {
+    ProductOperands {
+        source_span: |source_page|::Location {
+            source_id: row.source_id,
+            span: |source_page|::ByteRange { start: row.start, end: row.end }
+        },
+        subject: operand(row.subject),
+        provider: operand(row.provider)
+    }
+}
+
+public machine published_operands(
+    row: |facts|::ProductOperands
+) -> ProductOperands {
+    selection(|facts|::selection(row))
+}
+
+public machine authored_operands(
+    row: BuildSelection
+) -> ProductOperands {
+    selection(|driver|::selection(row))
+}
+
+public const MAX_TYPED_SYMBOLS: u64 = |driver|::MAX_TYPED_SYMBOLS;
+public const MAX_TYPE_ARGS: u64 = |driver|::MAX_TYPE_ARGS;
+public const MAX_TYPE_REF_TYPES: u64 = |driver|::MAX_TYPE_REF_TYPES;
+public const MAX_EXPR_TYPES: u64 = |driver|::MAX_EXPR_TYPES;
+public const MAX_BUILD_SELECTIONS: u64 = |driver|::MAX_BUILD_SELECTIONS;
+
+public machine symbol_types(
+    typed: @Signatures
+) -> @[u32; MAX_TYPED_SYMBOLS] {
+    |driver|::symbol_types(typed)
+}
+
+public machine alias_targets(
+    typed: @Signatures
+) -> @[u32; MAX_TYPED_SYMBOLS] {
+    |driver|::alias_targets(typed)
+}
+
+public machine provider_targets(
+    typed: @Signatures
+) -> @[u32; MAX_TYPED_SYMBOLS] {
+    |driver|::provider_targets(typed)
+}
+
+public machine boundary_owners(
+    typed: @Signatures
+) -> @[u32; MAX_TYPED_SYMBOLS] {
+    |driver|::boundary_owners(typed)
+}
+
+public machine variant_owners(
+    typed: @Signatures
+) -> @[u32; MAX_TYPED_SYMBOLS] {
+    |driver|::variant_owners(typed)
+}
+
+public machine variant_arities(
+    typed: @Signatures
+) -> @[u32; MAX_TYPED_SYMBOLS] {
+    |driver|::variant_arities(typed)
+}
+
+public machine reference_types(
+    typed: @Signatures
+) -> @[u32; MAX_TYPE_REF_TYPES] {
+    |driver|::reference_types(typed)
+}
+
+public machine call_targets(
+    typed: @Signatures
+) -> @[u32; MAX_EXPR_TYPES] {
+    |driver|::call_targets(typed)
+}
+
+public machine selections(
+    typed: @Signatures
+) -> @[BuildSelection; MAX_BUILD_SELECTIONS] {
+    |driver|::selections(typed)
+}
+
+public machine pool(
+    typed: @Signatures
+) -> @TypePool {
+    |driver|::pool(typed)
+}
+
+public machine selection_count(
+    typed: @Signatures
+) -> u64 {
+    |driver|::selection_count(typed)
+}
+
+public machine arguments(
+    pool: @TypePool
+) -> @[u32; MAX_TYPE_ARGS] {
+    |driver|::arguments(pool)
+}
+
+public machine argument_count(
+    pool: @TypePool
+) -> u64 {
+    |driver|::argument_count(pool)
+}
+
+public machine parameterized(
+    typed: @Signatures,
+    slot: u64
+) -> bool8
+    requires slot < MAX_TYPED_SYMBOLS {
+    |driver|::parameterized(typed, slot)
+}

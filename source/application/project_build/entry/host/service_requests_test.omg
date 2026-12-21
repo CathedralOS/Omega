@@ -1,12 +1,11 @@
-use {lowered_program_names}/lowered_types.omg as published_types;
-use {lowered_program_names}/publication_facts.omg as published;
+use {compiler_facade}/product_facts.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {build_host_requests}/dependency_options.omg as options;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_declaration_encoding}/tags.omg;
-use {checked_program_to_psi}/production/build_requests.omg as source;
+use {compiler_facade}/host_sites.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
 use host/service_requests.omg as adapter;
@@ -36,12 +35,12 @@ machine check(
 
 machine call(
     operation: u64,
-    action: |source|::Request
-) -> |source|::Call {
-    |source|::Call {
+    action: |host_sites|::Request
+) -> |host_sites|::Call {
+    |host_sites|::Call {
         machine_id: 1,
         operation_id: operation,
-        boundary_id: match (action in |source|::Request::PrepareService) || (action in |source|::Request::PrepareProductService) || (action in |source|::Request::PrepareUnsafe) {
+        boundary_id: match (action in |host_sites|::Request::PrepareService) || (action in |host_sites|::Request::PrepareProductService) || (action in |host_sites|::Request::PrepareUnsafe) {
             true -> 4,
             false -> 8
         },
@@ -71,13 +70,13 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
     buffers.tables.services[0] = |wire|::ServiceDeclarationRow { service_id: 3, identity: 9, parents_count: 1, .. };
     buffers.tables.services[1] = |wire|::ServiceDeclarationRow { service_id: 7, identity: 4, parents_start: 1, .. };
     buffers.tables.service_parents[0] = 7;
-    mutable publication: |source|::Companions;
+    mutable publication: |host_sites|::Sites;
     publication.count = 5;
-    publication.calls[0] = call(1, |source|::Request::PrepareService { occurrence: 10, service: 3 });
-    publication.calls[1] = call(2, |source|::Request::RegisterPath);
-    publication.calls[2] = call(3, |source|::Request::PrepareService { occurrence: 20, service: 3 });
-    publication.calls[3] = call(4, |source|::Request::DescribeService { occurrence: 20, service: 3 });
-    publication.calls[4] = call(5, |source|::Request::DescribeService { occurrence: 10, service: 3 });
+    publication.calls[0] = call(1, |host_sites|::Request::PrepareService { occurrence: 10, service: 3 });
+    publication.calls[1] = call(2, |host_sites|::Request::RegisterPath);
+    publication.calls[2] = call(3, |host_sites|::Request::PrepareService { occurrence: 20, service: 3 });
+    publication.calls[3] = call(4, |host_sites|::Request::DescribeService { occurrence: 20, service: 3 });
+    publication.calls[4] = call(5, |host_sites|::Request::DescribeService { occurrence: 10, service: 3 });
     summary.identity.program_fingerprint[31] = 1;
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
     summary.identity.program_fingerprint[31] = 0;
@@ -87,12 +86,12 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
     check(host.count == 0 && host.catalog.count == 0);
     publication.calls[4].machine_id = 2;
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
-    publication.calls[4] = call(5, |source|::Request::DescribeService { occurrence: 10, service: 9 });
+    publication.calls[4] = call(5, |host_sites|::Request::DescribeService { occurrence: 10, service: 9 });
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
-    publication.calls[4] = call(5, |source|::Request::DescribeService { occurrence: 10, service: 3 });
-    publication.calls[1] = call(2, |source|::Request::PrepareService { occurrence: 10, service: 3 });
+    publication.calls[4] = call(5, |host_sites|::Request::DescribeService { occurrence: 10, service: 3 });
+    publication.calls[1] = call(2, |host_sites|::Request::PrepareService { occurrence: 10, service: 3 });
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
-    publication.calls[1] = call(2, |source|::Request::RegisterPath);
+    publication.calls[1] = call(2, |host_sites|::Request::RegisterPath);
     check(host.service_bytes == 0);
     names[9].end = 12;
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
@@ -181,33 +180,33 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
     |tickets|::begin(@mutable host, owner, receiver);
     mutable summary: |inspection|::ModuleSummary;
     let names: [|prefix|::IdentitySlot; 0] = [];
-    mutable publication: |source|::Companions;
-    mutable reference: |published_types|::ProductOperands;
+    mutable publication: |host_sites|::Sites;
+    mutable reference: |product_facts|::ProductOperands;
     reference.source_span.source_id = 7;
     reference.source_span.span.start = 1;
     reference.source_span.span.end = 15;
-    reference.subject.name = |published|::intern_name(@mutable publication.service_names, "|io|::Read");
+    reference.subject.name = |product_facts|::intern_name(@mutable publication.service_names, "|io|::Read");
     reference.subject.written.start = 18;
     reference.subject.written.end = 28;
     publication.count = 2;
-    publication.calls[0] = call(1, |source|::Request::PrepareProductService { occurrence: 9, operand: reference });
+    publication.calls[0] = call(1, |host_sites|::Request::PrepareProductService { occurrence: 9, operand: reference });
     // A matching pair from a helper must not borrow the entry's imports.
-    publication.calls[1] = call(5, |source|::Request::DescribeProductService { occurrence: 9, operand: reference });
+    publication.calls[1] = call(5, |host_sites|::Request::DescribeProductService { occurrence: 9, operand: reference });
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
     reference.source_span.source_id = 0;
-    publication.calls[1] = call(5, |source|::Request::DescribeProductService { occurrence: 9, operand: reference });
+    publication.calls[1] = call(5, |host_sites|::Request::DescribeProductService { occurrence: 9, operand: reference });
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
-    publication.calls[0] = call(1, |source|::Request::PrepareProductService { occurrence: 9, operand: reference });
+    publication.calls[0] = call(1, |host_sites|::Request::PrepareProductService { occurrence: 9, operand: reference });
     publication.fingerprint[31] = 1;
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
     publication.fingerprint[31] = 0;
     publication.count = 3;
-    publication.calls[2] = call(3, |source|::Request::PrepareService { occurrence: 12, service: 2 });
+    publication.calls[2] = call(3, |host_sites|::Request::PrepareService { occurrence: 12, service: 2 });
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
     check(host.count == 0 && host.service_bytes == 0 && host.catalog.count == 0);
     publication.count = 4;
-    publication.calls[2] = call(6, |source|::Request::PrepareUnsafe { occurrence: 12, atom: |vocabulary|::UNSAFE_RAW_MEMORY_READ });
-    publication.calls[3] = call(7, |source|::Request::EnableUnsafe { occurrence: 12, atom: |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION });
+    publication.calls[2] = call(6, |host_sites|::Request::PrepareUnsafe { occurrence: 12, atom: |vocabulary|::UNSAFE_RAW_MEMORY_READ });
+    publication.calls[3] = call(7, |host_sites|::Request::EnableUnsafe { occurrence: 12, atom: |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION });
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
     check(host.count == 0 && host.service_bytes == 0 && host.catalog.count == 0);
     publication.count = 2;
@@ -261,11 +260,11 @@ machine extend_issued_service(
         access: |tags|::ACCESS_OWNED,
         ..
     };
-    let selected: |source|::Call = call(6, |source|::Request::ExtendReach);
+    let selected: |host_sites|::Call = call(6, |host_sites|::Request::ExtendReach);
     check(|storage|::bind_opaque_result(vm, 11, 11, marker));
     vm.tmp_places[2] = |storage|::frame_get_place(vm, 11).binding;
-    check(|adapter|::extend(host, call(5, |source|::Request::ExtendReach), vm).identity == 0);
-    check(|adapter|::extend(host, call(6, |source|::Request::RegisterPath), vm).identity == 0);
+    check(|adapter|::extend(host, call(5, |host_sites|::Request::ExtendReach), vm).identity == 0);
+    check(|adapter|::extend(host, call(6, |host_sites|::Request::RegisterPath), vm).identity == 0);
     vm.tmp_places[0].root_id = 3;
     check(|adapter|::extend(host, selected, vm).identity == 0);
     vm.tmp_places[0].root_id = 2;
@@ -309,18 +308,18 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
     summary.counts.service_parent_count = 0;
     buffers.tables.services[0] = |wire|::ServiceDeclarationRow { service_id: 3, identity: 9, .. };
     let atom: u8 = |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION;
-    mutable publication: |source|::Companions;
+    mutable publication: |host_sites|::Sites;
     publication.count = 4;
-    publication.calls[0] = call(1, |source|::Request::PrepareUnsafe { occurrence: 10, atom: atom });
-    publication.calls[1] = call(2, |source|::Request::PrepareService { occurrence: 20, service: 3 });
-    publication.calls[2] = call(3, |source|::Request::DescribeService { occurrence: 20, service: 3 });
-    publication.calls[3] = call(4, |source|::Request::EnableUnsafe { occurrence: 10, atom: |vocabulary|::UNSAFE_RAW_MEMORY_READ });
+    publication.calls[0] = call(1, |host_sites|::Request::PrepareUnsafe { occurrence: 10, atom: atom });
+    publication.calls[1] = call(2, |host_sites|::Request::PrepareService { occurrence: 20, service: 3 });
+    publication.calls[2] = call(3, |host_sites|::Request::DescribeService { occurrence: 20, service: 3 });
+    publication.calls[3] = call(4, |host_sites|::Request::EnableUnsafe { occurrence: 10, atom: |vocabulary|::UNSAFE_RAW_MEMORY_READ });
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "Read", @names[..]));
     check(host.count == 0 && host.catalog.count == 0 && host.service_bytes == 0);
-    publication.calls[3] = call(4, |source|::Request::EnableUnsafe { occurrence: 10, atom: atom });
-    publication.calls[0] = call(1, |source|::Request::PrepareService { occurrence: 10, service: atom as u64 });
+    publication.calls[3] = call(4, |host_sites|::Request::EnableUnsafe { occurrence: 10, atom: atom });
+    publication.calls[0] = call(1, |host_sites|::Request::PrepareService { occurrence: 10, service: atom as u64 });
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "Read", @names[..]));
-    publication.calls[0] = call(1, |source|::Request::PrepareUnsafe { occurrence: 10, atom: atom });
+    publication.calls[0] = call(1, |host_sites|::Request::PrepareUnsafe { occurrence: 10, atom: atom });
     publication.calls[3].machine_id = 2;
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "Read", @names[..]));
     publication.calls[3].machine_id = 1;

@@ -1,0 +1,167 @@
+use {compiler_source_to_psi}/driver/source_batch/product_code.omg as driver;
+
+// Product specialization, native binding and verification diagnostics.
+public const CHECK_REFUSAL_ARITHMETIC_OVERFLOW: u8 = |driver|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+public const CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS: u8 = |driver|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+public const CHECK_REFUSAL_POSTCONDITION: u8 = |driver|::CHECK_REFUSAL_POSTCONDITION;
+public const CHECK_REFUSAL_TERMINATION_CEILING: u8 = |driver|::CHECK_REFUSAL_TERMINATION_CEILING;
+public const CHECK_REFUSAL_UNUSED_RESULT: u8 = |driver|::CHECK_REFUSAL_UNUSED_RESULT;
+public data CheckRefusal = |driver|::CheckRefusal;
+public data CheckedCall = |driver|::CheckedCall;
+public data Verdict = |driver|::Verdict;
+public data Interval = |driver|::Interval;
+public const MAX_CALL_EDGES: u64 = |driver|::MAX_CALL_EDGES;
+public data RefusalEvidence = |driver|::RefusalEvidence;
+public data EntryRange = |driver|::EntryRange;
+public data ExitOrigin = |driver|::ExitOrigin;
+public const LOWER_REFUSAL_MACHINE_SUPPLY: u8 = |driver|::LOWER_REFUSAL_MACHINE_SUPPLY;
+public data Block = |driver|::Block;
+public data Instruction = |driver|::Instruction;
+public data Local = |driver|::Local;
+public data Machine = |driver|::Machine;
+public data Program = |driver|::Program;
+public const MACHINE_NONE: u32 = |driver|::MACHINE_NONE;
+public const MAX_LOWERED_MACHINES: u64 = |driver|::MAX_LOWERED_MACHINES;
+public const MAX_SERVICE_REACH: u64 = |driver|::MAX_SERVICE_REACH;
+public const NATIVE_BINDING_DLL_IMPORT: u8 = |driver|::NATIVE_BINDING_DLL_IMPORT;
+public const NATIVE_BINDING_NONE: u8 = |driver|::NATIVE_BINDING_NONE;
+public const NATIVE_BINDING_SYSCALL: u8 = |driver|::NATIVE_BINDING_SYSCALL;
+public const OP_ADD: u8 = |driver|::OP_ADD;
+public const OP_BOUNDARY_CALL: u8 = |driver|::OP_BOUNDARY_CALL;
+public const OP_CONST_INT: u8 = |driver|::OP_CONST_INT;
+public const OP_CONST_UINT: u8 = |driver|::OP_CONST_UINT;
+public const OP_EQ: u8 = |driver|::OP_EQ;
+public const OP_GE: u8 = |driver|::OP_GE;
+public const OP_GT: u8 = |driver|::OP_GT;
+public const OP_LE: u8 = |driver|::OP_LE;
+public const OP_LT: u8 = |driver|::OP_LT;
+public const OP_MUL: u8 = |driver|::OP_MUL;
+public const OP_SUB: u8 = |driver|::OP_SUB;
+public data OperationOrigin = |driver|::OperationOrigin;
+public data ServiceRows = |driver|::ServiceRows;
+public const TERM_RETURN: u8 = |driver|::TERM_RETURN;
+
+public machine find_machine_by_spec(
+    program: @Program,
+    spec_id: u32
+) -> u32 {
+    |driver|::find_machine_by_spec(program, spec_id)
+}
+
+public machine has_native_binding(
+    program: @Program,
+    requirement_member: u32
+) -> bool8 {
+    |driver|::has_native_binding(program, requirement_member)
+}
+
+public machine is_ok(
+    program: @Program
+) -> bool8 {
+    |driver|::is_ok(program)
+}
+
+public machine record_boundary_provider_selection(
+    program: @mutable Program,
+    requirement_member: u32,
+    provider_machine: u32
+) {
+    |driver|::record_boundary_provider_selection(program, requirement_member, provider_machine)
+}
+
+public machine record_native_binding(
+    program: @mutable Program,
+    requirement_member: u32,
+    binding_kind: u8,
+    import_kind: u8,
+    target: u8,
+    ordinal: u16,
+    syscall_number: u64,
+    object_bytes: @[u8],
+    symbol_bytes: @[u8],
+    version_bytes: @[u8]
+) -> bool8 {
+    |driver|::record_native_binding(
+        program,
+        requirement_member,
+        binding_kind,
+        import_kind,
+        target,
+        ordinal,
+        syscall_number,
+        object_bytes,
+        symbol_bytes,
+        version_bytes
+    )
+}
+
+public machine record_refusal(
+    program: @mutable Program,
+    kind: u8,
+    span_start: u64,
+    span_end: u64,
+    related_symbol: u32
+) {
+    |driver|::record_refusal(program, kind, span_start, span_end, related_symbol)
+}
+
+public machine requirement_id(
+    program: @Program,
+    member: u32
+) -> u64 {
+    |driver|::requirement_id(program, member)
+}
+
+public const SPEC_NONE: u32 = |driver|::SPEC_NONE;
+
+public machine find_monomorphic_spec(
+    specs: @SpecializationTable,
+    template_sym: u32
+) -> u32 {
+    |driver|::find_monomorphic_spec(specs, template_sym)
+}
+
+public data SpecializationTable = |driver|::SpecializationTable;
+
+public machine invalidate(
+    decision: @mutable Verdict
+) {
+    |driver|::invalidate(decision);
+}
+
+public machine admitted(
+    decision: @Verdict
+) -> bool8 {
+    |driver|::admitted(decision)
+}
+
+public machine covers(
+    decision: @Verdict,
+    code: @Program
+) -> bool8 {
+    |driver|::covers(decision, code)
+}
+
+public machine refusal(
+    decision: @Verdict
+) -> CheckRefusal {
+    |driver|::refusal(decision)
+}
+
+public machine calls(
+    decision: @Verdict
+) -> @[CheckedCall] {
+    |driver|::calls(decision)
+}
+
+public machine call_count(
+    decision: @Verdict
+) -> u64 {
+    |driver|::call_count(decision)
+}
+
+public machine ranges(
+    decision: @Verdict
+) -> @[Interval] {
+    |driver|::ranges(decision)
+}

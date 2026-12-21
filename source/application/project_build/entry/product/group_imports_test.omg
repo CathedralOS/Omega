@@ -1,4 +1,4 @@
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/source_types.omg;
 // Check the imports and typed declarations using only a returned Build session.
 use product/group_imports.omg as groups;
 use activation/returned_groups.omg as returned;
@@ -9,9 +9,8 @@ use {build_inputs}/package_construction.omg as bytes;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source_imports.omg as imports;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_names.omg;
 use host/installed_requests.omg as installed;
 
 machine check(
@@ -30,18 +29,18 @@ machine check(
 machine span(
     begin: u64,
     end: u64
-) -> |syntax|::SyntaxSourceSpan {
-    |syntax|::SyntaxSourceSpan {
+) -> |source_page|::SyntaxSourceSpan {
+    |source_page|::SyntaxSourceSpan {
         source_id: 0,
-        span: |syntax|::SyntaxSpan { start: begin, end: end }
+        span: |source_page|::SyntaxSpan { start: begin, end: end }
     }
 }
 
 data Page {
     file: |custody|::SourceFile;
     items: [|imports|::Row; 2];
-    members: [|ids|::Identifier; 3];
-    resolved: |symbols|::ResolvedSyntaxSideTable;
+    members: [|source_page|::Identifier; 3];
+    resolved: |source_names|::Declarations;
 }
 
 machine selects(
@@ -64,7 +63,7 @@ machine selects(
         @page.file,
         source,
         @page.resolved,
-        |symbols|::ROOT_SYMBOL,
+        |source_names|::ROOT_SYMBOL,
         1,
         @page.items[..],
         @page.members[..],
@@ -109,17 +108,17 @@ machine resolve(
     page.file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     page.file.resolution_stratum = |custody|::STRATUM_BASE;
     page.file.source.len = source.length;
-    page.members[0] = |ids|::ident_source_backed(1, span(4, 9));
-    page.members[1] = |ids|::ident_source_backed(1, span(19, 23));
-    page.members[2] = |ids|::ident_source_backed(1, span(24, 29));
+    page.members[0] = |source_page|::ident_source_backed(1, span(4, 9));
+    page.members[1] = |source_page|::ident_source_backed(1, span(19, 23));
+    page.members[2] = |source_page|::ident_source_backed(1, span(24, 29));
     page.items[0] = |imports|::declared(|imports|::local_root(), 0, 1, 1, page.members[0], span(0, 13));
-    page.items[1] = |imports|::declared(|imports|::local_root(), 1, 3, 1, |ids|::ident_source_backed(1, span(37, 39)), span(15, 39));
-    |symbols|::init_side_table(@mutable page.resolved);
+    page.items[1] = |imports|::declared(|imports|::local_root(), 1, 3, 1, |source_page|::ident_source_backed(1, span(37, 39)), span(15, 39));
+    |source_names|::initialize(@mutable page.resolved);
     page.resolved.has_file_selection = true;
     page.resolved.module_in_build_scope[0] = true;
-    let name: u32 = |symbols|::intern_name(@mutable page.resolved.names, "build");
-    let id: u32 = |symbols|::insert_symbol_raw(@mutable page.resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, name, true, 0, 56, 61);
-    check(id > 0 && (id as u64) <= |symbols|::MAX_SYMBOLS);
+    let name: u32 = |source_names|::intern_name(@mutable page.resolved.names, "build");
+    let id: u32 = |source_names|::insert_symbol(@mutable page.resolved, |source_names|::KIND_MACHINE, |source_names|::ROOT_SYMBOL, name, true, 0, 56, 61);
+    check(id > 0 && (id as u64) <= |source_names|::MAX_SYMBOLS);
     let slot: u64 = (id - 1) as u64;
     page.resolved.machine_name_spans[slot] = span(56, 61);
     let requirement: |groups|::Role = |groups|::Role::Requirement;
@@ -198,10 +197,10 @@ machine batch(
     session.host.roots.issued = session.host.roots.consumed;
     check(select_all(session, page, source, output));
     check(output.count == 2 && output.local_count == 1);
-    session.groups.rows[1].request.source_span = span(152, 157);
-    session.groups.rows[1].request.subject.name = |symbols|::intern_name(@mutable session.groups.names, "|fx|::Other::run");
-    session.groups.rows[1].request.subject.written = |syntax|::SyntaxSpan { start: 160, end: 176 };
-    session.groups.rows[1].request.provider = |types|::ProductOperand { .. };
+    session.groups.rows[1].request.source_span = |source_page|::location(span(152, 157));
+    session.groups.rows[1].request.subject.name = |source_names|::intern_name(@mutable session.groups.names, "|fx|::Other::run");
+    session.groups.rows[1].request.subject.written = |source_page|::ByteRange { start: 160, end: 176 };
+    session.groups.rows[1].request.provider = |source_types|::ProductOperand { .. };
     check(select_all(session, page, source, output));
     check(output.count == 2 && output.local_count == 2 && output.edges[0].ordinal == 0 && output.edges[1].ordinal == 1);
     session.groups.rows[1].request.subject.applied = true;
@@ -219,5 +218,5 @@ machine select_all(
     source: @[u8],
     output: @mutable |authored|::EntryImports
 ) -> bool8 {
-    |groups|::select_requirements(session, @page.file, source, @page.resolved, |symbols|::ROOT_SYMBOL, 1, @page.items[..], @page.members[..], output)
+    |groups|::select_requirements(session, @page.file, source, @page.resolved, |source_names|::ROOT_SYMBOL, 1, @page.items[..], @page.members[..], output)
 }

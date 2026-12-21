@@ -1,11 +1,7 @@
-use {syntax_trees_text}/expressions/values.omg;
+use {compiler_facade}/source_page.omg;
 use build_entry.omg as entry;
 use profiles.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
-use {syntax_trees_text}/storage/relocation.omg as reloc;
-use {syntax_trees_text}/syntax_trees.omg as trees;
 
 public trait BuildEntryTests {
     machine run()
@@ -27,12 +23,12 @@ machine require_true(
 machine make_source_ident(
     start_pos: u64,
     end_pos: u64
-) -> |ids|::Identifier {
-    |ids|::Identifier {
-        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
-        source_span: |reloc|::SyntaxSourceSpan {
+) -> |source_page|::Identifier {
+    |source_page|::Identifier {
+        kind: |source_page|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |source_page|::SyntaxSourceSpan {
             source_id: 4294967301u64,
-            span: |reloc|::SyntaxSpan { start: start_pos, end: end_pos },
+            span: |source_page|::SyntaxSpan { start: start_pos, end: end_pos },
             ..
         },
         ..
@@ -41,25 +37,25 @@ machine make_source_ident(
 
 machine make_handle(
     slot: u32
-) -> |reloc|::PageHandle {
-    |reloc|::PageHandle { arena_index: slot, generation: 1u32 }
+) -> |source_page|::PageHandle {
+    |source_page|::PageHandle { arena_index: slot, generation: 1u32 }
 }
 
 machine make_handle_span(
     start_slot: u32,
     count: u32
-) -> |reloc|::PageHandleSpan {
-    |reloc|::PageHandleSpan { start: make_handle(start_slot), count: count }
+) -> |source_page|::PageHandleSpan {
+    |source_page|::PageHandleSpan { start: make_handle(start_slot), count: count }
 }
 
 public machine test_build_source_is_selected_before_product_configuration()
     satisfies BuildEntryTests::run
     crashes? Trap {
     let source: @[u8] = "machine build() {} data BuildPlan {}";
-    mutable tables: |trees|::SyntaxTreeTables;
-    |trees|::clear(@mutable tables);
-    let members: [|ids|::Identifier; 1] = [make_source_ident(8, 13)];
-    let declaration: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1u32, 1u32), .. };
+    mutable tables: |source_page|::Tables;
+    |source_page|::clear(@mutable tables);
+    let members: [|source_page|::Identifier; 1] = [make_source_ident(8, 13)];
+    let declaration: |source_page|::Machine = |source_page|::Machine { path: make_handle_span(1u32, 1u32), .. };
     mutable roots: |planner|::EntryDeclarations = |planner|::EntryDeclarations { .. };
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     |entry|::record_machine(source, @tables, @members[..], declaration, @mutable roots);
@@ -81,10 +77,10 @@ public machine test_default_entry_requires_one_free_main()
     satisfies BuildEntryTests::run
     crashes? Trap {
     let source: @[u8] = "machine main() {}";
-    mutable tables: |trees|::SyntaxTreeTables;
-    |trees|::clear(@mutable tables);
-    let members: [|ids|::Identifier; 1] = [make_source_ident(8, 12)];
-    let declaration: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1u32, 1u32), .. };
+    mutable tables: |source_page|::Tables;
+    |source_page|::clear(@mutable tables);
+    let members: [|source_page|::Identifier; 1] = [make_source_ident(8, 12)];
+    let declaration: |source_page|::Machine = |source_page|::Machine { path: make_handle_span(1u32, 1u32), .. };
     mutable roots: |planner|::EntryDeclarations = |planner|::EntryDeclarations { .. };
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     |entry|::record_machine(source, @tables, @members[..], declaration, @mutable roots);
@@ -100,16 +96,16 @@ public machine test_only_a_free_build_overrides_main()
     satisfies BuildEntryTests::run
     crashes? Trap {
     let source: @[u8] = "main build";
-    mutable tables: |trees|::SyntaxTreeTables;
-    |trees|::clear(@mutable tables);
-    let members: [|ids|::Identifier; 2] = [make_source_ident(0, 4), make_source_ident(5, 10)];
-    let main_decl: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1u32, 1u32), .. };
-    let qualified: |machine_decls|::Machine = |machine_decls|::Machine {
+    mutable tables: |source_page|::Tables;
+    |source_page|::clear(@mutable tables);
+    let members: [|source_page|::Identifier; 2] = [make_source_ident(0, 4), make_source_ident(5, 10)];
+    let main_decl: |source_page|::Machine = |source_page|::Machine { path: make_handle_span(1u32, 1u32), .. };
+    let qualified: |source_page|::Machine = |source_page|::Machine {
         path: make_handle_span(2u32, 1u32),
         file_qualifier: members[0],
         ..
     };
-    let free: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(2u32, 1u32), .. };
+    let free: |source_page|::Machine = |source_page|::Machine { path: make_handle_span(2u32, 1u32), .. };
     mutable roots: |planner|::EntryDeclarations = |planner|::EntryDeclarations { .. };
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     |entry|::record_machine(source, @tables, @members[..], main_decl, @mutable roots);
@@ -126,19 +122,19 @@ public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
     crashes? Trap {
     let source: @[u8] = "BuildProduct::InterpretedBuild entry other";
     let decoded: @[u8] = "other.omgproduct.omg";
-    mutable tables: |trees|::SyntaxTreeTables;
-    |trees|::clear(@mutable tables);
+    mutable tables: |source_page|::Tables;
+    |source_page|::clear(@mutable tables);
     tables.expressions.count = 2;
     tables.expressions.field_count = 1;
-    tables.expressions.nodes[0] = |values|::ExpressionNode::String { byte_start: 9, byte_end: 20 };
-    tables.expressions.nodes[1] = |values|::ExpressionNode::StructLiteral {
-        value: |values|::TableStructLiteral {
+    tables.expressions.nodes[0] = |source_page|::ExpressionNode::String { byte_start: 9, byte_end: 20 };
+    tables.expressions.nodes[1] = |source_page|::ExpressionNode::StructLiteral {
+        value: |source_page|::TableStructLiteral {
             constructor_name: make_source_ident(0, 30),
             fields: make_handle_span(1, 1),
             ..
         }
     };
-    tables.expressions.fields[0] = |values|::TableStructLiteralField { name: make_source_ident(31, 36), value: make_handle(1), .. };
+    tables.expressions.fields[0] = |source_page|::TableStructLiteralField { name: make_source_ident(31, 36), value: make_handle(1), .. };
     match |entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) {
         |entry|::SuccessorLiteral::Present { start, end } -> require_true(start == 9 && end == 20),
         _ -> require_true(false)
@@ -150,10 +146,10 @@ public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
     tables.expressions.fields[0].name = make_source_ident(37, 42);
     require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
     tables.expressions.fields[0].name = make_source_ident(31, 36);
-    tables.expressions.nodes[0] = |values|::ExpressionNode::Name {
+    tables.expressions.nodes[0] = |source_page|::ExpressionNode::Name {
         name: make_source_ident(37, 42),
         members: make_handle_span(0, 0),
-        application: |values|::StaticSymbolApplication { .. }
+        application: |source_page|::StaticSymbolApplication { .. }
     };
     require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
 }
@@ -162,7 +158,7 @@ public machine test_profiles_follow_free_declarations_in_source_order()
     satisfies BuildEntryTests::run
     crashes? Trap {
     let source: @[u8] = "build_profile_Zed build_helper build build_profile_ci";
-    let members: [|ids|::Identifier; 4] = [
+    let members: [|source_page|::Identifier; 4] = [
         make_source_ident(0, 17),
         make_source_ident(18, 30),
         make_source_ident(31, 36),
@@ -170,8 +166,8 @@ public machine test_profiles_follow_free_declarations_in_source_order()
     ];
     mutable names: [|profiles|::Name; 4];
     mutable catalog: |profiles|::Catalog = |profiles|::Catalog { .. };
-    let attached: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1, 2), .. };
-    let qualified: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1, 1), file_qualifier: members[1], .. };
+    let attached: |source_page|::Machine = |source_page|::Machine { path: make_handle_span(1, 2), .. };
+    let qualified: |source_page|::Machine = |source_page|::Machine { path: make_handle_span(1, 1), file_qualifier: members[1], .. };
     require_true(record_profile(source, @members[..], attached, @mutable names[..], @mutable catalog));
     require_true(record_profile(source, @members[..], qualified, @mutable names[..], @mutable catalog));
     require_true(record_profile(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
@@ -200,7 +196,7 @@ machine reject_suffix(
     source: @[u8]
 )
     crashes? Trap {
-    let members: [|ids|::Identifier; 2] = [make_source_ident(0, 5), make_source_ident(6, source.length)];
+    let members: [|source_page|::Identifier; 2] = [make_source_ident(0, 5), make_source_ident(6, source.length)];
     mutable names: [|profiles|::Name; 2];
     mutable catalog: |profiles|::Catalog = |profiles|::Catalog { .. };
     require_true(record_profile(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
@@ -211,8 +207,8 @@ machine reject_suffix(
 
 machine free_machine(
     slot: u32
-) -> |machine_decls|::Machine {
-    |machine_decls|::Machine { path: make_handle_span(slot, 1), .. }
+) -> |source_page|::Machine {
+    |source_page|::Machine { path: make_handle_span(slot, 1), .. }
 }
 
 machine listed(
@@ -229,14 +225,14 @@ public machine test_named_profile_selects_the_full_declaration_before_planning()
     satisfies BuildEntryTests::run
     crashes? Trap {
     let source: @[u8] = "build_profile_Zed build build_profile_ci";
-    let members: [|ids|::Identifier; 3] = [
+    let members: [|source_page|::Identifier; 3] = [
         make_source_ident(0, 17),
         make_source_ident(18, 23),
         make_source_ident(24, 40)
     ];
     mutable names: [|profiles|::Name; 3];
     mutable catalog: |profiles|::Catalog;
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |source_page|::Tables;
     mutable roots: |planner|::EntryDeclarations;
     require_true(record_profile(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
     require_true(listed(@catalog, 0));
@@ -264,8 +260,8 @@ public machine test_named_profile_selects_the_full_declaration_before_planning()
 
 machine record_profile(
     source: @[u8],
-    members: @[|ids|::Identifier],
-    declaration: |machine_decls|::Machine,
+    members: @[|source_page|::Identifier],
+    declaration: |source_page|::Machine,
     names: @mutable [|profiles|::Name],
     catalog: @mutable |profiles|::Catalog
 ) -> bool8 {
@@ -274,8 +270,8 @@ machine record_profile(
         !|entry|::is_free_machine(declaration) -> true,
         slot == 0 || slot > members.length -> false,
         _ -> {
-            let name: |ids|::Identifier = members[slot - 1];
-            name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && |profiles|::record(
+            let name: |source_page|::Identifier = members[slot - 1];
+            name.kind == |source_page|::IDENT_KIND_SOURCE_BACKED && |profiles|::record(
                 source,
                 name.source_span.source_id,
                 name.source_span.span.start,

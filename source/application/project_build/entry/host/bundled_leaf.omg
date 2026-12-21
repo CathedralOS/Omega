@@ -9,7 +9,7 @@ use host/installed_requests.omg as installed;
 use host/staged_children.omg as children;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
-use {symbol_table}/source_selection.omg as sources;
+use {compiler_facade}/source_names.omg;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {backend_target}/target_profile.omg as profiles;
 use {build_host_requests}/activation_handles.omg as handles;
@@ -89,7 +89,7 @@ machine counts(
     product_files: u64,
     units: u64
 ) -> bool8 {
-    (queries == 0) == (product_files == 0) && queries <= |publish|::BUILD_MAX_CALL_SITES && product_files <= |sources|::SRC_MAX_FILES && units == |prelude|::LOCAL_BASE + 1 +| product_files
+    (queries == 0) == (product_files == 0) && queries <= |publish|::BUILD_MAX_CALL_SITES && product_files <= |source_names|::SRC_MAX_FILES && units == |prelude|::LOCAL_BASE + 1 +| product_files
 }
 
 public machine valid_custody(

@@ -4,8 +4,7 @@ use host/native_requests_test.omg as imports;
 use host/native_requests.omg as requests;
 use host/native_sites.omg as sites;
 use host/installed_requests.omg as installed;
-use {checked_program_to_psi}/production/build_requests.omg as source;
-use {checked_program_to_psi}/production/native_selections.omg as native;
+use {compiler_facade}/host_sites.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as targets;
@@ -185,11 +184,11 @@ machine stage(
     declaration(f, 2, @field[..]);
     |imports|::publish(@mutable buffers.companion, 5, 1, 0);
     buffers.companion.entry_id = 1;
-    buffers.companion.calls[2].request = |source|::Request::CommitNative {
+    buffers.companion.calls[2].request = |host_sites|::Request::CommitNative {
         occurrence: 5,
         preparation: 1,
         storage: 8,
-        locator: |native|::Locator::FunctionField
+        locator: |host_sites|::Locator::FunctionField
     };
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
     |imports|::check(|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session));

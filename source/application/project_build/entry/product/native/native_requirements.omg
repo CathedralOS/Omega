@@ -12,24 +12,20 @@ use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
 use {psi_service_surface}/commitment.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/types/types.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 
 public machine prepare(
     file: @|custody|::SourceFile,
     source_pool: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    tables: @|trees|::SyntaxTreeTables,
-    definition: |machines|::TraitDefinition,
-    signatures: @|machines|::MachinePage,
-    parameters: @|machines|::ParameterPage,
-    members: @[|ids|::Identifier],
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    tables: @|source_page|::Tables,
+    definition: |source_page|::TraitDefinition,
+    signatures: @|source_page|::MachinePage,
+    parameters: @|source_page|::ParameterPage,
+    members: @[|source_page|::Identifier],
     owner: u32,
     selected: u32,
     output: @mutable [u8],
@@ -39,23 +35,26 @@ public machine prepare(
     schema.reach_count = 0;
     let outer: u64 = (owner as u64) -| 1;
     let slot: u64 = (selected as u64) -| 1;
-    let first: |syntax|::PageHandle = definition.machines.start;
+    let first: |source_page|::PageHandle = definition.machines.start;
     let index: u64 = (first.arena_index as u64) -| 1;
     transition {
-        !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || !product.has_file_selection || product.module_in_build_scope[0] -> false,
-        file.resolution_stratum != |custody|::STRATUM_BASE || product.active_module != |symbols|::ROOT_SYMBOL -> false,
-        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
-        selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
-        product.symbol_parent[slot] != owner || product.machine_overloads[slot].group != 0 || product.has_applied_boundary_parent[outer] -> false,
+        !|source_names|::is_ok(product) || !|source_types|::is_ok(typed) || !|source_names|::has_file_selection(product) || |source_names|::build_scopes(product)[0] ->
+            false,
+        file.resolution_stratum != |custody|::STRATUM_BASE || product.active_module != |source_names|::ROOT_SYMBOL -> false,
+        owner <= |source_names|::ROOT_SYMBOL || owner > |source_names|::count(product) || outer >= |source_names|::MAX_SYMBOLS -> false,
+        selected == 0 || selected > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS || slot >= |source_types|::symbol_types(typed).length ->
+            false,
+        |source_names|::parents(product)[slot] != owner || |source_names|::signature(product, slot).group != 0 || product.has_applied_boundary_parent[outer] ->
+            false,
         definition.parents.count != 0 || definition.refines.arena_index != 0 || definition.refinement_clauses.count != 0 -> false,
         definition.machines.count != 1 || first.arena_index == 0 || first.generation == 0 || index >= signatures.items.length || index >= (signatures.used as u64) ->
             false,
-        (product.symbol_decl_index[slot] as u64) != index -> false,
+        (|source_names|::declaration_indices(product)[slot] as u64) != index -> false,
         _ -> {
-            let method: |machines|::Machine = signatures.items[index];
+            let method: |source_page|::Machine = signatures.items[index];
             let count: u64 = method.parameters.count as u64;
             let at: u32 = method.parameters.start.arena_index;
-            let header: u32 = typed.sym_types[slot];
+            let header: u32 = |source_types|::symbol_types(typed)[slot];
             transition {
                 !plain(method, first.generation) || at == 0 || count == 0 || count > schema.parameters.length || count > schema.qualified_parameters.length ->
                     false,
@@ -63,7 +62,7 @@ public machine prepare(
                 _ -> {
                     // The formal resolver validates every parameter, result,
                     // owner and signature occurrence before issuing its key.
-                    let formal: u32 = |symbols|::find_child_by_decl_and_kind(product, selected, at - 1, |symbols|::KIND_PARAMETER);
+                    let formal: u32 = |source_names|::find_child_by_decl_and_kind(product, selected, at - 1, |source_names|::KIND_PARAMETER);
                     mutable rows: [|answers|::Declaration; 3];
                     transition {
                         !|formals|::prepare(file, source_pool, product, typed, tables, definition, signatures, parameters, members, formal, @mutable rows[..], output) ->
@@ -95,7 +94,7 @@ public machine prepare(
                                 product,
                                 typed,
                                 tables,
-                                |typing|::type_data_a(@typed.pool, header),
+                                |source_types|::type_data_a(|source_types|::pool(typed), header),
                                 output,
                                 @mutable writer,
                                 schema,
@@ -105,7 +104,7 @@ public machine prepare(
                                 product,
                                 typed,
                                 tables,
-                                |typing|::type_data_c(@typed.pool, header),
+                                |source_types|::type_data_c(|source_types|::pool(typed), header),
                                 output,
                                 @mutable writer,
                                 schema
@@ -131,10 +130,10 @@ public machine prepare(
 // The nonempty fixed row accounts for the only allowed clause. Extra
 // guarantees, waiting, stack or invocation entries need their own encoding.
 machine plain(
-    method: |machines|::Machine,
+    method: |source_page|::Machine,
     generation: u32
 ) -> bool8 {
-    method.bodyless && !method.spelling.found && method.file_qualifier.kind == |ids|::IDENT_KIND_MISSING && method.parameters.start.generation == generation
+    method.bodyless && !method.spelling.found && method.file_qualifier.kind == |source_page|::IDENT_KIND_MISSING && method.parameters.start.generation == generation
         && method.return_type.arena_index != 0 && method.return_type.generation == generation && method.native_callback_parameters.count == 0
         && method.satisfies_clause.arena_index == 0 && method.terminates_guarantee && method.declares_no_crash_route && method.admitted_same_stack_bytes == 0
         && method.suspend_modality == |semantics|::MODALITY_NEVER && method.block_modality == |semantics|::MODALITY_NEVER && method.clauses.count == 1
@@ -151,29 +150,29 @@ machine span(
 // ServiceSurface stores ordinary operand identities. Its signature trailer
 // uses the package-qualified spelling of those same checked type handles.
 machine scalar(
-    reference: |syntax|::PageHandle,
+    reference: |source_page|::PageHandle,
     generation: u32,
     qualified: bool8,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    tables: @|trees|::SyntaxTreeTables,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    tables: @|source_page|::Tables,
     expected: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> |commitment|::TextSpan {
-    let kind: u8 = |typing|::type_kind(@typed.pool, expected);
-    transition kind == |typing|::TY_KIND_INT || kind == |typing|::TY_KIND_BOOL || kind == |typing|::TY_KIND_FLOAT {
+    let kind: u8 = |source_types|::type_kind(|source_types|::pool(typed), expected);
+    transition kind == |source_types|::TY_KIND_INT || kind == |source_types|::TY_KIND_BOOL || kind == |source_types|::TY_KIND_FLOAT {
         true -> span(|identities|::builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer)),
         false -> |commitment|::TextSpan { .. }
     }
 }
 
 machine arguments(
-    parameters: @|machines|::ParameterPage,
-    range: |syntax|::PageHandleSpan,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|source_page|::ParameterPage,
+    range: |source_page|::PageHandleSpan,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    tables: @|source_page|::Tables,
     first: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer,
@@ -187,12 +186,13 @@ machine arguments(
     let arg: u64 = (first as u64) + pos;
     transition {
         offset == range.count -> writer.ok,
-        at >= parameters.items.length || at >= (parameters.used as u64) || arg >= typed.pool.args.length || arg >= (typed.pool.args_count as u64) -> false,
+        at >= |source_page|::TYPE_NODE_CAPACITY || at >= (|source_page|::parameter_count(parameters)) || arg >= |source_types|::arguments(|source_types|::pool(typed)).length || arg >= (|source_types|::argument_count(|source_types|::pool(typed))) ->
+            false,
         pos >= schema.parameters.length || pos >= schema.qualified_parameters.length -> false,
         _ -> {
-            let parameter: |machines|::StateParameterNode = parameters.items[at];
-            let reference: |syntax|::PageHandle = parameter.type_reference;
-            let expected: u32 = typed.pool.args[arg];
+            let parameter: |source_page|::Parameter = |source_page|::parameter(|source_page|::parameters(parameters)[at]);
+            let reference: |source_page|::PageHandle = parameter.type_reference;
+            let expected: u32 = |source_types|::arguments(|source_types|::pool(typed))[arg];
             let generation: u32 = range.start.generation;
             transition {
                 parameter.is_erased || parameter.is_const || parameter.is_mutable -> false,
@@ -210,10 +210,10 @@ machine arguments(
 }
 
 machine result_types(
-    reference: |syntax|::PageHandle,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    tables: @|trees|::SyntaxTreeTables,
+    reference: |source_page|::PageHandle,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    tables: @|source_page|::Tables,
     expected: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer,
@@ -230,10 +230,10 @@ machine paths(
     file: @|custody|::SourceFile,
     source_pool: @[u8],
     source: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    tables: @|trees|::SyntaxTreeTables,
-    definition: |machines|::TraitDefinition,
-    method: |machines|::Machine,
+    product: @|source_names|::Declarations,
+    tables: @|source_page|::Tables,
+    definition: |source_page|::TraitDefinition,
+    method: |source_page|::Machine,
     outer: u64,
     slot: u64,
     output: @mutable [u8],
@@ -252,13 +252,14 @@ machine paths(
     );
     let n: u64 = filename.written;
     transition {
-        filename.status != |custody|::CUSTODY_OK || n == 0 || n > path.length || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS -> false,
+        filename.status != |custody|::CUSTODY_OK || n == 0 || n > path.length || outer >= |source_names|::MAX_SYMBOLS || slot >= |source_names|::MAX_SYMBOLS ->
+            false,
         _ -> {
             let components: |custody|::ComponentListResult = |custody|::directory_namespace(@path[..n], "", @mutable starts[..], @mutable lengths[..]);
             mutable prefix: [u8; 4096];
             mutable directory: |encoding|::Writer = |encoding|::start();
-            let owner: @[u8] = |executed|::path(@product.names, product.symbol_name[outer]);
-            let name: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
+            let owner: @[u8] = |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[outer]);
+            let name: @[u8] = |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[slot]);
             transition {
                 components.status != |custody|::CUSTODY_OK || owner.length == 0 || name.length == 0 -> false,
                 !directories(@path[..n], @starts[..], @lengths[..], @mutable prefix[..], @mutable directory, 0, components.count) -> false,
@@ -366,10 +367,10 @@ machine application(
 machine fixed_rows(
     file: @|custody|::SourceFile,
     source: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    table: @|types|::TypeReferenceTable,
+    product: @|source_names|::Declarations,
+    table: @|source_page|::TypeReferenceTable,
     generation: u32,
-    range: |syntax|::PageHandleSpan,
+    range: |source_page|::PageHandleSpan,
     scope: @[u8],
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer,
@@ -383,23 +384,23 @@ machine fixed_rows(
         offset == range.count -> schema.reach_count != 0,
         at >= table.arguments.length || at >= table.argument_count -> false,
         _ -> {
-            let handle: |syntax|::PageHandle = table.arguments[at];
+            let handle: |source_page|::PageHandle = table.arguments[at];
             let index: u64 = (handle.arena_index as u64) -| 1;
             transition {
                 handle.generation != generation || handle.arena_index == 0 || index >= table.count || index >= table.nodes.length || index >= product.type_syms.length ->
                     false,
                 _ -> {
-                    let node: |types|::TypeReferenceNode = table.nodes[index];
+                    let node: |source_page|::TypeReferenceNode = table.nodes[index];
                     let target: u32 = product.type_syms[index];
                     let ready: bool8 = match node {
-                        |types|::TypeReferenceNode::Named { name } -> local_service(file, source, product, table, name, generation, target),
+                        |source_page|::TypeReferenceNode::Named { name } -> local_service(file, source, product, table, name, generation, target),
                         _ -> false
                     };
                     let slot: u64 = (target as u64) -| 1;
                     transition {
-                        !ready || slot >= |symbols|::MAX_SYMBOLS -> false,
+                        !ready || slot >= |source_names|::MAX_SYMBOLS -> false,
                         _ -> {
-                            let name: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
+                            let name: @[u8] = |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[slot]);
                             let entry: |commitment|::TextSpan = display(scope, name, output, writer);
                             transition name.length != 0 && writer.ok && writer.length <= output.length && insert(output, schema, entry, 0) {
                                 false -> false,
@@ -416,32 +417,29 @@ machine fixed_rows(
 machine local_service(
     file: @|custody|::SourceFile,
     source: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    table: @|types|::TypeReferenceTable,
-    name: |types|::StaticName,
+    product: @|source_names|::Declarations,
+    table: @|source_page|::TypeReferenceTable,
+    name: |source_page|::StaticName,
     generation: u32,
     target: u32
 ) -> bool8 {
     let slot: u64 = (target as u64) -| 1;
     let leaf: u64 = (name.path.start.arena_index as u64) -| 1;
     transition {
-        name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,
+        name.qualifier.kind != |source_page|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,
         name.path.start.arena_index == 0 || leaf >= table.used || leaf >= table.names.length -> false,
-        target <= |symbols|::ROOT_SYMBOL || target > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
-        product.symbol_parent[slot] != |symbols|::ROOT_SYMBOL || product.symbol_kind[slot] != |symbols|::KIND_TRAIT || !product.symbol_is_boundary_trait[slot] ->
+        target <= |source_names|::ROOT_SYMBOL || target > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS -> false,
+        |source_names|::parents(product)[slot] != |source_names|::ROOT_SYMBOL || |source_names|::kinds(product)[slot] != |source_names|::KIND_TRAIT || !|source_names|::boundary_traits(product)[slot] ->
             false,
-        product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION || product.has_applied_boundary_parent[slot] -> false,
-        product.type_parameters[slot].count != 0 || product.generic_binders[slot].lifetimes != 0 -> false,
+        |source_names|::declaration_indices(product)[slot] == |source_names|::NO_ROOT_DECLARATION || product.has_applied_boundary_parent[slot] -> false,
+        |source_names|::signature(product, slot).type_count != 0 || |source_names|::signature(product, slot).lifetimes != 0 -> false,
         _ ->
-            |identities|::authored(table.names[leaf], file, source, generation, @product.names, product.symbol_name[slot]) && no_parents(
-                product,
-                target,
-                product.boundary_parent_count
-            )
+            |identities|::authored(table.names[leaf], file, source, generation, |source_names|::names(product), |source_names|::name_ids(product)[slot])
+                && no_parents(product, target, product.boundary_parent_count)
     }
 
     machine no_parents(
-        product: @|symbols|::ResolvedSyntaxSideTable,
+        product: @|source_names|::Declarations,
         target: u32,
         end: u64
     ) -> bool8
@@ -542,13 +540,13 @@ public data Storage {
 public machine capture(
     file: @|custody|::SourceFile,
     source_pool: @[u8],
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    tables: @|trees|::SyntaxTreeTables,
-    definition: |machines|::TraitDefinition,
-    signatures: @|machines|::MachinePage,
-    parameters: @|machines|::ParameterPage,
-    members: @[|ids|::Identifier],
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    tables: @|source_page|::Tables,
+    definition: |source_page|::TraitDefinition,
+    signatures: @|source_page|::MachinePage,
+    parameters: @|source_page|::ParameterPage,
+    members: @[|source_page|::Identifier],
     root: u64,
     generation: u32,
     owner: u32,

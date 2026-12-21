@@ -1,7 +1,7 @@
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_tests.omg as tests;
 use host/installed_requests.omg as installed;
-use {checked_program_to_psi}/production/build_requests.omg as source;
+use {compiler_facade}/host_sites.omg;
 use activation/returned_product.omg as product;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -21,7 +21,7 @@ use {wire}/record_views.omg as views;
 
 public data Buffers {
     session: |installed|::Session;
-    companion: |source|::Companions;
+    companion: |host_sites|::Sites;
     input: |publish|::CanonicalPublishInput;
     scratch: |publish|::CanonicalPublishScratch;
     artifact: [u8; 16384];

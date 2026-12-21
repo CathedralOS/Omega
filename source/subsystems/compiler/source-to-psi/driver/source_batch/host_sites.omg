@@ -1,0 +1,192 @@
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
+use driver/source_batch/product_facts.omg as facts;
+use {checked_program_to_psi}/production/boundary_calls.omg as boundaries;
+use {checked_program_to_psi}/production/build_requests.omg as requests;
+use {checked_program_to_psi}/production/group_bindings.omg as groups;
+use {checked_program_to_psi}/production/native_selections.omg as native;
+use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {checked_program_to_psi}/production/provider_bindings.omg as providers;
+use {checked_program_to_psi}/production/provider_options.omg as options;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {checked_program_to_psi}/production/storage_types.omg as storage;
+
+// Build requests and bindings carried by a published product.
+
+public machine service_name(
+    resolved: @|facts|::Publication,
+    owner: u32,
+    key: [u8; 32],
+    input: @mutable |publisher|::NativePublicationInput
+) -> Name {
+    |boundaries|::service_name(resolved, owner, key, input)
+}
+
+public data Call = |requests|::Call;
+public data Sites = |requests|::Companions;
+public data Request = |requests|::Request;
+
+public machine native_action(
+    resolved: @|facts|::Publication,
+    typed: @|facts|::OperandTypes,
+    occurrence: u32,
+    application: u32
+) -> Action {
+    |requests|::native_action(resolved, typed, occurrence, application)
+}
+
+public data GroupBinding = |groups|::Binding;
+public data GroupBindings = |groups|::Bindings;
+public data Action = |native|::Action;
+public data Locator = |native|::Locator;
+public data Query = |queries|::Query;
+public data ProviderBinding = |providers|::Binding;
+public data ProviderBindings = |providers|::Bindings;
+public data Choice = |options|::Choice;
+
+public machine provider_choice(
+    shape: @ProviderShape,
+    storage: u64,
+    active: u64
+) -> Choice {
+    |options|::read(shape, storage, active)
+}
+
+public data ProviderShape = |options|::Shape;
+public data RootBinding = |roots|::Binding;
+public data RootBindings = |roots|::Bindings;
+public data Site = |roots|::Site;
+public data Name = |storage|::Name;
+
+public machine push_declaration_path(
+    resolved: @|facts|::Publication,
+    symbol: u32,
+    input: @mutable |publisher|::NativePublicationInput
+) -> Name {
+    |storage|::push_declaration_path(resolved, symbol, input)
+}
+
+public machine fingerprint(
+    sites: @Sites
+) -> [u8; 32] {
+    sites.fingerprint
+}
+
+public machine entry_id(
+    sites: @Sites
+) -> u64 {
+    sites.entry_id
+}
+
+public machine refused(
+    sites: @Sites
+) -> bool8 {
+    sites.refused
+}
+
+public machine call_count(
+    sites: @Sites
+) -> u64 {
+    sites.count
+}
+
+public machine calls(
+    sites: @Sites
+) -> @[Call] {
+    @sites.calls[..]
+}
+
+public machine native_names(
+    sites: @Sites
+) -> @|facts|::NamePool {
+    @sites.native_names
+}
+
+public machine provider_names(
+    sites: @Sites
+) -> @|facts|::NamePool {
+    @sites.providers.names
+}
+
+public machine groups(
+    sites: @Sites
+) -> @GroupBindings {
+    @sites.groups
+}
+
+public machine group_count(
+    sites: @Sites
+) -> u64 {
+    sites.groups.count
+}
+
+public machine group_rows(
+    sites: @Sites
+) -> @[GroupBinding] {
+    @sites.groups.rows[..]
+}
+
+public machine providers(
+    sites: @Sites
+) -> @ProviderBindings {
+    @sites.providers
+}
+
+public machine provider_count(
+    sites: @Sites
+) -> u64 {
+    sites.providers.count
+}
+
+public machine provider_rows(
+    sites: @Sites
+) -> @[ProviderBinding] {
+    @sites.providers.rows[..]
+}
+
+public machine roots(
+    sites: @Sites
+) -> @RootBindings {
+    @sites.roots
+}
+
+public machine root_count(
+    sites: @Sites
+) -> u64 {
+    sites.roots.count
+}
+
+public machine root_name_bytes(
+    sites: @Sites
+) -> @[u8] {
+    @sites.roots.names.bytes[..]
+}
+
+public machine root_name_starts(
+    sites: @Sites
+) -> @[u32] {
+    @sites.roots.names.starts[..]
+}
+
+public machine root_name_lengths(
+    sites: @Sites
+) -> @[u16] {
+    @sites.roots.names.lengths[..]
+}
+
+public machine root_name_count(
+    sites: @Sites
+) -> u32 {
+    sites.roots.names.count
+}
+
+public machine root_name_byte_len(
+    sites: @Sites
+) -> u32 {
+    sites.roots.names.byte_len
+}
+
+public machine fingerprint_bytes(
+    sites: @Sites
+) -> @[u8; 32] {
+    @sites.fingerprint
+}

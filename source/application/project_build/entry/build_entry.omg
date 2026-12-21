@@ -1,25 +1,22 @@
-use {syntax_trees_text}/expressions/values.omg;
+use {compiler_facade}/source_page.omg;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {backend_target}/target_profile.omg as target_prof;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
-use {syntax_trees_text}/syntax_trees.omg as trees;
 
 public machine is_free_machine(
-    declaration: |machine_decls|::Machine
+    declaration: |source_page|::Machine
 ) -> bool8 {
-    declaration.path.count == 1u32 && declaration.file_qualifier.kind == |ids|::IDENT_KIND_MISSING
+    declaration.path.count == 1u32 && declaration.file_qualifier.kind == |source_page|::IDENT_KIND_MISSING
 }
 
 // Only free root declarations participate in choosing the stage. Assignments,
 // dependency calls and bindings have meaning when the Build machine runs.
 public machine record_machine(
     source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    members: @[|ids|::Identifier],
-    declaration: |machine_decls|::Machine,
+    tables: @|source_page|::Tables,
+    members: @[|source_page|::Identifier],
+    declaration: |source_page|::Machine,
     roots: @mutable |planner|::EntryDeclarations
 ) {
     let slot: u64 = declaration.path.start.arena_index as u64;
@@ -29,14 +26,14 @@ public machine record_machine(
             roots.malformed = true;
         },
         _ -> {
-            let name: |ids|::Identifier = members[slot - 1];
+            let name: |source_page|::Identifier = members[slot - 1];
             transition {
                 matches_name(source, @tables.expressions.path_text, name, "build") -> {
                     transition {
                         roots.free_build_machine_count != 0 -> {
                             roots.free_build_machine_count = 2;
                         },
-                        declaration.bodyless || name.kind != |ids|::IDENT_KIND_SOURCE_BACKED -> {
+                        declaration.bodyless || name.kind != |source_page|::IDENT_KIND_SOURCE_BACKED -> {
                             roots.malformed = true;
                         },
                         _ -> {
@@ -63,8 +60,8 @@ public machine record_machine(
 
 public machine record_data(
     source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    name: |ids|::Identifier,
+    tables: @|source_page|::Tables,
+    name: |source_page|::Identifier,
     roots: @mutable |planner|::EntryDeclarations
 ) {
     roots.declares_build_plan = roots.declares_build_plan || matches_name(source, @tables.type_references.generated_names, name, "BuildPlan");
@@ -72,15 +69,15 @@ public machine record_data(
 
 machine matches_name(
     source: @[u8],
-    arena: @|ids|::IdentifierTextArena,
-    name: |ids|::Identifier,
+    arena: @|source_page|::IdentifierTextArena,
+    name: |source_page|::Identifier,
     expected: @[u8]
 ) -> bool8 {
     let start: u64 = name.source_span.span.start;
     let end: u64 = name.source_span.span.end;
     transition {
-        name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> |target_prof|::bytes_eq(@source[start..end], expected),
-        name.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && name.owned_start <= arena.owned_len && name.owned_len <= arena.owned_len - name.owned_start ->
+        name.kind == |source_page|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> |target_prof|::bytes_eq(@source[start..end], expected),
+        name.kind == |source_page|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && name.owned_start <= arena.owned_len && name.owned_len <= arena.owned_len - name.owned_start ->
             |target_prof|::bytes_eq(@arena.owned_bytes[name.owned_start..name.owned_start + name.owned_len], expected),
         _ -> false
     }
@@ -96,7 +93,7 @@ public data SuccessorLiteral [copy] {
 public machine successor_literal(
     source: @[u8],
     decoded: @[u8],
-    expressions: @|values|::ExpressionTable,
+    expressions: @|source_page|::ExpressionTable,
     generation: u32,
     slot: u64
 ) -> SuccessorLiteral {
@@ -104,23 +101,23 @@ public machine successor_literal(
         generation == 0 || slot >= expressions.count || slot >= expressions.nodes.length -> SuccessorLiteral::Absent,
         _ ->
             match expressions.nodes[slot] {
-                |values|::ExpressionNode::StructLiteral { value } -> {
+                |source_page|::ExpressionNode::StructLiteral { value } -> {
                     let first: u64 = value.fields.start.arena_index as u64;
                     transition {
                         value.fields.count != 1 || value.fields.start.generation != generation || first == 0 || first > expressions.fields.length || first > expressions.field_count as u64 ->
                             SuccessorLiteral::Absent,
                         !matches_name(source, @expressions.path_text, value.constructor_name, "BuildProduct::InterpretedBuild") -> SuccessorLiteral::Absent,
                         _ -> {
-                            let field: |values|::TableStructLiteralField = expressions.fields[first - 1];
+                            let field: |source_page|::TableStructLiteralField = expressions.fields[first - 1];
                             let id: u64 = field.value.arena_index as u64;
                             transition {
-                                field.qualifier.kind != |ids|::IDENT_KIND_MISSING || !matches_name(source, @expressions.path_text, field.name, "entry") ->
+                                field.qualifier.kind != |source_page|::IDENT_KIND_MISSING || !matches_name(source, @expressions.path_text, field.name, "entry") ->
                                     SuccessorLiteral::Absent,
                                 field.value.generation != generation || id == 0 || id > expressions.count || id > expressions.nodes.length ->
                                     SuccessorLiteral::Absent,
                                 _ ->
                                     match expressions.nodes[id - 1] {
-                                        |values|::ExpressionNode::String { byte_start, byte_end } -> {
+                                        |source_page|::ExpressionNode::String { byte_start, byte_end } -> {
                                             let start: u64 = byte_start as u64;
                                             let end: u64 = byte_end as u64;
                                             transition start < end && end <= decoded.length && |declarations|::build_entry_is_valid(@decoded[start..end]) {

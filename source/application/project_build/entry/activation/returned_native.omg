@@ -6,15 +6,14 @@ use host/native_sites.omg as sites;
 use host/native_requests.omg as requests;
 use host/native_function_fields.omg as functions;
 use host/native_imports.omg as imports;
-use {checked_program_to_psi}/production/build_requests.omg as source;
+use {compiler_facade}/host_sites.omg;
 use {build_evaluation_result}/executed_bindings.omg as retained_paths;
-use {checked_program_to_psi}/production/native_selections.omg as native;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_native_bindings}/locator_decoder.omg as decoder;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use {wire}/codec_bytes.omg as bytes;
 
 public data Binding [copy] {
@@ -26,7 +25,7 @@ public data Binding [copy] {
 
 public data Executed {
     owner: |tickets|::Owner;
-    names: |symbols|::NamePool;
+    names: |source_names|::NamePool;
     pool: |imports|::Pool;
     formation_count: u64;
     formations: [|sites|::Selection; |tickets|::MAX_BINDING_PAIRS];
@@ -40,13 +39,12 @@ public machine clear(
     output.owner = |tickets|::Owner { .. };
     output.formation_count = 0;
     output.count = 0;
-    output.names.count = 0;
-    output.names.byte_len = 0;
+    |source_names|::clear_names(@mutable output.names);
     output.pool.used = 0;
 }
 
 public machine retain(
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     host: @|tickets|::Activation,
     bindings: @|sites|::Bindings,
     invocation: u64,
@@ -55,12 +53,15 @@ public machine retain(
     output: @mutable Executed
 ) -> bool8 {
     clear(output);
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
+    let owner: |tickets|::Owner = |tickets|::Owner {
+        invocation: invocation,
+        fingerprint: |host_sites|::fingerprint(companion)
+    };
     let count: u64 = host.native_count;
     let used: u64 = bindings.pool.used;
     transition {
         count == 0 && bindings.count == 0 && host.native_sites == 0 -> used == 0,
-        companion.refused || !|tickets|::returned_to(host, owner) -> false,
+        |host_sites|::refused(companion) || !|tickets|::returned_to(host, owner) -> false,
         host.original.root != root || host.original.record_type != receiver -> false,
         bindings.owner.invocation != invocation || !|closed|::digest32_eq(@bindings.owner.fingerprint, @owner.fingerprint) -> false,
         bindings.count != host.native_sites || bindings.count > bindings.selections.length -> false,
@@ -117,16 +118,16 @@ machine preserve(
                             let spelling: @[u8] = |retained_paths|::path(@bindings.names, declaration.operand.subject.name);
                             let name: u32 = match spelling.length == 0 {
                                 true -> 0,
-                                false -> |symbols|::intern_name(@mutable output.names, spelling)
+                                false -> |source_names|::intern_name(@mutable output.names, spelling)
                             };
                             let expected: u8 = match selection.locator {
-                                |native|::Locator::FunctionField -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
-                                |native|::Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
-                                |native|::Locator::Import { .. } -> |vocabulary|::EXT_BIND_FOREIGN,
+                                |host_sites|::Locator::FunctionField -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
+                                |host_sites|::Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
+                                |host_sites|::Locator::Import { .. } -> |vocabulary|::EXT_BIND_FOREIGN,
                                 _ -> 0
                             };
                             transition {
-                                selection.preparation == 0 || selection.storage == 0 || kind != expected || selection.locator in |native|::Locator::Invalid ->
+                                selection.preparation == 0 || selection.storage == 0 || kind != expected || selection.locator in |host_sites|::Locator::Invalid ->
                                     false,
                                 name == 0 || declaration.occurrence == 0 || declaration.operand.provider.name != 0 -> false,
                                 author != declaration.operand.source_span.source_id || first >= end || end > declaration.operand.source_span.span.start -> false,
@@ -180,7 +181,7 @@ machine collect(
                         |requests|::Locator::Import { value } ->
                             row.kind == |vocabulary|::EXT_BIND_FOREIGN && valid_import(selected.locator, value, pool, start),
                         |requests|::Locator::FunctionField { value, end } ->
-                            row.kind == |vocabulary|::EXT_BIND_FUNCTION_FIELD && (selected.locator in |native|::Locator::FunctionField) && |functions|::retained(
+                            row.kind == |vocabulary|::EXT_BIND_FUNCTION_FIELD && (selected.locator in |host_sites|::Locator::FunctionField) && |functions|::retained(
                                 value,
                                 start,
                                 end
@@ -210,13 +211,13 @@ machine collect(
 // Match the checked widths at the current offset, including syscall and
 // ordinal forms whose unused spans are empty.
 machine valid_import(
-    published: |native|::Locator,
+    published: |host_sites|::Locator,
     value: |decoder|::DecodedImportLocator,
     pool: @[u8],
     start: u64
 ) -> bool8 {
     transition published {
-        |native|::Locator::Import { object_length, symbol_length, version_length } -> {
+        |host_sites|::Locator::Import { object_length, symbol_length, version_length } -> {
             let a: |decoder|::LocatorSpan = value.part0;
             let b: |decoder|::LocatorSpan = value.part1;
             let c: |decoder|::LocatorSpan = value.part2;

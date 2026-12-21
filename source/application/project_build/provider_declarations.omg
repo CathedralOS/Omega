@@ -3,32 +3,32 @@
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
 use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/source_page.omg;
 use {build_entry}/activation/returned_providers.omg as providers;
 use {build_entry}/product/declarations/provider_declarations.omg as declarations;
 use {build_entry}/product/local_product.omg as local;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_facade}/product_code.omg;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_types.omg;
 
 public machine bind(
     build: @|sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     planning: @|local|::Planning,
     pages: @|sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    program: @mutable |product_code|::Program
 ) -> bool8 {
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
     transition {
         count == 0 -> true,
         pages.retained == 0 || !|declarations|::owns_entry(@planning.validated, @build.files[0], @pages.files[0]) -> false,
-        !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> false,
-        pages.entry_binding.headers_only || pages.entry_binding.module_scope != |symbols|::ROOT_SYMBOL || resolved.active_module != |symbols|::ROOT_SYMBOL ->
+        !|product_code|::is_ok(program) || !|source_types|::is_ok(typed) || !|source_names|::is_ok(resolved) -> false,
+        pages.entry_binding.headers_only || pages.entry_binding.module_scope != |source_names|::ROOT_SYMBOL || resolved.active_module != |source_names|::ROOT_SYMBOL ->
             false,
         program.boundary_provider_selection_count != 0 || count > policy.requests.rows.length || policy.requests.owner.invocation == 0 -> false,
         _ -> {
@@ -48,11 +48,11 @@ public machine bind(
 
 machine collect(
     build: @|sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     policy: @|providers|::Targeted,
     pages: @|sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     choices: @mutable |declarations|::Choices,
     index: u64
 ) -> bool8
@@ -74,9 +74,9 @@ machine collect(
 
 machine bind_choices(
     rows: @[|declarations|::Choice],
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    resolved: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    program: @mutable |product_code|::Program,
     index: u64
 ) -> bool8
     requires index <= rows.length
@@ -90,12 +90,12 @@ machine bind_choices(
 
 machine lookup(
     build: @|sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     policy: @|providers|::Targeted,
     row: |providers|::Selection,
     pages: @|sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
-    resolved: @|symbols|::ResolvedSyntaxSideTable
+    resolved: @|source_names|::Declarations
 ) -> |declarations|::Resolution {
     let additional_bindings: @[|resolution|::ResolvedPage] = @page_slabs.additional_bindings[..];
     lookup_in_bindings(build, roots, policy, row, pages, additional_bindings, resolved)
@@ -103,12 +103,12 @@ machine lookup(
 
 machine lookup_in_bindings(
     build: @|sources|::Workspace,
-    roots: @|parser|::ParsedRootItems,
+    roots: @|source_page|::Declarations,
     policy: @|providers|::Targeted,
     row: |providers|::Selection,
     pages: @|sources|::Workspace,
     additional_bindings: @[|resolution|::ResolvedPage],
-    resolved: @|symbols|::ResolvedSyntaxSideTable
+    resolved: @|source_names|::Declarations
 ) -> |declarations|::Resolution {
     let n: u64 = pages.retained;
     let count: u64 = roots.import_count;
@@ -157,13 +157,13 @@ machine resolve_page(
     id: u64,
     alias: @[u8],
     row: |providers|::Selection,
-    names: @|symbols|::NamePool,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    names: @|source_names|::NamePool,
+    resolved: @|source_names|::Declarations,
     index: u64,
     page: @|resolution|::ResolvedPage
 ) -> |declarations|::Resolution {
     transition {
-        page.headers_only || page.source_id != index || page.generation == 0 || (page.module_scope == |symbols|::ROOT_SYMBOL) != (index == 0) ->
+        page.headers_only || page.source_id != index || page.generation == 0 || (page.module_scope == |source_names|::ROOT_SYMBOL) != (index == 0) ->
             |declarations|::Resolution::InvalidSubject,
         _ -> |declarations|::resolve(source, id, alias, row.request, names, resolved, page.source_id, page.module_scope, @page.root_syms[..])
     }

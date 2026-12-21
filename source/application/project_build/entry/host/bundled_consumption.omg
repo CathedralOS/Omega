@@ -12,7 +12,7 @@ use {compiler_build_inputs_source_consumption}/source_provenance.omg as sp;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as sources;
+use {compiler_facade}/source_names.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/record_views.omg as views;
 
@@ -273,7 +273,7 @@ public machine capture(
     files: @[|custody|::SourceFile],
     pool: @[u8],
     units: @|prelude|::PreludeSources,
-    selection: @|sources|::SourceSelection,
+    selection: @|source_names|::SourceSelection,
     work: @mutable Workspace
 ) -> Seed {
     match begin(snapshot, members, key, evidence, files, pool, units, selection, work) {
@@ -294,7 +294,7 @@ public machine capture_product(
     files: @[|custody|::SourceFile],
     pool: @[u8],
     units: @|prelude|::PreludeSources,
-    selection: @|sources|::SourceSelection,
+    selection: @|source_names|::SourceSelection,
     product: @[|custody|::SourceFile],
     product_pool: @[u8],
     work: @mutable Workspace
@@ -320,7 +320,7 @@ public machine begin(
     files: @[|custody|::SourceFile],
     pool: @[u8],
     units: @|prelude|::PreludeSources,
-    selection: @|sources|::SourceSelection,
+    selection: @|source_names|::SourceSelection,
     work: @mutable Workspace
 ) -> Start {
     work.active = false;
@@ -337,9 +337,9 @@ public machine begin(
         !|provenance|::package_key_is_valid(work.owner) -> Start::Invalid,
         evidence in |entered|::Evidence::Refused || files.length == 0 -> Start::Invalid,
         files.length < |prelude|::LOCAL_BASE -> Start::Pending,
-        files.length > |sources|::SRC_MAX_FILES -> Start::Invalid,
-        selection.kind != |sources|::SEL_ALL && (selection.kind != |sources|::SEL_EXPLICIT || selection.flag_len != files.length) -> Start::Invalid,
-        !|sources|::source_selection_includes(selection, 0u32) || units.count != |prelude|::PRELUDE_UNIT_COUNT || !|prelude|::prelude_selected(units, selection) ->
+        files.length > |source_names|::SRC_MAX_FILES -> Start::Invalid,
+        selection.kind != |source_names|::SEL_ALL && (selection.kind != |source_names|::SEL_EXPLICIT || selection.flag_len != files.length) -> Start::Invalid,
+        !|source_names|::source_selection_includes(selection, 0u32) || units.count != |prelude|::PRELUDE_UNIT_COUNT || !|prelude|::prelude_selected(units, selection) ->
             Start::Invalid,
         _ -> {
             let entry: |entries|::PackageBuildEntryRow = match evidence {
@@ -407,7 +407,7 @@ public machine absorb(
     work.active = false;
     mutable seen: [bool8; SEGMENTS];
     transition {
-        !active || product.length == 0 || product.length > |sources|::SRC_MAX_FILES -> false,
+        !active || product.length == 0 || product.length > |source_names|::SRC_MAX_FILES -> false,
         work.count > work.rows.length || work.used > work.names.length || work.length > work.segments.length -> false,
         product_pages(owner, product, pool, work, @mutable seen[..], 0) == 0 -> false,
         _ -> {
@@ -610,17 +610,17 @@ machine pinned(
 machine build_suffix(
     files: @[|custody|::SourceFile],
     pool: @[u8],
-    selection: @|sources|::SourceSelection,
+    selection: @|source_names|::SourceSelection,
     work: @mutable Workspace,
     seen: @mutable [bool8],
     index: u64,
     minimum: u64
 ) -> bool8
-    requires index <= |sources|::SRC_MAX_FILES
-    terminates by |sources|::SRC_MAX_FILES - index {
+    requires index <= |source_names|::SRC_MAX_FILES
+    terminates by |source_names|::SRC_MAX_FILES - index {
     transition {
         index == files.length -> true,
-        index >= files.length || index >= |sources|::SRC_MAX_FILES || !|sources|::source_selection_includes(selection, index as u32) -> false,
+        index >= files.length || index >= |source_names|::SRC_MAX_FILES || !|source_names|::source_selection_includes(selection, index as u32) -> false,
         files[index].origin == |custody|::SOURCE_ORIGIN_USER -> {
             let owner: |provenance|::PackageKeyIdentity = work.owner;
             transition {

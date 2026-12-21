@@ -21,19 +21,6 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/build_execution/build-execution-inputs" })
     );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path {
-            location: "../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
-        })
-    );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/lowered-program" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/checked-program" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/prepared-source" }));
     let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source" }));
     let foundation: DependencyRegistration = Build::dependency(
         builder,
@@ -75,7 +62,6 @@ machine build(
         Build::service::<|process_exit|::ProcessExit>(builder)
     ];
     _ = |dependency|::add(builder, alpha_entry_dep, @alpha_entry_reach[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/syntax-trees" }));
     let source_to_psi: DependencyRegistration = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" })

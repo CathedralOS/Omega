@@ -11,15 +11,13 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source_imports.omg as imports;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/owner.omg as retained;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 
 public data Root [copy] {
-    case Trait(definition: |machines|::TraitDefinition);
-    case Machine(declaration: |machines|::Machine);
+    case Trait(definition: |source_page|::TraitDefinition);
+    case Machine(declaration: |source_page|::Machine);
 }
 
 public data Selection [copy] {
@@ -34,21 +32,21 @@ public machine select(
     session: @|installed|::Session,
     index: u64,
     build: @|custody|::SourceFile,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     pool: @[u8],
     file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    text: @|retained|::SyntaxTextOwner,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    text: @|source_page|::TextOwner,
     roots: @[u32],
     root: u64,
     declaration: Root,
-    signatures: @|machines|::MachinePage,
-    names: @[|ids|::Identifier]
+    signatures: @|source_page|::MachinePage,
+    names: @[|source_page|::Identifier]
 ) -> Selection {
     select_pools(
         session,
@@ -79,22 +77,22 @@ public machine select_pools(
     session: @|installed|::Session,
     index: u64,
     build: @|custody|::SourceFile,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     build_pool: @[u8],
     product_pool: @[u8],
     file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    text: @|retained|::SyntaxTextOwner,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    text: @|source_page|::TextOwner,
     roots: @[u32],
     root: u64,
     declaration: Root,
-    signatures: @|machines|::MachinePage,
-    names: @[|ids|::Identifier]
+    signatures: @|source_page|::MachinePage,
+    names: @[|source_page|::Identifier]
 ) -> Selection {
     select_in_scope(
         session,
@@ -116,7 +114,7 @@ public machine select_pools(
         declaration,
         signatures,
         names,
-        |symbols|::ROOT_SYMBOL
+        |source_names|::ROOT_SYMBOL
     )
 }
 
@@ -147,22 +145,22 @@ public machine select_in_scope(
     session: @|installed|::Session,
     index: u64,
     build: @|custody|::SourceFile,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     scope: u32,
     generation: u32,
     items: @[|imports|::Row],
-    members: @[|ids|::Identifier],
+    members: @[|source_page|::Identifier],
     build_pool: @[u8],
     product_pool: @[u8],
     file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    text: @|retained|::SyntaxTextOwner,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    text: @|source_page|::TextOwner,
     roots: @[u32],
     root: u64,
     declaration: Root,
-    signatures: @|machines|::MachinePage,
-    names: @[|ids|::Identifier],
+    signatures: @|source_page|::MachinePage,
+    names: @[|source_page|::Identifier],
     module_scope: u32
 ) -> Selection {
     let role: |groups|::Role = match {
@@ -207,18 +205,18 @@ machine role_of(
 // local_alias_pools checks this path against the captured file. Also
 // require the resolver to have retained it for this same local module.
 machine local_module(
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     module_scope: u32,
     file: @|custody|::SourceFile,
     path: @[u8]
 ) -> bool8 {
     let slot: u64 = (module_scope as u64) -| 1;
     transition {
-        module_scope == 0 || module_scope > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || path.length == 0 -> false,
-        product.module_in_build_scope[slot] || !|provenance|::package_key_eq(product.product_package, file.package_identity) -> false,
-        module_scope != |symbols|::ROOT_SYMBOL && (product.symbol_kind[slot] != |symbols|::KIND_MODULE || product.symbol_parent[slot] != |symbols|::SYMBOL_NONE || product.symbol_name[slot] != 0) ->
+        module_scope == 0 || module_scope > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS || path.length == 0 -> false,
+        |source_names|::build_scopes(product)[slot] || !|provenance|::package_key_eq(product.product_package, file.package_identity) -> false,
+        module_scope != |source_names|::ROOT_SYMBOL && (|source_names|::kinds(product)[slot] != |source_names|::KIND_MODULE || |source_names|::parents(product)[slot] != |source_names|::SYMBOL_NONE || |source_names|::name_ids(product)[slot] != 0) ->
             false,
-        _ -> |symbols|::name_equals(@product.names, product.module_filename[slot], path)
+        _ -> |source_names|::name_equals(|source_names|::names(product), |source_names|::filenames(product)[slot], path)
     }
 }
 
@@ -234,14 +232,14 @@ machine select_imported(
     result: |deferred|::Selection,
     request: @|authored|::EntryImports,
     file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
-    text: @|retained|::SyntaxTextOwner,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
+    text: @|source_page|::TextOwner,
     roots: @[u32],
     root: u64,
     declaration: Root,
-    signatures: @|machines|::MachinePage,
-    names: @[|ids|::Identifier],
+    signatures: @|source_page|::MachinePage,
+    names: @[|source_page|::Identifier],
     module_scope: u32
 ) -> Selection {
     let start: u64 = file.source.start;
@@ -254,7 +252,7 @@ machine select_imported(
         _ -> {
             let role: |groups|::Role = role_of(declaration);
             let alias: @[u8] = |deferred|::local_alias_pools(build_pool, product_pool, build, file, items, result, request);
-            let operand: |typing|::ProductOperand = match role {
+            let operand: |source_types|::ProductOperand = match role {
                 |groups|::Role::Requirement -> session.groups.rows[index].request.subject,
                 |groups|::Role::Fixture -> session.groups.rows[index].request.provider
             };
@@ -270,14 +268,14 @@ machine select_imported(
                 false -> |deferred|::member(written, alias)
             };
             let kind: u8 = match role {
-                |groups|::Role::Requirement -> |symbols|::KIND_STATE,
-                |groups|::Role::Fixture -> |symbols|::KIND_MACHINE
+                |groups|::Role::Requirement -> |source_names|::KIND_STATE,
+                |groups|::Role::Fixture -> |source_names|::KIND_MACHINE
             };
-            let symbol: u32 = |lookup|::candidate_in_scope(product, path, kind, module_scope, product.symbol_count as u64, 0);
+            let symbol: u32 = |lookup|::candidate_in_scope(product, path, kind, module_scope, |source_names|::count(product) as u64, 0);
             let slot: u64 = (symbol as u64) -| 1;
             let owner: u32 = roots[root];
             transition {
-                alias.length == 0 || path.length == 0 || slot >= |symbols|::MAX_SYMBOLS -> Selection::Refused,
+                alias.length == 0 || path.length == 0 || slot >= |source_names|::MAX_SYMBOLS -> Selection::Refused,
                 _ -> {
                     let source: @[u8] = @product_pool[start..start + size];
                     let epoch: u32 = text.sources[0].generation;
@@ -285,9 +283,8 @@ machine select_imported(
                         Root::Machine { declaration as body } -> {
                             transition {
                                 !|requirements|::checked(product, typed, root, owner, symbol, 0, module_scope) -> Selection::Refused,
-                                symbol != owner || body.bodyless || body.is_public != product.symbol_is_public[slot] -> Selection::Refused,
-                                product.installed_machine_header[slot] || !(product.machine_bodies[slot] in |symbols|::MachineBody::Complete) ->
-                                    Selection::Refused,
+                                symbol != owner || body.bodyless || body.is_public != |source_names|::visibility(product)[slot] -> Selection::Refused,
+                                !|source_names|::complete_body(product, slot) -> Selection::Refused,
                                 !|requirements|::matches(file, source, epoch, product, slot, body, names, false) -> Selection::Refused,
                                 _ -> Selection::Fixture { symbol: symbol }
                             }

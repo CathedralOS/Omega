@@ -11,7 +11,7 @@ use {pm_bundled_build_store}/member.omg;
 use {pm_dependency_declarations_edit}/identity.omg as keys;
 use {omega}/language/core/cryptography/blake3.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as selected;
+use {compiler_facade}/source_names.omg;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {wire}/codec_bytes.omg as codec;
 
@@ -27,7 +27,7 @@ public data TestFunction = machine(scratch: @mutable |child|::Scratch) crashes? 
 public machine with_scratch<const Test: TestFunction>()
     crashes? Trap {
     mutable scratch: |child|::Scratch;
-    check(scratch.files.length >= |selected|::SRC_MAX_FILES && scratch.records.length >= |selected|::SRC_MAX_FILES);
+    check(scratch.files.length >= |source_names|::SRC_MAX_FILES && scratch.records.length >= |source_names|::SRC_MAX_FILES);
     check(scratch.segments.length >= |units|::MAX_SOURCE_SEGMENTS);
     check(scratch.starts.length >= |custody|::MAX_LOGICAL_PATH_SEGMENTS && scratch.lengths.length >= |custody|::MAX_LOGICAL_PATH_SEGMENTS);
     Test(@mutable scratch);
@@ -82,8 +82,8 @@ machine capture(
             length: name.length
         }
     };
-    mutable selection: |selected|::SourceSelection;
-    selection.kind = |selected|::SEL_EXPLICIT;
+    mutable selection: |source_names|::SourceSelection;
+    selection.kind = |source_names|::SEL_EXPLICIT;
     selection.flag_len = files.length;
     selection.flags[0] = selected_entry == true;
     selection.flags[1] = true;

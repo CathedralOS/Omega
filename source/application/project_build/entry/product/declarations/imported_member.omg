@@ -2,7 +2,7 @@
 // The caller has already admitted a local file alias at the executed Build
 // occurrence and checked its file as the standalone Product. Only names in
 // the Product's own symbol table can designate its entry.
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg as bindings;
 use {compiler_driver_root_bindings_and_authored_defaults}/imported_member.omg as members;
 use product/product_imports.omg as deferred;
@@ -44,7 +44,7 @@ public machine collect_local(
     build_file: @|custody|::SourceFile,
     source: @[u8],
     pages: @[Page],
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     missing: @mutable MissingMember,
     output: @mutable |bindings|::AdmittedRootBindingTable
 ) -> u8 {
@@ -56,7 +56,7 @@ public machine collect_local(
     let status: u8 = match {
         build_file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || build_file.origin != |custody|::SOURCE_ORIGIN_USER ->
             |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
-        !|symbols|::is_ok(product) || (product.symbol_count as u64) > |symbols|::MAX_SYMBOLS -> |bindings|::ROOT_BIND_INVALID_RANGE,
+        !|source_names|::is_ok(product) || (|source_names|::count(product) as u64) > |source_names|::MAX_SYMBOLS -> |bindings|::ROOT_BIND_INVALID_RANGE,
         count > requests.length || count > roots.rows.length -> |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
         _ -> {
             let prepared: u8 = prepare(roots, build_file, source, pages, product, missing, @mutable requests[..], @mutable rows[..], 0);
@@ -81,7 +81,7 @@ machine prepare(
     build_file: @|custody|::SourceFile,
     source: @[u8],
     pages: @[Page],
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     missing: @mutable MissingMember,
     requests: @mutable [|bindings|::RootBindingRequest],
     rows: @mutable [|bindings|::MachineBindingCandidate],
@@ -109,7 +109,7 @@ machine prepare(
                     let row: |tickets|::Request = roots.rows[i];
                     let slot: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, row.slot));
                     let member: @[u8] = |deferred|::member(|executed|::path(@roots.names, row.implementation), alias);
-                    let name: u32 = |symbols|::lookup_name_id(@product.names, member);
+                    let name: u32 = |source_names|::lookup_name_id(|source_names|::names(product), member);
                     transition {
                         !|source_text|::source_id_eq(|source_text|::source_id_new(row.source_id), build_file.source_id) || row.start >= row.end || row.end > build_file.source.len ->
                             |bindings|::ROOT_BIND_SOURCE_UNSELECTED,

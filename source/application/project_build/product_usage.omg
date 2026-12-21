@@ -3,9 +3,9 @@
 use project_build/bound_product.omg as bound;
 use {source_admission}/custody.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/product_code.omg;
+use {compiler_facade}/source_names.omg;
 use {omega_source}/source.omg as src;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
@@ -20,8 +20,8 @@ data Declaration [copy] {
 }
 
 data Usage {
-    rows: [Declaration; |ir|::MAX_LOWERED_MACHINES];
-    queue: [u64; |ir|::MAX_LOWERED_MACHINES];
+    rows: [Declaration; |product_code|::MAX_LOWERED_MACHINES];
+    queue: [u64; |product_code|::MAX_LOWERED_MACHINES];
     count: u64;
     found_entry: bool8;
 }
@@ -61,27 +61,35 @@ machine collect(
         index == limit -> graph.found_entry,
         index >= graph.rows.length || index >= checked.parsed.roots.items.length -> false,
         _ -> {
-            let item: |parser|::Root = checked.parsed.roots.items[index];
+            let item: |source_page|::Root = checked.parsed.roots.items[index];
             match item {
-                |parser|::Root::Machine { declaration } -> {
-                    let symbol: u32 = |symbols|::find_child_by_decl_and_kind(@checked.resolved, |symbols|::ROOT_SYMBOL, index as u32, |symbols|::KIND_MACHINE);
+                |source_page|::Root::Machine { declaration } -> {
+                    let symbol: u32 = |source_names|::find_child_by_decl_and_kind(
+                        @checked.resolved,
+                        |source_names|::ROOT_SYMBOL,
+                        index as u32,
+                        |source_names|::KIND_MACHINE
+                    );
                     let id: u64 = symbol as u64;
                     let start: u64 = declaration.span.span.start;
                     let end: u64 = declaration.span.span.end;
                     transition {
-                        id == 0 || id > |symbols|::MAX_SYMBOLS || id > checked.resolved.symbol_count as u64 -> false,
+                        id == 0 || id > |source_names|::MAX_SYMBOLS || id > |source_names|::count(@checked.resolved) as u64 -> false,
                         declaration.bodyless || declaration.boundary || declaration.nested_machines.count != 0 || declaration.path.count != 1 -> false,
                         declaration.span.source_id != 0 || start < previous || start >= end || end > source.length -> false,
                         _ -> {
                             let slot: u64 = id - 1;
-                            let first: u64 = checked.resolved.machine_name_spans[slot].span.start;
-                            let last: u64 = checked.resolved.machine_name_spans[slot].span.end;
+                            let first: u64 = |source_names|::machine_location(@checked.resolved, slot).span.start;
+                            let last: u64 = |source_names|::machine_location(@checked.resolved, slot).span.end;
                             transition {
-                                !checked.resolved.machine_overloads[slot].free || checked.resolved.machine_overloads[slot].group != 0 -> false,
-                                checked.resolved.machine_attached_data[slot] != 0 || checked.resolved.symbol_is_public[slot] != declaration.is_public -> false,
-                                checked.resolved.machine_name_spans[slot].source_id != 0 || first < start || first >= last || last > end || last > source.length ->
+                                !|source_names|::signature(@checked.resolved, slot).free || |source_names|::signature(@checked.resolved, slot).group != 0 ->
                                     false,
-                                !|symbols|::name_equals(@checked.resolved.names, checked.resolved.symbol_name[slot], @source[first..last]) -> false,
+                                checked.resolved.machine_attached_data[slot] != 0 || |source_names|::visibility(@checked.resolved)[slot] != declaration.is_public ->
+                                    false,
+                                |source_names|::machine_location(@checked.resolved, slot).source_id != 0 || first < start || first >= last || last > end || last > source.length ->
+                                    false,
+                                !|source_names|::name_equals(|source_names|::names(@checked.resolved), |source_names|::name_ids(@checked.resolved)[slot], @source[first..last]) ->
+                                    false,
                                 _ -> {
                                     graph.rows[index] = Declaration {
                                         symbol: symbol,
@@ -108,17 +116,17 @@ machine collect(
 }
 
 machine reference(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|source_names|::Declarations,
     symbol: u32,
     graph: @mutable Usage
 ) -> bool8 {
     let id: u64 = symbol as u64;
     transition {
         id == 0 -> true,
-        id > |symbols|::MAX_SYMBOLS || symbol > resolved.symbol_count -> false,
-        resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> true,
+        id > |source_names|::MAX_SYMBOLS || symbol > |source_names|::count(resolved) -> false,
+        |source_names|::kinds(resolved)[id - 1] != |source_names|::KIND_MACHINE -> true,
         _ -> {
-            let index: u64 = resolved.symbol_decl_index[id - 1] as u64;
+            let index: u64 = |source_names|::declaration_indices(resolved)[id - 1] as u64;
             index < graph.rows.length && graph.rows[index].symbol == symbol && mark(graph, index)
         }
     }
@@ -229,8 +237,8 @@ public machine warn(
     transition {
         used > product.pool.length || first >= used || captured.source.len == 0 || captured.source.len > used - first -> {},
         path > first || length == 0 || length > first - path -> {},
-        !product.checked.verdict.admitted || !|ir|::is_ok(@product.checked.lowered) || product.checked.parsed.roots.import_count != 0 -> {},
-        product.checked.verdict.checked_machine_count != product.checked.lowered.machine_count || limit != product.checked.lowered.machine_count as u64 -> {},
+        !|product_code|::is_ok(@product.checked.lowered) || product.checked.parsed.roots.import_count != 0 -> {},
+        !|product_code|::covers(@product.checked.verdict, @product.checked.lowered) || limit != product.checked.lowered.machine_count as u64 -> {},
         id == 0 || id > limit || id > product.checked.lowered.machines.length || limit > graph.rows.length -> {},
         _ -> {
             let source: @[u8] = @product.pool[first..first + captured.source.len];

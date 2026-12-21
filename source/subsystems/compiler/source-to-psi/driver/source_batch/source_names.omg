@@ -1,0 +1,404 @@
+use driver/source_batch/source_page.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {symbol_table}/source_selection.omg as selection;
+
+// Declaration lookup and selection within a resolved source batch.
+public const CALL_PRODUCT: u8 = |symbols|::CALL_PRODUCT;
+public data FileAlias = |symbols|::FileAlias;
+public data ImplementationHead = |symbols|::ImplementationHead;
+public const KIND_BUILTIN_TYPE: u8 = |symbols|::KIND_BUILTIN_TYPE;
+public const KIND_CONFORMANCE: u8 = |symbols|::KIND_CONFORMANCE;
+public const KIND_CONSTANT: u8 = |symbols|::KIND_CONSTANT;
+public const KIND_DATA: u8 = |symbols|::KIND_DATA;
+public const KIND_DOMAIN: u8 = |symbols|::KIND_DOMAIN;
+public const KIND_FIELD: u8 = |symbols|::KIND_FIELD;
+public const KIND_MACHINE: u8 = |symbols|::KIND_MACHINE;
+public const KIND_MODULE: u8 = |symbols|::KIND_MODULE;
+public const KIND_PARAMETER: u8 = |symbols|::KIND_PARAMETER;
+public const KIND_STATE: u8 = |symbols|::KIND_STATE;
+public const KIND_TRAIT: u8 = |symbols|::KIND_TRAIT;
+public const KIND_TYPE_ALIAS: u8 = |symbols|::KIND_TYPE_ALIAS;
+public const KIND_VARIANT: u8 = |symbols|::KIND_VARIANT;
+public const MAX_NAMES: u64 = |symbols|::MAX_NAMES;
+public const MAX_NAME_BYTES: u64 = |symbols|::MAX_NAME_BYTES;
+public const MAX_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;
+public data MembershipDomain = |symbols|::MembershipDomain;
+public const NO_ROOT_DECLARATION: u32 = |symbols|::NO_ROOT_DECLARATION;
+public const NS_TYPE: u32 = |symbols|::NS_TYPE;
+public const NS_VALUE: u32 = |symbols|::NS_VALUE;
+public data NamePool = |symbols|::NamePool;
+public data ProviderAlias = |symbols|::ProviderAlias;
+public const REFUSAL_CAPACITY: u8 = |symbols|::REFUSAL_CAPACITY;
+public const REFUSAL_DEPTH_LIMIT: u8 = |symbols|::REFUSAL_DEPTH_LIMIT;
+public const REFUSAL_DUPLICATE_DECLARATION: u8 = |symbols|::REFUSAL_DUPLICATE_DECLARATION;
+public const REFUSAL_INVALID_HANDLE: u8 = |symbols|::REFUSAL_INVALID_HANDLE;
+public const REFUSAL_UNDECLARED_IDENTIFIER: u8 = |symbols|::REFUSAL_UNDECLARED_IDENTIFIER;
+public const REFUSAL_UNDECLARED_TYPE: u8 = |symbols|::REFUSAL_UNDECLARED_TYPE;
+public const ROOT_SYMBOL: u32 = |symbols|::ROOT_SYMBOL;
+public data ResolveRefusal = |symbols|::ResolveRefusal;
+public data Declarations = |symbols|::ResolvedSyntaxSideTable;
+public const SYMBOL_NONE: u32 = |symbols|::SYMBOL_NONE;
+
+public machine find_child_by_decl_and_kind(
+    resolved: @Declarations,
+    parent_symbol: u32,
+    decl_index: u32,
+    kind: u8
+) -> u32 {
+    |symbols|::find_child_by_decl_and_kind(resolved, parent_symbol, decl_index, kind)
+}
+
+public machine find_child_by_name_and_kind(
+    resolved: @Declarations,
+    parent_symbol: u32,
+    name_id: u32,
+    kind: u8
+) -> u32 {
+    |symbols|::find_child_by_name_and_kind(resolved, parent_symbol, name_id, kind)
+}
+
+public machine find_direct_child_in_namespace(
+    resolved: @Declarations,
+    parent_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    |symbols|::find_direct_child_in_namespace(resolved, parent_symbol, name_id, namespace_mask)
+}
+
+public machine first_child_symbol(
+    resolved: @Declarations,
+    parent_symbol: u32
+) -> u32 {
+    |symbols|::first_child_symbol(resolved, parent_symbol)
+}
+
+public machine initialize(
+    resolved: @mutable Declarations
+) {
+    |symbols|::init_side_table(resolved)
+}
+
+public machine insert_symbol(
+    resolved: @mutable Declarations,
+    kind: u8,
+    parent_symbol: u32,
+    name_id: u32,
+    is_public: bool8,
+    decl_index: u32,
+    span_start: u64,
+    span_end: u64
+) -> u32 {
+    |symbols|::insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end)
+}
+
+public machine intern_name(
+    pool: @mutable NamePool,
+    text: @[u8]
+) -> u32 {
+    |symbols|::intern_name(pool, text)
+}
+
+public machine is_ok(
+    resolved: @Declarations
+) -> bool8 {
+    |symbols|::is_ok(resolved)
+}
+
+public machine lookup_lexical(
+    resolved: @Declarations,
+    scope_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    |symbols|::lookup_lexical(resolved, scope_symbol, name_id, namespace_mask)
+}
+
+public machine lookup_name_id(
+    pool: @NamePool,
+    text: @[u8]
+) -> u32 {
+    |symbols|::lookup_name_id(pool, text)
+}
+
+public machine name_equals(
+    pool: @NamePool,
+    name_id: u32,
+    target: @[u8]
+) -> bool8 {
+    |symbols|::name_equals(pool, name_id, target)
+}
+
+public machine next_sibling_symbol(
+    resolved: @Declarations,
+    symbol: u32
+) -> u32 {
+    |symbols|::next_sibling_symbol(resolved, symbol)
+}
+
+public data DeferredBodies = |selection|::DeferredBodies;
+public const SEL_ALL: u8 = |selection|::SEL_ALL;
+public const SEL_EXPLICIT: u8 = |selection|::SEL_EXPLICIT;
+public const SRC_MAX_FILES: u64 = |selection|::SRC_MAX_FILES;
+public data SourceImportBinding = |selection|::SourceImportBinding;
+public data SourceNamespace = |selection|::SourceNamespace;
+public data SourceRoots = |selection|::SourceRoots;
+public data SourceSelection = |selection|::SourceSelection;
+
+public machine source_selection_includes(
+    sel: @SourceSelection,
+    source_id: u32
+) -> bool8 {
+    |selection|::source_selection_includes(sel, source_id)
+}
+
+public machine names(
+    declarations: @Declarations
+) -> @NamePool {
+    @declarations.names
+}
+
+public machine count(
+    declarations: @Declarations
+) -> u32 {
+    declarations.symbol_count
+}
+
+public machine kinds(
+    declarations: @Declarations
+) -> @[u8; MAX_SYMBOLS] {
+    @declarations.symbol_kind
+}
+
+public machine name_ids(
+    declarations: @Declarations
+) -> @[u32; MAX_SYMBOLS] {
+    @declarations.symbol_name
+}
+
+public machine parents(
+    declarations: @Declarations
+) -> @[u32; MAX_SYMBOLS] {
+    @declarations.symbol_parent
+}
+
+public machine declaration_indices(
+    declarations: @Declarations
+) -> @[u32; MAX_SYMBOLS] {
+    @declarations.symbol_decl_index
+}
+
+public machine filenames(
+    declarations: @Declarations
+) -> @[u32; MAX_SYMBOLS] {
+    @declarations.module_filename
+}
+
+public machine build_scopes(
+    declarations: @Declarations
+) -> @[bool8; MAX_SYMBOLS] {
+    @declarations.module_in_build_scope
+}
+
+public machine visibility(
+    declarations: @Declarations
+) -> @[bool8; MAX_SYMBOLS] {
+    @declarations.symbol_is_public
+}
+
+public machine boundary_traits(
+    declarations: @Declarations
+) -> @[bool8; MAX_SYMBOLS] {
+    @declarations.symbol_is_boundary_trait
+}
+
+public machine invoked_requirements(
+    declarations: @Declarations
+) -> @[bool8; MAX_SYMBOLS] {
+    @declarations.invoked_requirements
+}
+
+public machine has_file_selection(
+    declarations: @Declarations
+) -> bool8 {
+    declarations.has_file_selection
+}
+
+public machine spelling(
+    resolved: @Declarations,
+    symbol: u32
+) -> @[u8] {
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_name.length -> "",
+        _ -> {
+            let name: u64 = resolved.symbol_name[slot] as u64;
+            let index: u64 = name -| 1;
+            transition {
+                name == 0 || name >(resolved.names.count as u64) || index >= resolved.names.starts.length || index >= resolved.names.lengths.length -> "",
+                _ -> {
+                    let first: u64 = resolved.names.starts[index] as u64;
+                    let limit: u64 = first +| (resolved.names.lengths[index] as u64);
+                    transition first <= limit && limit <= (resolved.names.byte_len as u64) && limit <= resolved.names.bytes.length {
+                        true -> @resolved.names.bytes[first..limit],
+                        false -> ""
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Demand each deferred provider member once, before preparing the batch.
+public machine request_provider_members(
+    resolved: @mutable Declarations,
+    provider: u32
+) {
+    let first: u32 = |symbols|::first_child_symbol(resolved, provider);
+    let remaining: u32 = resolved.symbol_count;
+    request_members(resolved, first, remaining)
+
+    machine request_members(
+        resolved: @mutable Declarations,
+        member: u32,
+        remaining: u32
+    )
+        terminates by remaining {
+        let slot: u64 = (member as u64) -| 1u64;
+        transition {
+            member == 0u32 || remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.machine_bodies.length -> {},
+            _ -> {
+                match resolved.symbol_kind[slot] == |symbols|::KIND_MACHINE {
+                    true -> {
+                        resolved.call_demanded[slot] = false;
+                        match resolved.machine_bodies[slot] in |symbols|::MachineBody::Deferred {
+                            true -> {
+                                resolved.machine_bodies[slot] = |symbols|::MachineBody::Requested;
+                                resolved.outstanding_bodies = resolved.outstanding_bodies +| 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                request_members(resolved, |symbols|::next_sibling_symbol(resolved, member), remaining - 1u32)
+            }
+        }
+    }
+}
+
+public machine pending_bodies(
+    resolved: @Declarations
+) -> bool8 {
+    resolved.outstanding_bodies > 0
+}
+
+public machine complete_body(
+    resolved: @Declarations,
+    slot: u64
+) -> bool8 {
+    slot < resolved.machine_bodies.length && !resolved.installed_machine_header[slot] && resolved.machine_bodies[slot] in |symbols|::MachineBody::Complete
+}
+
+public data Signature [copy] {
+    parameter_start: u32;
+    parameter_count: u32;
+    free: bool8;
+    group: u32;
+    type_count: u32;
+    lifetimes: u32;
+    data_lifetimes: u32;
+}
+
+public machine signature(
+    declarations: @Declarations,
+    slot: u64
+) -> Signature
+    requires slot < MAX_SYMBOLS {
+    let row: |symbols|::MachineOverload = declarations.machine_overloads[slot];
+    Signature {
+        parameter_start: row.parameters,
+        parameter_count: row.parameter_count,
+        free: row.free,
+        group: row.group,
+        type_count: declarations.type_parameters[slot].count,
+        lifetimes: declarations.generic_binders[slot].lifetimes,
+        data_lifetimes: declarations.data_lifetime_count[slot]
+    }
+}
+
+public machine machine_span(
+    declarations: @Declarations,
+    slot: u64
+) -> |source_page|::SyntaxSourceSpan
+    requires slot < MAX_SYMBOLS {
+    declarations.machine_name_spans[slot]
+}
+
+public machine binders(
+    declarations: @Declarations,
+    slot: u64
+) -> |source_page|::PageHandleSpan
+    requires slot < MAX_SYMBOLS {
+    declarations.type_parameters[slot]
+}
+
+public machine clear_names(
+    names: @mutable NamePool
+) {
+    names.count = 0;
+    names.byte_len = 0;
+}
+
+public machine empty(
+    names: @NamePool
+) -> bool8 {
+    names.count == 0 && names.byte_len == 0
+}
+
+public machine bounded(
+    names: @NamePool
+) -> bool8 {
+    (names.count as u64) <= names.starts.length && (names.count as u64) <= names.lengths.length && (names.byte_len as u64) <= names.bytes.length
+}
+
+public machine name_count(
+    names: @NamePool
+) -> u64 {
+    names.count as u64
+}
+
+public machine byte_count(
+    names: @NamePool
+) -> u64 {
+    names.byte_len as u64
+}
+
+public machine bytes(
+    names: @NamePool
+) -> @[u8] {
+    @names.bytes[..]
+}
+
+public data NameRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine name_range(
+    names: @NamePool,
+    id: u32
+) -> NameRange {
+    let slot: u64 = (id as u64) -| 1;
+    transition {
+        id == 0 || id > names.count || slot >= names.starts.length || slot >= names.lengths.length -> NameRange { .. },
+        _ -> {
+            let start: u64 = names.starts[slot] as u64;
+            let end: u64 = start + (names.lengths[slot] as u64);
+            transition start >= end || end >(names.byte_len as u64) || end > names.bytes.length {
+                true -> NameRange { .. },
+                false -> NameRange { start: start, end: end }
+            }
+        }
+    }
+}

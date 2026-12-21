@@ -7,21 +7,19 @@ use product/queries/query_nominal.omg as nominal_type;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/types/types.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {compiler_facade}/source_names.omg;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/source_types.omg;
 
 public machine parameter(
     file: @|custody|::SourceFile,
     source: @[u8],
-    reference: |syntax|::PageHandle,
+    reference: |source_page|::PageHandle,
     generation: u32,
     qualified: bool8,
-    tables: @|trees|::SyntaxTreeTables,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|source_page|::Tables,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     expected: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
@@ -31,10 +29,10 @@ public machine parameter(
     transition {
         reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
             empty,
-        index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected -> empty,
+        index >= |source_types|::reference_types(typed).length || |source_types|::reference_types(typed)[index] != expected -> empty,
         _ -> {
             transition tables.type_references.nodes[index] {
-                |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                |source_page|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                     let start: u64 = writer.length;
                     |encoding|::append(output, writer, "constrained(");
                     let base: Base = simple(file, base_type, generation, qualified, tables, product, typed, expected, output, writer);
@@ -61,57 +59,61 @@ public machine parameter(
 // implementation. Recheck the two arguments against the retained proof
 // of the user's direct alias. A carrier match cannot recover its spelling.
 machine installed(
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     symbol: u32,
     kind: u8,
     arity: u32
 ) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
-        symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
-        product.symbol_kind[slot] != kind || product.type_parameters[slot].count != arity || product.generic_binders[slot].lifetimes != 0 -> false,
+        symbol <= |source_names|::ROOT_SYMBOL || symbol > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS -> false,
+        |source_names|::kinds(product)[slot] != kind || |source_names|::signature(product, slot).type_count != arity || |source_names|::signature(product, slot).lifetimes != 0 ->
+            false,
         _ -> {
-            let scope: u32 = product.symbol_parent[slot];
+            let scope: u32 = |source_names|::parents(product)[slot];
             let at: u64 = (scope as u64) -| 1;
-            scope > |symbols|::ROOT_SYMBOL && scope <= product.symbol_count && at < |symbols|::MAX_SYMBOLS && product.symbol_kind[at] == |symbols|::KIND_MODULE
-                && product.module_is_toolchain[at] && !product.module_in_build_scope[at] && !product.module_contract[at]
+            scope > |source_names|::ROOT_SYMBOL && scope <= |source_names|::count(product) && at < |source_names|::MAX_SYMBOLS && |source_names|::kinds(product)[at] == |source_names|::KIND_MODULE
+                && product.module_is_toolchain[at] && !|source_names|::build_scopes(product)[at] && !product.module_contract[at]
         }
     }
 }
 
 machine checked_subject(
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     instance: u32,
     template: u32
 ) -> u32 {
     let slot: u64 = (template as u64) -| 1;
-    let start: u64 = |typing|::type_data_b(@typed.pool, instance) as u64;
-    let count: u64 = typed.pool.args_count as u64;
+    let start: u64 = |source_types|::type_data_b(|source_types|::pool(typed), instance) as u64;
+    let count: u64 = |source_types|::argument_count(|source_types|::pool(typed));
     transition {
-        slot >= |symbols|::MAX_SYMBOLS || slot >= product.provider_aliases.length || !installed(product, template, |symbols|::KIND_TYPE_ALIAS, 1) -> 0,
-        |typing|::type_kind(@typed.pool, instance) != |typing|::TY_KIND_GENERIC_INSTANCE || |typing|::type_data_c(@typed.pool, instance) != 2 -> 0,
-        count > typed.pool.args.length || start >= count || start +| 1 >= count || start +| 1 >= typed.pool.args.length -> 0,
+        slot >= |source_names|::MAX_SYMBOLS || slot >= product.provider_aliases.length || !installed(product, template, |source_names|::KIND_TYPE_ALIAS, 1) -> 0,
+        |source_types|::type_kind(|source_types|::pool(typed), instance) != |source_types|::TY_KIND_GENERIC_INSTANCE || |source_types|::type_data_c(|source_types|::pool(typed), instance) != 2 ->
+            0,
+        count > |source_types|::arguments(|source_types|::pool(typed)).length || start >= count || start +| 1 >= count || start +| 1 >= |source_types|::arguments(|source_types|::pool(typed)).length ->
+            0,
         _ -> {
-            let proof: |symbols|::ProviderAlias = product.provider_aliases[slot];
+            let proof: |source_names|::ProviderAlias = product.provider_aliases[slot];
             let at: u64 = (proof.provider as u64) -| 1;
-            let argument: u32 = typed.pool.args[start];
-            let implementation: u32 = typed.pool.args[start +| 1];
-            let subject: u32 = |typing|::type_data_a(@typed.pool, argument);
+            let argument: u32 = |source_types|::arguments(|source_types|::pool(typed))[start];
+            let implementation: u32 = |source_types|::arguments(|source_types|::pool(typed))[start +| 1];
+            let subject: u32 = |source_types|::type_data_a(|source_types|::pool(typed), argument);
             let id: u64 = (subject as u64) -| 1;
             transition {
-                !installed(product, proof.owner, |symbols|::KIND_DATA, 2) || !installed(product, proof.provider, |symbols|::KIND_CONFORMANCE, 1) || !installed(product, proof.requirement, |symbols|::KIND_TRAIT, 1) ->
+                !installed(product, proof.owner, |source_names|::KIND_DATA, 2) || !installed(product, proof.provider, |source_names|::KIND_CONFORMANCE, 1) || !installed(product, proof.requirement, |source_names|::KIND_TRAIT, 1) ->
                     0,
-                at >= |symbols|::MAX_SYMBOLS || product.symbol_parent[at] != product.symbol_parent[slot] || |typing|::type_data_a(@typed.pool, instance) != proof.owner ->
+                at >= |source_names|::MAX_SYMBOLS || |source_names|::parents(product)[at] != |source_names|::parents(product)[slot] || |source_types|::type_data_a(|source_types|::pool(typed), instance) != proof.owner ->
                     0,
-                |typing|::type_kind(@typed.pool, implementation) != |typing|::TY_KIND_CONST_IMPLEMENTATION || |typing|::type_data_a(@typed.pool, implementation) != proof.provider ->
+                |source_types|::type_kind(|source_types|::pool(typed), implementation) != |source_types|::TY_KIND_CONST_IMPLEMENTATION || |source_types|::type_data_a(|source_types|::pool(typed), implementation) != proof.provider ->
                     0,
-                |typing|::type_data_b(@typed.pool, implementation) != proof.requirement || |typing|::type_data_c(@typed.pool, implementation) != argument -> 0,
-                |typing|::type_kind(@typed.pool, argument) != |typing|::TY_KIND_DATA || subject <= |symbols|::ROOT_SYMBOL || subject > product.symbol_count || id >= |symbols|::MAX_SYMBOLS ->
+                |source_types|::type_data_b(|source_types|::pool(typed), implementation) != proof.requirement || |source_types|::type_data_c(|source_types|::pool(typed), implementation) != argument ->
                     0,
-                id >= typed.sym_types.length || id >= typed.data_parameters.length || typed.sym_types[id] != argument || product.symbol_kind[id] != |symbols|::KIND_DATA || product.symbol_decl_index[id] == |symbols|::NO_ROOT_DECLARATION ->
+                |source_types|::type_kind(|source_types|::pool(typed), argument) != |source_types|::TY_KIND_DATA || subject <= |source_names|::ROOT_SYMBOL || subject > |source_names|::count(product) || id >= |source_names|::MAX_SYMBOLS ->
                     0,
-                product.type_parameters[id].count != 0 || product.data_lifetime_count[id] != 0 || typed.data_parameters[id].arguments != 0 || typed.data_parameters[id].lifetimes != 0 ->
+                id >= |source_types|::symbol_types(typed).length || id >= |source_types|::MAX_TYPED_SYMBOLS || |source_types|::symbol_types(typed)[id] != argument || |source_names|::kinds(product)[id] != |source_names|::KIND_DATA || |source_names|::declaration_indices(product)[id] == |source_names|::NO_ROOT_DECLARATION ->
+                    0,
+                |source_names|::signature(product, id).type_count != 0 || |source_names|::signature(product, id).data_lifetimes != 0 || |source_types|::parameterized(typed, id) ->
                     0,
                 _ -> subject
             }
@@ -120,7 +122,7 @@ machine checked_subject(
 }
 
 machine begin_application(
-    product: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|source_names|::Declarations,
     symbol: u32,
     static_value: bool8,
     output: @mutable [u8],
@@ -128,9 +130,9 @@ machine begin_application(
 ) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
-        symbol == 0 || symbol > product.symbol_count || slot >= product.symbol_name.length -> false,
+        symbol == 0 || symbol > |source_names|::count(product) || slot >= |source_names|::name_ids(product).length -> false,
         _ -> {
-            let label: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
+            let label: @[u8] = |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[slot]);
             mutable nominal: [u8; 4096];
             mutable value: |encoding|::Writer = |encoding|::start();
             |encoding|::append(@mutable nominal[..], @mutable value, "nominal(toolchain-owner,");
@@ -159,8 +161,8 @@ machine begin_application(
 
 machine expansion(
     file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    proof: |symbols|::ProviderAlias,
+    product: @|source_names|::Declarations,
+    proof: |source_names|::ProviderAlias,
     subject: u32,
     qualified: bool8,
     output: @mutable [u8],
@@ -168,11 +170,11 @@ machine expansion(
 ) -> bool8 {
     let slot: u64 = (subject as u64) -| 1;
     transition {
-        subject == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
+        subject == 0 || slot >= |source_names|::MAX_SYMBOLS -> false,
         _ -> {
-            let id: u32 = |nominal_type|::filename(file, product, product.symbol_parent[slot]);
-            let path: @[u8] = |executed|::path(@product.names, id);
-            let label: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
+            let id: u32 = |nominal_type|::filename(file, product, |source_names|::parents(product)[slot]);
+            let path: @[u8] = |executed|::path(|source_names|::names(product), id);
+            let label: @[u8] = |executed|::path(|source_names|::names(product), |source_names|::name_ids(product)[slot]);
             transition {
                 !begin_application(product, proof.owner, false, output, writer) -> false,
                 |nominal_type|::write_name(file, path, label, output, writer).len == 0 -> false,
@@ -199,24 +201,24 @@ data Base [copy] {
 
 machine simple(
     file: @|custody|::SourceFile,
-    reference: |syntax|::PageHandle,
+    reference: |source_page|::PageHandle,
     generation: u32,
     qualified: bool8,
-    tables: @|trees|::SyntaxTreeTables,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|source_page|::Tables,
+    product: @|source_names|::Declarations,
+    typed: @|source_types|::Signatures,
     expected: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> Base {
     let index: u64 = (reference.arena_index as u64) -| 1;
-    let kind: u8 = |typing|::type_kind(@typed.pool, expected);
+    let kind: u8 = |source_types|::type_kind(|source_types|::pool(typed), expected);
     let absent: Base = Base { .. };
     transition {
-        kind != |typing|::TY_KIND_GENERIC_INSTANCE -> {
+        kind != |source_types|::TY_KIND_GENERIC_INSTANCE -> {
             let value: |records|::ByteSpan = |nominal_type|::parameter(file, reference, generation, qualified, tables, product, typed, expected, output, writer);
-            let carrier: u32 = match kind == |typing|::TY_KIND_DATA {
-                true -> |typing|::type_data_a(@typed.pool, expected),
+            let carrier: u32 = match kind == |source_types|::TY_KIND_DATA {
+                true -> |source_types|::type_data_a(|source_types|::pool(typed), expected),
                 false -> 0
             };
             Base { carrier: carrier, spelling: value }
@@ -225,20 +227,20 @@ machine simple(
             absent,
         reference.arena_index == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
             absent,
-        !(tables.type_references.nodes[index] in |types|::TypeReferenceNode::Named) || index >= product.type_syms.length || index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected ->
+        !(tables.type_references.nodes[index] in |source_page|::TypeReferenceNode::Named) || index >= product.type_syms.length || index >= |source_types|::reference_types(typed).length || |source_types|::reference_types(typed)[index] != expected ->
             absent,
         _ -> {
             let alias: u32 = product.type_syms[index];
             let slot: u64 = (alias as u64) -| 1;
             transition {
-                alias <= |symbols|::ROOT_SYMBOL || alias > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.provider_alias_targets.length || slot >= typed.direct_provider_targets.length ->
+                alias <= |source_names|::ROOT_SYMBOL || alias > |source_names|::count(product) || slot >= |source_names|::MAX_SYMBOLS || slot >= |source_types|::symbol_types(typed).length || slot >= |source_types|::alias_targets(typed).length || slot >= |source_types|::provider_targets(typed).length ->
                     absent,
-                typed.direct_provider_targets[slot] != 0 || product.symbol_kind[slot] != |symbols|::KIND_TYPE_ALIAS || product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION || typed.sym_types[slot] != expected ->
+                |source_types|::provider_targets(typed)[slot] != 0 || |source_names|::kinds(product)[slot] != |source_names|::KIND_TYPE_ALIAS || |source_names|::declaration_indices(product)[slot] == |source_names|::NO_ROOT_DECLARATION || |source_types|::symbol_types(typed)[slot] != expected ->
                     absent,
-                product.type_parameters[slot].count != 0 || product.generic_binders[slot].lifetimes != 0 || |nominal_type|::filename(file, product, product.symbol_parent[slot]) == 0 ->
+                |source_names|::signature(product, slot).type_count != 0 || |source_names|::signature(product, slot).lifetimes != 0 || |nominal_type|::filename(file, product, |source_names|::parents(product)[slot]) == 0 ->
                     absent,
                 _ -> {
-                    let template: u32 = typed.provider_alias_targets[slot];
+                    let template: u32 = |source_types|::alias_targets(typed)[slot];
                     let at: u64 = (template as u64) -| 1;
                     let subject: u32 = checked_subject(product, typed, expected, template);
                     let start: u64 = writer.length;

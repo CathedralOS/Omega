@@ -1,5 +1,5 @@
 use host/binding_sites.omg as sites;
-use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {compiler_facade}/host_sites.omg;
 use host/dependency_requests.omg as adapter;
 use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -30,7 +30,7 @@ machine check(
 }
 
 machine pair(
-    bindings: @mutable |roots|::Bindings
+    bindings: @mutable |host_sites|::RootBindings
 ) {
     bindings.count = 1;
     bindings.names.count = 2;
@@ -45,8 +45,8 @@ machine pair(
     bindings.rows[0].request.source_span.span.end = 23;
     bindings.rows[0].request.slot = 1;
     bindings.rows[0].request.implementation = 2;
-    bindings.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 4, boundary_id: 1 };
-    bindings.rows[0].bind = |roots|::Site { machine_id: 1, operation_id: 7, boundary_id: 3 };
+    bindings.rows[0].prepare = |host_sites|::Site { machine_id: 1, operation_id: 4, boundary_id: 1 };
+    bindings.rows[0].bind = |host_sites|::Site { machine_id: 1, operation_id: 7, boundary_id: 3 };
 }
 
 machine stage(
@@ -70,10 +70,10 @@ machine stage(
         result_scalar: 9,
         ..
     };
-    mutable bindings: |roots|::Bindings;
+    mutable bindings: |host_sites|::RootBindings;
     pair(@mutable bindings);
-    bindings.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 202, boundary_id: 13 };
-    bindings.rows[0].bind = |roots|::Site { machine_id: 1, operation_id: 203, boundary_id: 14 };
+    bindings.rows[0].prepare = |host_sites|::Site { machine_id: 1, operation_id: 202, boundary_id: 13 };
+    bindings.rows[0].bind = |host_sites|::Site { machine_id: 1, operation_id: 203, boundary_id: 14 };
     let pause: |engine|::RecordStart = |engine|::RecordStart::Requested { call: vm.waiting.call };
     check(|sites|::start(@bindings, @mutable host.roots, owner.invocation, owner.fingerprint, original.record_type, pause));
     vm.next_root_id = 42;
@@ -225,7 +225,7 @@ public machine test_root_pair_needs_two_free_sites_before_insertion(
     satisfies BindingRequestTests::run
     terminates?
     crashes? Trap {
-    mutable bindings: |roots|::Bindings;
+    mutable bindings: |host_sites|::RootBindings;
     pair(@mutable bindings);
     mutable calls: [|requests|::Site; 3];
     calls[0] = |requests|::Site { machine_id: 1, operation_id: 5, boundary_id: 2 };
@@ -252,7 +252,7 @@ public machine test_install_stops_at_the_first_duplicate_operation(
     satisfies BindingRequestTests::run
     terminates?
     crashes? Trap {
-    mutable bindings: |roots|::Bindings;
+    mutable bindings: |host_sites|::RootBindings;
     pair(@mutable bindings);
     bindings.rows[1] = bindings.rows[0];
     bindings.rows[2] = bindings.rows[0];

@@ -1,3 +1,4 @@
+use {compiler_facade}/source_page.omg;
 // The child scratch can now hold a different sibling. Recover the
 // directory from the checked return under the original registration.
 use {build_entry}/host/staged_children.omg as children;
@@ -14,7 +15,7 @@ use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as scope;
+use {compiler_facade}/source_names.omg;
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
 
@@ -95,7 +96,7 @@ machine project(
     let slots: u64 = plan.dependency_count;
     mutable roots: [|custody|::TextSpan; |planner|::MAX_MANIFEST_DEPS];
     mutable next: |pages|::Extension;
-    mutable generations: [u32; |scope|::SRC_MAX_FILES];
+    mutable generations: [u32; |source_names|::SRC_MAX_FILES];
     transition {
         length > inputs.pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
         slots > roots.length -> |pages|::Result::Capacity,
@@ -170,8 +171,8 @@ machine project(
         page: @|syntax|::ParsedText,
         length: u64
     ) -> u32 {
-        match page.roots.tables.text.count == 1 && (page.roots.tables.text.sources[0].text_len as u64) == length {
-            true -> page.roots.tables.text.sources[0].generation,
+        match |source_page|::single_source(@page.roots) && (|source_page|::source_length(@page.roots)) == length {
+            true -> |source_page|::generation(@page.roots),
             false -> 0
         }
     }

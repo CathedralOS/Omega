@@ -1,4 +1,4 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {compiler_facade}/product_facts.omg;
 use publication_inputs.omg as retained_inputs;
 // bindings.rs::ExecutedProductSelection. One published call can execute
 // repeatedly with different options. Keep its two paths with each result
@@ -6,19 +6,18 @@ use publication_inputs.omg as retained_inputs;
 use host/dependency_requests.omg as dependencies;
 use {build_evaluation_result}/executed_bindings.omg as paths;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {checked_program_to_psi}/production/build_requests.omg as source;
-use {checked_program_to_psi}/production/provider_bindings.omg as providers;
+use {compiler_facade}/source_page.omg;
+use {compiler_facade}/host_sites.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_types.omg;
+use {compiler_facade}/source_names.omg;
 
 public data Selection [copy] {
     // Original zero-based indices. A single site may execute many times.
     site: u64;
     execution: u64;
     scope: |tickets|::ProviderScope;
-    request: |types|::ProductOperands;
+    request: |source_types|::ProductOperands;
     target: u8;
     mode: u8;
 }
@@ -27,7 +26,7 @@ public const MAX_SELECTIONS: u64 = 512;
 
 public data Executed {
     owner: |tickets|::Owner;
-    names: |symbols|::NamePool;
+    names: |source_names|::NamePool;
     rows: [Selection; MAX_SELECTIONS];
     count: u64;
 }
@@ -37,12 +36,11 @@ public machine clear(
 ) {
     output.owner = |tickets|::Owner { .. };
     output.count = 0;
-    output.names.count = 0;
-    output.names.byte_len = 0;
+    |source_names|::clear_names(@mutable output.names);
 }
 
 public machine retain(
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     host: @|tickets|::Activation,
     invocation: u64,
     root: u64,
@@ -50,15 +48,18 @@ public machine retain(
     output: @mutable Executed
 ) -> bool8 {
     clear(output);
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
+    let owner: |tickets|::Owner = |tickets|::Owner {
+        invocation: invocation,
+        fingerprint: |host_sites|::fingerprint(companion)
+    };
     let count: u64 = host.provider_count;
     transition {
         count == 0 -> true,
-        companion.refused || !|tickets|::returned_to(host, owner) -> false,
+        |host_sites|::refused(companion) || !|tickets|::returned_to(host, owner) -> false,
         host.original.root != root || host.original.record_type != receiver -> false,
-        host.provider_sites != companion.providers.count || host.provider_sites > companion.providers.rows.length -> false,
+        host.provider_sites != |host_sites|::provider_count(companion) || host.provider_sites > |host_sites|::provider_rows(companion).length -> false,
         count > host.providers.length || count > output.rows.length -> false,
-        !collect(@companion.providers, @host.providers[..count], output, 0) -> {
+        !collect(|host_sites|::providers(companion), @host.providers[..count], output, 0) -> {
             clear(output);
             false
         },
@@ -70,7 +71,7 @@ public machine retain(
 }
 
 machine collect(
-    publication: @|providers|::Bindings,
+    publication: @|host_sites|::ProviderBindings,
     executed: @[|tickets|::Provider],
     output: @mutable Executed,
     cursor: u64
@@ -86,7 +87,7 @@ machine collect(
             transition {
                 index >= publication.count || index >= publication.rows.length -> false,
                 _ -> {
-                    let binding: |providers|::Binding = publication.rows[index];
+                    let binding: |host_sites|::ProviderBinding = publication.rows[index];
                     let selected: Selection = Selection {
                         site: index,
                         execution: cursor,
@@ -96,7 +97,7 @@ machine collect(
                         mode: row.mode
                     };
                     transition {
-                        !valid_event(@binding, row) || !append(|facts|::path(@publication.names, selected.request.subject.name), |facts|::path(@publication.names, selected.request.provider.name), selected, output) ->
+                        !valid_event(@binding, row) || !append(|product_facts|::path(@publication.names, selected.request.subject.name), |product_facts|::path(@publication.names, selected.request.provider.name), selected, output) ->
                             false,
                         _ -> collect(publication, executed, output, cursor + 1)
                     }
@@ -116,11 +117,11 @@ machine append(
     mutable row: Selection = selected;
     row.request.subject.name = match subject.length == 0 {
         true -> 0,
-        false -> |symbols|::intern_name(@mutable output.names, subject)
+        false -> |source_names|::intern_name(@mutable output.names, subject)
     };
     row.request.provider.name = match provider.length == 0 {
         true -> 0,
-        false -> |symbols|::intern_name(@mutable output.names, provider)
+        false -> |source_names|::intern_name(@mutable output.names, provider)
     };
     transition {
         at >= output.rows.length || row.request.subject.name == 0 || row.request.provider.name == 0 -> false,
@@ -133,10 +134,10 @@ machine append(
 }
 
 machine valid_event(
-    binding: @|providers|::Binding,
+    binding: @|host_sites|::ProviderBinding,
     event: |tickets|::Provider
 ) -> bool8 {
-    let request: |types|::ProductOperands = |retained_inputs|::operands(binding.request);
+    let request: |source_types|::ProductOperands = |retained_inputs|::operands(binding.request);
     let targeted: bool8 = binding.targeted || binding.option.target;
     transition {
         request.source_span.span.start >= request.source_span.span.end || request.source_span.span.end >= request.subject.written.start -> false,
@@ -165,7 +166,7 @@ public data Targeted {
 // Verify the whole returned sequence before retaining Product requests. An invalid
 // row for another platform must not disappear behind a target filter.
 public machine for_target(
-    companion: @|source|::Companions,
+    companion: @|host_sites|::Sites,
     host: @|dependencies|::Host,
     invocation: u64,
     original: |tickets|::Receiver,
@@ -176,19 +177,24 @@ public machine for_target(
     output.target = |catalog|::TARGET_NONE;
     output.original = |tickets|::Receiver { .. };
     clear(@mutable output.requests);
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
+    let owner: |tickets|::Owner = |tickets|::Owner {
+        invocation: invocation,
+        fingerprint: |host_sites|::fingerprint(companion)
+    };
     let count: u64 = retained.count;
     transition {
-        companion.refused || target >= |catalog|::TARGET_COUNT || invocation == 0 || host.registrations.owner.activation_id != invocation -> false,
+        |host_sites|::refused(companion) || target >= |catalog|::TARGET_COUNT || invocation == 0 || host.registrations.owner.activation_id != invocation ->
+            false,
         original.root == 0 || original.record_type == 0 || host.receiver_type != original.record_type -> false,
         host.roots.original.root != original.root || host.roots.original.record_type != original.record_type || !|tickets|::returned_to(@host.roots, owner) ->
             false,
-        host.roots.provider_sites != companion.providers.count || companion.providers.count > companion.providers.rows.length -> false,
-        !|facts|::bounded(@companion.providers.names) || !bounded(@retained.names) -> false,
+        host.roots.provider_sites != |host_sites|::provider_count(companion) || |host_sites|::provider_count(companion) > |host_sites|::provider_rows(companion).length ->
+            false,
+        !|product_facts|::bounded(|host_sites|::provider_names(companion)) || !|source_names|::bounded(@retained.names) -> false,
         count != host.roots.provider_count || count > host.roots.providers.length || count > retained.rows.length -> false,
-        count == 0 && (retained.owner.invocation != 0 || retained.names.count != 0 || retained.names.byte_len != 0) -> false,
+        count == 0 && (retained.owner.invocation != 0 || !|source_names|::empty(@retained.names)) -> false,
         count != 0 && !|tickets|::returned_to(@host.roots, retained.owner) -> false,
-        !matches(@companion.providers, @host.roots.providers[..count], retained, 0) -> false,
+        !matches(|host_sites|::providers(companion), @host.roots.providers[..count], retained, 0) -> false,
         !retain_product(retained, @mutable output.requests, 0) -> {
             clear(@mutable output.requests);
             false
@@ -202,21 +208,15 @@ public machine for_target(
     }
 }
 
-machine bounded(
-    names: @|symbols|::NamePool
-) -> bool8 {
-    (names.count as u64) <= names.starts.length && (names.count as u64) <= names.lengths.length && (names.byte_len as u64) <= names.bytes.length
-}
-
 machine same_operand(
-    issued: |types|::ProductOperand,
-    original: @|facts|::NamePool,
-    saved: |types|::ProductOperand,
-    retained: @|symbols|::NamePool
+    issued: |source_types|::ProductOperand,
+    original: @|product_facts|::NamePool,
+    saved: |source_types|::ProductOperand,
+    retained: @|source_names|::NamePool
 ) -> bool8 {
     let path: @[u8] = |paths|::path(retained, saved.name);
     issued.written.start == saved.written.start && issued.written.end == saved.written.end && issued.applied == saved.applied && path.length > 0
-        && |facts|::matches_text(original, issued.name, path)
+        && |product_facts|::matches_text(original, issued.name, path)
 }
 
 machine same_scope(
@@ -234,7 +234,7 @@ machine same_scope(
 }
 
 machine matches(
-    publication: @|providers|::Bindings,
+    publication: @|host_sites|::ProviderBindings,
     events: @[|tickets|::Provider],
     retained: @Executed,
     cursor: u64
@@ -253,9 +253,9 @@ machine matches(
                 event.target != saved.target || event.mode != saved.mode || !same_scope(event.scope, saved.scope) || !valid_event(@publication.rows[index], event) ->
                     false,
                 _ -> {
-                    let issued: |types|::ProductOperands = |retained_inputs|::operands(publication.rows[index].request);
+                    let issued: |source_types|::ProductOperands = |retained_inputs|::operands(publication.rows[index].request);
                     transition {
-                        !|syntax|::same_source_span(issued.source_span, saved.request.source_span) -> false,
+                        !|source_page|::same_location(issued.source_span, saved.request.source_span) -> false,
                         !same_operand(issued.subject, @publication.names, saved.request.subject, @retained.names) -> false,
                         !same_operand(issued.provider, @publication.names, saved.request.provider, @retained.names) -> false,
                         _ -> matches(publication, events, retained, cursor + 1)

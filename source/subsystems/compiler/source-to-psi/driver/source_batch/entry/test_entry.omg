@@ -1,6 +1,10 @@
 // A source test is a checked machine with a particular satisfies edge.
 // Keep the declaration symbol and the selected lowered body together.
 // A spelling alone cannot recover the trait or pick a specialization.
+use {checked_program_to_psi}/production/build_requests.omg as publication;
+use {lowered_program_names}/publication_facts.omg as published_names;
+use {lowered_program_names}/lowered_types.omg;
+use {prepared_typed_trees_to_lowered_program}/lower/freeze_types.omg;
 use source_to_psi_envelope.omg as frontend;
 use driver/source_batch/resolve_source_batch.omg as resolution;
 use driver/source_batch/type_source_batch.omg as typing;
@@ -692,6 +696,37 @@ public machine discover_imported(
                 true -> Discovery::Discovered { count: roots.count },
                 false -> Discovery::Refused
             }
+        }
+    }
+}
+
+public machine group_sites(
+    build: @CheckedProduct,
+    issuer: u32,
+    fingerprint: [u8; 32],
+    first: @[u8],
+    second: @[u8],
+    companion: @mutable |publication|::Companions
+) -> bool8 {
+    // Construct the companion from the same frozen declarations as Stage 07.
+    mutable facts: |lowered_types|::LoweredTypes;
+    transition issuer > 0 && issuer <= build.resolved.symbol_count && (issuer as u64) <= |published_names|::MAX_SYMBOLS && |freeze_types|::freeze(
+            @build.resolved,
+            @build.typed,
+            @mutable facts,
+            build.resolved.symbol_count as u64
+        ) && facts.selection_count == 2 {
+        false -> false,
+        true -> {
+            companion.fingerprint = fingerprint;
+            companion.groups.count = 2;
+            companion.groups.rows[0].selecting_machine = facts.publication.machine_origin[(issuer - 1) as u64];
+            companion.groups.rows[1].selecting_machine = companion.groups.rows[0].selecting_machine;
+            companion.groups.rows[0].request = facts.selections[0].operands;
+            companion.groups.rows[1].request = facts.selections[1].operands;
+            companion.groups.rows[0].request.subject.name = |published_names|::intern_name(@mutable companion.groups.names, first);
+            companion.groups.rows[1].request.subject.name = |published_names|::intern_name(@mutable companion.groups.names, second);
+            companion.groups.rows[0].request.subject.name != 0 && companion.groups.rows[1].request.subject.name != 0
         }
     }
 }

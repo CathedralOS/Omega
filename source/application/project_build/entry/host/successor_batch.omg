@@ -10,7 +10,7 @@ use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as selected;
+use {compiler_facade}/source_names.omg;
 
 public data Result [copy] {
     case Bound(count: u64);
@@ -22,7 +22,7 @@ public data Result [copy] {
 // Scratch pages and bytes after the original prefixes are invisible
 // until the caller parses the whole extension and publishes these counts.
 public data Extension {
-    selection: |selected|::SourceSelection;
+    selection: |source_names|::SourceSelection;
     prepared: |prelude|::PreparedSources;
 }
 
@@ -37,7 +37,7 @@ public machine bind(
     names: @[u8],
     files: @mutable [|custody|::SourceFile],
     generations: @[u32],
-    selection: @|selected|::SourceSelection,
+    selection: @|source_names|::SourceSelection,
     pool: @mutable [u8],
     prepared: @|prelude|::PreparedSources,
     next: @mutable Extension
@@ -122,7 +122,7 @@ machine collect(
                                         |pages|::Result::Capacity -> Result::Capacity,
                                         |pages|::Result::Refused -> Result::Refused,
                                         |pages|::Result::Bound -> {
-                                            let edge: |selected|::SourceImportBinding = next.prepared.imports[used];
+                                            let edge: |source_names|::SourceImportBinding = next.prepared.imports[used];
                                             insert(@mutable next.prepared.imports[..], used, edge);
                                             collect(
                                                 plan,
@@ -154,9 +154,9 @@ machine collect(
 
 // The prelude groups rows by importer. Keep each use's own ordinal.
 machine insert(
-    rows: @mutable [|selected|::SourceImportBinding],
+    rows: @mutable [|source_names|::SourceImportBinding],
     end: u64,
-    edge: |selected|::SourceImportBinding
+    edge: |source_names|::SourceImportBinding
 )
     requires end < rows.length
     terminates by end {

@@ -1,0 +1,119 @@
+use {lowered_program_names}/lowered_types.omg as operands;
+use {lowered_program_names}/publication_facts.omg as publication;
+
+// Published names, owners and operands used by the Build host.
+public data BuildSelection = |operands|::BuildSelection;
+public data OperandTypes = |operands|::LoweredTypes;
+public data ProductOperand = |operands|::ProductOperand;
+public data ProductOperands = |operands|::ProductOperands;
+public data FileOwner = |publication|::FileOwner;
+public data ModuleFile = |publication|::ModuleFile;
+public data NamePool = |publication|::NamePool;
+public data Origin = |publication|::Origin;
+public data Publication = |publication|::Publication;
+public data Range = |publication|::Range;
+
+public machine bounded(
+    names: @NamePool
+) -> bool8 {
+    |publication|::bounded(names)
+}
+
+public machine intern_name(
+    destination: @mutable NamePool,
+    text: @[u8]
+) -> u32 {
+    |publication|::intern_name(destination, text)
+}
+
+public machine matches_text(
+    pool: @NamePool,
+    name_id: u32,
+    target: @[u8]
+) -> bool8 {
+    |publication|::matches_text(pool, name_id, target)
+}
+
+public machine owner(
+    bindings: @Primitives,
+    symbol: u32
+) -> u32 {
+    |publication|::owner(bindings, symbol)
+}
+
+public machine path(
+    names: @NamePool,
+    id: u32
+) -> @[u8] {
+    |publication|::path(names, id)
+}
+
+public data Primitives = |publication|::Primitives;
+
+// Preserve the location and application supplied by the publisher. The
+// receiving host owns any subsequent copy into a longer-lived name pool.
+public data Operand [copy] {
+    name: u32;
+    start: u64;
+    end: u64;
+    applied: bool8;
+}
+
+public data Selection [copy] {
+    source_id: u64;
+    start: u64;
+    end: u64;
+    subject: Operand;
+    provider: Operand;
+}
+
+machine operand(
+    item: ProductOperand
+) -> Operand {
+    Operand {
+        name: item.name,
+        start: item.written.start,
+        end: item.written.end,
+        applied: item.applied
+    }
+}
+
+public machine selection(
+    row: ProductOperands
+) -> Selection {
+    Selection {
+        source_id: row.source_span.source_id,
+        start: row.source_span.span.start,
+        end: row.source_span.span.end,
+        subject: operand(row.subject),
+        provider: operand(row.provider)
+    }
+}
+
+public data Coordinates [copy] {
+    source_id: u64;
+    start: u64;
+    end: u64;
+}
+
+public machine origin(
+    location: Origin
+) -> Coordinates {
+    Coordinates {
+        source_id: location.source_id,
+        start: location.span.start,
+        end: location.span.end
+    }
+}
+
+public machine start(
+    range: Range
+) -> u64 {
+    range.start
+}
+
+public machine end(
+    range: Range
+) -> u64 {
+    range.end
+}

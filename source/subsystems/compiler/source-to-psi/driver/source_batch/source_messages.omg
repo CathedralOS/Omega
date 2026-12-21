@@ -1,0 +1,219 @@
+use source_to_psi_envelope.omg as frontend;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public machine resolve_refusal_label(
+    kind: u8
+) -> @[u8] {
+    match kind {
+        |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "omega: source name resolution failed (REFUSAL_DUPLICATE_DECLARATION)",
+        |symbols|::REFUSAL_UNDECLARED_TYPE -> "omega: source name resolution failed (REFUSAL_UNDECLARED_TYPE)",
+        |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "omega: source name resolution failed (REFUSAL_UNDECLARED_IDENTIFIER)",
+        |symbols|::REFUSAL_AMBIGUOUS_NAME -> "omega: source name resolution failed (REFUSAL_AMBIGUOUS_NAME)",
+        |symbols|::REFUSAL_CAPACITY -> "omega: source name resolution failed (REFUSAL_CAPACITY)",
+        |symbols|::REFUSAL_INVALID_HANDLE -> "omega: source name resolution failed (REFUSAL_INVALID_HANDLE)",
+        |symbols|::REFUSAL_DEPTH_LIMIT -> "omega: source name resolution failed (REFUSAL_DEPTH_LIMIT)",
+        |symbols|::REFUSAL_BINDING_NAME_CONFLICT -> "omega: source name resolution failed (REFUSAL_BINDING_NAME_CONFLICT)",
+        |symbols|::REFUSAL_DUPLICATE_PARAMETER -> "omega: source name resolution failed (REFUSAL_DUPLICATE_PARAMETER)",
+        |symbols|::REFUSAL_AMBIGUOUS_MEMBERSHIP -> "omega: source name resolution failed (REFUSAL_AMBIGUOUS_MEMBERSHIP)",
+        |symbols|::REFUSAL_DUPLICATE_MEMBER -> "omega: source name resolution failed (REFUSAL_DUPLICATE_MEMBER)",
+        |symbols|::REFUSAL_UNSUPPORTED_MATHEMATICS -> "omega: source name resolution failed (REFUSAL_UNSUPPORTED_MATHEMATICS)",
+        |symbols|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION -> "omega: source name resolution failed (REFUSAL_INVALID_CONSTRUCTOR_APPLICATION)",
+        |symbols|::REFUSAL_DATA_OWNED_MACHINE -> "omega: source name resolution failed (REFUSAL_DATA_OWNED_MACHINE)",
+        |symbols|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH -> "omega: source name resolution failed (REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH)",
+        |symbols|::REFUSAL_INVALID_DOMAIN_ACCESS_POLICY -> "omega: source name resolution failed (REFUSAL_INVALID_DOMAIN_ACCESS_POLICY)",
+        |symbols|::REFUSAL_INVALID_ROOT_BINDING -> "omega: source name resolution failed (REFUSAL_INVALID_ROOT_BINDING)",
+        |symbols|::REFUSAL_INVALID_COMPUTED_MEASURE -> "omega: source name resolution failed (REFUSAL_INVALID_COMPUTED_MEASURE)",
+        |symbols|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION -> "omega: source name resolution failed (REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION)",
+        |symbols|::REFUSAL_INVALID_IMPORTED_INTERFACE -> "omega: source name resolution failed (REFUSAL_INVALID_IMPORTED_INTERFACE)",
+        _ -> "omega: source name resolution failed"
+    }
+}
+
+public data Outcome = |frontend|::ParseThroughCheckResult;
+
+public machine source_check_error(
+    outcome: |frontend|::ParseThroughCheckResult
+) -> @[u8] {
+    match outcome {
+        |frontend|::ParseThroughCheckResult::Complete -> "",
+        |frontend|::ParseThroughCheckResult::ParseFailed { .. } -> "omega: source parsing failed",
+        |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> resolve_refusal_label(refusal.kind),
+        |frontend|::ParseThroughCheckResult::TypeRefused { refusal } ->
+            match refusal.kind {
+                |types|::TYPE_REFUSAL_TYPE_MISMATCH -> "omega: source type checking failed (TYPE_MISMATCH)",
+                |types|::TYPE_REFUSAL_ARITY_MISMATCH -> "omega: source type checking failed (ARITY_MISMATCH)",
+                |types|::TYPE_REFUSAL_UNKNOWN_FIELD -> "omega: source type checking failed (UNKNOWN_FIELD)",
+                |types|::TYPE_REFUSAL_NOT_CALLABLE -> "omega: source type checking failed (NOT_CALLABLE)",
+                |types|::TYPE_REFUSAL_NOT_INDEXABLE -> "omega: source type checking failed (NOT_INDEXABLE)",
+                |types|::TYPE_REFUSAL_INVALID_OPERATOR -> "omega: source type checking failed (INVALID_OPERATOR)",
+                |types|::TYPE_REFUSAL_NON_BOOL_CONDITION -> "omega: source type checking failed (NON_BOOL_CONDITION)",
+                |types|::TYPE_REFUSAL_ALIAS_CYCLE -> "omega: source type checking failed (ALIAS_CYCLE)",
+                |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL -> "omega: source type checking failed (UNRESOLVED_SYMBOL)",
+                |types|::TYPE_REFUSAL_CAPACITY -> "omega: source type checking failed (CAPACITY)",
+                |types|::TYPE_REFUSAL_INVALID_HANDLE -> "omega: source type checking failed (INVALID_HANDLE)",
+                |types|::TYPE_REFUSAL_MISSING_ANNOTATION -> "omega: source type checking failed (MISSING_ANNOTATION)",
+                |types|::TYPE_REFUSAL_INVALID_CAST -> "omega: source type checking failed (INVALID_CAST)",
+                |types|::TYPE_REFUSAL_AUTHORED_ASSEMBLY -> "omega: source type checking failed (AUTHORED_ASSEMBLY)",
+                |types|::TYPE_REFUSAL_DOMAIN_CARRIER -> "omega: source type checking failed (DOMAIN_CARRIER)",
+                |types|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS -> "omega: source type checking failed (DOMAIN_AMBIGUOUS)",
+                |types|::TYPE_REFUSAL_UNDECLARED_TYPE -> "omega: source type checking failed (UNDECLARED_TYPE)",
+                |types|::TYPE_REFUSAL_INVALID_ATOMIC_ORDERING -> "omega: source type checking failed (INVALID_ATOMIC_ORDERING)",
+                |types|::TYPE_REFUSAL_NON_EXHAUSTIVE -> "omega: source type checking failed (NON_EXHAUSTIVE)",
+                |types|::TYPE_REFUSAL_PATTERN_MISMATCH -> "omega: source type checking failed (PATTERN_MISMATCH)",
+                |types|::TYPE_REFUSAL_CONTRACT_MISMATCH -> "omega: source type checking failed (CONTRACT_MISMATCH)",
+                |types|::TYPE_REFUSAL_BORROW_TARGET -> "omega: source type checking failed (BORROW_TARGET)",
+                |types|::TYPE_REFUSAL_PACKAGE_FIELD -> "omega: source type checking failed (PACKAGE_FIELD)",
+                |types|::TYPE_REFUSAL_PACKAGE_OPENING -> "omega: source type checking failed (PACKAGE_OPENING)",
+                |types|::TYPE_REFUSAL_PACKAGE_ESCAPE -> "omega: source type checking failed (PACKAGE_ESCAPE)",
+                |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT -> "omega: source type checking failed (DOMAIN_CONSTRAINT)",
+                |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS -> "omega: source type checking failed (UNSUPPORTED_MATHEMATICS)",
+                |types|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT -> "omega: source type checking failed (INVALID_ARRAY_EXTENT)",
+                |types|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT -> "omega: source type checking failed (INVALID_LIFETIME_ARGUMENT)",
+                |types|::TYPE_REFUSAL_REFINED_BLOCKING -> "omega: source type checking failed (REFINED_BLOCKING)",
+                |types|::TYPE_REFUSAL_REFINED_SUSPENSION -> "omega: source type checking failed (REFINED_SUSPENSION)",
+                _ -> "omega: source type checking failed"
+            },
+        |frontend|::ParseThroughCheckResult::PrepareRefused { refusal } ->
+            match refusal.kind {
+                |prep|::PREP_REFUSAL_NON_CONST_EXPR -> "omega: source preparation failed (PREP_REFUSAL_NON_CONST_EXPR)",
+                |prep|::PREP_REFUSAL_CONST_OVERFLOW -> "omega: source preparation failed (PREP_REFUSAL_CONST_OVERFLOW)",
+                |prep|::PREP_REFUSAL_DIV_BY_ZERO -> "omega: source preparation failed (PREP_REFUSAL_DIV_BY_ZERO)",
+                |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET -> "omega: source preparation failed (PREP_REFUSAL_UNRESOLVED_CALL_TARGET)",
+                |prep|::PREP_REFUSAL_CAPACITY -> "omega: source preparation failed (PREP_REFUSAL_CAPACITY)",
+                |prep|::PREP_REFUSAL_INVALID_HANDLE -> "omega: source preparation failed (PREP_REFUSAL_INVALID_HANDLE)",
+                |prep|::PREP_REFUSAL_CONST_CYCLE -> "omega: source preparation failed (PREP_REFUSAL_CONST_CYCLE)",
+                |prep|::PREP_REFUSAL_CALL_ARITY_MISMATCH -> "omega: source preparation failed (PREP_REFUSAL_CALL_ARITY_MISMATCH)",
+                |prep|::PREP_REFUSAL_STATIC_ARITY_MISMATCH -> "omega: source preparation failed (PREP_REFUSAL_STATIC_ARITY_MISMATCH)",
+                |prep|::PREP_REFUSAL_COPY_CONSTRAINT -> "omega: source preparation failed (PREP_REFUSAL_COPY_CONSTRAINT)",
+                |prep|::PREP_REFUSAL_CONFORMANCE_MISMATCH -> "omega: source preparation failed (PREP_REFUSAL_CONFORMANCE_MISMATCH)",
+                |prep|::PREP_REFUSAL_BINDER_CONTRACT -> "omega: source preparation failed (PREP_REFUSAL_BINDER_CONTRACT)",
+                |prep|::PREP_REFUSAL_DOMAIN_APPLICATION -> "omega: source preparation failed (PREP_REFUSAL_DOMAIN_APPLICATION)",
+                |prep|::PREP_REFUSAL_TEMPLATE_INVALID -> "omega: source preparation failed (PREP_REFUSAL_TEMPLATE_INVALID)",
+                |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE -> "omega: source preparation failed (PREP_REFUSAL_UNSUPPORTED_MEASURE)",
+                |prep|::PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING -> "omega: source preparation failed (PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING)",
+                |prep|::PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT -> "omega: source preparation failed (PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT)",
+                _ -> "omega: source preparation failed"
+            },
+        |frontend|::ParseThroughCheckResult::LowerRefused { refusal } ->
+            match refusal.kind {
+                |ir|::LOWER_REFUSAL_SUSPENSION_POSITION ->
+                    "omega: a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression",
+                |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR -> "omega: source lowering failed (LOWER_REFUSAL_UNSUPPORTED_EXPR)",
+                |ir|::LOWER_REFUSAL_UNRESOLVED_LOCAL -> "omega: source lowering failed (LOWER_REFUSAL_UNRESOLVED_LOCAL)",
+                |ir|::LOWER_REFUSAL_UNRESOLVED_CALL -> "omega: source lowering failed (LOWER_REFUSAL_UNRESOLVED_CALL)",
+                |ir|::LOWER_REFUSAL_CAPACITY -> "omega: source lowering failed (LOWER_REFUSAL_CAPACITY)",
+                |ir|::LOWER_REFUSAL_INVALID_HANDLE -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_HANDLE)",
+                |ir|::LOWER_REFUSAL_IMMUTABLE_WRITE -> "omega: source lowering failed (LOWER_REFUSAL_IMMUTABLE_WRITE)",
+                |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_TRANSITION)",
+                |ir|::LOWER_REFUSAL_INVALID_POLICY -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_POLICY)",
+                |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "omega: source lowering failed (LOWER_REFUSAL_MACHINE_SUPPLY)",
+                _ -> "omega: source lowering failed"
+            },
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
+            match refusal.kind {
+                |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR -> "omega: CHECK_REFUSAL_MISSING_TERMINATOR",
+                |verdict|::CHECK_REFUSAL_INVALID_SSA_USE -> "omega: CHECK_REFUSAL_INVALID_SSA_USE",
+                |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> "omega: CHECK_REFUSAL_UNINITIALIZED_LOCAL",
+                |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE -> "omega: CHECK_REFUSAL_IMMUTABLE_STORE",
+                |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET -> "omega: CHECK_REFUSAL_INVALID_CALL_TARGET",
+                |verdict|::CHECK_REFUSAL_DIV_BY_ZERO -> "omega: CHECK_REFUSAL_DIV_BY_ZERO",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW -> "omega: CHECK_REFUSAL_ARITHMETIC_OVERFLOW",
+                |verdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH -> "omega: CHECK_REFUSAL_RETURN_TYPE_MISMATCH",
+                |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET -> "omega: CHECK_REFUSAL_INVALID_BLOCK_TARGET",
+                |verdict|::CHECK_REFUSAL_CAPACITY -> "omega: CHECK_REFUSAL_CAPACITY",
+                |verdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE -> "omega: CHECK_REFUSAL_SHIFT_OUT_OF_RANGE",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> "omega: CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS",
+                |verdict|::CHECK_REFUSAL_LOAN_CONFLICT -> "omega: CHECK_REFUSAL_LOAN_CONFLICT",
+                |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE -> "omega: CHECK_REFUSAL_UNRANKED_CYCLE",
+                |verdict|::CHECK_REFUSAL_MUST_SUSPEND -> "omega: machine declares guaranteed `suspends` without suspending on every normal path",
+                |verdict|::CHECK_REFUSAL_MUST_BLOCK -> "omega: machine declares guaranteed `blocks` without blocking on every normal path",
+                |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> "omega: termination promise invokes a callable without a termination guarantee (termination)",
+                |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "omega: CHECK_REFUSAL_INVALID_POLICY",
+                |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "omega: CHECK_REFUSAL_UNCOVERED_CRASH",
+                |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "omega: CHECK_REFUSAL_NORMAL_RETURN",
+                |verdict|::CHECK_REFUSAL_UNUSED_RESULT -> "omega: use the returned value or explicitly discard it with `_ =`",
+                |verdict|::CHECK_REFUSAL_PRECONDITION -> "omega: CHECK_REFUSAL_PRECONDITION cannot prove requires contract",
+                |verdict|::CHECK_REFUSAL_POSTCONDITION -> "omega: CHECK_REFUSAL_POSTCONDITION cannot prove ensures contract",
+                |verdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC -> "omega: CHECK_REFUSAL_UNPROVED_ARITHMETIC",
+                |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> "omega: CHECK_REFUSAL_DOMAIN_RESTORATION",
+                _ -> "omega: unknown source verification refusal"
+            }
+    }
+}
+
+public machine build_lowering_error(
+    kind: u8
+) -> @[u8] {
+    match kind {
+        |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR -> "unsupported expression in Build lowering",
+        |ir|::LOWER_REFUSAL_UNRESOLVED_LOCAL -> "unresolved local in Build lowering",
+        |ir|::LOWER_REFUSAL_UNRESOLVED_CALL -> "unresolved call in Build lowering",
+        |ir|::LOWER_REFUSAL_CAPACITY -> "Build lowering exceeds hosted storage",
+        |ir|::LOWER_REFUSAL_INVALID_HANDLE -> "invalid reference during Build lowering",
+        |ir|::LOWER_REFUSAL_IMMUTABLE_WRITE -> "cannot write to immutable storage in Build",
+        |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "invalid transition in Build",
+        |ir|::LOWER_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
+        |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "unsupported machine supply in Build",
+        |ir|::LOWER_REFUSAL_SUSPENSION_POSITION ->
+            "a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression",
+        _ -> "could not lower the selected Build program"
+    }
+}
+
+public machine build_preparation_error(
+    kind: u8,
+    installed: bool8
+) -> @[u8] {
+    match {
+        kind == |prep|::PREP_REFUSAL_CAPACITY -> "Build preparation exceeds hosted storage",
+        kind == |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET -> "could not specialize the Build call",
+        kind == |prep|::PREP_REFUSAL_INVALID_HANDLE -> "invalid reference during Build preparation",
+        kind == |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE -> "the hosted Build cannot prepare this measure",
+        kind == |prep|::PREP_REFUSAL_STATIC_ARITY_MISMATCH -> "wrong number of static Build call arguments",
+        kind == |prep|::PREP_REFUSAL_CALL_ARITY_MISMATCH -> "wrong number of Build call arguments",
+        kind == |prep|::PREP_REFUSAL_BINDER_CONTRACT -> "Build call does not satisfy its binder contract",
+        kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID -> "invalid Build specialization template",
+        kind == |prep|::PREP_REFUSAL_CONST_OVERFLOW -> "constant overflow during Build preparation",
+        kind == |prep|::PREP_REFUSAL_DIV_BY_ZERO -> "division by zero during Build preparation",
+        kind == |prep|::PREP_REFUSAL_CONST_CYCLE -> "cyclic Build constant",
+        !installed -> "could not prepare the authored Build",
+        _ -> "could not prepare installed Build declarations"
+    }
+}
+
+public machine build_verification_error(
+    kind: u8
+) -> @[u8] {
+    match kind {
+        |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR -> "Build block has no terminator",
+        |verdict|::CHECK_REFUSAL_INVALID_SSA_USE -> "invalid value use in the lowered Build program",
+        |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> "Build reads an uninitialized local",
+        |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE -> "Build writes to immutable storage",
+        |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET -> "invalid call target in Build",
+        |verdict|::CHECK_REFUSAL_DIV_BY_ZERO -> "division by zero in Build",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW -> "arithmetic overflow in Build",
+        |verdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH -> "return type mismatch in Build",
+        |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET -> "invalid branch target in Build",
+        |verdict|::CHECK_REFUSAL_CAPACITY -> "Build verification exceeds hosted storage",
+        |verdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE -> "shift count out of range in Build",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> "index out of bounds in Build",
+        |verdict|::CHECK_REFUSAL_LOAN_CONFLICT -> "conflicting loans in Build",
+        |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE -> "Build cycle has no established ranking",
+        |verdict|::CHECK_REFUSAL_MUST_SUSPEND -> "Build machine declares guaranteed `suspends` without suspending on every normal path",
+        |verdict|::CHECK_REFUSAL_MUST_BLOCK -> "Build machine declares guaranteed `blocks` without blocking on every normal path",
+        |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> "Build termination promise invokes a callable without a termination guarantee (termination)",
+        |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
+        |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "Build does not cover a possible crash",
+        |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "unexpected normal return in Build",
+        |verdict|::CHECK_REFUSAL_UNUSED_RESULT -> "use the returned value or explicitly discard it with `_ =`",
+        |verdict|::CHECK_REFUSAL_PRECONDITION -> "could not prove a Build precondition",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION -> "could not prove a Build postcondition",
+        |verdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC -> "could not prove Build arithmetic is in range",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> "could not prove domain restoration in Build",
+        _ -> "could not verify the selected Build program"
+    }
+}

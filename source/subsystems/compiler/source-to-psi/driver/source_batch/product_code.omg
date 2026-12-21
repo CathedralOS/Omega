@@ -1,0 +1,169 @@
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_names}/lowered_program_ir.omg as program;
+use {prepared_source}/prepared_syntax_side_table.omg as preparation;
+
+// Product specialization, native binding and verification diagnostics.
+public const CHECK_REFUSAL_ARITHMETIC_OVERFLOW: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+public const CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+public const CHECK_REFUSAL_POSTCONDITION: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
+public const CHECK_REFUSAL_TERMINATION_CEILING: u8 = |verdict|::CHECK_REFUSAL_TERMINATION_CEILING;
+public const CHECK_REFUSAL_UNUSED_RESULT: u8 = |verdict|::CHECK_REFUSAL_UNUSED_RESULT;
+public data CheckRefusal = |verdict|::CheckRefusal;
+public data CheckedCall = |verdict|::CheckedCall;
+public data Verdict = |verdict|::CheckedProgramVerdict;
+public data Interval = |verdict|::Interval;
+public const MAX_CALL_EDGES: u64 = |verdict|::MAX_CALL_EDGES;
+public data RefusalEvidence = |verdict|::RefusalEvidence;
+public data EntryRange = |program|::EntryRange;
+public data ExitOrigin = |program|::ExitOrigin;
+public const LOWER_REFUSAL_MACHINE_SUPPLY: u8 = |program|::LOWER_REFUSAL_MACHINE_SUPPLY;
+public data Block = |program|::LoweredBlock;
+public data Instruction = |program|::LoweredInst;
+public data Local = |program|::LoweredLocal;
+public data Machine = |program|::LoweredMachine;
+public data Program = |program|::LoweredProgram;
+public const MACHINE_NONE: u32 = |program|::MACHINE_NONE;
+public const MAX_LOWERED_MACHINES: u64 = |program|::MAX_LOWERED_MACHINES;
+public const MAX_SERVICE_REACH: u64 = |program|::MAX_SERVICE_REACH;
+public const NATIVE_BINDING_DLL_IMPORT: u8 = |program|::NATIVE_BINDING_DLL_IMPORT;
+public const NATIVE_BINDING_NONE: u8 = |program|::NATIVE_BINDING_NONE;
+public const NATIVE_BINDING_SYSCALL: u8 = |program|::NATIVE_BINDING_SYSCALL;
+public const OP_ADD: u8 = |program|::OP_ADD;
+public const OP_BOUNDARY_CALL: u8 = |program|::OP_BOUNDARY_CALL;
+public const OP_CONST_INT: u8 = |program|::OP_CONST_INT;
+public const OP_CONST_UINT: u8 = |program|::OP_CONST_UINT;
+public const OP_EQ: u8 = |program|::OP_EQ;
+public const OP_GE: u8 = |program|::OP_GE;
+public const OP_GT: u8 = |program|::OP_GT;
+public const OP_LE: u8 = |program|::OP_LE;
+public const OP_LT: u8 = |program|::OP_LT;
+public const OP_MUL: u8 = |program|::OP_MUL;
+public const OP_SUB: u8 = |program|::OP_SUB;
+public data OperationOrigin = |program|::OperationOrigin;
+public data ServiceRows = |program|::ServiceRows;
+public const TERM_RETURN: u8 = |program|::TERM_RETURN;
+
+public machine find_machine_by_spec(
+    program: @Program,
+    spec_id: u32
+) -> u32 {
+    |program|::find_machine_by_spec(program, spec_id)
+}
+
+public machine has_native_binding(
+    program: @Program,
+    requirement_member: u32
+) -> bool8 {
+    |program|::has_native_binding(program, requirement_member)
+}
+
+public machine is_ok(
+    program: @Program
+) -> bool8 {
+    |program|::is_ok(program)
+}
+
+public machine record_boundary_provider_selection(
+    program: @mutable Program,
+    requirement_member: u32,
+    provider_machine: u32
+) {
+    |program|::record_boundary_provider_selection(program, requirement_member, provider_machine)
+}
+
+public machine record_native_binding(
+    program: @mutable Program,
+    requirement_member: u32,
+    binding_kind: u8,
+    import_kind: u8,
+    target: u8,
+    ordinal: u16,
+    syscall_number: u64,
+    object_bytes: @[u8],
+    symbol_bytes: @[u8],
+    version_bytes: @[u8]
+) -> bool8 {
+    |program|::record_native_binding(
+        program,
+        requirement_member,
+        binding_kind,
+        import_kind,
+        target,
+        ordinal,
+        syscall_number,
+        object_bytes,
+        symbol_bytes,
+        version_bytes
+    )
+}
+
+public machine record_refusal(
+    program: @mutable Program,
+    kind: u8,
+    span_start: u64,
+    span_end: u64,
+    related_symbol: u32
+) {
+    |program|::record_refusal(program, kind, span_start, span_end, related_symbol)
+}
+
+public machine requirement_id(
+    program: @Program,
+    member: u32
+) -> u64 {
+    |program|::requirement_id(program, member)
+}
+
+public const SPEC_NONE: u32 = |preparation|::SPEC_NONE;
+
+public machine find_monomorphic_spec(
+    specs: @SpecializationTable,
+    template_sym: u32
+) -> u32 {
+    |preparation|::find_monomorphic_spec(specs, template_sym)
+}
+
+public data SpecializationTable = |preparation|::SpecializationTable;
+
+public machine invalidate(
+    decision: @mutable Verdict
+) {
+    decision.admitted = false;
+}
+
+public machine admitted(
+    decision: @Verdict
+) -> bool8 {
+    |verdict|::is_admitted(decision)
+}
+
+public machine covers(
+    decision: @Verdict,
+    code: @Program
+) -> bool8 {
+    |verdict|::is_admitted(decision) && decision.checked_machine_count == code.machine_count
+}
+
+public machine refusal(
+    decision: @Verdict
+) -> CheckRefusal {
+    decision.refusal
+}
+
+public machine calls(
+    decision: @Verdict
+) -> @[CheckedCall] {
+    @decision.calls.edges[..]
+}
+
+public machine call_count(
+    decision: @Verdict
+) -> u64 {
+    decision.calls.count
+}
+
+public machine ranges(
+    decision: @Verdict
+) -> @[Interval] {
+    @decision.ranges[..]
+}

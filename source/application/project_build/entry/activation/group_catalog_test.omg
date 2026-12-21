@@ -2,7 +2,7 @@ use activation/group_catalog.omg as catalog;
 use activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_foundation}/test-selection/selection.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade}/source_names.omg;
 
 public trait GroupCatalogTests {
     machine run()
@@ -27,9 +27,9 @@ public machine test_selectors_use_requirement_names_and_interleaved_execution_ta
     crashes? Trap {
     mutable events: |returned|::Executed;
     events.count = 3;
-    events.rows[0].request.subject.name = |symbols|::intern_name(@mutable events.names, "|suite|::Tests::alpha");
-    events.rows[1].request.subject.name = |symbols|::intern_name(@mutable events.names, "Tests::beta");
-    events.rows[2].request.subject.name = |symbols|::intern_name(@mutable events.names, "|other|::Tests::gamma");
+    events.rows[0].request.subject.name = |source_names|::intern_name(@mutable events.names, "|suite|::Tests::alpha");
+    events.rows[1].request.subject.name = |source_names|::intern_name(@mutable events.names, "Tests::beta");
+    events.rows[2].request.subject.name = |source_names|::intern_name(@mutable events.names, "|other|::Tests::gamma");
     events.rows[2].disabled = true;
     events.tags.count = 3;
     events.tags.used = 3;
@@ -67,9 +67,9 @@ public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_li
     check(table.used == 1 && table.count == 0 && table.tag_count == 0);
     events.count = 1;
     check(!|catalog|::prepare(@events, "x", @mutable table));
-    events.rows[0].request.subject.name = |symbols|::intern_name(@mutable events.names, "Tests::");
+    events.rows[0].request.subject.name = |source_names|::intern_name(@mutable events.names, "Tests::");
     check(!|catalog|::prepare(@events, "x", @mutable table));
-    events.rows[0].request.subject.name = |symbols|::intern_name(@mutable events.names, "Tests::alpha");
+    events.rows[0].request.subject.name = |source_names|::intern_name(@mutable events.names, "Tests::alpha");
     events.tags.count = 1;
     events.tags.used = 1;
     events.tags.bytes[0] = 120;
