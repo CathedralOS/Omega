@@ -6171,3 +6171,47 @@ machine write_manifest(
         }
     }
 }
+
+public machine report_check_refusal(
+    check: SourceCheck,
+    display_path: @[u8],
+    workspace: @|frontend|::Stage06Workspace,
+    verbose: bool
+)
+    reaches |process|::StandardError {
+    let fallback: @[u8] = "could not check the selected source";
+    match check {
+        SourceCheck::Finished { outcome, position } ->
+            match outcome {
+                |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
+                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) {
+                        true -> {},
+                        false -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
+                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, display_path, "", position) {
+                        true -> {},
+                        false -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
+                    match {
+                        |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
+                        |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
+                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
+                            |diagnostics|::report_at(
+                                "use the returned value or explicitly discard it with `_ =`",
+                                display_path,
+                                "",
+                                @position.bytes[..position.length]
+                            ),
+                        |diagnostics|::report_operation(workspace, refusal, display_path, "", position) -> {},
+                        _ -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                _ -> |diagnostics|::report_error(fallback, verbose)
+            },
+        _ -> |diagnostics|::report_error(fallback, verbose)
+    }
+}

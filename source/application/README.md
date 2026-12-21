@@ -39,7 +39,7 @@ The Rust [dispatcher](../../source-rust/application/src/main.rs) also routes
 [parse](../../source-rust/application/src/commands/parse.rs) and
 [format](../../source-rust/application/src/commands/format.rs) on the main thread.
 
-`psi inspect` and `source complexity` use the same [machine selection](inspection/machine_selection.omg).
+`psi inspect` and `source complexity` use the same [machine selection](../subsystems/compiler/facade/inspection.omg).
 It takes the resolved symbols, lowered program and requested path. A match
 identifies one declaration and its first executable specialization. Two
 different declarations with that path are ambiguous. For complexity,

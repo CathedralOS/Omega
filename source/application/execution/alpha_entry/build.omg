@@ -8,11 +8,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "alpha_entry" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade/standalone_request" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/driver/alpha_native_pipeline" })
-    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade/alpha" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/project/bundled-build-store" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/dependencies/declarations-edit" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });

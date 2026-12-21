@@ -7,7 +7,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "compiler_facade" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-to-psi" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-to-psi/pipeline/03_check/07_checked-program-to-psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/manifest-planner" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/inputs" }));

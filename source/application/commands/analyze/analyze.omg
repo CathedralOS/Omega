@@ -21,7 +21,6 @@ use project_build/project_build.omg as project;
 use project_build/source_diagnostics.omg as diagnostics;
 use project_build/source_path.omg;
 use {backend_target}/target_profile.omg as targets;
-use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_facade}/inspection.omg as publication_api;
 use arguments/target.omg as target_option;
 use {cli_options}/subcommands.omg as tokens;
@@ -4065,50 +4064,6 @@ machine product_lines(
     }
 }
 
-machine report_source_check_refusal(
-    check: |project|::SourceCheck,
-    display_path: @[u8],
-    workspace: @|frontend|::Stage06Workspace,
-    verbose: bool
-)
-    reaches |process|::StandardError {
-    let fallback: @[u8] = "could not check the selected source";
-    match check {
-        |project|::SourceCheck::Finished { outcome, position } ->
-            match outcome {
-                |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
-                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) {
-                        true -> {},
-                        false -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
-                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, display_path, "", position) {
-                        true -> {},
-                        false -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
-                    match {
-                        |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
-                        |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
-                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
-                            |diagnostics|::report_at(
-                                "use the returned value or explicitly discard it with `_ =`",
-                                display_path,
-                                "",
-                                @position.bytes[..position.length]
-                            ),
-                        |diagnostics|::report_operation(workspace, refusal, display_path, "", position) -> {},
-                        _ -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                _ -> |diagnostics|::report_error(fallback, verbose)
-            },
-        _ -> |diagnostics|::report_error(fallback, verbose)
-    }
-}
-
 machine publish_and_analyze_checked(
     trace: @mutable |timings|::Trace,
     workspace: @|frontend|::Stage06Workspace,
@@ -4247,7 +4202,7 @@ machine compile_and_analyze_source(
                             |page_slabs|::release(move owned_pages);
                             transition |project|::accepted(check) {
                                 false -> {
-                                    report_source_check_refusal(check, display_path, frontend_workspace, req.verbose);
+                                    |project|::report_check_refusal(check, display_path, frontend_workspace, req.verbose);
                                     1i32
                                 },
                                 true ->

@@ -2,6 +2,7 @@
 // OCREQ V1 -> Alpha bootstrap tape / OCOUT V1 dispatch, covering single-file,
 // multi-file same-package, and cross-package demand-driven compilation.
 
+use {compiler_alpha}/alpha.omg as compiler;
 use alpha_entry.omg as entry;
 use suppliers.omg;
 use installed_core.omg as installed;
@@ -675,8 +676,7 @@ machine check_build_members(
         }
     );
     require_ok(workspace.builds.members[0u64].end == workspace.builds.members[0u64].start +| 9u64);
-    require_ok(workspace.catalog_files[0u64].path_len == 8u64);
-    require_ok(workspace.catalog_files[0u64].source_start == workspace.builds.members[1u64].body);
+    require_ok(|compiler|::has_source_range(workspace.catalog_files[0u64], 8u64, workspace.builds.members[1u64].body));
     require_ok(workspace.builds.members[0u64].limit < workspace.builds.members[1u64].body);
 
     // The Build may read non-source members before its own entry.
@@ -972,8 +972,9 @@ machine check_cross_package_and_refusals(
     require_ok(xp_out.encoded && xp_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && xp_out.response_length > 31u64);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[xp_out.response_length - 1u64] == 20u8);
 
-    require_ok(workspace.builds.build_edges[0u64].requester_package == 1u32 && workspace.builds.build_edges[0u64].target_package == 0u32);
-    require_ok(workspace.builds.product_edges[0u64].alias_start < workspace.builds.build_edges[0u64].alias_start);
+    let supplier: |compiler|::Supplier = |compiler|::supplier(workspace.builds.build_edges[0u64]);
+    require_ok(supplier.requester_package == 1u32 && supplier.target_package == 0u32);
+    require_ok(|compiler|::precedes(workspace.builds.product_edges[0u64], workspace.builds.build_edges[0u64]));
 
     // Repeating the same Build alias is invalid even when the Product
     // would run without importing it.

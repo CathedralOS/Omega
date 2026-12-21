@@ -1,0 +1,96 @@
+// Inspection publishes either the checked program or one selected callable.
+// Keep the target selection and publication policy identical for all clients.
+use driver/source_batch/machine_selection.omg as selection;
+use source_to_psi_envelope.omg as frontend;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
+
+public data CheckedSource = |frontend|::Stage06Workspace;
+public data PublicationWorkspace = |frontend|::ApplicationPublicationWorkspace;
+
+public data InspectionRequest [copy] {
+    target: u8;
+    package_key: [u8; 32];
+}
+
+public data InspectionSubject [copy] {
+    case Program;
+    case Machine(machine_id: u32, symbol: u32);
+}
+
+public data InspectionArtifact [copy] {
+    ok: bool;
+    written: u64;
+    fingerprint: [u8; 32];
+}
+
+public machine inspection_request(
+    target: u8
+) -> InspectionRequest {
+    let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    InspectionRequest { target: target, package_key: custody.package_key }
+}
+
+public machine publish_for_inspection(
+    checked: @|frontend|::Stage06Workspace,
+    request: InspectionRequest,
+    subject: InspectionSubject,
+    workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> InspectionArtifact {
+    mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    custody.requested_target_id = request.target as u32;
+    custody.selection_target_id = request.target as u32;
+    custody.package_key = request.package_key;
+    let published: |publisher|::CanonicalPsiCustodyPublishResult = match subject {
+        InspectionSubject::Program ->
+            |publisher|::publish_canonical_psiart_with_custody(
+                @checked.resolved,
+                @checked.typed,
+                @checked.lowered,
+                @checked.verdict,
+                @custody,
+                @mutable workspace.publication,
+                output
+            ),
+        InspectionSubject::Machine { machine_id, symbol } ->
+            |publisher|::publish_checked_callable(
+                @checked.resolved,
+                @checked.typed,
+                @checked.lowered,
+                @checked.verdict,
+                @custody,
+                |publisher|::CallablePurpose::Inspection,
+                machine_id,
+                symbol,
+                @mutable workspace.publication,
+                output
+            )
+    };
+    InspectionArtifact {
+        ok: published.result.ok,
+        written: published.result.written,
+        fingerprint: published.fingerprint
+    }
+}
+
+public machine named(
+    checked: @CheckedSource,
+    requested: @[u8]
+) -> |selection|::Selection {
+    |selection|::named(@checked.resolved, @checked.lowered, requested)
+}
+
+public machine first_product_machine(
+    checked: @CheckedSource
+) -> |selection|::Selection {
+    |selection|::first_product_machine(@checked.resolved, @checked.lowered)
+}
+
+public machine pack_display_names(
+    checked: @CheckedSource,
+    bytes: @mutable [u8],
+    starts: @mutable [u64],
+    lengths: @mutable [u64]
+) -> bool {
+    |selection|::pack_display_names(@checked.resolved, @checked.lowered, bytes, starts, lengths)
+}

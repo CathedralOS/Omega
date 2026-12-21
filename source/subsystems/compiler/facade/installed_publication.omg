@@ -1,0 +1,38 @@
+use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as driver;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+
+public data AppendResult [copy] {
+    case Refused;
+    case Appended(machine_id: u64);
+}
+
+public machine append_policy(
+    target: u8,
+    candidates: @|driver|::Candidates,
+    surface: @|driver|::Surface,
+    helpers: @|driver|::Shapes,
+    symbol: u32,
+    workspace: @mutable |driver|::Workspace
+) -> AppendResult
+    crashes? Trap {
+    transition |driver|::append_policy(target, candidates, surface, helpers, symbol, workspace) {
+        |driver|::AppendResult::Refused -> AppendResult::Refused,
+        |driver|::AppendResult::Appended { machine_id } -> AppendResult::Appended { machine_id: machine_id }
+    }
+}
+
+public machine seal(
+    address_bits: u16,
+    base: u64,
+    policy: u32,
+    machine_id: u64,
+    input: @mutable |canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    output: @mutable [u8]
+) -> |canon|::CanonicalPublishResult {
+    transition {
+        !|canon|::publish_entry_abis(input, address_bits) -> |canon|::CanonicalPublishResult { .. },
+        !|canon|::bind_installed_policy(input, 0, base, policy, machine_id) -> |canon|::CanonicalPublishResult { .. },
+        _ -> |canon|::publish_source_psiart_v4(input, scratch, output)
+    }
+}

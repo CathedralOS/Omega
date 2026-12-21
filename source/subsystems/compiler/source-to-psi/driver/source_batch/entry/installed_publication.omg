@@ -1,0 +1,44 @@
+// Append a checked policy to the existing application publication.
+use source_to_psi_envelope.omg as frontend;
+use driver/source_batch/entry/entry_candidates.omg as candidates;
+use driver/source_batch/entry/entry_projection.omg as projection;
+use driver/source_batch/entry/entry_plan.omg as plans;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
+
+public data Workspace = |frontend|::CanonicalPsiartWorkspace;
+public data Candidates = |candidates|::Workspace;
+public data Surface = |projection|::LocalSurface;
+public data Shapes = |plans|::Shapes;
+
+public data AppendResult [copy] {
+    case Refused;
+    case Appended(machine_id: u64);
+}
+
+public machine append_policy(
+    target: u8,
+    candidates: @Candidates,
+    surface: @Surface,
+    helpers: @Shapes,
+    symbol: u32,
+    workspace: @mutable Workspace
+) -> AppendResult
+    crashes? Trap {
+    mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    custody.requested_target_id = target as u32;
+    custody.selection_target_id = target as u32;
+    let policy: u32 = helpers.policy.entry_id;
+    transition |publisher|::append_checked_callable(
+            @candidates.symbols,
+            @surface.types,
+            @helpers.policy.lowered.program,
+            @helpers.policy.verdict,
+            @custody,
+            policy,
+            symbol,
+            workspace
+        ) {
+        |publisher|::RetainedCallable::Refused { .. } -> AppendResult::Refused,
+        |publisher|::RetainedCallable::Appended { machine_id } -> AppendResult::Appended { machine_id: machine_id }
+    }
+}

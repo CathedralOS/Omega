@@ -19,7 +19,6 @@ use project_build/source_diagnostics.omg as diagnostics;
 use project_build/source_path.omg;
 use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
-use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_facade}/inspection.omg as publication_api;
 use {cli_inspection}/inspection.omg;
 use {cli_inspection}/metrics/measurements.omg as measure;
@@ -39,7 +38,6 @@ use {source_complexity}/lengths_and_summaries.omg as complexity_sum;
 use {source_complexity}/paths.omg as complexity_paths;
 use {source_complexity}/report.omg as complexity_rep;
 use {source_complexity}/work_algebra.omg as complexity_work;
-use {cli_inspection}/machine_selection.omg as selection;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg as err;
@@ -410,50 +408,6 @@ machine extract_all_machines_loop(
     }
 }
 
-machine report_check_refusal(
-    check: |project|::SourceCheck,
-    display_path: @[u8],
-    workspace: @|frontend|::Stage06Workspace,
-    verbose: bool
-)
-    reaches |process|::StandardError {
-    let fallback: @[u8] = "could not check the selected source";
-    match check {
-        |project|::SourceCheck::Finished { outcome, position } ->
-            match outcome {
-                |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
-                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) {
-                        true -> {},
-                        false -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
-                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, display_path, "", position) {
-                        true -> {},
-                        false -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
-                    match {
-                        |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
-                        |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
-                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
-                            |diagnostics|::report_at(
-                                "use the returned value or explicitly discard it with `_ =`",
-                                display_path,
-                                "",
-                                @position.bytes[..position.length]
-                            ),
-                        |diagnostics|::report_operation(workspace, refusal, display_path, "", position) -> {},
-                        _ -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                _ -> |diagnostics|::report_error(fallback, verbose)
-            },
-        _ -> |diagnostics|::report_error(fallback, verbose)
-    }
-}
-
 machine fail_analysis(
 ) -> SingleAnalysisOutcome {
     // The default result has no successful render and cannot emit a header.
@@ -492,16 +446,16 @@ machine publish_for_analysis(
                         },
                         true -> {
                             let requested_name: @[u8] = @machine_name_bytes[..length];
-                            match |selection|::named(@checked.resolved, @checked.lowered, requested_name) {
-                                |selection|::Selection::Found { machine_id, symbol } -> {
+                            match |publication_api|::named(checked, requested_name) {
+                                |publication_api|::Selection::Found { machine_id, symbol } -> {
                                     selected_id = machine_id;
                                     selected_symbol = symbol;
                                 },
-                                |selection|::Selection::Ambiguous -> {
+                                |publication_api|::Selection::Ambiguous -> {
                                     |diagnostics|::report_machine_selection(requested_name, "the source name is ambiguous", request.verbose);
                                     selection_failed = true;
                                 },
-                                |selection|::Selection::NotFound -> {
+                                |publication_api|::Selection::NotFound -> {
                                     |diagnostics|::report_machine_selection(requested_name, "no declaration has that source name", request.verbose);
                                     selection_failed = true;
                                 }
@@ -516,8 +470,8 @@ machine publish_for_analysis(
             };
         },
         false -> {
-            match |selection|::first_product_machine(@checked.resolved, @checked.lowered) {
-                |selection|::Selection::Found { machine_id, symbol } -> {
+            match |publication_api|::first_product_machine(checked) {
+                |publication_api|::Selection::Found { machine_id, symbol } -> {
                     selected_id = machine_id;
                     selected_symbol = symbol;
                 },
@@ -579,7 +533,7 @@ machine analyze_checked_workspace(
                     |diagnostics|::report_error("complexity machine table exceeds available storage", request.verbose);
                     fail_analysis()
                 },
-                !|selection|::pack_display_names(@checked_ref.resolved, @checked_ref.lowered, @mutable ws.extraction.name_bytes[..], @mutable ws.extraction.name_starts[..], @mutable ws.extraction.name_lengths[..]) -> {
+                !|publication_api|::pack_display_names(checked_ref, @mutable ws.extraction.name_bytes[..], @mutable ws.extraction.name_starts[..], @mutable ws.extraction.name_lengths[..]) -> {
                     |diagnostics|::report_error("could not store complete complexity machine names", request.verbose);
                     fail_analysis()
                 },
@@ -904,7 +858,7 @@ machine check_product_and_analyze_with_slabs(
             |page_slabs|::release(move owned_pages);
             transition !|project|::accepted(check) {
                 true -> {
-                    report_check_refusal(check, display_path, frontend_workspace, request.verbose);
+                    |project|::report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                     fail_analysis()
                 },
                 false -> analyze_checked_workspace(false, target, request, effective_limit, write_baseline, ws, frontend_workspace)

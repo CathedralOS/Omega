@@ -1,5 +1,5 @@
 // Exercise the same resolved and lowered rows that both commands inspect.
-use machine_selection.omg as selection;
+use driver/source_batch/machine_selection.omg as selection;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 

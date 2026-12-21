@@ -1,0 +1,134 @@
+use {alpha_native_pipeline}/alpha_native_pipeline.omg as native_driver;
+use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
+
+public data SourceFile = |multi_file|::MultiFileEntry;
+public data ProductEdge = |multi_file|::MultiFileProductEdge;
+public const MAX_TAPE_BYTES: u64 = |native_driver|::MAX_TAPE_BYTES;
+public const ARTIFACT_CAPACITY: u64 = 524288u64;
+
+public data Workspace {
+    frontend: |multi_file|::ScaledMultiFileCompileWorkspace;
+    artifact: [u8; ARTIFACT_CAPACITY];
+    backend: |native_driver|::AlphaNativeWorkspace;
+}
+
+public data Outcome [copy] {
+    case SyntaxRefused;
+    case CheckRefused;
+    case Incomplete;
+    case TapeCapacity(site: u64, required: u64);
+    case Complete(written: u64);
+}
+
+public machine compile(
+    source: @[u8],
+    files: @[SourceFile],
+    edges: @[ProductEdge],
+    entry: u64,
+    workspace: @mutable Workspace,
+    output: @mutable [u8]
+) -> Outcome
+    crashes? Trap {
+    let publication: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file_scaled_to_canonical_psiart_v4(
+        source,
+        files,
+        edges,
+        entry,
+        "main",
+        @mutable workspace.frontend,
+        @mutable workspace.artifact[..]
+    );
+    transition {
+        publication.status == |multi_file|::MULTI_FILE_ERR_PARSE -> Outcome::SyntaxRefused,
+        publication.status == |multi_file|::MULTI_FILE_ERR_IMPORT || publication.status == |multi_file|::MULTI_FILE_ERR_CHECK -> Outcome::CheckRefused,
+        publication.status != |multi_file|::MULTI_FILE_OK || publication.written == 0u64 || publication.written > workspace.artifact.length ->
+            Outcome::Incomplete,
+        _ -> emit(@workspace.artifact[..publication.written], @mutable workspace.backend, output)
+    }
+}
+
+public data Backend = |native_driver|::AlphaNativeWorkspace;
+
+public machine emit(
+    artifact: @[u8],
+    backend: @mutable Backend,
+    output: @mutable [u8]
+) -> Outcome
+    crashes? Trap {
+    let native: |native_driver|::AlphaNativeResult = |native_driver|::compile_psiart_v4_to_alpha(artifact, backend, output);
+    transition {
+        native.admitted && native.failed_stage == |native_driver|::STAGE_NONE && native.image_byte_length > 0u64 && native.image_byte_length <= output.length ->
+            Outcome::Complete { written: native.image_byte_length },
+        native.failed_stage == |native_driver|::STAGE_EMIT && native.status_code == |native_driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL ->
+            Outcome::TapeCapacity {
+                site: native.refusal_site,
+                required: native.required_tape_bytes
+            },
+        _ -> Outcome::Incomplete
+    }
+}
+
+// Catalog storage belongs to the source driver. Clients supply byte ranges
+// into the original request and can inspect the selected dependency.
+public machine source_file(
+    package_index: u32,
+    path_start: u64,
+    path_len: u64,
+    source_start: u64,
+    source_len: u64
+) -> SourceFile {
+    SourceFile {
+        package_index: package_index,
+        path_start: path_start,
+        path_len: path_len,
+        source_start: source_start,
+        source_len: source_len
+    }
+}
+
+public machine has_source_range(
+    file: SourceFile,
+    path_len: u64,
+    source_start: u64
+) -> bool {
+    file.path_len == path_len && file.source_start == source_start
+}
+
+public data Supplier [copy] {
+    requester_package: u32;
+    alias_start: u64;
+    alias_len: u64;
+    target_package: u32;
+}
+
+public machine product_edge(
+    requester: u32,
+    alias_start: u64,
+    alias_len: u64,
+    target: u32
+) -> ProductEdge {
+    ProductEdge {
+        requester_package: requester,
+        alias_start: alias_start,
+        alias_len: alias_len,
+        target_package: target
+    }
+}
+
+public machine supplier(
+    edge: ProductEdge
+) -> Supplier {
+    Supplier {
+        requester_package: edge.requester_package,
+        alias_start: edge.alias_start,
+        alias_len: edge.alias_len,
+        target_package: edge.target_package
+    }
+}
+
+public machine precedes(
+    first: ProductEdge,
+    second: ProductEdge
+) -> bool {
+    first.alias_start < second.alias_start
+}
