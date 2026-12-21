@@ -18,6 +18,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "providers/provider_choices" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "providers/provider_declarations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "providers/provider_requests_and_preparation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "providers/provider_settlement" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/provider-choice-inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = builder.tests.group::<|product_tests|::CompilerDriverCompileProductTests::run>();
 }
