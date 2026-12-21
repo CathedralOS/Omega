@@ -1168,6 +1168,23 @@ For `u64` slice offsets, `count <= bytes.length - start` and
 establish the bound for the slice it actually passes. Within that range,
 `index < count` proves both that `start + index` fits and that it selects
 an element. See the [remaining slice capacity cases](../../../tests/fixtures/bootstrap/compiler_cases/residual_slice_extent).
+
+Two guarded choices may select a start and a count independently, each
+defaulting to zero. The start guard must bound the start by the slice length.
+When the count is selected, its guard must bound it by the length remaining
+after that same start. Replacing the start with zero can only increase the
+remaining length. Both guards and selected values must be stable.
+
+At a call, equality between preserved fields supplies inclusive order in
+both directions. A nested result bound follows the immutable result only
+at the declared field and combined offset, with the corresponding slice
+argument. For a checked sum below a call result, the result's unconditional
+ceiling also bounds the sum. Only strict order gives one unit of headroom.
+The [call and index fixtures](../../../tests/fixtures/bootstrap/transitive_orders/standard/cases.tsv)
+cover these rules in `pr500` through `pr504`. For indexed projections, the
+checker requires the same collection, selector and field on both reads,
+and checks that each read is stable.
+
 A fixed window such as `start + 3 <= bytes.length` also covers `bytes[start + 2]`.
 An earlier failed transition guard can bound `start` for the next guard when
 its value is immutable. The lexer uses both facts to classify integer suffixes.

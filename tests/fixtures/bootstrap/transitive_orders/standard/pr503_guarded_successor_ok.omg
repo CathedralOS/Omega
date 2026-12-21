@@ -1,0 +1,23 @@
+machine length() -> u64
+    ensures result <= 8u64 {
+    8u64
+}
+
+machine read_next(index: u64) -> u64 {
+    let items: [u64; 8] = [0u64, 42u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let count: u64 = length();
+    match index < count {
+        true -> match index + 1u64 < count {
+            true -> items[index + 1u64],
+            false -> 0u64
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    match read_next(0u64) == 42u64 && read_next(7u64) == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

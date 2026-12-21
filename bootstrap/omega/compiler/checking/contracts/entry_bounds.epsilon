@@ -11220,12 +11220,19 @@ machine OmegaScalarCompiler::guarded_extent_pair(
     }
     machine rows(left: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
         transition (left.payload0 >= 0) && (right.payload0 >= 0) &&
-            (left.payload2 >= 0) && (right.payload2 >= 0) &&
-            (self.stable_predicate(state, left.payload2) == 1) &&
-            (self.stable_predicate(state, right.payload2) == 1) {
-            true -> arms(left.payload2, right.payload2,
-                self.bool_match_branch_value(left, 1), self.bool_match_branch_value(left, 0),
-                self.bool_match_branch_value(right, 1), self.bool_match_branch_value(right, 0))
+            (left.payload2 < 0) && (right.payload2 < 0) &&
+            (left.payload1 >= 0) && (right.payload1 >= 0) {
+            true -> choices(self.parser.match_arms[left.payload0], self.parser.match_arms[right.payload0],
+                left.payload1, right.payload1)
+            _ -> 0
+        }
+    }
+    machine choices(left: OmegaValueMatchArm, right: OmegaValueMatchArm, left_zero: i32, right_zero: i32) {
+        transition (left.next_arm < 0) && (right.next_arm < 0) &&
+            (left.guard < 0) && (right.guard < 0) &&
+            (self.stable_predicate(state, left.condition) == 1) &&
+            (self.stable_predicate(state, right.condition) == 1) {
+            true -> arms(left.condition, right.condition, left.value, left_zero, right.value, right_zero)
             _ -> 0
         }
     }
@@ -13010,8 +13017,16 @@ machine OmegaScalarCompiler::same_scalar_expr(@mutable self, a: i32, b: i32) -> 
     machine check_place_a() {
         transition self.value_kinds[a] {
             OmegaCheckedValueKind::Place -> check_place_b()
+            OmegaCheckedValueKind::ProjectedRead -> projected(self.value_states[a])
             _ -> check_unsigned()
         }
+    }
+    // Repeated reads of a projected element must select the same field,
+    // collection and index, and both reads must survive intervening effects.
+    machine projected(state: i32) {
+        return (state >= 0) && (self.value_states[b] == state) &&
+            (self.stable_predicate(state, a) == 1) && (self.stable_predicate(state, b) == 1) &&
+            (self.same_index_read(a, b) == 1);
     }
     machine check_unsigned() {
         transition self.same_unsigned_value(a, b) {

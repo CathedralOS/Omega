@@ -1701,7 +1701,39 @@ machine OmegaScalarCompiler::guard_expr_below_word_ceiling(
     return (self.literal_below_ceiling(expr, low, high, strict) == 1) ||
         (self.folded_const_below_ceiling(expr, low, high, strict) == 1) ||
         (self.transitive_guard_word_ceiling(expr, low, high, strict, scope, scope_truth, use_active, stable_only) == 1) ||
+        (self.call_below_word_ceiling(expr, low, high, strict) == 1) ||
         (self.match_expr_below_word_ceiling(expr, low, high, strict) == 1);
+}
+
+// For a checked sum below an immutable call result, use the callee's
+// unconditional unsigned ceiling. A strict comparison saves one unit.
+machine OmegaScalarCompiler::call_below_word_ceiling(
+    @mutable self, expression: i32, low: i32, high: i32, strict: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Call -> contract(origin, self.value_payloads[origin])
+        _ -> 0
+    }
+    machine contract(origin: i32, callee: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) &&
+            ((self.result_bound_flags[callee] & 4) != 0) {
+            true -> omega_guard_ceiling_fits(self.result_word_max_low[callee], self.result_word_max_high[callee], low, high, strict)
+            _ -> 0
+        }
+    }
+}
+
+machine omega_guard_ceiling_fits(
+    bound_low: i32, bound_high: i32, low: i32, high: i32, strict: i32
+) -> i32 {
+    transition strict {
+        0 -> omega_word_at_most(bound_low, bound_high, low, high)
+        1 -> ((bound_low != 0) || (bound_high != 0)) &&
+            (omega_word_at_most(omega_previous_limb(bound_low), omega_previous_high(bound_low, bound_high), low, high) == 1)
+        _ -> 0
+    }
 }
 
 // Fold a checked unsigned constant expression (Literal, WideLiteral, or checked
@@ -1793,15 +1825,8 @@ machine OmegaScalarCompiler::folded_const_below_ceiling(
     @mutable self, expr: i32, cap_low: i32, cap_high: i32, strict: i32
 ) -> i32 {
     transition self.fold_checked_const_word(expr, 8) {
-        OmegaWordUpper::AtMost{low, high} -> check(low, high)
+        OmegaWordUpper::AtMost{low, high} -> omega_guard_ceiling_fits(low, high, cap_low, cap_high, strict)
         _ -> 0
-    }
-    machine check(vlow: i32, vhigh: i32) {
-        transition strict {
-            0 -> omega_word_at_most(vlow, vhigh, cap_low, cap_high)
-            _ -> ((vlow != 0) || (vhigh != 0)) &&
-                (omega_word_at_most(omega_previous_limb(vlow), omega_previous_high(vlow, vhigh), cap_low, cap_high) == 1)
-        }
     }
 }
 
