@@ -60,6 +60,40 @@ enum PrivatePosixOp {
     DarwinGetdirentries64,
 }
 
+impl PrivatePosixOp {
+    const fn expected_byte_buffers(self) -> usize {
+        match self {
+            Self::DarwinPread | Self::DarwinReadlink | Self::DarwinGetdirentries64 => 1,
+            Self::Errno
+            | Self::Realpath { .. }
+            | Self::DarwinOpen { .. }
+            | Self::DarwinOpenAt
+            | Self::DarwinClose
+            | Self::DarwinDup
+            | Self::DarwinLseek
+            | Self::DarwinPwrite
+            | Self::DarwinUnlink
+            | Self::DarwinRmdir
+            | Self::DarwinUnlinkAt
+            | Self::DarwinMkdir
+            | Self::DarwinRename
+            | Self::DarwinLink
+            | Self::DarwinSymlink
+            | Self::DarwinFstat
+            | Self::DarwinFstatAt
+            | Self::DarwinChmod
+            | Self::DarwinFchmod
+            | Self::DarwinChown { .. }
+            | Self::DarwinFchown
+            | Self::DarwinFtruncate
+            | Self::DarwinFutimens
+            | Self::DarwinFsync
+            | Self::DarwinFdatasync
+            | Self::DarwinFlock => 0,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct ErrnoBacking {
     errno: Rc<Cell<i32>>,
@@ -129,6 +163,10 @@ fn i32_type() -> IntegerType {
     IntegerType::new(IntegerSign::Signed, 32).expect("i32 integer type")
 }
 
+fn i64_type() -> IntegerType {
+    IntegerType::new(IntegerSign::Signed, 64).expect("i64 integer type")
+}
+
 fn read_path(
     buffer: &[TerminalBoundaryStorageBuffer],
     argument: usize,
@@ -154,14 +192,14 @@ fn scalar_i64(
     match value {
         TerminalScalarValue::Integer {
             scalar_type,
-            value: IntegerValue::Signed(v),
-        } if ScalarType::Integer(*scalar_type) == expected => {
+            value: int_value @ IntegerValue::Signed(v),
+        } if ScalarType::Integer(*scalar_type) == expected && scalar_type.admits(*int_value) => {
             i64::try_from(*v).map_err(|_| invalid())
         }
         TerminalScalarValue::Integer {
             scalar_type,
-            value: IntegerValue::Unsigned(v),
-        } if ScalarType::Integer(*scalar_type) == expected => {
+            value: int_value @ IntegerValue::Unsigned(v),
+        } if ScalarType::Integer(*scalar_type) == expected && scalar_type.admits(*int_value) => {
             i64::try_from(*v).map_err(|_| invalid())
         }
         TerminalScalarValue::Boolean(_)
@@ -623,6 +661,13 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
             || *call.result != self.signature.result
             || call.arguments.len() != self.signature.scalar_parameters.len()
             || call.structural_arguments.len() != self.signature.structural_parameters.len()
+            || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+            || call
+                .structural_arguments
+                .iter()
+                .zip(&self.signature.structural_parameters)
+                .any(|(actual, formal)| actual.structural_type != formal.structural_type)
+            || bytes.len() != self.op.expected_byte_buffers()
             || buffers.len() != self.captured.len()
         {
             return Err(invalid());
@@ -822,6 +867,9 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
                 let [buf] = bytes else {
                     return Err(invalid());
                 };
+                if buf.argument_index() != 0 {
+                    return Err(invalid());
+                }
                 let status = private.borrow_mut().call(
                     Op::Pread64,
                     &mut [
@@ -835,14 +883,14 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
             PrivatePosixOp::DarwinPwrite => {
                 let fd = s(0)? as i32;
                 let offset = s(1)?;
-                let input = call.byte_sequence_arguments[0]
-                    .as_deref()
-                    .ok_or_else(invalid)?;
+                let [Some(input)] = call.byte_sequence_arguments else {
+                    return Err(invalid());
+                };
                 let status = private.borrow_mut().call(
                     Op::Pwrite64,
                     &mut [
                         KernelOperand::Descriptor(fd),
-                        KernelOperand::InputView(input),
+                        KernelOperand::InputView(input.as_slice()),
                         KernelOperand::Value(offset),
                     ],
                 );
@@ -946,6 +994,9 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
                 let [buf] = bytes else {
                     return Err(invalid());
                 };
+                if buf.argument_index() != 1 {
+                    return Err(invalid());
+                }
                 let status = private.borrow_mut().call(
                     Op::Readlinkat,
                     &mut [
@@ -1124,14 +1175,29 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
                 let [buf] = bytes else {
                     return Err(invalid());
                 };
+                if buf.argument_index() != 0 {
+                    return Err(invalid());
+                }
+                let [TerminalBoundaryStorageBuffer::Scalar(pos_buf)] = buffers else {
+                    return Err(invalid());
+                };
+                let i64_carrier = i64_type();
+                if pos_buf.argument_index() != 1
+                    || pos_buf.access() != StructuralAccess::MutableBorrow
+                    || !matches!(
+                        pos_buf.value(),
+                        TerminalScalarValue::Integer {
+                            scalar_type,
+                            value: int_value @ IntegerValue::Signed(_),
+                        } if scalar_type == i64_carrier && scalar_type.admits(int_value)
+                    )
+                {
+                    return Err(invalid());
+                }
                 match private.borrow_mut().getdirentries64(fd, buf.bytes_mut()) {
                     Ok((written, next_pos)) => {
-                        let [TerminalBoundaryStorageBuffer::Scalar(pos_buf)] = buffers else {
-                            return Err(invalid());
-                        };
                         pos_buf.replace(TerminalScalarValue::Integer {
-                            scalar_type: IntegerType::new(IntegerSign::Signed, 64)
-                                .expect("i64 integer type"),
+                            scalar_type: i64_carrier,
                             value: IntegerValue::Signed(i128::from(next_pos)),
                         })?;
                         result_scalar(&self.signature, i128::from(written), false)
@@ -1143,5 +1209,51 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_i64_rejects_out_of_range_values_for_narrow_carriers() {
+        let invalid = || rejection("invalid scalar");
+        let i32_carrier = i32_type();
+        let u16_carrier = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+
+        let valid_i32 = TerminalScalarValue::Integer {
+            scalar_type: i32_carrier,
+            value: IntegerValue::Signed(-42),
+        };
+        assert_eq!(
+            scalar_i64(&valid_i32, ScalarType::Integer(i32_carrier), invalid).unwrap(),
+            -42
+        );
+
+        let overflowing_i32 = TerminalScalarValue::Integer {
+            scalar_type: i32_carrier,
+            value: IntegerValue::Signed(i128::from(i32::MAX) + 1),
+        };
+        assert!(scalar_i64(&overflowing_i32, ScalarType::Integer(i32_carrier), invalid).is_err());
+
+        let overflowing_u16 = TerminalScalarValue::Integer {
+            scalar_type: u16_carrier,
+            value: IntegerValue::Unsigned(u128::from(u16::MAX) + 1),
+        };
+        assert!(scalar_i64(&overflowing_u16, ScalarType::Integer(u16_carrier), invalid).is_err());
+    }
+
+    #[test]
+    fn expected_byte_buffers_matches_mutable_byte_view_operations() {
+        assert_eq!(PrivatePosixOp::DarwinPread.expected_byte_buffers(), 1);
+        assert_eq!(PrivatePosixOp::DarwinReadlink.expected_byte_buffers(), 1);
+        assert_eq!(
+            PrivatePosixOp::DarwinGetdirentries64.expected_byte_buffers(),
+            1
+        );
+        assert_eq!(PrivatePosixOp::DarwinPwrite.expected_byte_buffers(), 0);
+        assert_eq!(PrivatePosixOp::Errno.expected_byte_buffers(), 0);
+        assert_eq!(PrivatePosixOp::DarwinClose.expected_byte_buffers(), 0);
     }
 }
