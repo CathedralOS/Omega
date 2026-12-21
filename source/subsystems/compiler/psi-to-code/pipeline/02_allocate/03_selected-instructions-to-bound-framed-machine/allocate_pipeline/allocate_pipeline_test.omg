@@ -473,6 +473,39 @@ public machine test_backedge_call_preserves_the_loop_input(
     require_ok(missing == |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN && !bufs.bound.admitted);
 }
 
+// v3 is used only on the exit path. Its liveness must pass through the
+// empty loop header, including the backedge, to the defining add.
+public machine test_liveness_through_a_loop_with_an_exit(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap {
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
+    bufs.selected.functions[0].blocks_len = 3;
+    bufs.selected.block_count = 3;
+    bufs.selected.blocks[0].instructions_len = 1;
+    bufs.selected.blocks[1] = |selected_ir|::SelectedBlockEntry { block_id: 2, instructions_start: 1, .. };
+    bufs.selected.blocks[2] = |selected_ir|::SelectedBlockEntry { block_id: 3, instructions_start: 1, instructions_len: 1, .. };
+    bufs.selected.terminators[2] = bufs.selected.terminators[0];
+    bufs.selected.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 2,
+        ..
+    };
+    bufs.selected.terminators[1] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 1,
+        taken_target_block: 2,
+        fallthrough_target_block: 3,
+        ..
+    };
+    let valid: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bound.instructions[0].destination_preg == bufs.bound.instructions[1].source_left_preg);
+    bufs.selected.functions[0].entry_block_id = 2;
+    let bypass: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    require_ok(bypass == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
+}
+
 public machine test_out_of_order_dominating_definition_and_bypassed_definition(
     bufs: @mutable AllocateTestBuffers
 )
