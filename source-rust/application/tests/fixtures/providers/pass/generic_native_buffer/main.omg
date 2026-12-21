@@ -1,0 +1,16 @@
+public boundary trait Directory {
+    machine current<const Capacity: u64>(
+        count: u32,
+        path: @mutable [u16; Capacity]
+    ) -> u32
+        requires count <= Capacity
+        reaches Directory;
+}
+
+public machine main()
+    reaches Directory {
+    mutable first: [u16; 64];
+    mutable second: [u16; 128];
+    _ = Directory::current::<64>(64, @mutable first);
+    _ = Directory::current::<128>(128, @mutable second);
+}

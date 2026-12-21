@@ -1,0 +1,16 @@
+use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "current_directory" };
+    Build::bind_native::<|app|::Directory::current>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetCurrentDirectoryW" }
+        }
+    );
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+}

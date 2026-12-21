@@ -371,6 +371,14 @@ impl DeclaredBoundaryMethod {
     }
 }
 
+/// The path names the declared method, including any overload signature.
+/// The service owner can instead be a complete trait application.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NativeMethodDeclaration {
+    signature: StateSignatureHandle,
+    path: String,
+}
+
 /// The receiver, complete method roster and commitment share one construction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundaryServiceFact {
@@ -378,7 +386,7 @@ pub struct BoundaryServiceFact {
     // surface encodes its owner only in the qualified application name.
     declaring_package: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub owner: SymbolId,
-    signatures: Vec<StateSignatureHandle>, // Parallel to `surface.methods` in declaration order.
+    methods: Vec<NativeMethodDeclaration>, // Parallel to `surface.methods` in declaration order.
     surface: Arc<ServiceSurface>,
     commitment: [u8; 32], // Non-zero `surface.declaration_commitment()`.
 }
@@ -392,7 +400,7 @@ impl BoundaryServiceFact {
         owner: SymbolId,
         definition: &syntax_trees::item::TraitDefinition,
     ) -> Result<Self, &'static str> {
-        let surface =
+        let (surface, methods) =
             service_surface_for_declaration(syntax, dense, resolved, sources, owner, definition)?;
         let commitment = surface.declaration_commitment();
         if commitment == [0; 32] {
@@ -403,7 +411,7 @@ impl BoundaryServiceFact {
             declaring_package: sources
                 .get(definition.name.source_span().source_id)
                 .and_then(|file| file.package_identity),
-            signatures: syntax.items.state_signatures(definition.machines).to_vec(),
+            methods,
             surface: Arc::new(surface),
             commitment,
         })
@@ -426,10 +434,7 @@ impl BoundaryServiceFact {
         let mut surface = self.surface.as_ref().clone();
         for (requirement, application) in applications {
             let position = self
-                .signatures
-                .iter()
-                .position(|signature| *signature == requirement.signature)
-                .filter(|_| requirement.owner == self.owner)
+                .method_index(*requirement)
                 .ok_or("native binding lost its requirement declaration")?;
             let method = surface
                 .methods
@@ -450,15 +455,17 @@ impl BoundaryServiceFact {
         })
     }
 
-    pub fn method(&self, requirement: BoundaryRequirement) -> Option<&ServiceMethod> {
+    fn method_index(&self, requirement: BoundaryRequirement) -> Option<usize> {
         if requirement.owner != self.owner {
             return None;
         }
-        let index = self
-            .signatures
+        self.methods
             .iter()
-            .position(|&signature| signature == requirement.signature)?;
-        self.surface.methods.get(index)
+            .position(|method| method.signature == requirement.signature)
+    }
+
+    pub fn method(&self, requirement: BoundaryRequirement) -> Option<&ServiceMethod> {
+        self.surface.methods.get(self.method_index(requirement)?)
     }
 
     pub fn identity(&self, requirement: BoundaryRequirement) -> Option<&str> {
@@ -474,7 +481,7 @@ fn service_surface_for_declaration(
     sources: &source_symbol_table::source_inputs::SourceMap,
     symbol: SymbolId,
     definition: &syntax_trees::item::TraitDefinition,
-) -> Result<ServiceSurface, &'static str> {
+) -> Result<(ServiceSurface, Vec<NativeMethodDeclaration>), &'static str> {
     if !definition.is_boundary {
         return Err("native service must be a boundary trait");
     }
@@ -556,7 +563,9 @@ fn service_surface_for_declaration(
     let trait_name = surface.identities.intern(surface_owner_text);
     surface.trait_name = trait_name;
     let mut content_projected_domains: Option<Vec<SymbolId>> = None;
-    for method in DeclaredBoundaryMethod::for_trait(syntax, symbol, definition)? {
+    let declared = DeclaredBoundaryMethod::for_trait(syntax, symbol, definition)?;
+    let mut methods = Vec::with_capacity(declared.len());
+    for method in declared {
         let signature = syntax.items.state_signature(method.requirement.signature);
         let domain_memberships = collect_method_domain_memberships(
             syntax,
@@ -590,6 +599,10 @@ fn service_surface_for_declaration(
         } else {
             format!("{surface_owner_text}::{name}")
         };
+        methods.push(NativeMethodDeclaration {
+            signature: method.requirement.signature,
+            path: method.requirement_name,
+        });
         let requirement_identity = surface.identities.intern(&requirement_name);
         let parameters = method.parameter_types;
         let result = method.result_type;
@@ -644,7 +657,7 @@ fn service_surface_for_declaration(
             ..Default::default()
         });
     }
-    complete_receiver(surface)
+    Ok((complete_receiver(surface)?, methods))
 }
 
 fn collect_method_domain_memberships(
@@ -1297,10 +1310,14 @@ pub fn attach_native_services(
             return Err("native requirement has competing receivers");
         }
         let service = input.service;
-        let method = service
-            .method(binding.requirement)
-            .ok_or("missing native service method")?;
+        let method_index = service
+            .method_index(binding.requirement)
+            .ok_or("missing native method declaration")?;
         let surface = &service.surface;
+        let method = surface
+            .methods
+            .get(method_index)
+            .ok_or("missing native service method")?;
         let owner_name = surface.identity_text(surface.trait_name);
         let requirement_text = surface.identity_text(method.requirement_identity);
         let boundary_id = binding.boundary;
@@ -1465,12 +1482,10 @@ pub fn attach_native_services(
                 None
             };
             if let Some((package, owner_atom)) = owner_atom {
-                let raw_path = format!("{}::{}", method.requirement_owner, method.name);
-                let method_nominal_text = compound(
-                    NameForm::Nominal,
-                    [owner_atom, atom(Label::Path, &raw_path)],
-                );
-                let declared_path = callable_declaration_path(&raw_path, requirement_text);
+                let raw_path = &service.methods[method_index].path;
+                let method_nominal_text =
+                    compound(NameForm::Nominal, [owner_atom, atom(Label::Path, raw_path)]);
+                let declared_path = callable_declaration_path(raw_path, requirement_text);
                 let template_semantic_text = match package {
                     Some(package) => package_declaration_identity(package, &declared_path),
                     None => format!("toolchain::{declared_path}"),
