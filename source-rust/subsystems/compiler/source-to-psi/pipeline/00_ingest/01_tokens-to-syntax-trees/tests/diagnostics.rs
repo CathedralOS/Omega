@@ -320,6 +320,10 @@ fn plain_boolean_reports_storage_choices_at_the_type() {
         "data Flags { values: [bool; 4]; }",
         "data Container { value: Box<bool>; }",
         "domain bool::Active requires self;",
+        "machine f() { take::<bool>(true); }",
+        "machine f() { take::<[bool; 1]>([true]); }",
+        "machine f() { let flag: bool = false; }",
+        "machine f() { let flag: bool8 = true as bool; }",
     ] {
         assert_parse_refusal(source, ParseRefusalKind::RetiredSyntax, "bool");
         assert_eq!(

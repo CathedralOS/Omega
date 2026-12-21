@@ -300,7 +300,8 @@ fn malformed_source_reports_the_parse_error_without_writing() {
     std::fs::create_dir_all(&directory).unwrap();
     let file = directory.join("broken.omg");
     for source in [
-        b"const BROKEN: u32 =;\n".as_slice(),
+        b"machine flag() -> bool { true }".as_slice(),
+        b"const BROKEN: u32 =;\n",
         b"const BROKEN: u32 = ;\n",
         b"\xff",
     ] {

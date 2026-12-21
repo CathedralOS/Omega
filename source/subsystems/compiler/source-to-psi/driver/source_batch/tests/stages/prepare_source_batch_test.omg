@@ -334,7 +334,7 @@ public machine test_measure_fields_follow_their_source_page()
         |side|::KIND_FIELD
     );
     check(field != 0 && output[0].member_fields[1] == field);
-    check(output[0].expr_types[1] == |types|::TYPE_U64 && output[1].expr_types[0] == |types|::TYPE_BOOL);
+    check(output[0].expr_types[1] == |types|::TYPE_U64 && output[1].expr_types[0] == |types|::find_boolean(@typed.pool, 8));
     check(output[1].member_fields[1] == 0 && typed.member_fields[1] == 0);
     |type_batch|::load_page(@output[0], @mutable typed);
     check(typed.member_fields[1] == field);
@@ -534,7 +534,7 @@ public machine test_ranking_expressions_follow_their_machine_and_page()
         |side|::KIND_FIELD
     );
     check(field != 0 && output[0].member_fields[1] == field);
-    check(output[0].expr_types[1] == |types|::TYPE_U64 && output[1].expr_types[0] == |types|::TYPE_BOOL);
+    check(output[0].expr_types[1] == |types|::TYPE_U64 && output[1].expr_types[0] == |types|::find_boolean(@typed.pool, 8));
     let walk: u64 = bindings[0].root_syms[0] as u64;
     let rank: u32 = bindings[1].root_syms[1];
     let child: u64 = |side|::find_child_by_name_and_kind(@symbols, rank, |side|::lookup_name_id(@symbols.names, "child"), |side|::KIND_STATE) as u64;

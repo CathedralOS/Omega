@@ -394,7 +394,7 @@ public machine test_nested_constructors_use_the_declared_field_type()
     constructor_fixture(
         "use a.omg as src; machine rule() -> |src|::Rule { |src|::Rule { field: |src|::Optional::None } }public data Optional<T> { case Some(value: T); case None; } public data Rule { field: Optional<u64>; }",
         96,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+        ConstructorResult::CaseValue { byte_boolean: false }
     );
     constructor_fixture(
         "use a.omg as src; machine rule() -> |src|::Rule { |src|::Rule { field: |src|::Optional::<bool8>::None {} } }public data Optional<T> { case Some(value: T); case None; } public data Rule { field: Optional<u64>; }",
@@ -424,27 +424,27 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::None }public data Optional<T> { case Some(value: T); case None; }",
         82,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+        ConstructorResult::CaseValue { byte_boolean: false }
     );
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<bool8> { |src|::Optional::None }public data Optional<T> { case Some(value: T); case None; }",
         84,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_BOOL }
+        ConstructorResult::CaseValue { byte_boolean: true }
     );
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { let z: |src|::Optional<u64> = |src|::Optional::None; z }public data Optional<T> { case Some(value: T); case None; }",
         115,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+        ConstructorResult::CaseValue { byte_boolean: false }
     );
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::None {} }public data Optional<T> { case Some(value: T); case None; }",
         85,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+        ConstructorResult::CaseValue { byte_boolean: false }
     );
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { mutable x: |src|::Optional<u64> = |src|::Optional::None; x = |src|::Optional::None; x }public data Optional<T> { case Some(value: T); case None; }",
         146,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+        ConstructorResult::CaseValue { byte_boolean: false }
     );
     constructor_fixture(
         "use a.omg as src; public data Optional<T> { case Some(value: T); case None; } machine read() -> Optional<u64> { Optional::<bool8>::None {} }public data Optional<T> { case Some(value: T); case None; }",
@@ -479,7 +479,7 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
     constructor_fixture(
         "use a.omg as src; machine read(flag: bool8) -> |src|::Optional<u64> { match flag { true -> |src|::Optional::None, false -> |src|::Optional::Some { value: 1 } } }public data Optional<T> { case Some(value: T); case None; }",
         161,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+        ConstructorResult::CaseValue { byte_boolean: false }
     );
 }
 
@@ -579,22 +579,22 @@ public machine test_applied_imported_cases_keep_the_selected_owner_and_arguments
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<u64>::None {} }public data Optional<T> { case Some(value: T); case None; }",
         92,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+        ConstructorResult::CaseValue { byte_boolean: false }
     );
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { | src | :: Optional :: <u64> :: None {} }public data Optional<T> { case Some(value: T); case None; }",
         100,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+        ConstructorResult::CaseValue { byte_boolean: false }
     );
     constructor_fixture(
         "use a.omg as src; data Optional<T> { case None; } machine read() -> |src|::Optional<u64> { |src|::Optional::<u64>::None {} }public data Optional<T> { case Some(value: T); case None; }",
         124,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+        ConstructorResult::CaseValue { byte_boolean: false }
     );
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<u64>::None {} }data Optional<T> { case Some(value: T); case None; }",
         92,
-        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+        ConstructorResult::CaseValue { byte_boolean: false }
     );
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<bool8>::None {} }public data Optional<T> { case Some(value: T); case None; }",
@@ -921,7 +921,7 @@ data ConstructorResult [copy] {
     case Width;
     case Inferred;
     case Records;
-    case CaseValue(argument: u32);
+    case CaseValue(byte_boolean: bool8);
     case Payload;
     case Mismatch;
     case Arity;
@@ -1087,7 +1087,12 @@ machine constructor_fixture(
                     let index: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
                     check(index < typed.pool.args.length && typed.pool.args[index] == output[0].expr_types[0]);
                 },
-                ConstructorResult::CaseValue { argument } -> {
+                ConstructorResult::CaseValue { byte_boolean } -> {
+                    let argument: u32 = match byte_boolean {
+                        true -> |types|::find_boolean(@typed.pool, 8),
+                        false -> |types|::TYPE_U64
+                    };
+                    check(argument != 0);
                     check(result in |type_batch|::ModuleResult::Complete);
                     let owner: u32 = bindings[0].root_syms[0];
                     let empty_case: u32 = |side|::find_child_by_name_and_kind(

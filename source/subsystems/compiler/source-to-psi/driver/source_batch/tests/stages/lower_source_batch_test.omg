@@ -597,7 +597,7 @@ public machine test_record_defaults_follow_the_declaring_page()
     mutable program: |ir|::LoweredProgram;
     check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
     check(program.machine_count == 1 && program.field_count == 2 && program.arg_count == 0);
-    check(program.fields[0].type_id == |types|::TYPE_I32 && program.fields[1].type_id == |types|::TYPE_BOOL);
+    check(program.fields[0].type_id == |types|::TYPE_I32 && program.fields[1].type_id == |types|::find_boolean(@pair.typed.pool, 8));
     check(program.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL && program.insts[0].arg_a == 0 && program.insts[0].arg_b == 0);
     check(program.insts[1].op == |ir|::OP_STORE_LOCAL && program.insts[1].arg_b == 1);
     mutable checked: |verdict|::CheckedProgramVerdict;
@@ -746,7 +746,7 @@ public machine test_record_fields_keep_their_page_owner()
         |ir|::SourceRecord::Fields { first as offset, count } -> check(offset == 2 && count == 1),
         _ -> check(false)
     };
-    check(program.fields[0].type_id == |types|::TYPE_U64 && program.fields[1].type_id == |types|::TYPE_BOOL && program.fields[2].type_id == |types|::TYPE_U8);
+    check(program.fields[0].type_id == |types|::TYPE_U64 && program.fields[1].type_id == |types|::find_boolean(@pair.typed.pool, 8) && program.fields[2].type_id == |types|::TYPE_U8);
     check(program.fields[0].symbol != program.fields[2].symbol);
     let symbol: u64 = program.fields[1].symbol as u64;
     check(symbol > 0 && symbol <= pair.prepared.sym_field_offset.length);
@@ -1112,7 +1112,7 @@ public machine test_structured_call_operands()
     ) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.prepared.specs.type_args[0] != 0 && work.prepared.specs.structured_types[0] == 0);
     check(work.prepared.specs.type_args[1] == 0 && work.prepared.specs.structured_types[1] == work.lowered.machines[1].return_type);
-    check(work.lowered.locals[0].type_id == |types|::TYPE_BOOL && work.lowered.locals[1].type_id == work.lowered.machines[1].return_type);
+    check(work.lowered.locals[0].type_id == |types|::find_boolean(@work.typed.pool, 8) && work.lowered.locals[1].type_id == work.lowered.machines[1].return_type);
 
     machine exercise(
         source: @[u8],
@@ -1260,10 +1260,10 @@ public machine test_closed_calls_share_one_body_per_argument_list()
     let boolean: |ir|::LoweredMachine = work.lowered.machines[0];
     let unsigned: |ir|::LoweredMachine = work.lowered.machines[1];
     check(boolean.sym_id != 0 && boolean.sym_id == unsigned.sym_id && boolean.spec_id != unsigned.spec_id);
-    check(boolean.return_type == |types|::TYPE_BOOL && unsigned.return_type == |types|::TYPE_U64);
-    check(work.lowered.locals[0].type_id == |types|::TYPE_BOOL && work.lowered.locals[1].type_id == |types|::TYPE_U64);
-    check(work.lowered.insts[0].op == |ir|::OP_PARAM && work.lowered.insts[0].type_id == |types|::TYPE_BOOL);
-    check(work.lowered.insts[1].op == |ir|::OP_LOAD_LOCAL && work.lowered.insts[1].type_id == |types|::TYPE_BOOL && work.lowered.insts[1].arg_a == 1);
+    check(boolean.return_type == |types|::find_boolean(@work.typed.pool, 8) && unsigned.return_type == |types|::TYPE_U64);
+    check(work.lowered.locals[0].type_id == |types|::find_boolean(@work.typed.pool, 8) && work.lowered.locals[1].type_id == |types|::TYPE_U64);
+    check(work.lowered.insts[0].op == |ir|::OP_PARAM && work.lowered.insts[0].type_id == |types|::find_boolean(@work.typed.pool, 8));
+    check(work.lowered.insts[1].op == |ir|::OP_LOAD_LOCAL && work.lowered.insts[1].type_id == |types|::find_boolean(@work.typed.pool, 8) && work.lowered.insts[1].arg_a == 1);
     check(work.lowered.insts[2].op == |ir|::OP_PARAM && work.lowered.insts[2].type_id == |types|::TYPE_U64);
     check(work.lowered.insts[3].op == |ir|::OP_LOAD_LOCAL && work.lowered.insts[3].type_id == |types|::TYPE_U64 && work.lowered.insts[3].arg_a == 2);
     check(work.lowered.insts[5].op == |ir|::OP_CALL && work.lowered.insts[5].arg_a == boolean.spec_id);
@@ -1302,7 +1302,7 @@ public machine test_specialization_follows_parameter_order_into_locals()
     mutable work: |envelope|::Stage06Workspace;
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.lowered.machine_count == 2 && work.lowered.local_count == 3);
-    check(work.lowered.locals[0].type_id == |types|::TYPE_BOOL && work.lowered.locals[1].type_id == |types|::TYPE_U64);
+    check(work.lowered.locals[0].type_id == |types|::find_boolean(@work.typed.pool, 8) && work.lowered.locals[1].type_id == |types|::TYPE_U64);
     check(!work.lowered.locals[2].is_param && work.lowered.locals[2].type_id == |types|::TYPE_U64);
     check(work.lowered.machines[0].return_type == |types|::TYPE_U64);
     check(|envelope|::parse_through_check_text(
@@ -1323,7 +1323,7 @@ public machine test_closed_call_into_another_page()
     check(lower_pair(source, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
     check(program.machine_count == 2 && program.local_count == 1 && program.inst_count == 4);
     check(program.insts[1].op == |ir|::OP_CALL && program.insts[1].arg_a == program.machines[1].spec_id);
-    check(program.locals[0].type_id == |types|::TYPE_BOOL && program.machines[1].return_type == |types|::TYPE_BOOL);
+    check(program.locals[0].type_id == |types|::find_boolean(@pair.typed.pool, 8) && program.machines[1].return_type == |types|::find_boolean(@pair.typed.pool, 8));
     mutable checked: |verdict|::CheckedProgramVerdict;
     |checking|::check_lowered_program(@program, @mutable checked);
     check(|checking|::is_admitted(@checked) && checked.checked_machine_count == 2);
@@ -1968,12 +1968,12 @@ public machine test_forwarded_call_uses_the_current_specialization()
     let boolean: |ir|::LoweredMachine = work.lowered.machines[0];
     let unsigned: |ir|::LoweredMachine = work.lowered.machines[1];
     check(boolean.sym_id == unsigned.sym_id && boolean.spec_id != unsigned.spec_id);
-    check(boolean.return_type == |types|::TYPE_BOOL && unsigned.return_type == |types|::TYPE_U64);
+    check(boolean.return_type == |types|::find_boolean(@work.typed.pool, 8) && unsigned.return_type == |types|::TYPE_U64);
     let a: |ir|::LoweredMachine = work.lowered.machines[2];
     let b: |ir|::LoweredMachine = work.lowered.machines[3];
     check(a.sym_id == b.sym_id && a.sym_id != boolean.sym_id && a.spec_id != b.spec_id);
     check(a.return_type == boolean.return_type && b.return_type == unsigned.return_type);
-    check(work.lowered.insts[6].op == |ir|::OP_CALL && work.lowered.insts[6].arg_a == boolean.spec_id && work.lowered.insts[6].type_id == |types|::TYPE_BOOL);
+    check(work.lowered.insts[6].op == |ir|::OP_CALL && work.lowered.insts[6].arg_a == boolean.spec_id && work.lowered.insts[6].type_id == |types|::find_boolean(@work.typed.pool, 8));
     check(work.lowered.insts[9].op == |ir|::OP_CALL && work.lowered.insts[9].arg_a == unsigned.spec_id && work.lowered.insts[9].type_id == |types|::TYPE_U64);
     check(work.lowered.insts[11].op == |ir|::OP_CALL && work.lowered.insts[11].arg_a == a.spec_id);
     check(work.lowered.insts[13].op == |ir|::OP_CALL && work.lowered.insts[13].arg_a == b.spec_id);
@@ -1982,17 +1982,17 @@ public machine test_forwarded_call_uses_the_current_specialization()
 public machine test_direct_call_inference_reuses_the_explicit_specialization()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "machine take<T, U>(v: T, extra: U) -> U { extra } machine run() -> u64 { take::<bool8>(true, 4u64) } machine other() -> u64 { take(false, 5u64) } machine complete() -> u64 { take::<bool8, u64>(true, 6u64) }";
+    let source: @[u8] = "machine take<T, U>(v: T, extra: U) -> U { extra } machine run() -> u64 { take::<bool8>(true, 4u64) } machine other(flag: bool8) -> u64 { take(flag, 5u64) } machine complete() -> u64 { take::<bool8, u64>(true, 6u64) }";
     mutable work: |envelope|::Stage06Workspace;
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.prepared.specs.count == 4 && work.prepared.specs.type_args_count == 2);
-    check(work.lowered.machine_count == 4 && work.verdict.checked_machine_count == 4 && work.lowered.inst_count == 12);
+    check(work.lowered.machine_count == 4 && work.verdict.checked_machine_count == 4 && work.lowered.inst_count == 13);
     let target: |ir|::LoweredMachine = work.lowered.machines[0];
     check(target.return_type == |types|::TYPE_U64 && target.spec_id > 0);
-    check(work.lowered.locals[0].type_id == |types|::TYPE_BOOL && work.lowered.locals[1].type_id == |types|::TYPE_U64);
+    check(work.lowered.locals[0].type_id == |types|::find_boolean(@work.typed.pool, 8) && work.lowered.locals[1].type_id == |types|::TYPE_U64);
     check(work.lowered.insts[5].op == |ir|::OP_CALL && work.lowered.insts[5].arg_a == target.spec_id);
-    check(work.lowered.insts[8].op == |ir|::OP_CALL && work.lowered.insts[8].arg_a == target.spec_id);
-    check(work.lowered.insts[11].op == |ir|::OP_CALL && work.lowered.insts[11].arg_a == target.spec_id);
+    check(work.lowered.insts[9].op == |ir|::OP_CALL && work.lowered.insts[9].arg_a == target.spec_id);
+    check(work.lowered.insts[12].op == |ir|::OP_CALL && work.lowered.insts[12].arg_a == target.spec_id);
     check(|envelope|::parse_through_check_text(
         "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool8>(3u64, 4u64); }",
         @mutable work
@@ -2305,7 +2305,7 @@ public machine test_named_scalar_aliases_establish_the_declared_zero()
     check_zero(@work.lowered, |ir|::OP_CONST_INT, |types|::TYPE_I32);
     let flag: @[u8] = "data Flag = bool8; machine read() -> bool8 { mutable x: Flag; x }";
     check(|envelope|::parse_through_check_text(flag, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    check_zero(@work.lowered, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL);
+    check_zero(@work.lowered, |ir|::OP_CONST_BOOL, |types|::find_boolean(@work.typed.pool, 8));
 
     machine check_zero(
         program: @|ir|::LoweredProgram,

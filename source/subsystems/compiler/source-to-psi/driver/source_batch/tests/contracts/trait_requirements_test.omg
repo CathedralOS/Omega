@@ -36,9 +36,9 @@ public machine test_requirement_signatures_keep_their_declaring_scope()
     check(|side|::is_ok(@resolved));
     |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
     check(|types|::is_ok(@typed));
-    requirement(@resolved, @typed, "Reader", 0, |types|::TYPE_U32, |types|::TYPE_BOOL, true);
+    requirement(@resolved, @typed, "Reader", 0, |types|::TYPE_U32, |types|::find_boolean(@typed.pool, 8), true);
     requirement(@resolved, @typed, "Reader", 1, |types|::TYPE_U64, |types|::TYPE_U32, true);
-    requirement(@resolved, @typed, "Other", 2, |types|::TYPE_BOOL, |types|::TYPE_U64, false);
+    requirement(@resolved, @typed, "Other", 2, |types|::find_boolean(@typed.pool, 8), |types|::TYPE_U64, false);
     requirement(@resolved, @typed, "Checked", 3, |types|::TYPE_U64, |types|::TYPE_U64, true);
     check(|side|::lookup_lexical(@resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, "x"), |side|::NS_VALUE) == 0);
     invalid("trait Broken { machine read(x: Missing); }", |side|::REFUSAL_UNDECLARED_TYPE);

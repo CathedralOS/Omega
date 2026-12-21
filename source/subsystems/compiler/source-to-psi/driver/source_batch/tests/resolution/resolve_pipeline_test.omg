@@ -208,7 +208,7 @@ public machine test_case_membership_requires_the_selected_owner_and_no_indices()
     };
     let applied: @[u8] = "data A<T> { case One(value: T); case Two; } machine f(x: A<u8>) -> bool8 { x in A::One }";
     require_ok(|envelope|::parse_resolve_and_type_text(applied, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    require_ok(workspace.typed.expr_types[1] == |envelope|::STAGE03_TYPE_BOOL);
+    require_ok(workspace.typed.expr_types[1] == |types|::find_boolean(@workspace.typed.pool, 8));
 }
 
 public machine test_case_membership_checks_the_tag_without_constructing_payload()
@@ -220,7 +220,7 @@ public machine test_case_membership_checks_the_tag_without_constructing_payload(
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 3);
     require_ok(workspace.lowered.insts[0].op == |lpir|::OP_PARAM && workspace.lowered.insts[1].op == |lpir|::OP_LOAD_LOCAL);
     let test: |lpir|::LoweredInst = workspace.lowered.insts[2];
-    require_ok(test.op == |lpir|::OP_CASE_TEST && test.type_id == |envelope|::STAGE03_TYPE_BOOL);
+    require_ok(test.op == |lpir|::OP_CASE_TEST && test.type_id == |types|::find_boolean(@workspace.typed.pool, 8));
     require_ok(test.arg_a == 2 && test.arg_b == 0 && test.imm_u64 == (workspace.resolved.expr_syms[1] as u64));
     require_ok(workspace.lowered.arg_count == 0);
 

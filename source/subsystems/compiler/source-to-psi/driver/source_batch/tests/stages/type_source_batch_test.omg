@@ -95,7 +95,7 @@ public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
     // Expression slot zero is a parameter read on one page and the
     // reserved result of pick on the other.
     let bytes: @[u8] = "machine passthrough(builder: bool8) -> bool8 { builder }machine pick() -> u64 ensures result < 69u64 { 68u64 }";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 54), file(1, 54, 54)];
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 56), file(1, 56, 54)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
@@ -123,7 +123,7 @@ public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
         @mutable typed,
         @mutable output[..]
     ) in |type_batch|::ModuleResult::Complete);
-    check(output[0].expr_types[0] == |types|::TYPE_BOOL && output[1].expr_types[0] == |types|::TYPE_U64);
+    check(output[0].expr_types[0] == |types|::find_boolean(@typed.pool, 8) && output[1].expr_types[0] == |types|::TYPE_U64);
     check(symbols.result_owner[0] == owner && symbols.scalar_guarantee_owner[0] == owner);
 }
 

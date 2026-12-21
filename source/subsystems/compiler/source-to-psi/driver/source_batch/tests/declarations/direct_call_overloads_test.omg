@@ -56,7 +56,7 @@ machine calls(
                     selected <= |symbols|::MAX_SYMBOLS -> {
                         let declaration: u32 = workspace.resolved.symbol_decl_index[selected - 1];
                         let result_type: u32 = workspace.typed.expr_types[slot];
-                        check((result_type == |types|::TYPE_U8 && declaration == byte_index) || (result_type == |types|::TYPE_BOOL && declaration == bool_index));
+                        check((result_type == |types|::TYPE_U8 && declaration == byte_index) || (result_type == |types|::find_boolean(@workspace.typed.pool, 8) && declaration == bool_index));
                         let spec: u64 = |prepared|::machine_spec(workspace.prepared.calls[slot]) as u64;
                         match spec > 0 && spec <= |prepared|::MAX_SPECS {
                             true -> check((workspace.prepared.specs.template_sym[spec - 1] as u64) == selected),
@@ -800,7 +800,7 @@ public machine test_boundary_arguments_use_the_applied_signature()
     let count: u64 = workspace.lowered.inst_count as u64;
     check(count > 0 && count <= workspace.lowered.insts.length);
     let call: |lowered|::LoweredInst = workspace.lowered.insts[count - 1];
-    check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == 2 && call.type_id == |types|::TYPE_BOOL);
+    check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == 2 && call.type_id == |types|::find_boolean(@workspace.typed.pool, 8));
     refused(
         "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine flag(x: u64) -> bool8 { Reader::<bool8>::read(x) }",
         |types|::TYPE_REFUSAL_TYPE_MISMATCH
