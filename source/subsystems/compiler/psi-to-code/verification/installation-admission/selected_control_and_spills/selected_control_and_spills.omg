@@ -563,14 +563,23 @@ public machine build_control_graph(
                                     out
                                 },
                                 _ -> {
-                                    let rmask: u64 = compute_reachable_mask(blocks, block_count, block_count, bit_for_block(entry_block));
-                                    init_dominators_loop(@mutable out.dominators[..], block_count, entry_block, rmask, 0);
-                                    compute_dominators_loop(blocks, block_count, entry_block, rmask, @mutable out.dominators[..], block_count);
-                                    out.status = SCS_OK;
-                                    out.block_count = block_count;
-                                    out.pos_count = pos_count;
-                                    out.reachable_mask = rmask;
-                                    out
+                                    let prc: u64 = validate_positions_blocks(@out.positions[..], pos_count, block_count, 0u64);
+                                    match prc != SCS_OK {
+                                        true -> {
+                                            out.status = prc;
+                                            out
+                                        },
+                                        _ -> {
+                                            let rmask: u64 = compute_reachable_mask(blocks, block_count, block_count, bit_for_block(entry_block));
+                                            init_dominators_loop(@mutable out.dominators[..], block_count, entry_block, rmask, 0);
+                                            compute_dominators_loop(blocks, block_count, entry_block, rmask, @mutable out.dominators[..], block_count);
+                                            out.status = SCS_OK;
+                                            out.block_count = block_count;
+                                            out.pos_count = pos_count;
+                                            out.reachable_mask = rmask;
+                                            out
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -669,31 +678,36 @@ public machine graph_precedes_slice(
         _ ->
             match !is_positions_sorted(positions, pos_count, 0u64) {
                 true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0u64 },
-                _ -> {
-                    let b_n: u64 = dom_tin.length;
-                    let ai: u64 = binary_search_pos(positions, 0u64, pos_count, first_id);
-                    let bi: u64 = binary_search_pos(positions, 0u64, pos_count, last_id);
-                    match ai >= pos_count || bi >= pos_count {
-                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
+                _ ->
+                    match has_dup_pos(positions, pos_count, 0u64) {
+                        true -> PrecedesResult { status: ERR_DUPLICATE_INSTR_ID, value: 0u64 },
                         _ -> {
-                            let a: InstrPos = positions[ai];
-                            let b: InstrPos = positions[bi];
-                            match a.block_idx < b_n && b.block_idx < b_n {
-                                false -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
-                                true -> {
-                                    let both_reach: bool8 = dom_tin[a.block_idx] != 0u64 && dom_tin[b.block_idx] != 0u64;
-                                    match !both_reach {
-                                        true -> PrecedesResult { status: SCS_OK, value: 0u64 },
-                                        _ -> {
-                                            let prec: bool8 = match a.block_idx == b.block_idx {
-                                                true -> a.pos_idx < b.pos_idx,
-                                                _ -> control_euler_dominates(dom_tin, dom_tout, a.block_idx, b.block_idx)
-                                            };
-                                            PrecedesResult {
-                                                status: SCS_OK,
-                                                value: match prec {
-                                                    true -> 1u64,
-                                                    _ -> 0u64
+                            let b_n: u64 = dom_tin.length;
+                            let ai: u64 = binary_search_pos(positions, 0u64, pos_count, first_id);
+                            let bi: u64 = binary_search_pos(positions, 0u64, pos_count, last_id);
+                            match ai >= pos_count || bi >= pos_count {
+                                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
+                                _ -> {
+                                    let a: InstrPos = positions[ai];
+                                    let b: InstrPos = positions[bi];
+                                    match a.block_idx < b_n && b.block_idx < b_n {
+                                        false -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
+                                        true -> {
+                                            let both_reach: bool8 = dom_tin[a.block_idx] != 0u64 && dom_tin[b.block_idx] != 0u64;
+                                            match !both_reach {
+                                                true -> PrecedesResult { status: SCS_OK, value: 0u64 },
+                                                _ -> {
+                                                    let prec: bool8 = match a.block_idx == b.block_idx {
+                                                        true -> a.pos_idx < b.pos_idx,
+                                                        _ -> control_euler_dominates(dom_tin, dom_tout, a.block_idx, b.block_idx)
+                                                    };
+                                                    PrecedesResult {
+                                                        status: SCS_OK,
+                                                        value: match prec {
+                                                            true -> 1u64,
+                                                            _ -> 0u64
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -702,7 +716,6 @@ public machine graph_precedes_slice(
                             }
                         }
                     }
-                }
             }
     }
 }
@@ -722,33 +735,37 @@ public machine graph_block_dominates_slice(
         _ ->
             match !is_positions_sorted(positions, pos_count, 0u64) {
                 true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0u64 },
-                _ -> {
-                    let b_n: u64 = dom_tin.length;
-                    let idx: u64 = binary_search_pos(positions, 0u64, pos_count, instr_id);
-                    match idx >= pos_count {
-                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
+                _ ->
+                    match has_dup_pos(positions, pos_count, 0u64) {
+                        true -> PrecedesResult { status: ERR_DUPLICATE_INSTR_ID, value: 0u64 },
                         _ -> {
-                            let dst: u64 = positions[idx].block_idx;
-                            match dst >= b_n {
+                            let b_n: u64 = dom_tin.length;
+                            let idx: u64 = binary_search_pos(positions, 0u64, pos_count, instr_id);
+                            match idx >= pos_count {
                                 true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
-                                _ ->
-                                    match block_id >= b_n {
-                                        true -> PrecedesResult { status: SCS_OK, value: 0u64 },
-                                        _ -> {
-                                            let ok: bool8 = control_euler_dominates(dom_tin, dom_tout, block_id, dst);
-                                            PrecedesResult {
-                                                status: SCS_OK,
-                                                value: match ok {
-                                                    true -> 1u64,
-                                                    _ -> 0u64
+                                _ -> {
+                                    let dst: u64 = positions[idx].block_idx;
+                                    match dst >= b_n {
+                                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
+                                        _ ->
+                                            match block_id >= b_n {
+                                                true -> PrecedesResult { status: SCS_OK, value: 0u64 },
+                                                _ -> {
+                                                    let ok: bool8 = control_euler_dominates(dom_tin, dom_tout, block_id, dst);
+                                                    PrecedesResult {
+                                                        status: SCS_OK,
+                                                        value: match ok {
+                                                            true -> 1u64,
+                                                            _ -> 0u64
+                                                        }
+                                                    }
                                                 }
                                             }
-                                        }
                                     }
+                                }
                             }
                         }
                     }
-                }
             }
     }
 }
@@ -766,32 +783,37 @@ public machine graph_precedes(
                 _ ->
                     match !is_positions_sorted(@graph.positions[..], graph.pos_count, 0) {
                         true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0 },
-                        _ -> {
-                            let p_n: u64 = graph.pos_count;
-                            let b_n: u64 = graph.block_count;
-                            let ai: u64 = binary_search_pos(@graph.positions[..], 0, p_n, first_id);
-                            let bi: u64 = binary_search_pos(@graph.positions[..], 0, p_n, last_id);
-                            match ai >= p_n || bi >= p_n {
-                                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                        _ ->
+                            match has_dup_pos(@graph.positions[..], graph.pos_count, 0) {
+                                true -> PrecedesResult { status: ERR_DUPLICATE_INSTR_ID, value: 0 },
                                 _ -> {
-                                    let a: InstrPos = graph.positions[ai];
-                                    let b: InstrPos = graph.positions[bi];
-                                    match a.block_idx < b_n && b.block_idx < b_n {
-                                        false -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
-                                        true -> {
-                                            let both_reach: bool8 = (graph.reachable_mask & bit_for_block(a.block_idx)) != 0 && (graph.reachable_mask & bit_for_block(b.block_idx)) != 0;
-                                            match !both_reach {
-                                                true -> PrecedesResult { status: SCS_OK, value: 0 },
-                                                _ -> {
-                                                    let prec: bool8 = match a.block_idx == b.block_idx {
-                                                        true -> a.pos_idx < b.pos_idx,
-                                                        _ -> (graph.dominators[b.block_idx] & bit_for_block(a.block_idx)) != 0
-                                                    };
-                                                    PrecedesResult {
-                                                        status: SCS_OK,
-                                                        value: match prec {
-                                                            true -> 1,
-                                                            _ -> 0
+                                    let p_n: u64 = graph.pos_count;
+                                    let b_n: u64 = graph.block_count;
+                                    let ai: u64 = binary_search_pos(@graph.positions[..], 0, p_n, first_id);
+                                    let bi: u64 = binary_search_pos(@graph.positions[..], 0, p_n, last_id);
+                                    match ai >= p_n || bi >= p_n {
+                                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                                        _ -> {
+                                            let a: InstrPos = graph.positions[ai];
+                                            let b: InstrPos = graph.positions[bi];
+                                            match a.block_idx < b_n && b.block_idx < b_n {
+                                                false -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                                                true -> {
+                                                    let both_reach: bool8 = (graph.reachable_mask & bit_for_block(a.block_idx)) != 0 && (graph.reachable_mask & bit_for_block(b.block_idx)) != 0;
+                                                    match !both_reach {
+                                                        true -> PrecedesResult { status: SCS_OK, value: 0 },
+                                                        _ -> {
+                                                            let prec: bool8 = match a.block_idx == b.block_idx {
+                                                                true -> a.pos_idx < b.pos_idx,
+                                                                _ -> (graph.dominators[b.block_idx] & bit_for_block(a.block_idx)) != 0
+                                                            };
+                                                            PrecedesResult {
+                                                                status: SCS_OK,
+                                                                value: match prec {
+                                                                    true -> 1,
+                                                                    _ -> 0
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -800,7 +822,6 @@ public machine graph_precedes(
                                     }
                                 }
                             }
-                        }
                     }
             }
     }
@@ -819,35 +840,39 @@ public machine graph_block_dominates(
                 _ ->
                     match !is_positions_sorted(@graph.positions[..], graph.pos_count, 0) {
                         true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0 },
-                        _ -> {
-                            let p_n: u64 = graph.pos_count;
-                            let b_n: u64 = graph.block_count;
-                            let idx: u64 = binary_search_pos(@graph.positions[..], 0, p_n, instr_id);
-                            match idx >= p_n {
-                                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                        _ ->
+                            match has_dup_pos(@graph.positions[..], graph.pos_count, 0) {
+                                true -> PrecedesResult { status: ERR_DUPLICATE_INSTR_ID, value: 0 },
                                 _ -> {
-                                    let dst: u64 = graph.positions[idx].block_idx;
-                                    match dst >= b_n {
+                                    let p_n: u64 = graph.pos_count;
+                                    let b_n: u64 = graph.block_count;
+                                    let idx: u64 = binary_search_pos(@graph.positions[..], 0, p_n, instr_id);
+                                    match idx >= p_n {
                                         true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
-                                        _ ->
-                                            match block_id >= b_n {
-                                                true -> PrecedesResult { status: SCS_OK, value: 0 },
-                                                _ -> {
-                                                    let ok: bool8 = (graph.reachable_mask & bit_for_block(block_id)) != 0 && (graph.reachable_mask & bit_for_block(dst)) != 0
-                                                        && (graph.dominators[dst] & bit_for_block(block_id)) != 0;
-                                                    PrecedesResult {
-                                                        status: SCS_OK,
-                                                        value: match ok {
-                                                            true -> 1,
-                                                            _ -> 0
+                                        _ -> {
+                                            let dst: u64 = graph.positions[idx].block_idx;
+                                            match dst >= b_n {
+                                                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                                                _ ->
+                                                    match block_id >= b_n {
+                                                        true -> PrecedesResult { status: SCS_OK, value: 0 },
+                                                        _ -> {
+                                                            let ok: bool8 = (graph.reachable_mask & bit_for_block(block_id)) != 0 && (graph.reachable_mask & bit_for_block(dst)) != 0
+                                                                && (graph.dominators[dst] & bit_for_block(block_id)) != 0;
+                                                            PrecedesResult {
+                                                                status: SCS_OK,
+                                                                value: match ok {
+                                                                    true -> 1,
+                                                                    _ -> 0
+                                                                }
+                                                            }
                                                         }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
             }
     }
@@ -861,7 +886,9 @@ public machine writer_merge(
     cur: SpillWriter,
     incoming: SpillWriter
 ) -> SpillWriter {
-    match cur.tag > WRITER_DIFFERENT || incoming.tag > WRITER_DIFFERENT {
+    let cur_invalid: bool8 = cur.tag > WRITER_DIFFERENT || (cur.tag == WRITER_STORE && cur.store_id == 0u64);
+    let incoming_invalid: bool8 = incoming.tag > WRITER_DIFFERENT || (incoming.tag == WRITER_STORE && incoming.store_id == 0u64);
+    match cur_invalid || incoming_invalid {
         true -> SpillWriter { tag: WRITER_DIFFERENT, store_id: 0 },
         _ ->
             match incoming.tag == WRITER_UNREACHABLE || (cur.tag == incoming.tag && cur.store_id == incoming.store_id) {
@@ -1169,11 +1196,15 @@ machine stores_is_sorted(
 ) -> bool8
     requires n <= stores.length && i <= n
     terminates by n - i {
-    transition n > 0u64 && i < n - 1u64 {
+    transition i < n {
         true ->
-            match stores[i].position <= stores[i + 1u64].position {
-                true -> stores_is_sorted(stores, n, i + 1u64),
-                _ -> false
+            match stores[i].store_id == 0u64 {
+                true -> false,
+                _ ->
+                    match i + 1u64 < n && stores[i].position >= stores[i + 1u64].position {
+                        true -> false,
+                        _ -> stores_is_sorted(stores, n, i + 1u64)
+                    }
             },
         _ -> true
     }
@@ -1239,7 +1270,7 @@ public machine resolve_spill_writer_slice(
                         true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0u64 },
                         _ -> {
                             let entry_writer: SpillWriter = entries[block_idx];
-                            match entry_writer.tag > WRITER_DIFFERENT {
+                            match entry_writer.tag > WRITER_DIFFERENT || (entry_writer.tag == WRITER_STORE && entry_writer.store_id == 0u64) {
                                 true -> ResolvedWriter { status: ERR_INVALID_INPUT, store_id: 0u64 },
                                 _ ->
                                     match entry_writer.tag == WRITER_UNREACHABLE {
@@ -1665,6 +1696,7 @@ public machine build_control_dominator_euler_from_idom(
                                     walk_nodes[0u64] = entry_block;
                                     walk_cursors[0u64] = 0u64;
                                     let step_budget: u64 = idom.length * 2u64 + 1u64;
+                                    let reachable_count: u64 = count_reachable_idom(idom, 0u64, 0u64);
                                     let res: u64 = euler_dfs(
                                         @child_offsets[..],
                                         @child_targets[..],
@@ -1676,7 +1708,7 @@ public machine build_control_dominator_euler_from_idom(
                                         0u64,
                                         step_budget
                                     );
-                                    match res == UNREACHABLE_CONTROL_BLOCK {
+                                    match res == UNREACHABLE_CONTROL_BLOCK || res != reachable_count {
                                         true -> {
                                             zero_block_state(child_counts, dom_tin, dom_tout, 0u64);
                                             0u64
@@ -1705,6 +1737,27 @@ public machine build_control_dominator_euler_from_idom(
                     true -> false,
                     false -> validate_idom(idom_slice, block_index + 1u64)
                 }
+            }
+        }
+    }
+
+    machine count_reachable_idom(
+        idom_slice: @[u64],
+        block_index: u64,
+        acc: u64
+    ) -> u64
+        requires idom_slice.length <= 1048576u64
+        requires block_index <= idom_slice.length && acc <= block_index
+        ensures result <= idom_slice.length
+        terminates by idom_slice.length - block_index {
+        transition block_index < idom_slice.length {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match idom_slice[block_index] != UNREACHABLE_CONTROL_BLOCK {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_reachable_idom(idom_slice, block_index + 1u64, next_acc)
             }
         }
     }

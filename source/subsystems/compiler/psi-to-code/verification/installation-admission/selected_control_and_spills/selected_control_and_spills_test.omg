@@ -576,3 +576,132 @@ public machine test_unbounded_selected_control_and_spills_slices()
     blocks[23].has_body_privileged_crash = 1u64;
     require_true(|scs|::verify_privileged_termination_slice(1u64, 7u64, 1u64, 9u64, 1u64, 7u64, 1u64, 9u64, @blocks[..], 24u64) == |scs|::ERR_PRIV_NON_TERMINATOR_STOP);
 }
+
+public machine test_selected_control_and_spills_invariant_hardening()
+    satisfies SelectedControlAndSpillsTests::run
+    crashes? Trap
+    reaches none {
+    // 1. `build_control_graph` fails closed on instruction positions referencing `block_idx >= block_count`.
+    mutable blocks: [|scs|::SelectedBlockInput; 4];
+    blocks[0u64].block_id = 0u64;
+    blocks[0u64].succ_count = 1u64;
+    blocks[0u64].succs[0u64] = 1u64;
+    blocks[1u64].block_id = 1u64;
+    blocks[1u64].succ_count = 0u64;
+    mutable bad_pos: [|scs|::InstrPos; 2];
+    bad_pos[0u64] = |scs|::InstrPos { instr_id: 10u64, block_idx: 0u64, pos_idx: 0u64 };
+    bad_pos[1u64] = |scs|::InstrPos { instr_id: 20u64, block_idx: 2u64, pos_idx: 0u64 };
+    require_true(|scs|::build_control_graph(@blocks[..], 2u64, 0u64, @bad_pos[..], 2u64).status == |scs|::ERR_INSTR_OUTSIDE_CFG);
+
+    // 2. Graph precedence/dominance queries fail closed on sorted positions with duplicate instruction IDs.
+    let valid_pos: [|scs|::InstrPos; 2] = [
+        |scs|::InstrPos { instr_id: 10u64, block_idx: 0u64, pos_idx: 0u64 },
+        |scs|::InstrPos { instr_id: 20u64, block_idx: 1u64, pos_idx: 0u64 }
+    ];
+    mutable dup_graph: |scs|::ControlGraph = |scs|::build_control_graph(@blocks[..], 2u64, 0u64, @valid_pos[..], 2u64);
+    require_true(dup_graph.status == |scs|::SCS_OK);
+    dup_graph.positions[1u64].instr_id = 10u64;
+    require_true(|scs|::graph_precedes(@dup_graph, 10u64, 10u64).status == |scs|::ERR_DUPLICATE_INSTR_ID);
+    require_true(|scs|::graph_block_dominates(@dup_graph, 0u64, 10u64).status == |scs|::ERR_DUPLICATE_INSTR_ID);
+
+    let dom_tin_ok: [u64; 2] = [1u64, 2u64];
+    let dom_tout_ok: [u64; 2] = [2u64, 2u64];
+    let dup_slice: [|scs|::InstrPos; 2] = [
+        |scs|::InstrPos { instr_id: 10u64, block_idx: 0u64, pos_idx: 0u64 },
+        |scs|::InstrPos { instr_id: 10u64, block_idx: 1u64, pos_idx: 0u64 }
+    ];
+    require_true(|scs|::graph_precedes_slice(@dup_slice[..], 2u64, @dom_tin_ok[..], @dom_tout_ok[..], 10u64, 10u64).status == |scs|::ERR_DUPLICATE_INSTR_ID);
+    require_true(|scs|::graph_block_dominates_slice(@dup_slice[..], 2u64, @dom_tin_ok[..], @dom_tout_ok[..], 0u64, 10u64).status == |scs|::ERR_DUPLICATE_INSTR_ID);
+
+    // 3. `build_control_dominator_euler_from_idom` rejects disconnected cycles, extra self-roots,
+    //    and reachable nodes parented on an unreachable node, clearing `dom_tin`/`dom_tout`.
+    mutable child_counts: [u64; 5];
+    mutable child_offsets: [u64; 6];
+    mutable child_targets: [u64; 5];
+    mutable dom_tin: [u64; 5];
+    mutable dom_tout: [u64; 5];
+    mutable walk_nodes: [u64; 5];
+    mutable walk_cursors: [u64; 5];
+
+    let cycle_idom: [u64; 5] = [
+        0u64,
+        2u64,
+        1u64,
+        |scs|::UNREACHABLE_CONTROL_BLOCK,
+        |scs|::UNREACHABLE_CONTROL_BLOCK
+    ];
+    require_true(|scs|::build_control_dominator_euler_from_idom(
+        @cycle_idom[..],
+        0u64,
+        @mutable child_counts[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..],
+        @mutable walk_nodes[..],
+        @mutable walk_cursors[..]
+    ) == 0u64);
+    require_true(dom_tin[0u64] == 0u64 && dom_tout[0u64] == 0u64);
+
+    let extra_root_idom: [u64; 5] = [
+        0u64,
+        1u64,
+        |scs|::UNREACHABLE_CONTROL_BLOCK,
+        |scs|::UNREACHABLE_CONTROL_BLOCK,
+        |scs|::UNREACHABLE_CONTROL_BLOCK
+    ];
+    require_true(|scs|::build_control_dominator_euler_from_idom(
+        @extra_root_idom[..],
+        0u64,
+        @mutable child_counts[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..],
+        @mutable walk_nodes[..],
+        @mutable walk_cursors[..]
+    ) == 0u64);
+    require_true(dom_tin[0u64] == 0u64);
+
+    let dangling_parent_idom: [u64; 5] = [
+        0u64,
+        4u64,
+        |scs|::UNREACHABLE_CONTROL_BLOCK,
+        |scs|::UNREACHABLE_CONTROL_BLOCK,
+        |scs|::UNREACHABLE_CONTROL_BLOCK
+    ];
+    require_true(|scs|::build_control_dominator_euler_from_idom(
+        @dangling_parent_idom[..],
+        0u64,
+        @mutable child_counts[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..],
+        @mutable walk_nodes[..],
+        @mutable walk_cursors[..]
+    ) == 0u64);
+    require_true(dom_tin[0u64] == 0u64);
+
+    // 4. Spill writer resolution rejects duplicate store positions, zero local store IDs,
+    //    and corrupt `WRITER_STORE` entries with `store_id == 0`.
+    let zero_store_writer: |scs|::SpillWriter = |scs|::SpillWriter { tag: |scs|::WRITER_STORE, store_id: 0u64 };
+    let valid_store_writer: |scs|::SpillWriter = |scs|::SpillWriter { tag: |scs|::WRITER_STORE, store_id: 42u64 };
+    require_true(|scs|::writer_merge(zero_store_writer, valid_store_writer).tag == |scs|::WRITER_DIFFERENT);
+    require_true(|scs|::writer_merge(valid_store_writer, zero_store_writer).tag == |scs|::WRITER_DIFFERENT);
+
+    let ok_entries: [|scs|::SpillWriter; 1] = [valid_store_writer];
+    let bad_entries: [|scs|::SpillWriter; 1] = [zero_store_writer];
+    let dup_pos_stores: [|scs|::BlockStore; 2] = [
+        |scs|::BlockStore { position: 3u64, store_id: 10u64 },
+        |scs|::BlockStore { position: 3u64, store_id: 20u64 }
+    ];
+    let zero_id_stores: [|scs|::BlockStore; 2] = [
+        |scs|::BlockStore { position: 2u64, store_id: 10u64 },
+        |scs|::BlockStore { position: 4u64, store_id: 0u64 }
+    ];
+    let empty_stores: [|scs|::BlockStore; 0] = [];
+    require_true(|scs|::resolve_spill_writer_slice(@ok_entries[..], 1u64, 0u64, @dup_pos_stores[..], 2u64, 5u64).status == |scs|::ERR_INVALID_INPUT);
+    require_true(|scs|::resolve_spill_writer_slice(@ok_entries[..], 1u64, 0u64, @zero_id_stores[..], 2u64, 5u64).status == |scs|::ERR_INVALID_INPUT);
+    require_true(|scs|::resolve_spill_writer_slice(@bad_entries[..], 1u64, 0u64, @empty_stores[..], 0u64, 5u64).status == |scs|::ERR_INVALID_INPUT);
+}
