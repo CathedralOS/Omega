@@ -117,23 +117,24 @@ pub fn optimize_selected_instructions_strict(
     } = selected.into_parts();
     #[cfg(feature = "dag-bytes")]
     let census = aegraph::byte_sites::Stage::begin(&program.plan);
-    let initial_plan = std::sync::Arc::clone(&program.plan);
+    let initial_plan = body
+        .retains_stage_inputs()
+        .then(|| std::sync::Arc::clone(&program.plan));
     crate::selected_rewrites::call_inlining::normalize_baseline_simd(
         &mut program,
         &register_environment,
         &selections,
     )
     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-    let after_simd = body
-        .retains_stage_inputs()
-        .then(|| std::sync::Arc::clone(&program.plan));
+    let after_simd = initial_plan.map(|initial| (initial, std::sync::Arc::clone(&program.plan)));
     crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
         &mut program,
         &register_environment,
         &selections,
     )
     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-    let post_baseline_plan = std::sync::Arc::clone(&program.plan);
+    let retained =
+        after_simd.map(|(initial, simd)| (initial, simd, std::sync::Arc::clone(&program.plan)));
     let mut record = SelectedOptimizationRecord::default();
     if let Some(plan) =
         run_structural_rewrites(&program, custody, &register_environment, &selections)
@@ -159,7 +160,7 @@ pub fn optimize_selected_instructions_strict(
         stage_optimized_liveness(input).map_err(SelectedInstructionOptimizationError::Liveness)?;
     let ranges = stage_optimized_live_ranges(liveness)
         .map_err(SelectedInstructionOptimizationError::LiveRanges)?;
-    let retains_inputs = after_simd.is_some();
+    let retains_inputs = retained.is_some();
     let publish = |facts: selected_body::SelectedFactsParts| {
         simd_lowering_verifier::verify_plan(&facts.selected.plan, requests)
             .map_err(SelectedInstructionOptimizationError::SimdLowering)?;
@@ -168,7 +169,7 @@ pub fn optimize_selected_instructions_strict(
         } else {
             Vec::new()
         };
-        let replay = after_simd.map(|after_simd| {
+        let replay = retained.map(|(initial_plan, after_simd, post_baseline_plan)| {
             Box::new(RetainedSelection {
                 selected: initial_plan,
                 after_simd,
@@ -333,6 +334,11 @@ fn rewritten_plan_with_inlined_callees(
     if !contracts.all_selected_value_ranges().is_empty() {
         let mut changed = Vec::new();
         for (position, before) in input.functions.iter().enumerate() {
+            // Only machines with register facts can lose them. Avoid walking
+            // entire instruction streams for every other function.
+            if contracts.selected_value_ranges(before.machine).is_none() {
+                continue;
+            }
             // Baseline rewrites preserve positions. Inlining may remove
             // bodies and publishes the remaining functions in machine order.
             let after = functions
