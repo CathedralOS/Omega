@@ -1,3 +1,4 @@
+use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
 use reference_storage_geometry.omg as rsg;
 
 public trait ReferenceStorageGeometryTests {
@@ -26,15 +27,13 @@ machine require_true(
 public machine test_windows_alignment_and_extents()
     satisfies ReferenceStorageGeometryTests::run
     crashes? Trap {
-    // region_alignment_at: base 16 at offset 0 -> 16; at offset 8 -> 8; at offset 12 -> 4; non-power-of-two -> invalid.
-    let a0: |rsg|::U64Option = |rsg|::region_alignment_at(0u64, 16u64);
-    require_true(a0.valid && a0.value == 16u64);
-    let a8: |rsg|::U64Option = |rsg|::region_alignment_at(8u64, 16u64);
-    require_true(a8.valid && a8.value == 8u64);
-    let a12: |rsg|::U64Option = |rsg|::region_alignment_at(12u64, 16u64);
-    require_true(a12.valid && a12.value == 4u64);
-    let a_bad: |rsg|::U64Option = |rsg|::region_alignment_at(0u64, 6u64);
-    require_true(!a_bad.valid);
+    require_true(|geometry|::region_alignment_at(0u64, 16u64) == 16u64);
+    require_true(|geometry|::region_alignment_at(8u64, 16u64) == 8u64);
+    require_true(|geometry|::region_alignment_at(12u64, 16u64) == 4u64);
+    require_true(|geometry|::region_alignment_at(0u64, 6u64) == 0u64);
+    require_true(|geometry|::region_alignment_at(2u64, 0u64) == 0u64);
+    require_true(|geometry|::region_alignment_at(18446744073709551615u64, 16u64) == 1u64);
+    require_true(|geometry|::region_alignment_at(9223372036854775808u64, 9223372036854775808u64) == 9223372036854775808u64);
 
     // ReferenceByteWindow covers & accepts.
     let outer: |rsg|::ReferenceByteWindow = |rsg|::ReferenceByteWindow {

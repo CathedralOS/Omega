@@ -24,6 +24,23 @@ public machine is_power_of_two(
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
+// Greatest alignment guaranteed after advancing from a power-of-two base.
+// The lowest bit set in either operand divides both. A zero offset thus
+// preserves the base. Negation modulo 2^64 isolates the lowest set bit.
+public machine region_alignment_at(
+    byte_offset: u64,
+    base_alignment: u64
+) -> u64
+    reaches none {
+    transition (is_power_of_two(base_alignment)) {
+        false -> 0u64,
+        true -> {
+            let bits: u64 = byte_offset | base_alignment;
+            bits & (0u64 -% bits)
+        }
+    }
+}
+
 // Admission and projection require complete, aligned scalar transfers.
 // Zero denotes invalid geometry. It is never an admitted transfer width.
 public machine region_transfer_bytes(

@@ -2,6 +2,8 @@
 // contiguous sum-byte initialization, and O(V+E) symbolic-layout detection.
 // Mirrors source-rust/subsystems/compiler/psi/semantics/src/references/reference_storage_geometry.rs.
 
+use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
+
 public const U64_MAX: u64 = 18446744073709551615u64;
 
 public const STORAGE_DIRECT: u64 = 0u64;
@@ -80,12 +82,6 @@ public data GeometryResult [copy] {
     status: u64;
     byte_size: u64;
     byte_alignment: u64;
-}
-
-public machine is_power_of_two(
-    x: u64
-) -> bool8 {
-    x > 0u64 && (x & (x - 1u64)) == 0u64
 }
 
 machine max_u64(
@@ -169,41 +165,6 @@ public machine align_up(
     }
 }
 
-// Mirrors ReferenceStorageRegion::alignment_at: largest power-of-two <= base_alignment dividing byte_offset.
-machine align_at_loop(
-    byte_offset: u64,
-    candidate: u64
-) -> u64
-    terminates by candidate {
-    match candidate <= 1u64 {
-        true -> 1u64,
-        false ->
-            match byte_offset % candidate == 0u64 {
-                true -> candidate,
-                false -> {
-                    let half: u64 = candidate / 2u64;
-                    match half < candidate {
-                        true -> align_at_loop(byte_offset, half),
-                        false -> 1u64
-                    }
-                }
-            }
-    }
-}
-
-public machine region_alignment_at(
-    byte_offset: u64,
-    base_alignment: u64
-) -> U64Option {
-    match is_power_of_two(base_alignment) {
-        false -> U64Option { valid: false, value: 0u64 },
-        true -> U64Option {
-                valid: true,
-                value: align_at_loop(byte_offset, base_alignment)
-            }
-    }
-}
-
 public machine byte_window_covers(
     outer: ReferenceByteWindow,
     proved: ReferenceByteWindow
@@ -211,7 +172,7 @@ public machine byte_window_covers(
     match outer.target_alignment > 0u64 {
         false -> false,
         true ->
-            outer.extent >= proved.extent && outer.target_size == proved.target_size && is_power_of_two(outer.target_alignment) && is_power_of_two(proved.target_alignment)
+            outer.extent >= proved.extent && outer.target_size == proved.target_size && |geometry|::is_power_of_two(outer.target_alignment) && |geometry|::is_power_of_two(proved.target_alignment)
                 && proved.target_alignment >= outer.target_alignment && proved.start_residue % outer.target_alignment == outer.start_residue
     }
 }
@@ -230,7 +191,7 @@ public machine carrier_geometry_valid(
 ) -> bool8 {
     match alignment > 0u64 {
         false -> false,
-        true -> size > 0u64 && is_power_of_two(alignment) && size % alignment == 0u64
+        true -> size > 0u64 && |geometry|::is_power_of_two(alignment) && size % alignment == 0u64
     }
 }
 

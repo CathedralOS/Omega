@@ -1,7 +1,5 @@
 use scalar_qualifications.omg as sq;
 use scalar_field_requirements.omg as sfr;
-use scalar_observations.omg as so;
-use scalar_qualifications_entrypoints.omg as entry;
 
 public trait PsiSemanticsScalarQualificationsTests {
     machine run()
@@ -173,128 +171,10 @@ public machine test_scalar_field_requirements()
     assert_true(|sfr|::scalar_domain_admits_zero(false, |sq|::SCALAR_INT, true, true));
 }
 
-public machine test_scalar_observations()
+public machine test_scalar_type_identity()
     satisfies PsiSemanticsScalarQualificationsTests::run
     crashes? Trap {
-    let b1: |so|::AlignmentBounds = |so|::storage_alignment_bounds(true, 8u64, 8u64, true, 16u64);
-    assert_true(b1.minimum == 8u64 && b1.has_maximum && b1.maximum == 8u64);
-    assert_true(|so|::known_storage_alignment(true, 8u64, 8u64) == 8u64);
-    assert_true(|so|::known_storage_alignment(true, 4u64, 8u64) == 0u64);
-
-    // Type table:
-    // 1: Primitive u64
-    // 2: FixedArray[1; 4]
-    // 3: Reference(@shared 2)
-    // 4: ByteSequence(@shared, cap 8)
-    // 5: ByteSequence(@write_only, cap 8)
-    let types: [|so|::ObservationTypeRow; 5] = [
-        |so|::ObservationTypeRow {
-            id: 1u64,
-            shape: |so|::SHAPE_PRIMITIVE,
-            access: |so|::ACCESS_OWNED,
-            child_type: 0u64,
-            has_literal_cap: false,
-            literal_cap: 0u64,
-            scalar_kind: |sq|::SCALAR_INT,
-            scalar_bits: 64u8
-        },
-        |so|::ObservationTypeRow {
-            id: 2u64,
-            shape: |so|::SHAPE_FIXED_ARRAY,
-            access: |so|::ACCESS_OWNED,
-            child_type: 1u64,
-            has_literal_cap: true,
-            literal_cap: 4u64,
-            scalar_kind: 0u8,
-            scalar_bits: 0u8
-        },
-        |so|::ObservationTypeRow {
-            id: 3u64,
-            shape: |so|::SHAPE_REFERENCE,
-            access: |so|::ACCESS_SHARED,
-            child_type: 2u64,
-            has_literal_cap: false,
-            literal_cap: 0u64,
-            scalar_kind: 0u8,
-            scalar_bits: 0u8
-        },
-        |so|::ObservationTypeRow {
-            id: 4u64,
-            shape: |so|::SHAPE_BYTE_SEQUENCE,
-            access: |so|::ACCESS_SHARED,
-            child_type: 0u64,
-            has_literal_cap: true,
-            literal_cap: 8u64,
-            scalar_kind: 0u8,
-            scalar_bits: 0u8
-        },
-        |so|::ObservationTypeRow {
-            id: 5u64,
-            shape: |so|::SHAPE_BYTE_SEQUENCE,
-            access: |so|::ACCESS_WRITE_ONLY,
-            child_type: 0u64,
-            has_literal_cap: true,
-            literal_cap: 8u64,
-            scalar_kind: 0u8,
-            scalar_bits: 0u8
-        }
-    ];
-
-    // Referent -> FixedIndex(2) on Ref<FixedArray<u64; 4>> -> ok, u64, primitive_type_id=1.
-    let steps_ok: [|so|::ReadStepRow; 2] = [
-        |so|::ReadStepRow {
-            kind: |so|::PROJ_REFERENT,
-            id_or_index: 0u64,
-            is_address_index: false
-        },
-        |so|::ReadStepRow {
-            kind: |so|::PROJ_FIXED_INDEX,
-            id_or_index: 2u64,
-            is_address_index: false
-        }
-    ];
-    let r1: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 3u64, @steps_ok[..], 2u64);
-    assert_true(r1.ok && r1.scalar_kind == |sq|::SCALAR_INT && r1.scalar_bits == 64u8 && r1.primitive_type_id == 1u64);
-
-    // Out-of-bounds FixedIndex(4) -> rejected.
-    let steps_oob: [|so|::ReadStepRow; 2] = [
-        |so|::ReadStepRow {
-            kind: |so|::PROJ_REFERENT,
-            id_or_index: 0u64,
-            is_address_index: false
-        },
-        |so|::ReadStepRow {
-            kind: |so|::PROJ_FIXED_INDEX,
-            id_or_index: 4u64,
-            is_address_index: false
-        }
-    ];
-    let r2: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 3u64, @steps_oob[..], 2u64);
-    assert_true(!r2.ok);
-
-    // ByteSequence(@shared, cap 8)[3] -> u8; ByteSequence(@write_only, cap 8).extent -> rejected.
-    let step_byte: [|so|::ReadStepRow; 1] = [|so|::ReadStepRow { kind: |so|::PROJ_FIXED_INDEX, id_or_index: 3u64, is_address_index: false }];
-    let r3: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 4u64, @step_byte[..], 1u64);
-    assert_true(r3.ok && r3.scalar_bits == 8u8);
-
-    let step_ext: [|so|::ReadStepRow; 1] = [|so|::ReadStepRow { kind: |so|::PROJ_EXTENT, id_or_index: 0u64, is_address_index: false }];
-    let r4: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 5u64, @step_ext[..], 1u64);
-    assert_true(!r4.ok);
-    let r5: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 4u64, @step_ext[..], 1u64);
-    assert_true(r5.ok && r5.scalar_bits == 64u8);
-
-    // Unknown access tag (99u8) on ByteSequence fails closed on both extent and indexing.
-    let bad_access_types: [|so|::ObservationTypeRow; 1] = [|so|::ObservationTypeRow { id: 6u64, shape: |so|::SHAPE_BYTE_SEQUENCE, access: 99u8, child_type: 0u64, has_literal_cap: true, literal_cap: 8u64, scalar_kind: 0u8, scalar_bits: 0u8 }];
-    assert_true(!|so|::scalar_read_endpoint(@bad_access_types[..], 1u64, 6u64, @step_ext[..], 1u64).ok);
-    assert_true(!|so|::scalar_read_endpoint(@bad_access_types[..], 1u64, 6u64, @step_byte[..], 1u64).ok);
-}
-
-public machine test_wired_all_scalar_qualifications_entrypoints()
-    satisfies PsiSemanticsScalarQualificationsTests::run
-    crashes? Trap {
-    assert_true(|entry|::scalar_qualifications_field_requires_evidence(|sfr|::FIELD_BOUNDED_INT));
-    assert_true(|entry|::scalar_qualifications_is_reading_borrow(|so|::ACCESS_SHARED));
     mutable tag: |sq|::ScalarTypeTag;
     tag.bits = 64u8;
-    assert_true(|entry|::scalar_qualifications_scalar_type_eq(tag, tag));
+    assert_true(|sq|::scalar_type_eq(tag, tag));
 }

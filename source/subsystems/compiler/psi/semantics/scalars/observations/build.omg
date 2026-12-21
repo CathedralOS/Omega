@@ -12,5 +12,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "qualifications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "requirements" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "target-ranges" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = builder.tests.group::<|sotest|::PsiSemanticsScalarObservationsTests::run>();
 }

@@ -1,6 +1,4 @@
 use scalar_array.omg as sa;
-use scalar_observations.omg as so;
-use scalar_arrays_entrypoints.omg as ep;
 
 public trait PsiSemanticsScalarArraysTests {
     machine run()
@@ -240,152 +238,7 @@ public machine scalar_array_leaf_count_and_path_test()
     expect(zero_cnt.valid && zero_cnt.count == 0u64);
 }
 
-public machine scalar_read_endpoint_and_alignment_test()
-    satisfies PsiSemanticsScalarArraysTests::run
-    crashes? Trap {
-    // Alignment bounds: fresh inline clamps floor to cap; exact match gives known alignment.
-    let eq: |so|::KnownAlignment = |so|::known_storage_alignment(true, 16u64, true, 8u64);
-    expect(eq.known && eq.alignment == 8u64);
-
-    let range: |so|::AlignmentBounds = |so|::storage_alignment_bounds(true, 4u64, true, 8u64);
-    expect(range.minimum == 4u64 && range.has_maximum && range.maximum == 8u64);
-    expect(!|so|::known_storage_alignment(true, 4u64, true, 8u64).known);
-
-    let non_fresh: |so|::AlignmentBounds = |so|::storage_alignment_bounds(false, 8u64, true, 8u64);
-    expect(non_fresh.minimum == 1u64 && non_fresh.maximum == 8u64);
-
-    // Types: 1 = shared ref -> 2; 2 = FixedArray[4] of 3; 3 = bounded byte view(cap=8, shared);
-    // 4 = write-only byte view.
-    mutable types: [|so|::ObsTypeRow; 4];
-    types[0u64] = |so|::ObsTypeRow {
-        type_id: 1u32,
-        shape: |so|::OBS_SHAPE_REFERENCE,
-        access: |so|::OBS_ACCESS_SHARED,
-        child_type: 2u32,
-        extent: 0u64,
-        scalar_kind: |so|::OBS_SCALAR_NONE
-    };
-    types[1u64] = |so|::ObsTypeRow {
-        type_id: 2u32,
-        shape: |so|::OBS_SHAPE_FIXED_ARRAY,
-        access: |so|::OBS_ACCESS_NONE,
-        child_type: 3u32,
-        extent: 4u64,
-        scalar_kind: |so|::OBS_SCALAR_NONE
-    };
-    types[2u64] = |so|::ObsTypeRow {
-        type_id: 3u32,
-        shape: |so|::OBS_SHAPE_BYTE_BOUNDED,
-        access: |so|::OBS_ACCESS_SHARED,
-        child_type: 0u32,
-        extent: 8u64,
-        scalar_kind: |so|::OBS_SCALAR_NONE
-    };
-    types[3u64] = |so|::ObsTypeRow {
-        type_id: 4u32,
-        shape: |so|::OBS_SHAPE_BYTE_VIEW,
-        access: |so|::OBS_ACCESS_WRITE_ONLY,
-        child_type: 0u32,
-        extent: 0u64,
-        scalar_kind: |so|::OBS_SCALAR_NONE
-    };
-
-    mutable steps: [|so|::ReadProjStep; 3];
-    steps[0u64] = |so|::ReadProjStep {
-        kind: |so|::STEP_REFERENT,
-        index_value: 0u64,
-        is_address_index: false,
-        field_scalar: |so|::OBS_SCALAR_NONE
-    };
-    steps[1u64] = |so|::ReadProjStep {
-        kind: |so|::STEP_FIXED_INDEX,
-        index_value: 2u64,
-        is_address_index: false,
-        field_scalar: |so|::OBS_SCALAR_NONE
-    };
-    steps[2u64] = |so|::ReadProjStep {
-        kind: |so|::STEP_FIXED_INDEX,
-        index_value: 7u64,
-        is_address_index: false,
-        field_scalar: |so|::OBS_SCALAR_NONE
-    };
-
-    // Referent -> FixedIndex(2) -> FixedIndex(7) on bounded byte view yields u8 with 1 crossing.
-    let ep: |so|::EndpointResult = |so|::scalar_read_endpoint(@types[..], 1u32, @steps[..], 3u64);
-    expect(ep.valid && ep.scalar_kind == |so|::OBS_SCALAR_U8 && ep.crossings == 1u64);
-
-    // Out-of-bounds byte index (8 >= cap 8) rejected.
-    steps[2u64] = |so|::ReadProjStep {
-        kind: |so|::STEP_FIXED_INDEX,
-        index_value: 8u64,
-        is_address_index: false,
-        field_scalar: |so|::OBS_SCALAR_NONE
-    };
-    expect(!|so|::scalar_read_endpoint(@types[..], 1u32, @steps[..], 3u64).valid);
-
-    // Extent on shared bounded byte view yields u64; write-only byte view rejects Extent.
-    steps[2u64] = |so|::ReadProjStep {
-        kind: |so|::STEP_EXTENT,
-        index_value: 0u64,
-        is_address_index: false,
-        field_scalar: |so|::OBS_SCALAR_NONE
-    };
-    let ext: |so|::EndpointResult = |so|::scalar_read_endpoint(@types[..], 1u32, @steps[..], 3u64);
-    expect(ext.valid && ext.scalar_kind == |so|::OBS_SCALAR_U64);
-
-    mutable wo_steps: [|so|::ReadProjStep; 1];
-    wo_steps[0u64] = |so|::ReadProjStep {
-        kind: |so|::STEP_EXTENT,
-        index_value: 0u64,
-        is_address_index: false,
-        field_scalar: |so|::OBS_SCALAR_NONE
-    };
-    expect(!|so|::scalar_read_endpoint(@types[..], 4u32, @wo_steps[..], 1u64).valid);
-
-    // Unknown view access tag, unknown step kind, and unknown scalar kind fail closed.
-    types[3u64] = |so|::ObsTypeRow {
-        type_id: 4u32,
-        shape: |so|::OBS_SHAPE_BYTE_VIEW,
-        access: 99u8,
-        child_type: 0u32,
-        extent: 0u64,
-        scalar_kind: |so|::OBS_SCALAR_NONE
-    };
-    expect(!|so|::scalar_read_endpoint(@types[..], 4u32, @wo_steps[..], 1u64).valid);
-    wo_steps[0u64] = |so|::ReadProjStep {
-        kind: |so|::STEP_FIXED_INDEX,
-        index_value: 0u64,
-        is_address_index: false,
-        field_scalar: |so|::OBS_SCALAR_NONE
-    };
-    expect(!|so|::scalar_read_endpoint(@types[..], 4u32, @wo_steps[..], 1u64).valid);
-
-    wo_steps[0u64] = |so|::ReadProjStep {
-        kind: 99u8,
-        index_value: 0u64,
-        is_address_index: false,
-        field_scalar: |so|::OBS_SCALAR_NONE
-    };
-    expect(!|so|::scalar_read_endpoint(@types[..], 3u32, @wo_steps[..], 1u64).valid);
-
-    types[3u64] = |so|::ObsTypeRow {
-        type_id: 4u32,
-        shape: |so|::OBS_SHAPE_RECORD,
-        access: |so|::OBS_ACCESS_NONE,
-        child_type: 0u32,
-        extent: 0u64,
-        scalar_kind: |so|::OBS_SCALAR_NONE
-    };
-    wo_steps[0u64] = |so|::ReadProjStep {
-        kind: |so|::STEP_FIELD_SCALAR,
-        index_value: 0u64,
-        is_address_index: false,
-        field_scalar: 99u8
-    };
-    expect(!|so|::scalar_read_endpoint(@types[..], 4u32, @wo_steps[..], 1u64).valid);
-}
-
-public machine test_wired_scalar_arrays_entrypoints()
+public machine test_linear_claim_prevents_plain_array_storage()
     satisfies PsiSemanticsScalarArraysTests::run
     crashes? Trap {
     mutable plain_ty: |sa|::ScalarArrayTypeRow;
@@ -393,11 +246,6 @@ public machine test_wired_scalar_arrays_entrypoints()
     mutable linear_ty: |sa|::ScalarArrayTypeRow;
     linear_ty.is_copyable = true;
     linear_ty.owns_linear_claim = true;
-    expect(|ep|::scalar_arrays_is_plain_packed_type(plain_ty));
-    expect(!|ep|::scalar_arrays_is_plain_packed_type(linear_ty));
-
-    let exact: |so|::KnownAlignment = |ep|::scalar_arrays_known_storage_alignment(true, 8u64, true, 8u64);
-    let unknown_align: |so|::KnownAlignment = |ep|::scalar_arrays_known_storage_alignment(false, 8u64, true, 8u64);
-    expect(exact.known && exact.alignment == 8u64);
-    expect(!unknown_align.known);
+    expect(|sa|::is_plain_packed_type(plain_ty));
+    expect(!|sa|::is_plain_packed_type(linear_ty));
 }

@@ -1,8 +1,10 @@
 // 1:1 Omega port of source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_observations/scalar_observations.rs.
 // Covers scalar application read equations, layout observation bounds,
-// storage alignment bounds/propositions, fresh inline allocation alignment
-// chain resolution, fixed-array length queries, and structural read endpoint
+// storage alignment bounds and propositions, fresh inline allocation alignment
+// chain resolution and structural read endpoint
 // scalar/extent/crossing resolution.
+
+use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
 
 public const SCALAR_BOOLEAN: u8 = 0u8;
 public const SCALAR_INTEGER: u8 = 1u8;
@@ -48,17 +50,6 @@ public const PROJ_RUNTIME_INDEX: u8 = 4u8;
 public const PROJ_REFERENT: u8 = 5u8;
 public const PROJ_EXTENT: u8 = 6u8;
 public const PROJ_ALIGNMENT: u8 = 7u8;
-
-public const PRODUCER_OTHER: u8 = 0u8;
-public const PRODUCER_MOVE: u8 = 1u8;
-public const PRODUCER_ELEMENT_VIEW_WHOLE: u8 = 2u8;
-public const PRODUCER_REFERENCE_LOCAL: u8 = 3u8;
-public const PRODUCER_FRESH_INLINE: u8 = 4u8;
-
-public const STEP_FIELD: u8 = 0u8;
-public const STEP_FIXED_INDEX: u8 = 1u8;
-public const STEP_RUNTIME_INDEX: u8 = 2u8;
-public const STEP_REFERENT: u8 = 3u8;
 
 public const TARGET_DECL: u8 = 0u8;
 public const TARGET_BYTES: u8 = 1u8;
@@ -145,30 +136,47 @@ public data ReadEndpointResult [copy] {
     last_crossing_access: u8;
 }
 
+// The source path of a forwarding operation is an interval in the
+// machine's projection table. An empty interval denotes a whole place.
+public data ForwardingSource [copy] {
+    place: u64;
+    start: u64;
+    end: u64;
+    immutable: bool8;
+}
+
+public data Producer [copy] {
+    case FreshInline(base_alignment: u64);
+    case Move(source: ForwardingSource);
+    case WholeView(source: ForwardingSource);
+    case LocalReference(source: ForwardingSource);
+}
+
 public data PlaceProducer [copy] {
     place_id: u64;
-    root_type_id: u64;
-    kind: u8;
-    source_place_id: u64;
-    source_path_len: u64;
-    is_immutable: bool8;
-    stays_inline: bool8;
-    base_alignment: u64;
-    region_alignment: u64;
-    cap_alignment: u64;
+    operation: Producer;
 }
 
 public data PathStep [copy] {
-    kind: u8;
-    value: u64;
-    has_const_u64: bool8;
-    const_u64: u64;
+    case Field;
+    case Referent;
+    case FixedIndex;
+    case RuntimeIndex(has_constant: bool8);
 }
 
-public data InlineAlignmentResult [copy] {
-    found: bool8;
-    min_align: u64;
-    max_align: u64;
+// The projected byte offset is relative to the allocation. The upper
+// limit belongs to the original location. Zero denotes a target-dependent cap.
+public data AlignmentLocation [copy] {
+    place: u64;
+    stays_inline: bool8;
+    byte_offset: u64;
+    cap: u64;
+}
+
+public data StorageAlignment [copy] {
+    fresh: bool8;
+    minimum: u64;
+    maximum: u64;
 }
 
 data WalkState [copy] {
@@ -238,25 +246,27 @@ public machine access_is_readable_borrow(
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
-machine find_application_slice_loop(
+machine find_application(
     entries: @[ScalarApplicationEntry],
     idx: u64,
-    app_id: u64
+    id: u64,
+    found: u64
 ) -> u64
-    requires idx <= entries.length
+    requires idx <= entries.length && found <= entries.length
     ensures result <= entries.length
     terminates by entries.length - idx {
     transition (idx == entries.length) {
-        true -> {
-            entries.length
-        },
+        true -> found,
         false -> {
-            transition (entries[idx].application_id == app_id) {
-                true -> {
-                    idx
-                },
+            let hit: bool8 = entries[idx].application_id == id;
+            transition (hit && found < entries.length) {
+                true -> entries.length,
                 false -> {
-                    find_application_slice_loop(entries, idx + 1u64, app_id)
+                    let next: u64 = match hit {
+                        true -> idx,
+                        false -> found
+                    };
+                    find_application(entries, idx + 1u64, id, next)
                 }
             }
         }
@@ -266,7 +276,7 @@ machine find_application_slice_loop(
 // Mirrors `scalar_application_read_equation`: links a ReadScalarApplication
 // result to its exact catalog application and validates carrier equality over
 // an unbounded slice of catalog entries.
-public machine scalar_application_read_equation_slice(
+public machine scalar_application_read_equation(
     entries: @[ScalarApplicationEntry],
     is_read_op: bool8,
     application_id: u64,
@@ -286,7 +296,7 @@ public machine scalar_application_read_equation_slice(
             }
         },
         false -> {
-            let idx: u64 = find_application_slice_loop(entries, 0u64, application_id);
+            let idx: u64 = find_application(entries, 0u64, application_id, entries.length);
             transition (idx >= entries.length) {
                 true -> {
                     ReadEquationResult {
@@ -328,28 +338,15 @@ public machine scalar_application_read_equation_slice(
     }
 }
 
-public machine scalar_application_read_equation(
-    entries: [ScalarApplicationEntry; 8],
-    entry_count: u64,
-    is_read_op: bool8,
-    application_id: u64,
-    result_value_id: u64,
-    result_has_scalar: bool8,
-    result_carrier: ScalarType
-) -> ReadEquationResult
-    requires entry_count <= 8u64 {
-    scalar_application_read_equation_slice(@entries[0u64..entry_count], is_read_op, application_id, result_value_id, result_has_scalar, result_carrier)
-}
-
 // Mirrors `layout_observation_bound`: returns `>= 1` only for LayoutAlignment
 // queries whose declared carrier matches the subject's integer carrier over an
 // unbounded slice of catalog entries.
-public machine layout_observation_bound_slice(
+public machine layout_observation_bound(
     entries: @[ScalarApplicationEntry],
     application_id: u64,
     subject_carrier: ScalarType
 ) -> AlignmentBoundFact {
-    let idx: u64 = find_application_slice_loop(entries, 0u64, application_id);
+    let idx: u64 = find_application(entries, 0u64, application_id, entries.length);
     transition (idx >= entries.length) {
         true -> {
             AlignmentBoundFact {
@@ -381,16 +378,6 @@ public machine layout_observation_bound_slice(
             }
         }
     }
-}
-
-public machine layout_observation_bound(
-    entries: [ScalarApplicationEntry; 8],
-    entry_count: u64,
-    application_id: u64,
-    subject_carrier: ScalarType
-) -> AlignmentBoundFact
-    requires entry_count <= 8u64 {
-    layout_observation_bound_slice(@entries[0u64..entry_count], application_id, subject_carrier)
 }
 
 // Mirrors `storage_alignment_proposition`: requires u64 result, emits lower
@@ -435,7 +422,7 @@ public machine storage_alignment_proposition(
 
 // Mirrors `structural_observation_bound`: alignment reads carry intrinsic `>= 1`
 // over an unbounded projection slice.
-public machine structural_observation_bound_slice(
+public machine structural_observation_bound(
     path: @[ReadProjection],
     subject_carrier: ScalarType
 ) -> AlignmentBoundFact {
@@ -467,48 +454,27 @@ public machine structural_observation_bound_slice(
     }
 }
 
-public machine structural_observation_bound(
-    path: [ReadProjection; 8],
-    path_len: u64,
-    subject_carrier: ScalarType
-) -> AlignmentBoundFact
-    requires path_len <= 8u64 {
-    structural_observation_bound_slice(@path[0u64..path_len], subject_carrier)
-}
-
-// Mirrors `known_storage_alignment`: exact alignment only when lower == upper.
-public machine known_storage_alignment(
-    inline: InlineAlignmentResult
-) -> u64 {
-    transition (inline.found && inline.min_align == inline.max_align) {
-        true -> {
-            inline.max_align
-        },
-        false -> {
-            0u64
-        }
-    }
-}
-
-machine find_producer_slice_loop(
+machine find_producer(
     producers: @[PlaceProducer],
     idx: u64,
-    place_id: u64
+    id: u64,
+    found: u64
 ) -> u64
-    requires idx <= producers.length
+    requires idx <= producers.length && found <= producers.length
     ensures result <= producers.length
     terminates by producers.length - idx {
     transition (idx == producers.length) {
-        true -> {
-            producers.length
-        },
+        true -> found,
         false -> {
-            transition (producers[idx].place_id == place_id) {
-                true -> {
-                    idx
-                },
+            let hit: bool8 = producers[idx].place_id == id;
+            transition (hit && found < producers.length) {
+                true -> producers.length,
                 false -> {
-                    find_producer_slice_loop(producers, idx + 1u64, place_id)
+                    let next: u64 = match hit {
+                        true -> idx,
+                        false -> found
+                    };
+                    find_producer(producers, idx + 1u64, id, next)
                 }
             }
         }
@@ -528,117 +494,136 @@ machine sat_inc_u64(
     }
 }
 
-machine min_u64(
-    a: u64,
-    b: u64
+// The cap may narrow an exact guarantee. A cap alone never proves freshness.
+public machine known_storage_alignment(
+    bounds: StorageAlignment
 ) -> u64 {
-    transition (a <= b) {
-        true -> {
-            a
-        },
+    transition (bounds.fresh && bounds.minimum == bounds.maximum) {
+        true -> bounds.maximum,
+        false -> 0u64
+    }
+}
+
+machine baseline(
+    cap: u64
+) -> StorageAlignment {
+    StorageAlignment { fresh: false, minimum: 1u64, maximum: cap }
+}
+
+machine fresh_bounds(
+    location: AlignmentLocation,
+    base_alignment: u64
+) -> StorageAlignment {
+    let guarantee: u64 = |geometry|::region_alignment_at(location.byte_offset, base_alignment);
+    transition (guarantee == 0u64 || !location.stays_inline || location.cap == 0u64) {
+        true -> baseline(location.cap),
         false -> {
-            b
+            let minimum: u64 = match guarantee < location.cap {
+                true -> guarantee,
+                false -> location.cap
+            };
+            StorageAlignment { fresh: true, minimum: minimum, maximum: location.cap }
         }
     }
 }
 
-machine no_inline_align(
-) -> InlineAlignmentResult {
-    InlineAlignmentResult { found: false, min_align: 0u64, max_align: 0u64 }
+machine fixed_index(
+    step: PathStep
+) -> bool8 {
+    match step {
+        PathStep::FixedIndex -> true,
+        PathStep::RuntimeIndex { has_constant } -> has_constant,
+        PathStep::Field -> false,
+        PathStep::Referent -> false
+    }
 }
 
-// Mirrors `fresh_inline_alignment`: follows up to `remaining_hops` immutable
-// Move/View/Reference hops over an unbounded producer slice to a fresh aligned
-// inline allocation, resolving constant u64 runtime indices.
-machine fresh_inline_chain_slice_loop(
-    producers: @[PlaceProducer],
-    current_place: u64,
-    lead_step: PathStep,
-    path_len: u64,
-    remaining_hops: u64
-) -> InlineAlignmentResult
-    terminates by remaining_hops {
-    transition (remaining_hops == 0u64) {
-        true -> {
-            no_inline_align()
-        },
+machine referent(
+    step: PathStep
+) -> bool8 {
+    match step {
+        PathStep::Referent -> true,
+        PathStep::FixedIndex -> false,
+        PathStep::RuntimeIndex { .. } -> false,
+        PathStep::Field -> false
+    }
+}
+
+machine prepend(
+    prefix: @[PathStep],
+    path: @mutable [PathStep],
+    cursor: u64
+)
+    requires cursor <= path.length
+    requires prefix.length <= cursor
+    terminates by prefix.length {
+    transition (prefix.length == 0u64) {
+        true -> {},
         false -> {
-            let idx: u64 = find_producer_slice_loop(producers, 0u64, current_place);
-            transition (idx >= producers.length) {
-                true -> {
-                    no_inline_align()
-                },
-                false -> {
-                    let prod: PlaceProducer = producers[idx];
-                    transition (prod.kind == PRODUCER_MOVE) {
-                        true -> {
-                            transition (prod.source_path_len != 0u64 || !prod.is_immutable) {
-                                true -> {
-                                    no_inline_align()
-                                },
-                                false -> {
-                                    fresh_inline_chain_slice_loop(producers, prod.source_place_id, lead_step, path_len, remaining_hops - 1u64)
-                                }
-                            }
-                        },
+            path[cursor - 1u64] = prefix[prefix.length - 1u64];
+            prepend(@prefix[0u64..prefix.length - 1u64], path, cursor - 1u64)
+        }
+    }
+}
+
+data Forward [copy] {
+    case Origin(base_alignment: u64);
+    case Stop;
+    case Continue(source: ForwardingSource, cursor: u64);
+}
+
+machine forwarding(
+    producer: Producer,
+    path: @[PathStep],
+    cursor: u64
+) -> Forward {
+    match producer {
+        Producer::FreshInline { base_alignment } -> Forward::Origin { base_alignment: base_alignment },
+        Producer::Move { source } -> {
+            transition (source.start == source.end) {
+                true -> Forward::Continue { source: source, cursor: cursor },
+                false -> Forward::Stop
+            }
+        },
+        Producer::WholeView { source } -> {
+            transition (cursor < path.length && fixed_index(path[cursor])) {
+                true -> Forward::Continue { source: source, cursor: cursor },
+                false -> Forward::Stop
+            }
+        },
+        Producer::LocalReference { source } -> {
+            transition (cursor < path.length && referent(path[cursor])) {
+                true -> Forward::Continue { source: source, cursor: cursor + 1u64 },
+                false -> Forward::Stop
+            }
+        }
+    }
+}
+
+machine walk_alignment(
+    producers: @[PlaceProducer],
+    source_paths: @[PathStep],
+    location: AlignmentLocation,
+    path: @mutable [PathStep],
+    start: u64,
+    place: u64,
+    remaining: u64
+) -> StorageAlignment
+    terminates by remaining {
+    let idx: u64 = find_producer(producers, 0u64, place, producers.length);
+    transition (remaining == 0u64 || place == 0u64 || idx >= producers.length || start > path.length) {
+        true -> baseline(location.cap),
+        false -> {
+            match forwarding(producers[idx].operation, @path[..], start) {
+                Forward::Origin { base_alignment } -> fresh_bounds(location, base_alignment),
+                Forward::Stop -> baseline(location.cap),
+                Forward::Continue { source, cursor } -> {
+                    transition (!source.immutable || source.start > source.end || source.end > source_paths.length || cursor > path.length || source.end - source.start > cursor) {
+                        true -> baseline(location.cap),
                         false -> {
-                            transition (prod.kind == PRODUCER_ELEMENT_VIEW_WHOLE) {
-                                true -> {
-                                    let is_fixed: bool8 = lead_step.kind == STEP_FIXED_INDEX || (lead_step.kind == STEP_RUNTIME_INDEX && lead_step.has_const_u64);
-                                    transition (path_len == 0u64 || !is_fixed || !prod.is_immutable) {
-                                        true -> {
-                                            no_inline_align()
-                                        },
-                                        false -> {
-                                            let next_lead: PathStep = PathStep {
-                                                kind: STEP_FIXED_INDEX,
-                                                value: lead_step.const_u64,
-                                                has_const_u64: true,
-                                                const_u64: lead_step.const_u64
-                                            };
-                                            fresh_inline_chain_slice_loop(producers, prod.source_place_id, next_lead, path_len, remaining_hops - 1u64)
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition (prod.kind == PRODUCER_REFERENCE_LOCAL) {
-                                        true -> {
-                                            transition (path_len == 0u64 || lead_step.kind != STEP_REFERENT || !prod.is_immutable) {
-                                                true -> {
-                                                    no_inline_align()
-                                                },
-                                                false -> {
-                                                    let next_lead: PathStep = PathStep {
-                                                        kind: STEP_FIELD,
-                                                        value: 0u64,
-                                                        has_const_u64: false,
-                                                        const_u64: 0u64
-                                                    };
-                                                    fresh_inline_chain_slice_loop(
-                                                        producers,
-                                                        prod.source_place_id,
-                                                        next_lead,
-                                                        path_len - 1u64,
-                                                        remaining_hops - 1u64
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            transition (prod.kind == PRODUCER_FRESH_INLINE && prod.stays_inline && prod.region_alignment > 0u64
-                                                    && prod.cap_alignment > 0u64) {
-                                                true -> {
-                                                    let lo: u64 = min_u64(prod.region_alignment, prod.cap_alignment);
-                                                    InlineAlignmentResult { found: true, min_align: lo, max_align: prod.cap_alignment }
-                                                },
-                                                false -> {
-                                                    no_inline_align()
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            let count: u64 = source.end - source.start;
+                            prepend(@source_paths[source.start..source.end], path, cursor);
+                            walk_alignment(producers, source_paths, location, path, cursor - count, source.place, remaining - 1u64)
                         }
                     }
                 }
@@ -647,25 +632,20 @@ machine fresh_inline_chain_slice_loop(
     }
 }
 
-public machine fresh_inline_alignment_slice(
+// The query occupies path[start..]. The prefix is caller-owned workspace
+// for projected sources. Each place has a single producer and successor,
+// so any walk longer than the table must revisit a place.
+public machine storage_alignment_bounds(
     producers: @[PlaceProducer],
-    place_id: u64,
-    lead_step: PathStep,
-    path_len: u64,
-    max_hops: u64
-) -> InlineAlignmentResult {
-    fresh_inline_chain_slice_loop(producers, place_id, lead_step, path_len, max_hops)
-}
-
-public machine fresh_inline_alignment(
-    producers: [PlaceProducer; 8],
-    producer_count: u64,
-    place_id: u64,
-    lead_step: PathStep,
-    path_len: u64
-) -> InlineAlignmentResult
-    requires producer_count <= 8u64 {
-    fresh_inline_alignment_slice(@producers[0u64..producer_count], place_id, lead_step, path_len, 16u64)
+    source_paths: @[PathStep],
+    location: AlignmentLocation,
+    path: @mutable [PathStep],
+    start: u64
+) -> StorageAlignment {
+    transition (|geometry|::is_power_of_two(location.cap)) {
+        true -> walk_alignment(producers, source_paths, location, path, start, location.place, producers.length),
+        false -> baseline(0u64)
+    }
 }
 
 machine find_unique_type_slice_loop(
@@ -863,13 +843,25 @@ machine step_alignment(
     }
 }
 
+machine readable_view_access(
+    access: u8
+) -> bool8 {
+    access == ACCESS_OWNED || access_is_readable_borrow(access)
+}
+
+machine readable_byte_carrier(
+    carrier: u8,
+    access: u8
+) -> bool8 {
+    carrier == CARRIER_OWNED || carrier == CARRIER_BOUNDED_OWNED || ((carrier == CARRIER_BORROWED_VIEW || carrier == CARRIER_BOUNDED_VIEW) && readable_view_access(access))
+}
+
 machine step_extent_bytes(
     st: WalkState,
     carrier: u8,
     access: u8
 ) -> WalkState {
-    let is_view: bool8 = carrier == CARRIER_BORROWED_VIEW || carrier == CARRIER_BOUNDED_VIEW;
-    transition (is_view && access == ACCESS_WRITE_ONLY_BORROW) {
+    transition (!readable_byte_carrier(carrier, access)) {
         true -> {
             fail_walk(st)
         },
@@ -919,7 +911,7 @@ machine step_extent(
                             let decl: TypeDecl = types[idx];
                             transition (decl.shape == SHAPE_ELEMENT_VIEW) {
                                 true -> {
-                                    transition (decl.access == ACCESS_WRITE_ONLY_BORROW) {
+                                    transition (!readable_view_access(decl.access)) {
                                         true -> {
                                             fail_walk(st)
                                         },
@@ -1226,9 +1218,8 @@ machine step_index_bytes(
     is_fixed: bool8,
     fixed_index: u64
 ) -> WalkState {
-    let is_view: bool8 = carrier == CARRIER_BORROWED_VIEW || carrier == CARRIER_BOUNDED_VIEW;
     let is_bounded: bool8 = carrier == CARRIER_BOUNDED_VIEW || carrier == CARRIER_BOUNDED_OWNED;
-    transition ((is_view && access == ACCESS_WRITE_ONLY_BORROW) || (is_bounded && is_fixed && fixed_index >= capacity)) {
+    transition (!readable_byte_carrier(carrier, access) || (is_bounded && is_fixed && fixed_index >= capacity)) {
         true -> {
             fail_walk(st)
         },
@@ -1261,7 +1252,7 @@ machine step_index(
     proj: ReadProjection,
     is_fixed: bool8
 ) -> WalkState {
-    transition (st.has_case || (!is_fixed && (!proj.index_is_valid_integer || proj.index_is_address)) || st.target_kind == TARGET_SCALAR) {
+    transition (st.has_case || (!is_fixed && (proj.kind != PROJ_RUNTIME_INDEX || !proj.index_is_valid_integer || proj.index_is_address)) || st.target_kind == TARGET_SCALAR) {
         true -> {
             fail_walk(st)
         },
@@ -1310,7 +1301,7 @@ machine step_index(
                                 false -> {
                                     transition (decl.shape == SHAPE_ELEMENT_VIEW) {
                                         true -> {
-                                            transition (decl.access == ACCESS_WRITE_ONLY_BORROW) {
+                                            transition (!readable_view_access(decl.access)) {
                                                 true -> {
                                                     fail_walk(st)
                                                 },
@@ -1447,10 +1438,36 @@ machine no_endpoint(
     }
 }
 
+machine scalar_endpoint(
+    state: WalkState,
+    scalar: ScalarType,
+    is_primitive: bool8,
+    declaration_id: u64
+) -> ReadEndpointResult {
+    transition (scalar.kind == SCALAR_BOOLEAN || scalar.kind == SCALAR_INTEGER || scalar.kind == SCALAR_FLOAT || scalar.kind == SCALAR_CALLABLE) {
+        true -> {
+            ReadEndpointResult {
+                found: true,
+                scalar: scalar,
+                has_primitive_decl: is_primitive,
+                primitive_decl_id: declaration_id,
+                indexed_count: state.indexed_count,
+                fixed_indexed_count: state.fixed_indexed_count,
+                last_fixed_extent: state.last_fixed_extent,
+                crossing_count: state.crossing_count,
+                last_crossing_access: state.last_crossing_access
+            }
+        },
+        false -> {
+            no_endpoint()
+        }
+    }
+}
+
 // Mirrors `scalar_read_endpoint` / `structural_read_scalar_type` /
 // `structural_read_type_with_extents` / `structural_read_type_with_crossings` /
 // `indexed_borrowed_scalar_declaration` over unbounded slices.
-public machine scalar_read_endpoint_slice(
+public machine scalar_read_endpoint(
     types: @[TypeDecl],
     fields: @[FieldDecl],
     root_type_id: u64,
@@ -1481,68 +1498,28 @@ public machine scalar_read_endpoint_slice(
         false -> {
             transition (final_st.target_kind == TARGET_SCALAR) {
                 true -> {
-                    ReadEndpointResult {
-                        found: true,
-                        scalar: final_st.scalar,
-                        has_primitive_decl: false,
-                        primitive_decl_id: 0u64,
-                        indexed_count: final_st.indexed_count,
-                        fixed_indexed_count: final_st.fixed_indexed_count,
-                        last_fixed_extent: final_st.last_fixed_extent,
-                        crossing_count: final_st.crossing_count,
-                        last_crossing_access: final_st.last_crossing_access
-                    }
+                    scalar_endpoint(final_st, final_st.scalar, false, 0u64)
                 },
                 false -> {
-                    transition (final_st.target_kind == TARGET_DECL) {
+                    let idx: u64 = find_unique_type_slice_loop(types, 0u64, final_st.decl_id, types.length, 0u64);
+                    transition (final_st.target_kind != TARGET_DECL || idx >= types.length) {
                         true -> {
-                            let idx: u64 = find_unique_type_slice_loop(types, 0u64, final_st.decl_id, types.length, 0u64);
-                            transition (idx >= types.length) {
-                                true -> {
-                                    no_endpoint()
-                                },
-                                false -> {
-                                    let decl: TypeDecl = types[idx];
-                                    transition (decl.shape != SHAPE_PRIMITIVE_SCALAR) {
-                                        true -> {
-                                            no_endpoint()
-                                        },
-                                        false -> {
-                                            ReadEndpointResult {
-                                                found: true,
-                                                scalar: decl.scalar,
-                                                has_primitive_decl: true,
-                                                primitive_decl_id: final_st.decl_id,
-                                                indexed_count: final_st.indexed_count,
-                                                fixed_indexed_count: final_st.fixed_indexed_count,
-                                                last_fixed_extent: final_st.last_fixed_extent,
-                                                crossing_count: final_st.crossing_count,
-                                                last_crossing_access: final_st.last_crossing_access
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            no_endpoint()
                         },
                         false -> {
-                            no_endpoint()
+                            let decl: TypeDecl = types[idx];
+                            transition (decl.shape == SHAPE_PRIMITIVE_SCALAR) {
+                                true -> {
+                                    scalar_endpoint(final_st, decl.scalar, true, decl.type_id)
+                                },
+                                false -> {
+                                    no_endpoint()
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
-}
-
-public machine scalar_read_endpoint(
-    types: [TypeDecl; 8],
-    type_count: u64,
-    fields: [FieldDecl; 8],
-    field_count: u64,
-    root_type_id: u64,
-    path: [ReadProjection; 8],
-    path_len: u64
-) -> ReadEndpointResult
-    requires type_count <= 8u64 && field_count <= 8u64 && path_len <= 8u64 {
-    scalar_read_endpoint_slice(@types[0u64..type_count], @fields[0u64..field_count], root_type_id, @path[0u64..path_len])
 }

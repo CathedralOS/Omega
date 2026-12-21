@@ -3,7 +3,7 @@
 // length queries, `StorageAlignment` bounds (including fresh inline allocation
 // tracking), and structural read-projection endpoint typing.
 //
-// For `StorageAlignment`, we trace the queried place back up to 16 steps through
+// For `StorageAlignment`, we trace the queried place back through
 // immutable whole-value moves, whole-collection views, and local references; if
 // it originates in a fresh inline allocation whose projection stays inline, we
 // compute its exact alignment floor via `ReferenceStorageGeometry` and cap it
@@ -451,9 +451,9 @@ fn fresh_inline_alignment_with_index<'a>(
             _ => segment.clone(),
         })
         .collect();
-    // Walk up to 16 immutable forwarding steps (moves, whole-collection views, local refs)
-    // to find an originating fresh inline allocation without risking a cycle.
-    for step in 0..16 {
+    // Each forwarding place has one producer and one source. Revisiting it
+    // cycles, so a successful walk visits at most every declared place once.
+    for step in 0..machine.structural_places.len() {
         let (producer, root) = if step == 0 {
             (first_producer, first_root)
         } else {
