@@ -836,12 +836,13 @@ pub(super) fn optimize_pure_region_with_lanes(
             debug_assert_ne!(raw, NO_REGION_POS, "root defined");
             eg.find_const(EClassId(raw))
         }));
+    let mut prices = std::cell::RefCell::new(byte_cost::RegionPrices::default());
     let dp = DpExtraction::solve_legal_roots_with_exact_preference(
         &eg,
         model,
         &scratch.root_classes,
         |node| emit_rows.can_emit_node(node, &scratch.region_live_units),
-        |node| byte_cost::node_bytes(&eg, emit_rows, node),
+        |node| prices.borrow_mut().node_bytes(&eg, emit_rows, node),
         |class, node| {
             if checked_arithmetic.is_empty() {
                 return true;
@@ -1019,7 +1020,7 @@ pub(super) fn optimize_pure_region_with_lanes(
                 if !emit_rows.can_emit_node(node, &scratch.region_live_units) {
                     return None;
                 }
-                byte_cost::node_bytes(&eg, emit_rows, node)
+                prices.borrow_mut().node_bytes(&eg, emit_rows, node)
             },
             |class, source| {
                 let last_use = scratch.orig_last_ext_use_at(source.0 as usize)?;
@@ -1042,7 +1043,7 @@ pub(super) fn optimize_pure_region_with_lanes(
                     };
                     model.node_latency(node) == 1
                         && emit_rows.can_emit_node(node, &scratch.region_live_units)
-                        && byte_cost::node_bytes(&eg, emit_rows, node) == Some(bytes)
+                        && prices.borrow_mut().node_bytes(&eg, emit_rows, node) == Some(bytes)
                 });
                 Some((last_use, literal))
             },
@@ -1515,8 +1516,10 @@ pub(super) fn optimize_pure_region_with_lanes(
     let improved = match bottleneck {
         std::cmp::Ordering::Less => true,
         std::cmp::Ordering::Greater => false,
-        std::cmp::Ordering::Equal => match byte_cost::sequence_bytes(model.arch, region)
-            .zip(byte_cost::sequence_bytes(model.arch, &emitted))
+        std::cmp::Ordering::Equal => match prices
+            .get_mut()
+            .sequence_bytes(model.arch, region)
+            .zip(prices.get_mut().sequence_bytes(model.arch, &emitted))
         {
             Some((before, after)) if before != after => after < before,
             _ => wins_tie(),
