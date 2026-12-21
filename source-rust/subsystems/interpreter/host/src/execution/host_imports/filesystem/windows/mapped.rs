@@ -685,11 +685,17 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
 
     fn storage_requirements(
         &self,
-        _: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         _: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         #[cfg(windows)]
         {
+            if boundary != self.boundary {
+                return terminal_interpreter::TerminalCallStorageRequirements {
+                    original: false,
+                    arguments: &[],
+                };
+            }
             terminal_interpreter::TerminalCallStorageRequirements {
                 original: matches!(self.effect, Effect::OpenRelative),
                 arguments: &self.aggregate_arguments,
@@ -697,6 +703,7 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
         }
         #[cfg(not(windows))]
         {
+            let _ = boundary;
             terminal_interpreter::TerminalCallStorageRequirements {
                 original: false,
                 arguments: &[],

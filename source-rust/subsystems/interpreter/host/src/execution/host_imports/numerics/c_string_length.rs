@@ -119,9 +119,15 @@ import_signature_via_clone!(CStringLengthImport, contained: |_adapter| true);
 impl TerminalEffectHandler for CStringLengthImport {
     fn storage_requirements(
         &self,
-        _: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         _arguments: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
+        if boundary != self.boundary {
+            return terminal_interpreter::TerminalCallStorageRequirements {
+                original: false,
+                arguments: &[],
+            };
+        }
         terminal_interpreter::TerminalCallStorageRequirements {
             original: self.input_layout.is_none(),
             arguments: &[0],
@@ -130,9 +136,14 @@ impl TerminalEffectHandler for CStringLengthImport {
 
     fn prepare_original_storage(
         &mut self,
-        _: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         requests: &[TerminalOriginalStorageRequest],
     ) -> Result<TerminalOriginalScalarBackings, TerminalEffectRejection> {
+        if boundary != self.boundary {
+            return Err(TerminalEffectRejection::new(
+                "strlen original storage differs from its admitted boundary",
+            ));
+        }
         let [request] = requests else {
             return Err(TerminalEffectRejection::new(
                 "strlen original storage needs exactly its one byte loan",

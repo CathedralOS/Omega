@@ -613,21 +613,25 @@ import_signature_via_clone!(SystemTopologyImport, contained: |_adapter| true);
 impl TerminalEffectHandler for SystemTopologyImport {
     fn storage_requirements(
         &self,
-        _boundary: BoundaryMachineId,
+        boundary: BoundaryMachineId,
         _arguments: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: match self.operation {
-                TopologyOperation::DarwinSysctlByName
-                | TopologyOperation::LinuxTopologyOpen
-                | TopologyOperation::LinuxTopologyRead
-                | TopologyOperation::WindowsGetSystemInfo
-                | TopologyOperation::WindowsGetLogicalProcessorInfo => &[0],
-                TopologyOperation::DarwinSysconf
-                | TopologyOperation::LinuxSysconf
-                | TopologyOperation::LinuxTopologyClose
-                | TopologyOperation::DarwinSetQosClassSelf => &[],
+            arguments: if boundary != self.boundary {
+                &[]
+            } else {
+                match self.operation {
+                    TopologyOperation::DarwinSysctlByName
+                    | TopologyOperation::LinuxTopologyOpen
+                    | TopologyOperation::LinuxTopologyRead
+                    | TopologyOperation::WindowsGetSystemInfo
+                    | TopologyOperation::WindowsGetLogicalProcessorInfo => &[0],
+                    TopologyOperation::DarwinSysconf
+                    | TopologyOperation::LinuxSysconf
+                    | TopologyOperation::LinuxTopologyClose
+                    | TopologyOperation::DarwinSetQosClassSelf => &[],
+                }
             },
         }
     }
@@ -652,8 +656,22 @@ impl TerminalEffectHandler for SystemTopologyImport {
                 .arguments
                 .iter()
                 .zip(&self.signature.scalar_parameters)
-                .all(|(value, expected)| value.scalar_type() == *expected)
+                .all(|(value, expected)| {
+                    value.scalar_type() == *expected
+                        && matches!(
+                            value,
+                            TerminalScalarValue::Integer { scalar_type, value }
+                                if scalar_type.admits(*value)
+                        )
+                })
             || call.structural_arguments.len() != self.signature.structural_parameters.len()
+            || call
+                .structural_arguments
+                .iter()
+                .zip(&self.signature.structural_parameters)
+                .any(|(actual, formal)| actual.structural_type != formal.structural_type)
+            || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+            || call.byte_sequence_arguments.iter().any(Option::is_some)
             || storage_buffers.len() != self.signature.structural_parameters.len()
             || !byte_buffers.is_empty()
         {
@@ -1080,5 +1098,112 @@ mod tests {
                 .is_some()
         );
         assert_eq!(table.open(b"0\n".to_vec()), Some(opened[0]));
+    }
+
+    #[test]
+    fn topology_handler_scopes_storage_requirements_and_rejects_invalid_operands() {
+        use super::*;
+        use semantic_vocabulary::{BlockId, MachineId, OperationId};
+        use terminal_interpreter::TerminalEffectWait;
+        use terminal_psi::{
+            BoundaryCompletion, SemanticFingerprint, TerminalModule, TerminalPsiIdentity,
+        };
+
+        let i32_type = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let i64_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+        let boundary = BoundaryMachineId::new(11).unwrap();
+        let other_boundary = BoundaryMachineId::new(12).unwrap();
+        let mut handler = SystemTopologyImport {
+            signature: TerminalImportSignature {
+                completion: BoundaryCompletion::NormalReturn,
+                scalar_parameters: vec![ScalarType::Integer(i32_type)],
+                structural_parameters: Vec::new(),
+                result: BoundaryMachineResult::Scalar(ScalarType::Integer(i64_type).into()),
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+                normal_qualifications: Vec::new(),
+            },
+            boundary,
+            operation: TopologyOperation::DarwinSysconf,
+            i32_type,
+            i64_type,
+            primary_layout: None,
+            linux_topology_files: Arc::new(Mutex::new(LinuxTopologyFiles::default())),
+        };
+
+        let storage_handler = SystemTopologyImport {
+            signature: handler.signature.clone(),
+            boundary,
+            operation: TopologyOperation::DarwinSysctlByName,
+            i32_type,
+            i64_type,
+            primary_layout: None,
+            linux_topology_files: Arc::new(Mutex::new(LinuxTopologyFiles::default())),
+        };
+        assert_eq!(
+            storage_handler
+                .storage_requirements(boundary, &[])
+                .arguments,
+            &[0]
+        );
+        assert!(
+            storage_handler
+                .storage_requirements(other_boundary, &[])
+                .arguments
+                .is_empty()
+        );
+
+        let make_effect = |name: i128, byte_sequence_arguments: Vec<Option<Vec<u8>>>| {
+            TerminalEffect::BoundaryCall {
+                float_evaluation:
+                    terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+                site: TerminalEffectWait {
+                    program: terminal_codec::TerminalExecutionIdentity::portable(
+                        TerminalPsiIdentity {
+                            vocabulary_marker: TerminalModule::for_entry(
+                                MachineId::new(1).unwrap(),
+                            )
+                            .vocabulary_marker,
+                            program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
+                        },
+                    ),
+                    machine: MachineId::new(1).unwrap(),
+                    block: BlockId::new(1).unwrap(),
+                    operation: OperationId::new(1).unwrap(),
+                    boundary,
+                },
+                arguments: vec![TerminalScalarValue::Integer {
+                    scalar_type: i32_type,
+                    value: IntegerValue::Signed(name),
+                }],
+                structural_arguments: Vec::new(),
+                byte_sequence_arguments,
+                completion_receipts: Vec::new(),
+                result: BoundaryMachineResult::Scalar(ScalarType::Integer(i64_type).into()),
+            }
+        };
+
+        // Positive: admitted _SC_NPROCESSORS_ONLN (58) succeeds.
+        assert!(
+            handler
+                .handle_effect_with_buffers(&make_effect(58, Vec::new()), &mut [], &mut [])
+                .is_ok()
+        );
+        // Negative: out-of-range i32 value rejected by `admits`.
+        assert!(
+            handler
+                .handle_effect_with_buffers(
+                    &make_effect(i128::from(i32::MAX) + 1, Vec::new()),
+                    &mut [],
+                    &mut [],
+                )
+                .is_err()
+        );
+        // Negative: unexpected byte_sequence_arguments rejected.
+        assert!(
+            handler
+                .handle_effect_with_buffers(&make_effect(58, vec![None]), &mut [], &mut [])
+                .is_err()
+        );
     }
 }

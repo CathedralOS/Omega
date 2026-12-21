@@ -350,17 +350,21 @@ import_signature_via_clone!(ClockImport, contained: |adapter| adapter
 impl TerminalEffectHandler for ClockImport {
     fn storage_requirements(
         &self,
-        _boundary: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         _arguments: &[terminal_interpreter::TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: match self.operation {
-                ClockOperation::ReadTimespec(_) | ClockOperation::Nanosleep(_) => &[0],
-                ClockOperation::Read
-                | ClockOperation::Poll
-                | ClockOperation::WindowsWord(_)
-                | ClockOperation::WindowsSleep => &[],
+            arguments: if boundary != self.boundary {
+                &[]
+            } else {
+                match self.operation {
+                    ClockOperation::ReadTimespec(_) | ClockOperation::Nanosleep(_) => &[0],
+                    ClockOperation::Read
+                    | ClockOperation::Poll
+                    | ClockOperation::WindowsWord(_)
+                    | ClockOperation::WindowsSleep => &[],
+                }
             },
         }
     }

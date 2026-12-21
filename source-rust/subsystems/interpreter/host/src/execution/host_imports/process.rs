@@ -155,6 +155,7 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
         if *call.boundary != self.boundary
             || *call.result != self.signature.result
             || !call.structural_arguments.is_empty()
+            || !call.byte_sequence_arguments.is_empty()
             || !byte_buffers.is_empty()
             || !storage_buffers.is_empty()
         {
@@ -177,7 +178,7 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
                 else {
                     return Err(invalid());
                 };
-                if *scalar_type != self.word {
+                if *scalar_type != self.word || !self.word.admits(IntegerValue::Signed(*pid)) {
                     return Err(invalid());
                 }
                 let pid = i32::try_from(*pid).map_err(|_| invalid())?;
@@ -310,6 +311,7 @@ impl TerminalEffectHandler for HostedProcessIdentityImport {
             || *call.result != self.signature.result
             || !call.arguments.is_empty()
             || !call.structural_arguments.is_empty()
+            || !call.byte_sequence_arguments.is_empty()
             || !byte_buffers.is_empty()
             || !storage_buffers.is_empty()
         {
@@ -575,14 +577,18 @@ import_signature_via_clone!(WindowsCommandLineImport, contained: |_adapter| true
 impl TerminalEffectHandler for WindowsCommandLineImport {
     fn storage_requirements(
         &self,
-        _boundary: BoundaryMachineId,
+        boundary: BoundaryMachineId,
         _arguments: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: match self.operation {
-                WindowsCommandLineOperation::Get(_) => &[],
-                WindowsCommandLineOperation::Copy(_) => &[0],
+            arguments: if boundary != self.boundary {
+                &[]
+            } else {
+                match self.operation {
+                    WindowsCommandLineOperation::Get(_) => &[],
+                    WindowsCommandLineOperation::Copy(_) => &[0],
+                }
             },
         }
     }
@@ -610,6 +616,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
             WindowsCommandLineOperation::Get(encoding) => {
                 if !call.arguments.is_empty()
                     || !call.structural_arguments.is_empty()
+                    || !call.byte_sequence_arguments.is_empty()
                     || !storage_buffers.is_empty()
                 {
                     return Err(invalid());
@@ -617,7 +624,12 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                 self.u64_result(encoding.base())
             }
             WindowsCommandLineOperation::Copy(encoding) => {
-                if call.structural_arguments.len() != 1 || storage_buffers.len() != 1 {
+                if call.structural_arguments.len() != 1
+                    || call.structural_arguments[0].structural_type
+                        != self.signature.structural_parameters[0].structural_type
+                    || !matches!(call.byte_sequence_arguments, [None])
+                    || storage_buffers.len() != 1
+                {
                     return Err(invalid());
                 }
                 let [
@@ -925,14 +937,18 @@ import_signature_via_clone!(LinuxCommandLineImport, contained: |_adapter| true);
 impl TerminalEffectHandler for LinuxCommandLineImport {
     fn storage_requirements(
         &self,
-        _boundary: BoundaryMachineId,
+        boundary: BoundaryMachineId,
         _arguments: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: match self.operation {
-                LinuxCommandLineOperation::OpenAt => &[0],
-                LinuxCommandLineOperation::Read | LinuxCommandLineOperation::Close => &[],
+            arguments: if boundary != self.boundary {
+                &[]
+            } else {
+                match self.operation {
+                    LinuxCommandLineOperation::OpenAt => &[0],
+                    LinuxCommandLineOperation::Read | LinuxCommandLineOperation::Close => &[],
+                }
             },
         }
     }
@@ -957,6 +973,9 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
             LinuxCommandLineOperation::OpenAt => {
                 if !byte_buffers.is_empty()
                     || call.structural_arguments.len() != 1
+                    || call.structural_arguments[0].structural_type
+                        != self.signature.structural_parameters[0].structural_type
+                    || !matches!(call.byte_sequence_arguments, [None])
                     || storage_buffers.len() != 1
                 {
                     return Err(invalid());
@@ -1009,9 +1028,16 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 }
             }
             LinuxCommandLineOperation::Read => {
-                if call.structural_arguments.len() != 1 || !storage_buffers.is_empty() {
+                if call.structural_arguments.len() != 1
+                    || call.structural_arguments[0].structural_type
+                        != self.signature.structural_parameters[0].structural_type
+                    || !storage_buffers.is_empty()
+                {
                     return Err(invalid());
                 }
+                let [Some(bytes)] = call.byte_sequence_arguments else {
+                    return Err(invalid());
+                };
                 let [
                     TerminalScalarValue::Integer {
                         scalar_type: fd_type,
@@ -1027,6 +1053,12 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 let [buffer] = byte_buffers else {
                     return Err(invalid());
                 };
+                if buffer.argument_index() != 0
+                    || buffer.bytes() != bytes.as_slice()
+                    || u128::from(buffer.capacity()) != bytes.len() as u128
+                {
+                    return Err(invalid());
+                }
                 let destination = buffer.bytes_mut();
                 let Some(range) =
                     self.files
@@ -1041,6 +1073,7 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
             }
             LinuxCommandLineOperation::Close => {
                 if !call.structural_arguments.is_empty()
+                    || !call.byte_sequence_arguments.is_empty()
                     || !byte_buffers.is_empty()
                     || !storage_buffers.is_empty()
                 {
@@ -1250,17 +1283,21 @@ import_signature_via_clone!(MacosCommandLineImport, contained: |_adapter| true);
 impl TerminalEffectHandler for MacosCommandLineImport {
     fn storage_requirements(
         &self,
-        _boundary: BoundaryMachineId,
+        boundary: BoundaryMachineId,
         _arguments: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: match self.operation {
-                MacosCommandLineOperation::GetPid => &[],
-                // `name` (`@[i32; 3]`, arg 0) and `oldp` (`@mutable [u8; 4096]`, arg 1)
-                // are aggregate structural buffers; `oldlenp` (`@mutable u64`, arg 2)
-                // is a scalar borrow delivered automatically by the interpreter.
-                MacosCommandLineOperation::Sysctl => &[0, 1],
+            arguments: if boundary != self.boundary {
+                &[]
+            } else {
+                match self.operation {
+                    MacosCommandLineOperation::GetPid => &[],
+                    // `name` (`@[i32; 3]`, arg 0) and `oldp` (`@mutable [u8; 4096]`, arg 1)
+                    // are aggregate structural buffers; `oldlenp` (`@mutable u64`, arg 2)
+                    // is a scalar borrow delivered automatically by the interpreter.
+                    MacosCommandLineOperation::Sysctl => &[0, 1],
+                }
             },
         }
     }
@@ -1288,6 +1325,7 @@ impl TerminalEffectHandler for MacosCommandLineImport {
             MacosCommandLineOperation::GetPid => {
                 if !call.arguments.is_empty()
                     || !call.structural_arguments.is_empty()
+                    || !call.byte_sequence_arguments.is_empty()
                     || !storage_buffers.is_empty()
                 {
                     return Err(invalid());
@@ -1295,7 +1333,15 @@ impl TerminalEffectHandler for MacosCommandLineImport {
                 self.i32_result(MODELED_MACOS_PID)
             }
             MacosCommandLineOperation::Sysctl => {
-                if call.structural_arguments.len() != 3 || storage_buffers.len() != 3 {
+                if call.structural_arguments.len() != 3
+                    || call
+                        .structural_arguments
+                        .iter()
+                        .zip(&self.signature.structural_parameters)
+                        .any(|(actual, formal)| actual.structural_type != formal.structural_type)
+                    || !matches!(call.byte_sequence_arguments, [None, None, None])
+                    || storage_buffers.len() != 3
+                {
                     return Err(invalid());
                 }
                 let [
@@ -1931,6 +1977,140 @@ mod tests {
         assert_eq!(
             clamped_sysctl_old_capacity(65536u64.to_le_bytes(), 4096),
             4096
+        );
+    }
+
+    #[test]
+    fn process_handlers_scope_storage_requirements_and_reject_unexpected_byte_arguments() {
+        use semantic_vocabulary::{BlockId, MachineId, OperationId};
+        use terminal_interpreter::TerminalEffectWait;
+        use terminal_psi::{
+            BoundaryCompletion, SemanticFingerprint, TerminalModule, TerminalPsiIdentity,
+        };
+
+        let i32_type = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let i64_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+        let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let boundary = BoundaryMachineId::new(21).unwrap();
+        let other_boundary = BoundaryMachineId::new(22).unwrap();
+        let make_signature = |result: BoundaryMachineResult| TerminalImportSignature {
+            completion: BoundaryCompletion::NormalReturn,
+            scalar_parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            result,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            normal_qualifications: Vec::new(),
+        };
+
+        let win_copy = WindowsCommandLineImport {
+            signature: make_signature(BoundaryMachineResult::Scalar(
+                ScalarType::Integer(u64_type).into(),
+            )),
+            boundary,
+            operation: WindowsCommandLineOperation::Copy(CommandLineEncoding::Narrow),
+            u64_type,
+            i32_type,
+            layout: None,
+            command_line: Vec::new(),
+        };
+        assert_eq!(win_copy.storage_requirements(boundary, &[]).arguments, &[0]);
+        assert!(
+            win_copy
+                .storage_requirements(other_boundary, &[])
+                .arguments
+                .is_empty()
+        );
+
+        let linux_open = LinuxCommandLineImport {
+            signature: make_signature(BoundaryMachineResult::Scalar(
+                ScalarType::Integer(i32_type).into(),
+            )),
+            boundary,
+            operation: LinuxCommandLineOperation::OpenAt,
+            i32_type,
+            i64_type,
+            path_layout: None,
+            payload: Vec::new(),
+            files: Arc::new(LinuxArgumentFiles::default()),
+        };
+        assert_eq!(
+            linux_open.storage_requirements(boundary, &[]).arguments,
+            &[0]
+        );
+        assert!(
+            linux_open
+                .storage_requirements(other_boundary, &[])
+                .arguments
+                .is_empty()
+        );
+
+        let macos_sysctl = MacosCommandLineImport {
+            signature: make_signature(BoundaryMachineResult::Scalar(
+                ScalarType::Integer(i32_type).into(),
+            )),
+            boundary,
+            operation: MacosCommandLineOperation::Sysctl,
+            i32_type,
+            u32_type,
+            u64_type,
+            name_layout: None,
+            oldp_layout: None,
+            payload: Vec::new(),
+        };
+        assert_eq!(
+            macos_sysctl.storage_requirements(boundary, &[]).arguments,
+            &[0, 1]
+        );
+        assert!(
+            macos_sysctl
+                .storage_requirements(other_boundary, &[])
+                .arguments
+                .is_empty()
+        );
+
+        let mut hosted_pid = HostedProcessIdentityImport {
+            signature: make_signature(BoundaryMachineResult::Scalar(
+                ScalarType::Integer(i32_type).into(),
+            )),
+            boundary,
+            word: i32_type,
+        };
+        let make_pid_effect =
+            |byte_sequence_arguments: Vec<Option<Vec<u8>>>| TerminalEffect::BoundaryCall {
+                float_evaluation:
+                    terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+                site: TerminalEffectWait {
+                    program: terminal_codec::TerminalExecutionIdentity::portable(
+                        TerminalPsiIdentity {
+                            vocabulary_marker: TerminalModule::for_entry(
+                                MachineId::new(1).unwrap(),
+                            )
+                            .vocabulary_marker,
+                            program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
+                        },
+                    ),
+                    machine: MachineId::new(1).unwrap(),
+                    block: BlockId::new(1).unwrap(),
+                    operation: OperationId::new(1).unwrap(),
+                    boundary,
+                },
+                arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                byte_sequence_arguments,
+                completion_receipts: Vec::new(),
+                result: BoundaryMachineResult::Scalar(ScalarType::Integer(i32_type).into()),
+            };
+        assert!(
+            hosted_pid
+                .handle_effect_with_buffers(&make_pid_effect(Vec::new()), &mut [], &mut [])
+                .is_ok()
+        );
+        assert!(
+            hosted_pid
+                .handle_effect_with_buffers(&make_pid_effect(vec![None]), &mut [], &mut [])
+                .is_err()
         );
     }
 }

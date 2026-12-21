@@ -589,12 +589,16 @@ impl TerminalEffectHandler for MacosGuiImport {
 
     fn storage_requirements(
         &self,
-        _: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         _: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: self.aggregate_arguments,
+            arguments: if boundary == self.boundary {
+                self.aggregate_arguments
+            } else {
+                &[]
+            },
         }
     }
 
@@ -621,6 +625,7 @@ impl TerminalEffectHandler for MacosGuiImport {
                 || call.arguments.len() != self.signature.scalar_parameters.len()
                 || call.structural_arguments.len() != self.signature.structural_parameters.len()
                 || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+                || call.byte_sequence_arguments.iter().any(Option::is_some)
                 || call
                     .structural_arguments
                     .iter()
