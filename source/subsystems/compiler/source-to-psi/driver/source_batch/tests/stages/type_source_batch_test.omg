@@ -2295,3 +2295,68 @@ public machine test_destructure_omitted_fields_require_rest_marker()
     check(|envelope|::parse_resolve_and_type_text(bad_sum, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
 }
+
+public trait AliasDependencyTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_forward_alias_chain_across_source_pages()
+    satisfies AliasDependencyTests::run
+    crashes? Trap {
+    check_alias_chain("data First = Second; data Second = Third;data Third = u64;", false);
+}
+
+public machine test_forward_alias_cycle_across_source_pages()
+    satisfies AliasDependencyTests::run
+    crashes? Trap {
+    check_alias_chain("data First = Second; data Second = Third;data Third = First;", true);
+}
+
+machine check_alias_chain(
+    bytes: @[u8],
+    cyclic: bool8
+)
+    crashes? Trap {
+    // The first page must wait twice. Changing only the last expansion
+    // closes the cycle instead of furnishing a carrier.
+    let boundary: u64 = 41;
+    match bytes.length <= boundary {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    };
+    let files: [|custody|::SourceFile; 2] = [
+        file(0, 0, boundary),
+        file(1, boundary, bytes.length - boundary)
+    ];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+        @bytes[..boundary],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    );
+    transition result {
+        |type_batch|::ModuleResult::Complete -> {
+            let first: u64 = bindings[0].root_syms[0] as u64;
+            check(!cyclic && first > 0 && first <= typed.sym_types.length);
+            check(typed.sym_types[first - 1] == |types|::TYPE_U64);
+        },
+        |type_batch|::ModuleResult::Refused { refusal,.. } -> check(cyclic && refusal.kind == |types|::TYPE_REFUSAL_ALIAS_CYCLE),
+        _ -> check(false)
+    }
+}

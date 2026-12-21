@@ -613,7 +613,14 @@ machine lower_named_type(
     transition {
         symbol == |rside|::SYMBOL_NONE -> undeclared_type(@tables.type_references, name, typed),
         carrier == |tside|::TYPE_NONE -> {
+            let waiting: bool8 = kind == |rside|::KIND_TYPE_ALIAS && |tside|::is_ok(typed);
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, symbol, 0);
+            match waiting {
+                true -> {
+                    typed.refusal.binding_symbol = symbol;
+                },
+                false -> {}
+            };
             |tside|::TYPE_NONE
         },
         kind == |rside|::KIND_DATA && elided_lifetime_application(resolved, symbol) ->

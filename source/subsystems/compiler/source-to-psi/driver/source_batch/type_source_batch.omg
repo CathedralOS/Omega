@@ -38,7 +38,8 @@ public machine type_resolved_file(
         true -> {
             let empty: [u32; 1] = [0u32];
             _ = seed_alias_constants(roots, resolved, @empty[..0], item_count, typed, false);
-            type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
+            mutable work: AliasWork = AliasWork { .. };
+            type_file_aliases(roots, resolved, @empty[..0], item_count, typed, @mutable work, item_count);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Mathematics, typed);
@@ -63,7 +64,8 @@ public machine type_file_headers(
         true -> {
             let empty: [u32; 1] = [0u32];
             _ = seed_alias_constants(roots, resolved, @empty[..0], item_count, typed, false);
-            type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
+            mutable work: AliasWork = AliasWork { .. };
+            type_file_aliases(roots, resolved, @empty[..0], item_count, typed, @mutable work, item_count);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Mathematics, typed);
@@ -256,13 +258,70 @@ machine seed_constants_fixpoint(
     }
 }
 
+// Root order is capture order. An expansion may need the carrier of an
+// alias on a later page. Keep the affected page ordinals and revisit only
+// those pages after other declarations have published new carriers.
+data AliasWork {
+    pages: [bool8; |rside|::MAX_IMPORTED_FILES];
+    page: u64;
+    waiting: u64;
+    completed: u64;
+    retry: bool8;
+    source_id: u64;
+    start: u64;
+    end: u64;
+}
+
+machine finish_alias_round(
+    work: @mutable AliasWork,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool8 {
+    transition {
+        !|tside|::is_ok(typed) || work.waiting == 0 -> false,
+        work.completed == 0 -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ALIAS_CYCLE, work.start, work.end, 0, 0);
+            false
+        },
+        _ -> {
+            work.completed = 0;
+            work.waiting = 0;
+            work.retry = true;
+            true
+        }
+    }
+}
+
+machine type_file_aliases(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    limit: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    work: @mutable AliasWork,
+    remaining: u64
+)
+    requires limit <= roots.items.length
+    terminates by remaining {
+    type_aliases(roots, resolved, root_syms, 0, limit, typed, work);
+    match finish_alias_round(work, typed) {
+        false -> {},
+        true -> {
+            match remaining == 0 {
+                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                false -> type_file_aliases(roots, resolved, root_syms, limit, typed, work, remaining - 1)
+            }
+        }
+    }
+}
+
 machine type_aliases(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     root_syms: @[u32],
     root_index: u64,
     limit: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    work: @mutable AliasWork
 )
     requires root_index <= limit && limit <= roots.items.length
     terminates by limit - root_index {
@@ -274,13 +333,51 @@ machine type_aliases(
                     match item {
                         |records|::DataItem::Alias { definition } -> {
                             let alias_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TYPE_ALIAS, typed);
-                            |type_declarations|::type_type_alias(@roots.tables, resolved, @roots.signatures, @roots.parameters, definition, alias_sym, typed);
+                            match |tside|::is_ok(typed) && (!work.retry || |type_declarations|::get_sym_type(typed, alias_sym) == |tside|::TYPE_NONE) {
+                                false -> {},
+                                true -> {
+                                    let prior: |tside|::TypeRefusal = typed.refusal;
+                                    |type_declarations|::type_type_alias(
+                                        @roots.tables,
+                                        resolved,
+                                        @roots.signatures,
+                                        @roots.parameters,
+                                        definition,
+                                        alias_sym,
+                                        typed
+                                    );
+                                    let dependency: u32 = typed.refusal.binding_symbol;
+                                    match |tside|::is_ok(typed) && |type_declarations|::get_sym_type(typed, alias_sym) != |tside|::TYPE_NONE {
+                                        true -> {
+                                            work.completed = work.completed +| 1;
+                                        },
+                                        false -> {}
+                                    };
+                                    // Only the explicit missing carrier from named type lowering
+                                    // can suspend an alias. Keep all other errors on the page.
+                                    match typed.refusal.kind == |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL && dependency != 0 && |type_declarations|::lookup_symbol_kind(
+                                            resolved,
+                                            dependency
+                                        ) == |rside|::KIND_TYPE_ALIAS && |type_declarations|::get_sym_type(typed, dependency) == |tside|::TYPE_NONE
+                                            && work.page < work.pages.length {
+                                        true -> {
+                                            work.pages[work.page] = true;
+                                            work.waiting = work.waiting +| 1;
+                                            work.source_id = definition.name.source_span.source_id;
+                                            work.start = definition.name.source_span.span.start;
+                                            work.end = definition.name.source_span.span.end;
+                                            typed.refusal = prior;
+                                        },
+                                        false -> {}
+                                    }
+                                }
+                            };
                         },
                         _ -> {}
                     },
                 _ -> {}
             };
-            type_aliases(roots, resolved, root_syms, root_index + 1u64, limit, typed)
+            type_aliases(roots, resolved, root_syms, root_index + 1u64, limit, typed, work)
         },
         false -> {}
     }
@@ -1265,7 +1362,8 @@ machine visit(
     phase: Pass,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
-    page: @mutable TypedPage
+    page: @mutable TypedPage,
+    work: @mutable AliasWork
 ) -> ModuleResult {
     let id: u64 = binding.source_id;
     page.headers_only = binding.headers_only;
@@ -1288,10 +1386,21 @@ machine visit(
                     page.module_scope = binding.module_scope;
                     page.source_id = id;
                     page.generation = binding.generation;
-                    let empty: TypedPage = TypedPage { .. };
-                    load_page(@empty, typed);
-                    _ = seed_alias_constants(roots, resolved, @binding.root_syms[..], count, typed, false);
-                    type_aliases(roots, resolved, @binding.root_syms[..], 0, count, typed);
+                    match work.retry {
+                        true -> load_page(page, typed),
+                        false -> {
+                            let empty: TypedPage = TypedPage { .. };
+                            load_page(@empty, typed);
+                            _ = seed_alias_constants(roots, resolved, @binding.root_syms[..], count, typed, false);
+                        }
+                    };
+                    match work.page < work.pages.length {
+                        true -> {
+                            work.pages[work.page] = false;
+                        },
+                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
+                    };
+                    type_aliases(roots, resolved, @binding.root_syms[..], 0, count, typed, work);
                 },
                 Pass::Members -> {
                     load_page(page, typed);
@@ -1387,7 +1496,23 @@ machine type_imports(
                 Pass::Mathematics,
                 Pass::Bodies { headers_only: headers_only }
             ];
-            let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @mutable scratch, @phases[..], 0);
+            mutable work: AliasWork = AliasWork { .. };
+            let result: ModuleResult = run(
+                entry,
+                roots,
+                entry_binding,
+                bytes,
+                additional,
+                bindings,
+                resolved,
+                typed,
+                output,
+                @mutable scratch,
+                @phases[..],
+                0,
+                @mutable work,
+                |rside|::MAX_SYMBOLS + 5
+            );
             restore_binding(@saved, resolved);
             let empty: TypedPage = TypedPage { .. };
             load_page(@empty, typed);
@@ -1407,27 +1532,70 @@ machine type_imports(
         output: @mutable [TypedPage],
         restored: @mutable |syntax|::ParsedText,
         phases: @[Pass],
-        phase: u64
+        phase: u64,
+        work: @mutable AliasWork,
+        remaining: u64
     ) -> ModuleResult
         requires phase <= phases.length && output.length > 0
-        terminates by phases.length - phase {
-        transition phase < phases.length {
-            false -> {
+        terminates by remaining {
+        transition {
+            phase == phases.length -> {
                 |stage03_type|::complete_stored_fields(resolved, typed);
                 transition |tside|::is_ok(typed) {
                     true -> ModuleResult::Complete,
                     false -> ModuleResult::Refused { source_id: entry_binding.source_id, refusal: typed.refusal }
                 }
             },
-            true -> {
-                let first: ModuleResult = visit(entry, roots, entry_binding, phases[phase], resolved, typed, @mutable output[0]);
+            remaining == 0 -> ModuleResult::Capacity,
+            _ -> {
+                work.page = 0;
+                let first: ModuleResult = match work.retry && !work.pages[0] {
+                    true -> ModuleResult::Complete,
+                    false -> visit(entry, roots, entry_binding, phases[phase], resolved, typed, @mutable output[0], work)
+                };
                 transition first in ModuleResult::Complete {
                     false -> first,
                     true -> {
-                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, phases[phase], 0, 0);
-                        transition rest in ModuleResult::Complete {
-                            false -> rest,
-                            true -> run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, restored, phases, phase + 1)
+                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, phases[phase], 0, 0, work);
+                        transition {
+                            !(rest in ModuleResult::Complete) -> rest,
+                            phases[phase] in Pass::Aliases && finish_alias_round(work, typed) ->
+                                run(
+                                    entry,
+                                    roots,
+                                    entry_binding,
+                                    bytes,
+                                    additional,
+                                    bindings,
+                                    resolved,
+                                    typed,
+                                    output,
+                                    restored,
+                                    phases,
+                                    phase,
+                                    work,
+                                    remaining - 1
+                                ),
+                            !|tside|::is_ok(typed) -> ModuleResult::Refused { source_id: work.source_id, refusal: typed.refusal },
+                            _ -> {
+                                work.retry = false;
+                                run(
+                                    entry,
+                                    roots,
+                                    entry_binding,
+                                    bytes,
+                                    additional,
+                                    bindings,
+                                    resolved,
+                                    typed,
+                                    output,
+                                    restored,
+                                    phases,
+                                    phase + 1,
+                                    work,
+                                    remaining - 1
+                                )
+                            }
                         }
                     }
                 }
@@ -1445,13 +1613,34 @@ machine type_imports(
         restored: @mutable |syntax|::ParsedText,
         phase: Pass,
         index: u64,
-        offset: u64
+        offset: u64,
+        work: @mutable AliasWork
     ) -> ModuleResult
         requires index <= bindings.length && output.length > 0
         terminates by bindings.length - index {
-        transition index < bindings.length {
-            false -> ModuleResult::Complete,
-            true -> {
+        transition {
+            index == bindings.length -> ModuleResult::Complete,
+            work.retry && index + 1 < work.pages.length && !work.pages[index + 1] -> {
+                let block: u64 = 1 + index / |batch|::RANGES_PER_BLOCK;
+                let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
+                transition {
+                    block >= output.length || slot >= output[block].ranges.length -> ModuleResult::Capacity,
+                    _ -> {
+                        let storage: @TypedPage = @output[block];
+                        let length: u64 = storage.ranges[slot].len;
+                        transition {
+                            storage.ranges[slot].start != offset || offset > 18446744073709551615u64 - length ->
+                                ModuleResult::InvalidPage { source_id: bindings[index].source_id },
+                            _ -> {
+                                let next: u64 = offset + length;
+                                walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, next, work)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                work.page = index + 1;
                 let id: u64 = |packed|::source_file(additional, index).source_id.index;
                 let prior: PageIdentity = identity(@output[..], index);
                 let loaded: bool8 = |packed|::read(additional, index, restored);
@@ -1517,10 +1706,11 @@ machine type_imports(
                                     typed,
                                     @mutable output[1..],
                                     index,
-                                    offset
+                                    offset,
+                                    work
                                 );
                                 transition result in ModuleResult::Complete {
-                                    true -> walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, offset + count),
+                                    true -> walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, offset + count, work),
                                     false -> result
                                 }
                             }
@@ -1702,7 +1892,8 @@ machine visit_packed(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     blocks: @mutable [TypedPage],
     index: u64,
-    start: u64
+    start: u64,
+    work: @mutable AliasWork
 ) -> ModuleResult {
     let count: u64 = roots.tables.expressions.count;
     let block: u64 = index / |batch|::RANGES_PER_BLOCK;
@@ -1711,10 +1902,10 @@ machine visit_packed(
     transition {
         block >= blocks.length || slot >= blocks[block].ranges.length || count > page.expr_types.length || start > 18446744073709551615u64 - count ->
             ModuleResult::Capacity,
-        !(phase in Pass::Aliases) && (!unpack(@blocks[..], index, start, count, @mutable page) || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope || page.headers_only != binding.headers_only || page.member_owner != binding.member_owner) ->
+        (!(phase in Pass::Aliases) || work.retry) && (!unpack(@blocks[..], index, start, count, @mutable page) || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope || page.headers_only != binding.headers_only || page.member_owner != binding.member_owner) ->
             ModuleResult::InvalidPage { source_id: binding.source_id },
         _ -> {
-            let result: ModuleResult = visit(source, roots, binding, phase, resolved, typed, @mutable page);
+            let result: ModuleResult = visit(source, roots, binding, phase, resolved, typed, @mutable page, work);
             transition {
                 !(result in ModuleResult::Complete) -> result,
                 !write_rows(blocks, @page, start, count, 0) -> ModuleResult::Capacity,
