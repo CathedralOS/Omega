@@ -45,26 +45,29 @@ impl AdmittedFileAlias<'_> {
 
 struct SelectedFiles<'a> {
     root: &'a Path,
-    by_filename: Vec<(PathBuf, &'a SourceFile)>, // Sorted by logical relative path; unique per owner.
+    by_filename: Vec<(&'a Path, &'a SourceFile)>, // Sorted by logical relative path; unique per owner.
 }
 
 impl<'a> SelectedFiles<'a> {
     fn get(&self, path: &Path) -> Option<&'a SourceFile> {
-        lookup_sorted_by(&self.by_filename, |(existing, _)| {
-            existing.as_path().cmp(path)
-        })
-        .map(|index| self.by_filename[index].1)
+        lookup_sorted_by(&self.by_filename, |(existing, _)| (*existing).cmp(path))
+            .map(|index| self.by_filename[index].1)
     }
 
     fn resolve(
         &self,
         import: &AdmittedFileAlias<'_>,
         filesystem: &SourceFileSystem,
+        core_files: Option<&super::CoreFiles>,
     ) -> Result<Option<SourceId>, Vec<Diagnostic>> {
         let written = Path::new(import.filename);
         let direct = self.get(written);
         // The loader already gave every authored source its captured path.
         if direct.is_some_and(|file| file.resolution_stratum == SourceResolutionStratum::Base)
+            // A direct file on the exclusive core mount resolves to exactly
+            // the spelling we just looked up. An absent Product selection
+            // stays absent even when the file exists in the capture.
+            || core_files.is_some_and(|files| files.direct_path(self.root, import.filename).is_some())
             || !filesystem.has_captured_namespace(self.root)
         {
             return Ok(direct.map(|file| file.source_id));
@@ -90,6 +93,7 @@ fn bind_admitted(
     sources: &source_compiler::representations::source_inputs::SourceMap,
     aliases: &[AdmittedFileAlias<'_>],
     filesystem: &SourceFileSystem,
+    core_files: Option<&super::CoreFiles>,
 ) -> Result<
     Vec<source_compiler::representations::source_symbols::SourceScopedTopLevelBinding>,
     Vec<Diagnostic>,
@@ -110,12 +114,15 @@ fn bind_admitted(
         if lookup_sorted_by(&owners, |existing| (*existing).cmp(&owner)).is_none() {
             continue;
         }
-        let logical = file.logical_filename().map_err(|reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]
-        })?;
+        let logical = sources
+            .logical_filename(file.source_id)
+            .expect("selected file retains its coordinate")
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason.to_owned())
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?;
         let owner_index = match selected.last() {
             Some((last_owner, _)) if *last_owner == owner => selected.len() - 1,
             Some((last_owner, _)) if *last_owner < owner => {
@@ -161,19 +168,17 @@ fn bind_admitted(
             }
         };
         let files = &mut selected[owner_index].1;
-        let logical_as_path = Path::new(&logical);
+        let logical_as_path = Path::new(logical);
         let file_lookup = match files.by_filename.last() {
-            Some((last_path, _)) if last_path.as_path() < logical_as_path => {
-                Err(files.by_filename.len())
-            }
-            Some((last_path, _)) if last_path.as_path() == logical_as_path => {
+            Some((last_path, _)) if *last_path < logical_as_path => Err(files.by_filename.len()),
+            Some((last_path, _)) if *last_path == logical_as_path => {
                 Ok(files.by_filename.len() - 1)
             }
             None => Err(0),
             Some(_) => {
                 let last_index = files.by_filename.len() - 1;
                 search_sorted_by(&files.by_filename[..last_index], |(existing, _)| {
-                    existing.as_path().cmp(logical_as_path)
+                    (*existing).cmp(logical_as_path)
                 })
             }
         };
@@ -184,15 +189,13 @@ fn bind_admitted(
                         .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
                 ]);
             }
-            Err(insert_at) => files
-                .by_filename
-                .insert(insert_at, (PathBuf::from(&logical), file)),
+            Err(insert_at) => files.by_filename.insert(insert_at, (logical_as_path, file)),
         }
     }
     let mut bindings = Vec::new();
     for import in aliases {
         let target = match lookup_sorted_by(&selected, |(owner, _)| owner.cmp(&import.owner)) {
-            Some(index) => selected[index].1.resolve(import, filesystem)?,
+            Some(index) => selected[index].1.resolve(import, filesystem, core_files)?,
             None => None,
         };
         let dependency = match &import.owner {
@@ -350,5 +353,10 @@ pub(crate) fn build_product_file_imports(
             });
         }
     }
-    bind_admitted(&storage.sources, &aliases, &storage.filesystem)
+    bind_admitted(
+        &storage.sources,
+        &aliases,
+        &storage.filesystem,
+        storage.core_files.as_deref(),
+    )
 }

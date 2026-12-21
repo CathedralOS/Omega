@@ -11,6 +11,7 @@ use std::path::PathBuf;
 pub(crate) fn load_source_files(
     frontier: Vec<(PathBuf, DependencyScope)>,
     filesystem: &SourceFileSystem,
+    core_files: Option<&super::source_imports::CoreFiles>,
     timings: &mut CompileTimings,
 ) -> Result<Vec<SourceContents>, Vec<Diagnostic>> {
     let file_count = frontier.len() as u64;
@@ -19,7 +20,11 @@ pub(crate) fn load_source_files(
         || {
             use worker_budget::prelude::*;
             let read_one = |(path, scope): (PathBuf, DependencyScope)| {
-                let source = filesystem.read_to_string(&path).map_err(|error| {
+                let source = match core_files {
+                    Some(files) => files.read(&path, filesystem),
+                    None => filesystem.read_to_string(&path),
+                }
+                .map_err(|error| {
                     vec![
                         Diagnostic::error(format!("failed to read {}: {error}", path.display()))
                             .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
@@ -101,6 +106,7 @@ mod tests {
                 (path.clone(), DependencyScope::Product),
             ],
             &SourceFileSystem::new(),
+            None,
             &mut timings,
         )
         .unwrap();
@@ -119,6 +125,7 @@ mod tests {
         let errors = load_source_files(
             vec![(unreadable.clone(), DependencyScope::Product)],
             &SourceFileSystem::new(),
+            None,
             &mut timings,
         )
         .unwrap_err();

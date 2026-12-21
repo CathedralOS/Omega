@@ -130,6 +130,7 @@ pub(super) fn load_source_frontiers(
         let loaded = crate::source::source_loading::load_source_files(
             frontier,
             &source_storage.filesystem,
+            source_storage.core_files.as_deref(),
             timings,
         )?;
         let admitted = loaded
@@ -214,7 +215,28 @@ pub(super) fn parse_admitted(
 ) -> Result<source_compiler::ParsedSourceBatch, Vec<Diagnostic>> {
     crate::core_artifact_store::ensure_registered();
     let files = admitted.sources.span_or_empty(admitted.batch);
+    // Most installed frontiers repeat across siblings. Avoid locking the
+    // shared parser table for every batch once this mount knows every unit.
+    if let Some(core) = storage.core_files.as_deref()
+        && let Some(units) = files
+            .iter()
+            .map(|file| core.parsed(file).map(Some))
+            .collect::<Option<Vec<_>>>()
+    {
+        return SourceInput(admitted).append_reusing_arcs(
+            &mut storage.syntax_trees,
+            timings,
+            units,
+        );
+    }
     let mut units = catalogue.toolchain_parsed_units(files, timings)?;
+    if let Some(core) = storage.core_files.as_deref() {
+        for (file, unit) in files.iter().zip(&units) {
+            if let Some(unit) = unit {
+                core.retain_parse(file, unit);
+            }
+        }
+    }
     let mut missing_positions = Vec::new();
     let mut missing_files = Vec::new();
     for (index, (file, slot)) in files.iter().zip(&mut units).enumerate() {

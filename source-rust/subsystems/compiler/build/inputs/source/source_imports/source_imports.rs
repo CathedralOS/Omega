@@ -28,8 +28,8 @@ mod build_prelude;
 mod entry_contract_seed;
 #[path = "files/files.rs"]
 mod files;
-pub(crate) use files::SharedCoreFiles;
 pub(crate) use files::product_file_sources;
+pub(crate) use files::{CoreFiles, SharedCoreFiles};
 #[path = "package_selection/source_targets.rs"]
 mod source_targets;
 pub use source_targets::source_targets;

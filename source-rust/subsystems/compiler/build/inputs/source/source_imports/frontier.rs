@@ -45,7 +45,7 @@ pub(crate) struct SourceStorage {
     #[record(skip)]
     core_identity: crate::source_assembly::CoreSnapshotIdentity,
     #[record(skip)]
-    pub(super) core_files: Option<std::sync::Arc<super::files::CoreFiles>>,
+    pub(crate) core_files: Option<std::sync::Arc<super::files::CoreFiles>>,
     #[record(skip)]
     build_library_capture: crate::source_assembly::SharedInstalledCapture,
     #[record(skip)]

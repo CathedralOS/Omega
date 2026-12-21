@@ -12,8 +12,18 @@ pub(crate) type SharedCoreFiles = OnceLock<Arc<CoreFiles>>;
 pub(crate) struct CoreFiles {
     root: PathBuf,
     tree: Arc<CapturedSourceTree>,
-    files: Vec<(String, PathBuf)>, // Exact logical spelling and canonical mounted path.
-    by_path: Vec<usize>,           // Indices ordered by the exact OS spelling.
+    files: Vec<CoreFile>,
+    by_path: Vec<usize>, // Indices ordered by the exact OS spelling.
+}
+
+struct CoreFile {
+    name: String,
+    path: PathBuf,
+    text: OnceLock<Arc<str>>,
+    parsed: OnceLock<(
+        source_admission::SourceOrigin,
+        Arc<source_compiler::RetainedSourceParse>,
+    )>,
 }
 
 impl CoreFiles {
@@ -53,12 +63,17 @@ impl CoreFiles {
             let name = name.replace(std::path::MAIN_SEPARATOR, "/");
             let path = root.join(&name);
             if path.strip_prefix(root).ok() == Some(relative) {
-                files.push((name, path));
+                files.push(CoreFile {
+                    name,
+                    path,
+                    text: OnceLock::new(),
+                    parsed: OnceLock::new(),
+                });
             }
         }
-        files.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        files.sort_unstable_by(|left, right| left.name.cmp(&right.name));
         let mut by_path: Vec<_> = (0..files.len()).collect();
-        by_path.sort_unstable_by_key(|&index| files[index].1.as_os_str());
+        by_path.sort_unstable_by_key(|&index| files[index].path.as_os_str());
         Self {
             root: root.into(),
             tree: Arc::clone(tree),
@@ -68,20 +83,76 @@ impl CoreFiles {
     }
 
     pub(super) fn resolve(&self, root: &Path, name: &str) -> Option<PathBuf> {
+        self.direct_path(root, name).map(Path::to_path_buf)
+    }
+
+    pub(super) fn direct_path(&self, root: &Path, name: &str) -> Option<&Path> {
         if root.as_os_str() != self.root.as_os_str() {
             return None;
         }
         let index = self
             .files
-            .binary_search_by(|(key, _)| key.as_str().cmp(name))
+            .binary_search_by(|file| file.name.as_str().cmp(name))
             .ok()?;
-        Some(self.files[index].1.clone())
+        Some(&self.files[index].path)
+    }
+
+    fn direct_file(&self, path: &Path) -> Option<&CoreFile> {
+        let slot = self
+            .by_path
+            .binary_search_by(|&index| self.files[index].path.as_os_str().cmp(path.as_os_str()))
+            .ok()?;
+        Some(&self.files[self.by_path[slot]])
     }
 
     pub(crate) fn is_direct_file(&self, path: &Path) -> bool {
-        self.by_path
-            .binary_search_by(|&index| self.files[index].1.as_os_str().cmp(path.as_os_str()))
-            .is_ok()
+        self.direct_file(path).is_some()
+    }
+
+    // The catalogue assigns coordinates and scope at adoption. Only the parser's
+    // origin and the exact mounted text participate in reuse at this path.
+    pub(crate) fn parsed(
+        &self,
+        source: &source_admission::LoadedSource,
+    ) -> Option<Arc<source_compiler::RetainedSourceParse>> {
+        let file = self.direct_file(&source.path)?;
+        let (origin, unit) = file.parsed.get()?;
+        (source.origin == Some(*origin) && Arc::ptr_eq(&source.source, file.text.get()?))
+            .then(|| Arc::clone(unit))
+    }
+
+    pub(crate) fn retain_parse(
+        &self,
+        source: &source_admission::LoadedSource,
+        unit: &Arc<source_compiler::RetainedSourceParse>,
+    ) {
+        if let Some(origin) = source.origin
+            && origin.is_toolchain()
+            && let Some(file) = self.direct_file(&source.path)
+            && file
+                .text
+                .get()
+                .is_some_and(|text| Arc::ptr_eq(text, &source.source))
+        {
+            file.parsed.get_or_init(|| (origin, Arc::clone(unit)));
+        }
+    }
+
+    // The first read still goes through the mounted filesystem. Only successful
+    // reads of direct files in this immutable, exclusive mount can be shared.
+    pub(crate) fn read(
+        &self,
+        path: &Path,
+        filesystem: &SourceFileSystem,
+    ) -> std::io::Result<Arc<str>> {
+        let Some(file) = self.direct_file(path) else {
+            return filesystem.read_to_string(path);
+        };
+        if let Some(text) = file.text.get() {
+            return Ok(Arc::clone(text));
+        }
+        let text = filesystem.read_to_string(path)?;
+        Ok(Arc::clone(file.text.get_or_init(|| text)))
     }
 }
 
@@ -125,6 +196,42 @@ mod tests {
             .unwrap();
         assert_eq!(direct.as_os_str(), ordinary.as_os_str());
         assert!(files.is_direct_file(&direct));
+        let text = files.read(&direct, &filesystem).unwrap();
+        assert_eq!(text, filesystem.read_to_string(&ordinary).unwrap());
+        assert!(Arc::ptr_eq(
+            &text,
+            &files.read(&direct, &filesystem).unwrap()
+        ));
+        assert_eq!(
+            files.read(&root.join("alias.omg"), &filesystem).unwrap(),
+            text
+        );
+        let mut source = source_admission::LoadedSource {
+            path: direct,
+            source: text,
+            scope: source_provenance::DependencyScope::Build,
+            source_id: source_text::SourceId(5),
+            origin: Some(source_admission::SourceOrigin::Toolchain),
+        };
+        let mut catalogue = source_compiler::CompilationSources::default();
+        let parsed = catalogue
+            .toolchain_parsed_units(
+                std::slice::from_ref(&source),
+                &mut source_compiler::CompileTimings::default(),
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+            .unwrap();
+        files.retain_parse(&source, &parsed);
+        source.scope = source_provenance::DependencyScope::Product;
+        source.source_id = source_text::SourceId(9);
+        assert!(Arc::ptr_eq(&parsed, &files.parsed(&source).unwrap()));
+        source.origin = Some(source_admission::SourceOrigin::User);
+        assert!(files.parsed(&source).is_none());
+        source.origin = Some(source_admission::SourceOrigin::Toolchain);
+        source.source = Arc::from("machine change() {}");
+        assert!(files.parsed(&source).is_none());
         assert!(!files.is_direct_file(&root.join("alias.omg")));
         for alias in [
             "alias.omg",
