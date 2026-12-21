@@ -246,7 +246,7 @@ public data ModuleCatalogTables {
     declaration_contracts: [|callable_contract|::MachineContractSummary; 512];
     machines: [MachineEntryRow; 512];
     target_layout_applications: [|layouts|::TargetLayoutApplicationRow; 512];
-    native_layouts: [|layouts|::NativeLayoutRecordRow; 512];
+    native_layouts: [|layouts|::NativeLayoutRecordRow; MAX_STRUCTURAL_TYPES];
 }
 
 public machine zero_machine_entry_row(
