@@ -3,8 +3,8 @@
 use calling_conventions::BoundaryEntryPlan;
 use function_identity::MachineFunctionIdentity;
 use physical_recipes::callable_entry::{
-    CallableContext, CallableEntry, CallableInstructions, EntryRequestError, PrivateEntry,
-    PrivateEntryParts, identity_transport, native_entry_request_from_abi,
+    CallableContext, CallableEntry, CallableEntryPlan, CallableInstructions, EntryRequestError,
+    PrivateEntry, PrivateEntryParts, plan_callable_entry,
 };
 use physical_recipes::native_entry_bridge::{InstalledInterruptEntryPlan, NativeEntryBridgeError};
 
@@ -113,12 +113,15 @@ fn plan_entry_transport(
         .function_abi(machine)
         .ok_or(Error::Mismatch("callable body entry plan missing"))?;
     let cpu = crate::body_cpu::plan(body, machine, inbound.state.preemption).map_err(Error::Cpu)?;
-    let request = native_entry_request_from_abi(
+    let CallableEntryPlan {
+        request,
+        is_identity_transport,
+    } = plan_callable_entry(
         source.machine.target,
         abi,
         cpu.effects().clone(),
         inbound,
-        inbound_ordinals,
+        inbound_ordinals.iter().copied(),
     )
     .map_err(Error::Request)?;
     let (bridge, effects) = match installed_plan {
@@ -149,7 +152,7 @@ fn plan_entry_transport(
             // Skip emitting a bridge stub when inbound and internal ABIs already
             // match, but still verify the body's complete effects against an
             // empty bridge footprint.
-            if identity_transport(&request) {
+            if is_identity_transport {
                 let effects = request
                     .checked_complete_effects(&calling_conventions::StateEffectsEvidence::empty())
                     .map_err(Error::NativeEntryBridge)?;

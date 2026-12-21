@@ -12,7 +12,7 @@
 // `X86_64Relative32` fixups. After linking, `validate_image` re-resolves those rel32
 // displacements against final virtual addresses and verifies the PE entry point.
 
-use crate::entries::callable_entry_transport::native_entry_request;
+use crate::entries::callable_entry_transport::entry_plan;
 use crate::object_artifact::stack_demand::derive_body_stack_demand;
 use calling_conventions::BoundaryEntryPlan;
 use diagnostics::Diagnostic;
@@ -183,27 +183,15 @@ pub(crate) fn validate_binding(artifact: &ObjectArtifact) -> Result<(), Diagnost
     if binding.entry != artifact.entry || artifact.hosted_entry.is_some() {
         return Err(invalid("selected ordinary body or arrival kind changed"));
     }
-    // Avoid heap allocation for ordinary entry signatures with <= 16 parameters.
-    let params = &binding.bridge.request().parameters;
-    let mut stack_ordinals = [0u32; 16];
-    let mut heap_ordinals = Vec::new();
-    let ordinals: &[u32] = if params.len() <= stack_ordinals.len() {
-        for (slot, (_, parameter)) in stack_ordinals.iter_mut().zip(params.iter()) {
-            *slot = parameter.inbound_ordinal;
-        }
-        &stack_ordinals[..params.len()]
-    } else {
-        heap_ordinals.reserve_exact(params.len());
-        heap_ordinals.extend(
-            params
-                .iter()
-                .map(|(_, parameter)| parameter.inbound_ordinal),
-        );
-        &heap_ordinals
-    };
-    let request = native_entry_request(artifact, &binding.plan, ordinals)
+    let ordinals = binding
+        .bridge
+        .request()
+        .parameters
+        .iter()
+        .map(|(_, row)| row.inbound_ordinal);
+    let expected = entry_plan(artifact, &binding.plan, ordinals)
         .map_err(|error| invalid(&error.to_string()))?;
-    if request != *binding.bridge.request() {
+    if expected.request != *binding.bridge.request() {
         return Err(invalid(
             "physical plan differs from the retained body transport",
         ));
