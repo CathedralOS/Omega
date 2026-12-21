@@ -3,6 +3,7 @@ use host_imports.omg as hie;
 use io/numerics_and_io.omg as nio;
 use native_provider/native_provider_codecs.omg as npc;
 use native_provider/native_provider_original_homes.omg as npoh;
+use native_provider/original_home_table.omg as home_table;
 use native_provider/native_provider_reference_outputs.omg as npro;
 use native_provider/native_provider_shapes.omg as nps;
 use wasm/clock_and_wasm_host.omg as cwh;
@@ -1849,8 +1850,8 @@ public machine test_wired_all_host_imports_entrypoints()
 }
 
 machine insert_original_homes_loop(
-    hdr: @mutable |npoh|::OriginalHomeTableHeader,
-    entries: @mutable [|npoh|::OriginalHomeEntry],
+    header: @mutable |home_table|::OriginalHomeTableHeader,
+    entries: @mutable [|home_table|::OriginalHomeEntry],
     slots: @mutable [u32],
     count: u64,
     index: u64
@@ -1862,8 +1863,8 @@ machine insert_original_homes_loop(
     transition index < count {
         false -> {},
         true -> {
-            require_true(|hie|::hi_original_home_table_insert_slice(hdr, entries, slots, 10u64 + (index % 4u64), 1000u64 + index, 5000u64 + index));
-            insert_original_homes_loop(hdr, entries, slots, count, index + 1u64)
+            require_true(|hie|::hi_original_home_table_insert_slice(header, entries, slots, 10u64 + (index % 4u64), 1000u64 + index, 5000u64 + index));
+            insert_original_homes_loop(header, entries, slots, count, index + 1u64)
         }
     }
 }
@@ -1888,30 +1889,76 @@ machine insert_completed_shapes_loop(
     }
 }
 
+public machine test_original_home_collision_wraps_on_promotion()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap {
+    mutable header: |home_table|::OriginalHomeTableHeader;
+    mutable entries: [|home_table|::OriginalHomeEntry; 17];
+    mutable slots: [u32; 64];
+    // Both roots hash to the last slot. The second must wrap to slot zero.
+    require_true(|home_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 10u64, 41u64, 1u64));
+    require_true(|home_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 10u64, 132u64, 2u64));
+    insert_original_homes_loop(@mutable header, @mutable entries[..], @mutable slots[..], 16u64, 2u64);
+    require_true(header.slot_count == 0u64);
+    insert_original_homes_loop(@mutable header, @mutable entries[..], @mutable slots[..], 17u64, 16u64);
+    require_true(header.slot_count == 64u64 && slots[63u64] == 1u32 && slots[0u64] == 2u32);
+    require_true(|home_table|::lookup(header, @entries[..], @slots[..], 10u64, 132u64).home_index == 2u64);
+    require_true(!|home_table|::lookup(header, @entries[..], @slots[..], 10u64, 137u64).found);
+}
+
+public machine test_original_home_lookup_survives_slot_buffer_growth()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap {
+    mutable header: |home_table|::OriginalHomeTableHeader = zero_value::<|home_table|::OriginalHomeTableHeader>();
+    mutable entries: [|home_table|::OriginalHomeEntry; 48];
+    mutable slots: [u32; 128];
+    insert_original_homes_loop(@mutable header, @mutable entries[..], @mutable slots[0u64..64u64], 17u64, 0u64);
+    let before: |home_table|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(header, @entries[..], @slots[0u64..64u64], 10u64, 1004u64);
+    require_true(before.found && before.home_index == 5004u64);
+    let after: |home_table|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(header, @entries[..], @slots[..], 10u64, 1004u64);
+    require_true(after.found && after.home_index == 5004u64);
+    require_true(header.slot_count == 64u64);
+    require_true(|home_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 10u64, 1004u64, 0u64));
+    require_true(header.entry_count == 17u64);
+    insert_original_homes_loop(@mutable header, @mutable entries[..], @mutable slots[..], 40u64, 17u64);
+    require_true(header.slot_count == 128u64);
+    let updated: |home_table|::OriginalHomeLookup = |home_table|::lookup(header, @entries[..], @slots[..], 10u64, 1004u64);
+    require_true(updated.found && updated.home_index == 0u64);
+
+    // A short borrow can still read and append. Rebuild when slots return.
+    require_true(|home_table|::lookup(header, @entries[..], @slots[0u64..32u64], 13u64, 1039u64).home_index == 5039u64);
+    insert_original_homes_loop(@mutable header, @mutable entries[..], @mutable slots[0u64..32u64], 41u64, 40u64);
+    require_true(header.slot_count == 0u64);
+    require_true(|home_table|::lookup(header, @entries[..], @slots[..], 10u64, 1040u64).home_index == 5040u64);
+    insert_original_homes_loop(@mutable header, @mutable entries[..], @mutable slots[..], 42u64, 41u64);
+    require_true(header.slot_count == 128u64);
+    require_true(|home_table|::lookup(header, @entries[..], @slots[..], 10u64, 1040u64).home_index == 5040u64);
+}
+
 public machine test_native_provider_unbounded_tables_96()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap {
     // 1. OriginalHomeTableHeader over 96 entries (> legacy 64 cap) with 256 u32 hash slots.
-    mutable home_hdr: |npoh|::OriginalHomeTableHeader = |npoh|::original_home_table_header_empty();
-    mutable home_entries: [|npoh|::OriginalHomeEntry; 96] = zero_value::<[|npoh|::OriginalHomeEntry; 96]>();
+    mutable home_header: |home_table|::OriginalHomeTableHeader = zero_value::<|home_table|::OriginalHomeTableHeader>();
+    mutable home_entries: [|home_table|::OriginalHomeEntry; 96] = zero_value::<[|home_table|::OriginalHomeEntry; 96]>();
     mutable home_slots: [u32; 256] = zero_value::<[u32; 256]>();
-    insert_original_homes_loop(@mutable home_hdr, @mutable home_entries[..], @mutable home_slots[..], 96u64, 0u64);
-    require_true(home_hdr.entry_count == 96u64 && home_hdr.use_slots);
+    insert_original_homes_loop(@mutable home_header, @mutable home_entries[..], @mutable home_slots[..], 96u64, 0u64);
+    require_true(home_header.entry_count == 96u64 && home_header.slot_count == 256u64);
 
-    let first_home: |npoh|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(home_hdr, @home_entries[..], @home_slots[..], 10u64, 1000u64);
-    let last_home: |npoh|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(home_hdr, @home_entries[..], @home_slots[..], 13u64, 1095u64);
-    let miss_home: |npoh|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(home_hdr, @home_entries[..], @home_slots[..], 10u64, 9999u64);
+    let first_home: |home_table|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(home_header, @home_entries[..], @home_slots[..], 10u64, 1000u64);
+    let last_home: |home_table|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(home_header, @home_entries[..], @home_slots[..], 13u64, 1095u64);
+    let miss_home: |home_table|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(home_header, @home_entries[..], @home_slots[..], 10u64, 9999u64);
     require_true(first_home.found && first_home.home_index == 5000u64);
     require_true(last_home.found && last_home.home_index == 5095u64);
     require_true(!miss_home.found);
 
     // Update existing key in-place without consuming extra capacity.
-    require_true(|hie|::hi_original_home_table_insert_slice(@mutable home_hdr, @mutable home_entries[..], @mutable home_slots[..], 13u64, 1095u64, 7777u64));
-    require_true(home_hdr.entry_count == 96u64);
-    require_true(|hie|::hi_original_home_table_get_slice(home_hdr, @home_entries[..], @home_slots[..], 13u64, 1095u64).home_index == 7777u64);
+    require_true(|hie|::hi_original_home_table_insert_slice(@mutable home_header, @mutable home_entries[..], @mutable home_slots[..], 13u64, 1095u64, 7777u64));
+    require_true(home_header.entry_count == 96u64);
+    require_true(|hie|::hi_original_home_table_get_slice(home_header, @home_entries[..], @home_slots[..], 13u64, 1095u64).home_index == 7777u64);
 
     // Negative twin: 97th distinct key fails closed when 96-entry slice is full.
-    require_true(!|hie|::hi_original_home_table_insert_slice(@mutable home_hdr, @mutable home_entries[..], @mutable home_slots[..], 99u64, 9999u64, 1u64));
+    require_true(!|hie|::hi_original_home_table_insert_slice(@mutable home_header, @mutable home_entries[..], @mutable home_slots[..], 99u64, 9999u64, 1u64));
 
     // 2. CompletedShapeTableHeader over 96 entries (> legacy 64 cap) with 256 u32 hash slots.
     mutable shape_hdr: |nps|::CompletedShapeTableHeader = |nps|::completed_shape_table_header_empty();

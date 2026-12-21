@@ -2,7 +2,10 @@
 // root in the native provider sponsor process, backing resident scalars and
 // worker-linked pointer slots so parent mapping addresses never cross IPC.
 
+mod entry_index;
+
 use super::super::scalar_codec::{decode, encode, scalar_extent};
+use entry_index::EntryIndex;
 use native_provider_runtime::{
     NativeHomeId, NativePointerSlot, NativePointerTarget, NativeProviderError,
     NativeProviderProcess,
@@ -172,10 +175,6 @@ pub(in super::super) struct NativeContext {
     addresses: Arc<Mutex<super::super::allocation::AllocationValues>>,
 }
 
-// Linear scan avoids allocating and hashing a slot array for small tables;
-// once entries exceed 16, we switch to open addressing at <=50% load.
-const INLINE_LOOKUP_LIMIT: usize = 16;
-
 fn mix_u64(mut value: u64) -> u64 {
     value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -207,134 +206,64 @@ fn hash_established_key(namespace: u64, allocation: u64, segments: &[Path]) -> u
     )
 }
 
-const EMPTY_SLOT: u32 = u32::MAX;
-
 #[derive(Default)]
 struct OriginalHomeTable {
-    entries: Vec<((u64, u64), OriginalHome)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<OriginalHome>,
+    index: EntryIndex,
 }
 
 impl OriginalHomeTable {
     fn find_index(&self, key: (u64, u64)) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self
-                .entries
-                .iter()
-                .position(|(entry_key, _)| *entry_key == key);
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (hash_root_key(key) as usize) & slot_mask;
-        loop {
-            let raw_index = slots[slot_position];
-            if raw_index == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = raw_index as usize;
-            if self.entries[entry_index].0 == key {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
+        self.index
+            .find(&self.entries, hash_root_key(key), |home| home.key() == key)
     }
 
     fn find(&self, key: (u64, u64)) -> Option<&OriginalHome> {
         let home_index = self.find_index(key)?;
-        Some(&self.entries[home_index].1)
+        Some(&self.entries[home_index])
     }
 
     fn entry_mut(&mut self, home_index: usize) -> &mut OriginalHome {
-        &mut self.entries[home_index].1
+        &mut self.entries[home_index]
     }
 
-    fn insert(&mut self, key: (u64, u64), home: OriginalHome) -> &mut OriginalHome {
-        let entry_index = self.entries.len();
-        self.entries.push((key, home));
-        if self.slots.is_some() {
-            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
-                self.rehash();
-            } else {
-                self.place_slot(entry_index);
-            }
-        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
-            self.rehash();
-        }
-        &mut self.entries[entry_index].1
-    }
-
-    fn rehash(&mut self) {
-        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
-        let slot_mask = slot_count - 1;
-        for (entry_index, (entry_key, _)) in self.entries.iter().enumerate() {
-            let slot_value = u32::try_from(entry_index).expect("original home table exceeds u32");
-            let mut slot_position = (hash_root_key(*entry_key) as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = slot_value;
-        }
-        self.slots = Some(slots);
-    }
-
-    fn place_slot(&mut self, entry_index: usize) {
-        let key_hash = hash_root_key(self.entries[entry_index].0);
-        let slot_value = u32::try_from(entry_index).expect("original home table exceeds u32");
-        let Some(slots) = self.slots.as_deref_mut() else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = slot_value;
+    fn insert(&mut self, home: OriginalHome) -> &mut OriginalHome {
+        let row = self.entries.len();
+        self.entries.push(home);
+        self.index
+            .index_append(&self.entries, |entry| hash_root_key(entry.key()));
+        &mut self.entries[row]
     }
 
     fn iter(&self) -> impl Iterator<Item = &OriginalHome> {
-        self.entries.iter().map(|(_, home)| home)
+        self.entries.iter()
     }
 
     fn iter_mut(&mut self) -> impl Iterator<Item = &mut OriginalHome> {
-        self.entries.iter_mut().map(|(_, home)| home)
+        self.entries.iter_mut()
     }
 }
 
 struct CoordinateEntryTable<V> {
     entries: Vec<(u64, Vec<Path>, V)>,
-    slots: Option<Box<[u32]>>,
+    index: EntryIndex,
 }
 
 impl<V> Default for CoordinateEntryTable<V> {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
-            slots: None,
+            index: EntryIndex::default(),
         }
     }
 }
 
 impl<V> CoordinateEntryTable<V> {
     fn find_index_with_hash(&self, key_hash: u64, segments: &[Path]) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self.entries.iter().position(|(entry_hash, existing, _)| {
+        self.index
+            .find(&self.entries, key_hash, |(entry_hash, existing, _)| {
                 *entry_hash == key_hash && existing.as_slice() == segments
-            });
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        loop {
-            let raw_index = slots[slot_position];
-            if raw_index == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = raw_index as usize;
-            let (entry_hash, existing, _) = &self.entries[entry_index];
-            if *entry_hash == key_hash && existing.as_slice() == segments {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
+            })
     }
 
     fn get(&self, segments: &[Path]) -> Option<&V> {
@@ -353,47 +282,8 @@ impl<V> CoordinateEntryTable<V> {
     }
 
     fn push_new(&mut self, key_hash: u64, segments: Vec<Path>, value: V) {
-        let entry_index = self.entries.len();
         self.entries.push((key_hash, segments, value));
-        if self.slots.is_some() {
-            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
-                self.rehash();
-            } else {
-                self.place_slot(entry_index);
-            }
-        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
-            self.rehash();
-        }
-    }
-
-    fn rehash(&mut self) {
-        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
-        let slot_mask = slot_count - 1;
-        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
-            let slot_value =
-                u32::try_from(entry_index).expect("coordinate entry table exceeds u32");
-            let mut slot_position = (*entry_hash as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = slot_value;
-        }
-        self.slots = Some(slots);
-    }
-
-    fn place_slot(&mut self, entry_index: usize) {
-        let key_hash = self.entries[entry_index].0;
-        let slot_value = u32::try_from(entry_index).expect("coordinate entry table exceeds u32");
-        let Some(slots) = self.slots.as_deref_mut() else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = slot_value;
+        self.index.index_append(&self.entries, |entry| entry.0);
     }
 
     fn values(&self) -> impl Iterator<Item = &V> {
@@ -408,7 +298,7 @@ impl<V> CoordinateEntryTable<V> {
 #[derive(Default)]
 struct EstablishedScalarSet<'req> {
     entries: Vec<(u64, u64, u64, &'req [Path])>,
-    slots: Option<Box<[u32]>>,
+    index: EntryIndex,
 }
 
 impl<'req> EstablishedScalarSet<'req> {
@@ -419,23 +309,18 @@ impl<'req> EstablishedScalarSet<'req> {
         allocation: u64,
         segments: &[Path],
     ) -> bool {
-        let Some(slots) = self.slots.as_deref() else {
-            return self.entries.iter().any(|&(entry_hash, ns, alloc, path)| {
-                entry_hash == key_hash && ns == namespace && alloc == allocation && path == segments
-            });
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            let entry_index = slots[slot_position] as usize;
-            let (entry_hash, ns, alloc, path) = self.entries[entry_index];
-            if entry_hash == key_hash && ns == namespace && alloc == allocation && path == segments
-            {
-                return true;
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        false
+        self.index
+            .find(
+                &self.entries,
+                key_hash,
+                |&(entry_hash, entry_namespace, entry_allocation, path)| {
+                    entry_hash == key_hash
+                        && entry_namespace == namespace
+                        && entry_allocation == allocation
+                        && path == segments
+                },
+            )
+            .is_some()
     }
 
     fn contains(&self, namespace: u64, allocation: u64, segments: &[Path]) -> bool {
@@ -448,48 +333,9 @@ impl<'req> EstablishedScalarSet<'req> {
         if self.contains_with_hash(key_hash, namespace, allocation, segments) {
             return;
         }
-        let entry_index = self.entries.len();
         self.entries
             .push((key_hash, namespace, allocation, segments));
-        if self.slots.is_some() {
-            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
-                self.rehash();
-            } else {
-                self.place_slot(entry_index);
-            }
-        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
-            self.rehash();
-        }
-    }
-
-    fn rehash(&mut self) {
-        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
-        let slot_mask = slot_count - 1;
-        for (entry_index, &(entry_hash, _, _, _)) in self.entries.iter().enumerate() {
-            let slot_value =
-                u32::try_from(entry_index).expect("established scalar set exceeds u32");
-            let mut slot_position = (entry_hash as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = slot_value;
-        }
-        self.slots = Some(slots);
-    }
-
-    fn place_slot(&mut self, entry_index: usize) {
-        let key_hash = self.entries[entry_index].0;
-        let slot_value = u32::try_from(entry_index).expect("established scalar set exceeds u32");
-        let Some(slots) = self.slots.as_deref_mut() else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = slot_value;
+        self.index.index_append(&self.entries, |entry| entry.0);
     }
 }
 
@@ -504,6 +350,10 @@ struct OriginalHome {
 }
 
 impl OriginalHome {
+    fn key(&self) -> (u64, u64) {
+        (self.root.namespace(), self.root.allocation())
+    }
+
     fn cell(&self, path: &[Path]) -> Option<&Rc<Resident>> {
         self.cells.get(path)
     }
@@ -707,18 +557,15 @@ impl NativeContext {
                         .sponsor
                         .borrow_mut()
                         .with(|process| process.create_home(extent.max(1), alignment))?;
-                    homes.insert(
-                        key,
-                        OriginalHome {
-                            root,
-                            structural_type,
-                            home,
-                            extent,
-                            alignment,
-                            cells: CoordinateEntryTable::default(),
-                            references: CoordinateEntryTable::default(),
-                        },
-                    )
+                    homes.insert(OriginalHome {
+                        root,
+                        structural_type,
+                        home,
+                        extent,
+                        alignment,
+                        cells: CoordinateEntryTable::default(),
+                        references: CoordinateEntryTable::default(),
+                    })
                 }
             };
             if original.root != root
@@ -1448,7 +1295,7 @@ mod tests {
             coordinates.insert(segments.clone(), step * 10 + 1);
             paths.push((step, segments));
         }
-        assert!(coordinates.slots.is_some());
+        assert_eq!(coordinates.index.slot_count(), 128);
         assert_eq!(coordinates.entries.len(), 36);
         for (step, segments) in &paths {
             assert_eq!(coordinates.get(segments), Some(&(step * 10 + 1)));
@@ -1460,7 +1307,7 @@ mod tests {
             established.insert(*step % 5, *step * 7, segments.as_slice());
             established.insert(*step % 5, *step * 7, segments.as_slice());
         }
-        assert!(established.slots.is_some());
+        assert_eq!(established.index.slot_count(), 128);
         assert_eq!(established.entries.len(), 36);
         for (step, segments) in &paths {
             assert!(established.contains(*step % 5, *step * 7, segments.as_slice()));

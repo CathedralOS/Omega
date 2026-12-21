@@ -6,7 +6,7 @@ use io/scalar_record_and_network_address.omg as srna;
 use io/windows_network_and_gui.omg as wng;
 use host_imports_dispatch.omg as hid;
 use host_imports.omg as hie;
-use native_provider/native_provider_original_homes.omg as npoh;
+use native_provider/original_home_table.omg as home_table;
 use native_provider/native_provider_shapes.omg as nps;
 use serial_synchronization.omg as ser;
 use wasm/clock_and_wasm_host.omg as clk;
@@ -461,7 +461,9 @@ public machine test_completed_shape_table_rehash_and_overwrite()
 }
 
 machine fill_original_homes_loop(
-    table: @mutable |npoh|::OriginalHomeTable,
+    header: @mutable |home_table|::OriginalHomeTableHeader,
+    entries: @mutable [|home_table|::OriginalHomeEntry],
+    slots: @mutable [u32],
     step: u64,
     limit: u64
 )
@@ -473,15 +475,17 @@ machine fill_original_homes_loop(
         false -> {
             let namespace_id: u64 = (48u64 - step) % 5u64;
             let allocation_id: u64 = (48u64 - step) * 7u64;
-            require_true(|npoh|::original_home_table_insert(table, namespace_id, allocation_id, step * 3u64));
-            require_true(|npoh|::original_home_table_insert(table, namespace_id, allocation_id, step * 3u64 + 1u64));
-            fill_original_homes_loop(table, step + 1u64, limit)
+            require_true(|home_table|::insert(header, entries, slots, namespace_id, allocation_id, step * 3u64));
+            require_true(|home_table|::insert(header, entries, slots, namespace_id, allocation_id, step * 3u64 + 1u64));
+            fill_original_homes_loop(header, entries, slots, step + 1u64, limit)
         }
     }
 }
 
 machine verify_original_homes_loop(
-    table: @|npoh|::OriginalHomeTable,
+    header: |home_table|::OriginalHomeTableHeader,
+    entries: @[|home_table|::OriginalHomeEntry],
+    slots: @[u32],
     step: u64,
     limit: u64
 )
@@ -493,9 +497,9 @@ machine verify_original_homes_loop(
         false -> {
             let namespace_id: u64 = (48u64 - step) % 5u64;
             let allocation_id: u64 = (48u64 - step) * 7u64;
-            let hit: |npoh|::OriginalHomeLookup = |npoh|::original_home_table_get(table, namespace_id, allocation_id);
+            let hit: |home_table|::OriginalHomeLookup = |home_table|::lookup(header, entries, slots, namespace_id, allocation_id);
             require_true(hit.found && hit.home_index == step * 3u64 + 1u64);
-            verify_original_homes_loop(table, step + 1u64, limit)
+            verify_original_homes_loop(header, entries, slots, step + 1u64, limit)
         }
     }
 }
@@ -503,11 +507,13 @@ machine verify_original_homes_loop(
 public machine test_original_home_table_rehash_and_overwrite()
     satisfies InterpreterHostImportsExtraTests::run
     crashes? Trap {
-    mutable homes: |npoh|::OriginalHomeTable = |npoh|::original_home_table_empty();
-    fill_original_homes_loop(@mutable homes, 0u64, 30u64);
-    require_true(homes.use_slots && homes.entry_count == 30u64);
-    verify_original_homes_loop(@homes, 0u64, 30u64);
-    require_true(!|npoh|::original_home_table_get(@homes, 99u64, 99u64).found);
+    mutable header: |home_table|::OriginalHomeTableHeader;
+    mutable entries: [|home_table|::OriginalHomeEntry; 30];
+    mutable slots: [u32; 64];
+    fill_original_homes_loop(@mutable header, @mutable entries[..], @mutable slots[..], 0u64, 30u64);
+    require_true(header.slot_count == 64u64 && header.entry_count == 30u64);
+    verify_original_homes_loop(header, @entries[..], @slots[..], 0u64, 30u64);
+    require_true(!|home_table|::lookup(header, @entries[..], @slots[..], 99u64, 99u64).found);
 }
 
 public machine test_host_imports_dispatch_fail_closed()

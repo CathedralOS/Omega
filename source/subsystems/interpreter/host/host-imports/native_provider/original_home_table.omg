@@ -1,0 +1,276 @@
+// Native-provider root lookup. The caller retains the first entry_count rows
+// and slot_count slots across calls. A larger buffer exposes spare capacity.
+// A shorter slot view can always fall back to the dense rows.
+// Mirrors original_homes.rs and original_homes/entry_index.rs.
+
+const INLINE_LOOKUP_LIMIT: u64 = 16u64;
+const MAX_INDEXED_ROWS: u64 = 4294967295u64;
+
+public data OriginalHomeTableHeader [copy] {
+    entry_count: u64;
+    slot_count: u64;
+}
+
+public data OriginalHomeEntry [copy] {
+    namespace_id: u64;
+    allocation_id: u64;
+    home_index: u64;
+}
+
+public data OriginalHomeLookup [copy] {
+    found: bool8;
+    home_index: u64;
+}
+
+public machine lookup(
+    header: OriginalHomeTableHeader,
+    entries: @[OriginalHomeEntry],
+    slots: @[u32],
+    namespace_id: u64,
+    allocation_id: u64
+) -> OriginalHomeLookup
+    reaches none {
+    match header.entry_count <= entries.length {
+        false -> OriginalHomeLookup { found: false, home_index: 0u64 },
+        true -> {
+            let row: u64 = find_row(@entries[0u64..header.entry_count], slots, header.slot_count, namespace_id, allocation_id);
+            match row < header.entry_count {
+                true -> OriginalHomeLookup { found: true, home_index: entries[row].home_index },
+                false -> OriginalHomeLookup { found: false, home_index: 0u64 }
+            }
+        }
+    }
+}
+
+public machine insert(
+    header: @mutable OriginalHomeTableHeader,
+    entries: @mutable [OriginalHomeEntry],
+    slots: @mutable [u32],
+    namespace_id: u64,
+    allocation_id: u64,
+    home_index: u64
+) -> bool8
+    reaches none {
+    let count: u64 = header.entry_count;
+    match count <= entries.length {
+        false -> false,
+        true -> {
+            let row: u64 = find_row(@entries[0u64..count], @slots[..], header.slot_count, namespace_id, allocation_id);
+            match row < count {
+                true -> {
+                    entries[row].home_index = home_index;
+                    true
+                },
+                false ->
+                    match count < entries.length {
+                        false -> false,
+                        true -> {
+                            entries[count] = OriginalHomeEntry {
+                                namespace_id: namespace_id,
+                                allocation_id: allocation_id,
+                                home_index: home_index
+                            };
+                            let next_count: u64 = count + 1u64;
+                            let active_slots: u64 = index_append(@entries[0u64..next_count], slots, header.slot_count);
+                            header.entry_count = next_count;
+                            header.slot_count = active_slots;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine root_hash(
+    namespace_id: u64,
+    allocation_id: u64
+) -> u64
+    reaches none {
+    let key: u64 = (namespace_id *% 0x9e3779b97f4a7c15u64) ^ allocation_id;
+    let first: u64 = (key ^ (key >> 30u64)) *% 0xbf58476d1ce4e5b9u64;
+    let second: u64 = (first ^ (first >> 27u64)) *% 0x94d049bb133111ebu64;
+    second ^ (second >> 31u64)
+}
+
+// A miss is the end of the active row span. Home zero is a valid value.
+machine find_row(
+    entries: @[OriginalHomeEntry],
+    slots: @[u32],
+    slot_count: u64,
+    namespace_id: u64,
+    allocation_id: u64
+) -> u64
+    reaches none {
+    match slot_count > 0u64 && slot_count <= slots.length {
+        false -> linear_find(entries, namespace_id, allocation_id, 0u64),
+        true -> {
+            let hash: u64 = root_hash(namespace_id, allocation_id);
+            probe(entries, @slots[0u64..slot_count], namespace_id, allocation_id, hash, slot_count)
+        }
+    }
+}
+
+machine linear_find(
+    entries: @[OriginalHomeEntry],
+    namespace_id: u64,
+    allocation_id: u64,
+    row: u64
+) -> u64
+    requires row <= entries.length
+    reaches none
+    terminates by entries.length - row {
+    match row == entries.length {
+        true -> row,
+        false -> {
+            let entry: OriginalHomeEntry = entries[row];
+            match entry.namespace_id == namespace_id && entry.allocation_id == allocation_id {
+                true -> row,
+                false -> linear_find(entries, namespace_id, allocation_id, row + 1u64)
+            }
+        }
+    }
+}
+
+machine probe(
+    entries: @[OriginalHomeEntry],
+    slots: @[u32],
+    namespace_id: u64,
+    allocation_id: u64,
+    cursor: u64,
+    remaining: u64
+) -> u64
+    requires slots.length > 0u64
+    reaches none
+    terminates by remaining {
+    let position: u64 = cursor % slots.length;
+    let encoded: u64 = slots[position] as u64;
+    match remaining > 0u64 && encoded > 0u64 {
+        false -> entries.length,
+        true -> {
+            let row: u64 = encoded - 1u64;
+            match row < entries.length {
+                false -> entries.length,
+                true -> {
+                    let entry: OriginalHomeEntry = entries[row];
+                    match entry.namespace_id == namespace_id && entry.allocation_id == allocation_id {
+                        true -> row,
+                        false -> probe(entries, slots, namespace_id, allocation_id, position + 1u64, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Use the smallest power of two that leaves at least half the slots empty.
+// If the caller cannot supply it, keep linear lookup until a later append.
+machine index_capacity(
+    count: u64,
+    available: u64,
+    candidate: u64
+) -> u64
+    requires candidate > 0u64 && candidate <= available
+    reaches none
+    terminates by available - candidate {
+    match count <= candidate / 2u64 {
+        true -> candidate,
+        false ->
+            match candidate <= available - candidate {
+                false -> 0u64,
+                true -> index_capacity(count, available, candidate + candidate)
+            }
+    }
+}
+
+machine index_append(
+    entries: @[OriginalHomeEntry],
+    slots: @mutable [u32],
+    slot_count: u64
+) -> u64
+    requires entries.length > 0u64
+    reaches none {
+    let count: u64 = entries.length;
+    match count <= INLINE_LOOKUP_LIMIT || count > MAX_INDEXED_ROWS || slots.length < 64u64 {
+        true -> 0u64,
+        false ->
+            match slot_count > 0u64 && slot_count <= slots.length && count <= slot_count / 2u64 {
+                true -> index_rows(entries, @mutable slots[0u64..slot_count], count - 1u64),
+                false -> {
+                    let capacity: u64 = index_capacity(count, slots.length, 64u64);
+                    match capacity > 0u64 && capacity <= slots.length {
+                        false -> 0u64,
+                        true -> {
+                            clear_slots(@mutable slots[0u64..capacity], 0u64);
+                            index_rows(entries, @mutable slots[0u64..capacity], 0u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine clear_slots(
+    slots: @mutable [u32],
+    position: u64
+)
+    requires position <= slots.length
+    reaches none
+    terminates by slots.length - position {
+    transition position == slots.length {
+        true -> {},
+        false -> {
+            slots[position] = 0u32;
+            clear_slots(slots, position + 1u64)
+        }
+    }
+}
+
+machine index_rows(
+    entries: @[OriginalHomeEntry],
+    slots: @mutable [u32],
+    row: u64
+) -> u64
+    requires entries.length <= MAX_INDEXED_ROWS
+    requires slots.length > 0u64
+    requires row <= entries.length
+    reaches none
+    terminates by entries.length - row {
+    match row == entries.length {
+        true -> slots.length,
+        false -> {
+            let entry: OriginalHomeEntry = entries[row];
+            let capacity: u64 = slots.length;
+            let start: u64 = root_hash(entry.namespace_id, entry.allocation_id) % capacity;
+            match place(slots, (row + 1u64) as u32, start, capacity) {
+                false -> 0u64,
+                true -> index_rows(entries, slots, row + 1u64)
+            }
+        }
+    }
+}
+
+machine place(
+    slots: @mutable [u32],
+    encoded: u32,
+    position: u64,
+    remaining: u64
+) -> bool8
+    requires position < slots.length
+    reaches none
+    terminates by remaining {
+    match remaining == 0u64 {
+        true -> false,
+        false ->
+            match slots[position] == 0u32 {
+                true -> {
+                    slots[position] = encoded;
+                    true
+                },
+                false -> {
+                    let next: u64 = (position + 1u64) % slots.length;
+                    place(slots, encoded, next, remaining - 1u64)
+                }
+            }
+    }
+}
