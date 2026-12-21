@@ -302,12 +302,6 @@ fn parse_borrow_prefix<'tokens, 'source>(
     let input = input.take_punctuation(PunctuationKind::At, "@")?;
     let (lifetime, input) = parse_optional_lifetime(input)?;
     let (access, input) = input.take_reference_access();
-    if input.at_contextual("relaxed") {
-        return Err(input.error_here(
-            "`@relaxed` is retired: invariant windows (ch11) supersede the \
-                 relax surface -- take the ordinary reference",
-        ));
-    }
     Ok(((lifetime, access), input))
 }
 
@@ -342,12 +336,6 @@ fn finish_generic_arguments<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, Step> {
     let input = input.take_punctuation(PunctuationKind::Greater, ">")?;
     let type_reference = match base_name.as_str(syntax_trees) {
-        "Join" => {
-            return Err(input.error_here(
-                "`Join<T>` is retired: task activation returns a linear `Task<T>`; \
-                 settle it with `finish()` or transfer it to another owner",
-            ));
-        }
         "Slice"
             if lifetime_arguments.is_empty()
                 && preceding.as_slice().is_empty()

@@ -335,13 +335,6 @@ machine finish_generic(
                 false -> |dispatch|::GENERIC_COMPLETION_GENERIC
             };
             transition {
-                kind == |dispatch|::GENERIC_COMPLETION_RETIRED_JOIN ->
-                    Step::Stop {
-                        result: TypeResult::Refused {
-                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredJoin },
-                            site: rest
-                        }
-                    },
                 !post_check.application_only && next == |input|::PUNCT_LEFT_BRACKET ->
                     Step::Stop {
                         result: TypeResult::Refused {
@@ -720,17 +713,9 @@ machine access_mode(
     let parsed: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, cursor);
     let access: u8 = parsed.mode;
     let rest: |input|::ParserCursor = parsed.rest;
-    transition |input|::at_contextual(source, stream, rest, "relaxed") {
-        true -> Step::Stop {
-                result: TypeResult::Refused {
-                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredRelaxed },
-                    site: rest
-                }
-            },
-        false -> Step::Enter {
-                frame: TypeFrame::Borrow { access: access, lifetime: lifetime, allows_some: allows_some },
-                rest: rest
-            }
+    Step::Enter {
+        frame: TypeFrame::Borrow { access: access, lifetime: lifetime, allows_some: allows_some },
+        rest: rest
     }
 }
 

@@ -20,7 +20,6 @@ public const STATIC_ARGUMENT_RETIRED_MACHINE: u32 = 3u32;
 
 public const GENERIC_COMPLETION_GENERIC: u32 = 0u32;
 public const GENERIC_COMPLETION_SLICE: u32 = 1u32;
-public const GENERIC_COMPLETION_RETIRED_JOIN: u32 = 2u32;
 
 public machine classify_enter_type_head(
     code: u8,
@@ -61,7 +60,6 @@ public machine classify_generic_type_completion(
     argument_count: u64
 ) -> u32 {
     match {
-        |keywords|::lexeme_equals(base_name, "Join") -> GENERIC_COMPLETION_RETIRED_JOIN,
         lifetime_count == 0u64 && argument_count == 1u64 && |keywords|::lexeme_equals(base_name, "Slice") -> GENERIC_COMPLETION_SLICE,
         _ -> GENERIC_COMPLETION_GENERIC
     }
@@ -98,7 +96,7 @@ public machine requires_named_post_check(
 }
 
 // Mirrors `types/references.rs` `finish_generic_arguments`: only non-empty ordinary generic
-// applications allocate a type-reference argument span (never `Join<T>`, `Slice<T>`, or lifetime-only `Ref<'a>`).
+// applications allocate a type-reference argument span (excluding `Slice<T>` and lifetime-only `Ref<'a>`).
 public machine requires_generic_argument_span(
     completion_kind: u32,
     argument_count: u64

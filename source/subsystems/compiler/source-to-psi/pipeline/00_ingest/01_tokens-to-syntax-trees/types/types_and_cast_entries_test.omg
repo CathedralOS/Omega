@@ -142,7 +142,7 @@ public machine test_argument_publication_reserves_the_whole_list()
 public machine test_generic_completion()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap {
-    assert_true(|types|::classify_generic_type_completion("Join", 0u64, 1u64) == |types|::GENERIC_COMPLETION_RETIRED_JOIN);
+    assert_true(|types|::classify_generic_type_completion("Join", 0u64, 1u64) == |types|::GENERIC_COMPLETION_GENERIC);
     assert_true(|types|::classify_generic_type_completion("Slice", 0u64, 1u64) == |types|::GENERIC_COMPLETION_SLICE);
     assert_true(|types|::classify_generic_type_completion("Slice", 1u64, 1u64) == |types|::GENERIC_COMPLETION_GENERIC);
     assert_true(|types|::classify_generic_type_completion("Vector", 0u64, 1u64) == |types|::GENERIC_COMPLETION_GENERIC);
@@ -255,7 +255,6 @@ public machine test_static_argument_path_fast_paths_and_arena_rules()
     assert_true(|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_GENERIC, 2u64));
     assert_true(!|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_GENERIC, 0u64));
     assert_true(!|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_SLICE, 1u64));
-    assert_true(!|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_RETIRED_JOIN, 1u64));
 }
 
 public machine test_static_call_keeps_boolean_values_distinct_from_names()
@@ -544,4 +543,33 @@ public machine test_cast_domain_entry_records_file_qualifier_and_checks_capacity
     |trees|::clear(@mutable tables);
     tables.expressions.qualifier_count = tables.expressions.qualifiers.length;
     assert_true(|refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) in |expressions|::ExpressionResult::Incomplete);
+}
+
+public machine test_ordinary_generic_and_borrowed_names()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap {
+    let source: @[u8] = "Join<@relaxed>,";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, source.length as u32);
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("<"), 4u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("@"), 5u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 6u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(">"), 13u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(","), 14u32));
+    |tokens|::stream_finish(@mutable stream);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    match |refs|::parse_type_reference_handle(source, @stream, cursor, 7u32, |refs|::TypePosition::Ordinary, @mutable tables) {
+        |refs|::TypeResult::Parsed { handle, rest } -> {
+            assert_true(rest.pos == 5 && handle.generation == 7);
+            let index: u64 = handle.arena_index as u64;
+            match index > 0 && index <= tables.type_references.nodes.length {
+                true -> assert_true(tables.type_references.nodes[index - 1] in |references|::TypeReferenceNode::Generic),
+                false -> assert_true(false)
+            }
+        },
+        _ -> assert_true(false)
+    }
 }
