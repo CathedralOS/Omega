@@ -155,6 +155,7 @@ const MAX_SATURATION_ITERS: usize = 3;
 /// e-graph and Sethi-Ullman register-pressure-aware DP extractor.
 ///
 /// Returns `true` if any basic block was rewritten.
+#[cfg(test)]
 pub(crate) fn optimize_function_aegraph(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -167,6 +168,8 @@ pub(crate) fn optimize_function_aegraph(
         return false;
     }
     let model = TargetCostModel::for_target(environment.target());
+    let machine =
+        selected_instruction_analyses::FunctionMachineContext::baseline(function, environment);
     optimize_function_aegraph_with_model(
         function,
         environment,
@@ -174,6 +177,7 @@ pub(crate) fn optimize_function_aegraph(
         gpr64_class,
         proved_value_ranges,
         &model,
+        &machine,
     )
 }
 
@@ -186,6 +190,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
     gpr64_class: RegisterClassId,
     proved_value_ranges: Option<EntryRanges<'_>>,
     model: &TargetCostModel,
+    machine: &selected_instruction_analyses::FunctionMachineContext,
 ) -> bool {
     let run = |function: &mut SelectedFunction| {
         optimize_graph_body(
@@ -195,6 +200,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
             gpr64_class,
             proved_value_ranges,
             model,
+            machine,
         )
     };
     #[cfg(feature = "dag-trial")]

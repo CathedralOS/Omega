@@ -1,3 +1,4 @@
+use selected_instruction_analyses::FunctionMachineContext;
 // We lift memory-based `Packed*` selected instructions into register-resident
 // vector operations (`VECTOR128`, plus wide 256/512-bit lanes via
 // `vec256_promotion`) and run the companion scalar/control-flow rewrites that
@@ -98,7 +99,7 @@ pub(crate) fn function_has_packed_op(function: &SelectedFunction) -> bool {
 
 pub(crate) fn promote_packed_functions(
     functions: &mut [SelectedFunction],
-    publication: Option<&target_vocabulary::NativePublicationFacts>,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), StructuralRewriteError> {
     let keys = environment.selected_keys();
@@ -123,7 +124,7 @@ pub(crate) fn promote_packed_functions(
                     &packed_keys,
                     vec128_class,
                     gpr64_class,
-                    PromotionMode::Baseline(publication),
+                    PromotionMode::Baseline(contracts),
                 )?;
             }
             Ok(())
@@ -138,7 +139,7 @@ pub(crate) fn promote_packed_functions(
                     &packed_keys,
                     vec128_class,
                     gpr64_class,
-                    PromotionMode::Baseline(publication),
+                    PromotionMode::Baseline(contracts),
                 )?;
             }
         }
@@ -188,25 +189,14 @@ pub(crate) fn promote_and_simplify_with_contracts(
         gpr64_class,
     );
     use selected_instruction_analyses::auto_vectorize::LoopIsa;
-    let conversions = contracts
-        .filter(|contracts| contracts.allows_auto_vectorization())
-        .map(|contracts| {
-            LoopIsa::for_target(contracts.profile(), contracts.x86_deployment_features())
-        })
-        .filter(|isa| *isa != LoopIsa::Unavailable)
-        .map(|isa| {
-            (
-                isa,
-                selected_instructions::SelectedSelectionConstraints {
-                    keys: keys.clone(),
-                    fixed_inputs: Vec::new(),
-                },
-            )
-        });
-    let entries = crate::aegraph::dp_extract::vector_entry_features(
+    let constraints = selected_instructions::SelectedSelectionConstraints {
+        keys: keys.clone(),
+        fixed_inputs: Vec::new(),
+    };
+    let entries = FunctionMachineContext::entry_features(
         functions,
-        environment.target(),
         contracts,
+        &[target::X86TargetFeature::Avx512vl],
     );
     let run = |(index, function): (usize, &mut SelectedFunction)| {
         if is_checked_assembly_function(contracts, function.machine) {
@@ -224,21 +214,18 @@ pub(crate) fn promote_and_simplify_with_contracts(
             gpr64_class,
             PromotionMode::Explicit(
                 ranges,
-                contracts.map(|contracts| {
-                    (
-                        contracts,
-                        entries
-                            .get(index)
-                            .copied()
-                            .unwrap_or(target::X86FeatureSet::EMPTY),
-                    )
-                }),
+                contracts.map(|contracts| (contracts, entries[index])),
             ),
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
         // remains responsible for the last partial vector.
-        if let Some((isa, constraints)) = &conversions {
+        if let Some(contracts) = contracts.filter(|program| program.allows_auto_vectorization())
+            && let Some(machine) =
+                FunctionMachineContext::with_entry(function, contracts, environment, entries[index])
+            && let isa = LoopIsa::for_target(contracts.profile(), machine.deployment_x86_features())
+            && isa != LoopIsa::Unavailable
+        {
             use selected_instruction_analyses::auto_vectorize::{
                 LoopPass, VectorizationError, vectorize_scalar_loops,
             };
@@ -246,9 +233,9 @@ pub(crate) fn promote_and_simplify_with_contracts(
             vectorize_scalar_loops(
                 function,
                 inputs.structural.as_ref(),
-                LoopPass::PromotedConversions { isa: *isa },
+                LoopPass::PromotedConversions { isa },
                 environment.target(),
-                constraints,
+                &constraints,
                 environment.constraints(),
             )
             .map_err(|error| match error {
@@ -286,49 +273,22 @@ fn for_each_proven_x86_block(
     feature: target::X86TargetFeature,
     mut promote: impl FnMut(&mut selected_instructions::SelectedBlock),
 ) {
-    use crate::selected_rewrites::loop_optimization::LoopFeatureAvailability;
-    use selected_instruction_analyses::feature_availability::{
-        analyze_feature_availability, compute_x86_entry_feature,
-    };
     let Some(contracts) = contracts else { return };
     if environment.target().architecture != target::Architecture::X86_64 {
         return;
     }
-    let probes = |row: &SelectedInstruction| {
-        matches!(
-            row.kind,
-            SelectedInstructionKind::RegisterAccess {
-                operation: selected_instructions::RegisterOperation::CpuFeatureProbe(
-                    target::CpuFeature::X86_64(probed)
-                )
-            } if target::X86FeatureSet::from_feature(probed).with_implied().contains(feature)
-        )
-    };
-    if !contracts
-        .x86_deployment_features()
-        .with_implied()
-        .contains(feature)
-        && !functions
-            .iter()
-            .any(|function| function.instructions().any(probes))
-    {
-        return;
-    }
-    let entries = compute_x86_entry_feature(functions, contracts, feature);
-    let policies = LoopFeatureAvailability::target_policies(environment, Some(contracts));
+    let entries = FunctionMachineContext::entry_features(functions, Some(contracts), &[feature]);
     for (function, entry) in functions.iter_mut().zip(entries) {
-        if is_checked_assembly_function(Some(contracts), function.machine)
-            || (!entry && !function.instructions().any(probes))
-        {
+        if is_checked_assembly_function(Some(contracts), function.machine) {
             continue;
         }
-        let facts = (!entry).then(|| analyze_feature_availability(function, policies));
+        let Some(machine) =
+            FunctionMachineContext::with_entry(function, contracts, environment, entry)
+        else {
+            continue;
+        };
         for block in &mut function.blocks {
-            if entry
-                || facts
-                    .as_ref()
-                    .is_some_and(|facts| facts.x86_features_at_block(block.id).contains(feature))
-            {
+            if machine.x86_features_at_block(block.id).contains(feature) {
                 promote(block);
             }
         }
@@ -1472,21 +1432,27 @@ fn compute_in_call_cycle_scc(
 // branch. Reserve half of the vector bank per destination. Scalar floats
 // and packed values of all widths compete for the same physical units.
 struct VectorParameterBudget {
-    per_block: u8, // Max promoted vector/float `BlockParameter`s per block (half the vector bank).
+    per_block: u16, // Max promoted vector/float `BlockParameter`s per block (half the vector bank).
     block_count: usize, // Function block count used to lazily size `used` on first reservation.
-    used: Vec<u8>, // Reserved parameter count per block index; empty until first reservation.
+    used: Vec<u16>, // Reserved parameter count per block index; empty until first reservation.
 }
 
 impl VectorParameterBudget {
-    fn new(architecture: target::Architecture, block_count: usize) -> Self {
-        let per_block = match architecture {
-            target::Architecture::Aarch64 => 16,
-            target::Architecture::X86_64 => 8,
-            target::Architecture::Alpha
-            | target::Architecture::Riscv64
-            | target::Architecture::Wasm32
-            | target::Architecture::Wasm64 => 0,
-        };
+    #[cfg(test)]
+    fn for_fixture(
+        function: &SelectedFunction,
+        environment: &ValidatedTargetRegisterEnvironment,
+    ) -> Self {
+        Self::new(
+            &FunctionMachineContext::baseline(function, environment),
+            function.blocks.len(),
+        )
+    }
+
+    fn new(machine: &FunctionMachineContext, block_count: usize) -> Self {
+        // Mixed scalar and packed edge copies cannot all use EVEX encodings.
+        let capacity = machine.baseline_vector_capacity();
+        let per_block = capacity / 2;
         Self {
             per_block,
             block_count,
@@ -1973,7 +1939,7 @@ fn ensure_edge_arg_source_value(
 }
 
 enum PromotionMode<'a> {
-    Baseline(Option<&'a target_vocabulary::NativePublicationFacts>),
+    Baseline(Option<&'a selected_instructions::SelectedProgramContracts>),
     Explicit(
         Option<crate::aegraph::EntryRanges<'a>>,
         Option<(
@@ -1993,7 +1959,13 @@ fn promote_function(
     mode: PromotionMode<'_>,
 ) -> Result<(), StructuralRewriteError> {
     let (proved_value_ranges, fold_rotates, publication, contracts, features) = match mode {
-        PromotionMode::Baseline(facts) => (None, false, facts, None, target::X86FeatureSet::EMPTY),
+        PromotionMode::Baseline(contracts) => (
+            None,
+            false,
+            contracts.map(|program| program.publication()),
+            contracts,
+            target::X86FeatureSet::EMPTY,
+        ),
         PromotionMode::Explicit(ranges, contracts) => (
             ranges,
             true,
@@ -2005,6 +1977,15 @@ fn promote_function(
     if function.blocks.is_empty() {
         return Ok(());
     }
+    let context = |function: &SelectedFunction| match contracts {
+        Some(program) => {
+            FunctionMachineContext::with_entry(function, program, environment, features)
+        }
+        None => Some(FunctionMachineContext::baseline(function, environment)),
+    };
+    let Some(mut machine) = context(function) else {
+        return Ok(());
+    };
     let has_foreign_call = function.blocks.iter().any(|b| {
         b.instructions.iter().any(|inst| {
             matches!(
@@ -2018,12 +1999,14 @@ fn promote_function(
         // Skip slot and vector rewrites, but keep independent scalar regions
         // eligible. The graph treats foreign argument homes, call operations
         // and result transport as barriers.
-        if crate::aegraph::optimize_function_aegraph(
+        if crate::aegraph::optimize_function_aegraph_with_model(
             function,
             environment,
             keys,
             gpr64_class,
             proved_value_ranges,
+            &crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target()),
+            &machine,
         ) {
             prune_dead_metadata(function);
             renumber_function(function);
@@ -2249,8 +2232,7 @@ fn promote_function(
         compute_chunk_liveness(function, &slot_sizes, &slot_analysis, packed_keys, &cfg)
     };
 
-    let mut parameter_budget =
-        VectorParameterBudget::new(environment.physical().model().architecture, n);
+    let mut parameter_budget = VectorParameterBudget::new(&machine, n);
     let mut new_vregs = Vec::new();
     let mut block_vec_param_offsets: Vec<usize> = Vec::new();
     let mut block_vec_params: Vec<VecBlockParam> = Vec::new();
@@ -3180,13 +3162,9 @@ fn promote_function(
 
     // Hoist loop-invariant constants, bit-transfers, and immutable vector/scalar loads
     // out of call-free natural loops.
-    let policies =
-        crate::selected_rewrites::loop_optimization::LoopFeatureAvailability::target_policies(
-            environment,
-            contracts,
-        );
-    if licm::hoist_with_policies(
-        policies,
+    machine.refresh(function);
+    if licm::hoist_with_machine(
+        &machine,
         function,
         environment,
         vec128_class,
@@ -3502,8 +3480,9 @@ fn promote_function(
     let remapped = original_parameters
         .as_deref()
         .and_then(|before| proved_value_ranges?.remap_parameters(before, function));
-    let model = crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target())
-        .with_x86_features(features);
+    // Diamond conversion changes the CFG and invalidates block proofs.
+    machine.refresh(function);
+    let model = crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
     let strength_reduced =
         crate::aegraph::optimize_function_aegraph_with_model(
             function,
@@ -3513,6 +3492,7 @@ fn promote_function(
             proved_value_ranges
                 .and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
             &model,
+            &machine,
         ) | strength_reduce::strength_reduce_constant_multiplies(
             function,
             environment,
@@ -4455,6 +4435,14 @@ fn insert_module_late_vzeroupper(
     //    entries, and any function tail-called from them). When `contracts` or its
     //    execution roots are absent (standalone unit tests), assume all functions
     //    may return to foreign code.
+    let external_win64: Vec<_> = functions
+        .iter()
+        .map(|function| {
+            contracts
+                .and_then(|program| FunctionMachineContext::new(function, program, environment))
+                .is_some_and(|machine| machine.is_external_win64())
+        })
+        .collect();
     let mut returns_to_foreign = vec![false; n];
     if let Some(contracts) = contracts
         && let Some(execution) = contracts.execution()
@@ -4471,10 +4459,7 @@ fn insert_module_late_vzeroupper(
             let is_asm_entry = contracts.function_abi(func.machine).is_some_and(|abi| {
                 abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
             });
-            let win64_entry = environment.target() == target::NativeTarget::windows_x64()
-                && contracts.function_abi(func.machine).is_some_and(|abi| {
-                    abi.call_plan.policy == calling_conventions::CallingPolicy::MicrosoftX64
-                });
+            let win64_entry = external_win64[i];
             if is_root || is_asm_entry || win64_entry {
                 returns_to_foreign[i] = true;
             }
@@ -4543,12 +4528,7 @@ fn insert_module_late_vzeroupper(
             // A Win64 caller of a private machine saves XMM6..15 even
             // when its own body has no vector values. Without an AVX entry
             // proof those prologue stores are legacy SSE instructions.
-            let saves_xmm_for_call = environment.target() == target::NativeTarget::windows_x64()
-                && contracts
-                    .and_then(|program| program.function_abi(functions[i].machine))
-                    .is_some_and(|abi| {
-                        abi.call_plan.policy == calling_conventions::CallingPolicy::MicrosoftX64
-                    })
+            let saves_xmm_for_call = external_win64[i]
                 && functions[i].calls.iter().any(|site| {
                     site.call.call_plan.policy == calling_conventions::CallingPolicy::SystemVAMD64
                 });

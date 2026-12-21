@@ -3957,7 +3957,7 @@ mod frame_addr_worklist_tests {
             let mut next_inst = 20u32;
             let mut next_vreg = 20u32;
             let mut next_val = 20u64;
-            let mut budget = VectorParameterBudget::new(env.target().architecture, 1);
+            let mut budget = VectorParameterBudget::for_fixture(&func, &env);
             let mut folded_groups = Vec::new();
             promote_scalar_floats(
                 &mut func,
@@ -4303,7 +4303,7 @@ mod frame_addr_worklist_tests {
             let mut next_inst = 20u32;
             let mut next_vreg = 20u32;
             let mut next_val = 20u64;
-            let mut budget = VectorParameterBudget::new(env.target().architecture, 1);
+            let mut budget = VectorParameterBudget::for_fixture(&func, &env);
             let mut folded_groups = Vec::new();
             promote_scalar_floats(
                 &mut func,
@@ -4543,7 +4543,7 @@ mod frame_addr_worklist_tests {
             let mut next_inst = 20u32;
             let mut next_vreg = 20u32;
             let mut next_val = 20u64;
-            let mut budget = VectorParameterBudget::new(env.target().architecture, 2);
+            let mut budget = VectorParameterBudget::for_fixture(&func, &env);
             let mut folded_groups = Vec::new();
             promote_scalar_floats(
                 &mut func,
@@ -4802,7 +4802,7 @@ mod frame_addr_worklist_tests {
             let mut next_inst = 20u32;
             let mut next_vreg = 20u32;
             let mut next_val = 20u64;
-            let mut budget = VectorParameterBudget::new(env.target().architecture, 2);
+            let mut budget = VectorParameterBudget::for_fixture(&func, &env);
             let mut folded_groups = Vec::new();
             promote_scalar_floats(
                 &mut func,
@@ -4991,7 +4991,7 @@ mod frame_addr_worklist_tests {
             let mut next_inst = 10u32;
             let mut next_vreg = 10u32;
             let mut next_val = 10u64;
-            let mut budget = VectorParameterBudget::new(env.target().architecture, 2);
+            let mut budget = VectorParameterBudget::for_fixture(&func, &env);
             let mut folded_groups = Vec::new();
             promote_scalar_floats(
                 &mut func,
@@ -5165,7 +5165,7 @@ mod frame_addr_worklist_tests {
             let mut next_inst = 10u32;
             let mut next_vreg = 10u32;
             let mut next_val = 10u64;
-            let mut budget = VectorParameterBudget::new(env.target().architecture, 2);
+            let mut budget = VectorParameterBudget::for_fixture(&func, &env);
             let mut folded_groups = Vec::new();
             promote_scalar_floats(
                 &mut func,

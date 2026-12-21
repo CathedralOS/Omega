@@ -42,18 +42,6 @@ impl LoopShape {
         }
     }
 
-    pub(crate) fn budget(
-        self,
-        profile: &SimdProfile,
-        wide: bool,
-    ) -> crate::simd_cost::RegisterBudget {
-        let mut budget = profile.loop_registers(wide || self.iterations_per_vector > 1);
-        if self.iterations_per_vector == 4 {
-            budget.vector = 32;
-        }
-        budget
-    }
-
     /// Construct a single-width unroll shape matching `auto_vectorize`'s
     /// group-unrolling model, where each interleaved stream owns its own
     /// reduction accumulator.
@@ -174,7 +162,13 @@ pub struct LoopDemand {
 impl LoopDemand {
     /// Evaluate register pressure, spill count, and quarter-cycle cost for `shape`.
     pub fn evaluate(self, shape: LoopShape) -> LoopCandidateEvaluation {
-        self.evaluate_with_execution(shape, ZmmExecution::Split256, 0)
+        self.evaluate_with_execution(
+            shape,
+            ZmmExecution::Split256,
+            0,
+            self.profile
+                .loop_registers(self.wide || shape.iterations_per_vector > 1),
+        )
     }
 
     pub(crate) fn evaluate_with_execution(
@@ -182,6 +176,7 @@ impl LoopDemand {
         shape: LoopShape,
         execution: ZmmExecution,
         address_ops: u32,
+        budget: crate::simd_cost::RegisterBudget,
     ) -> LoopCandidateEvaluation {
         let width = shape.interleave.max(1);
         let parts = shape.execution_parts(execution);
@@ -260,7 +255,7 @@ impl LoopDemand {
                 .saturating_mul(operation.latency)
                 .saturating_mul(4)
         });
-        let budget = shape.budget(self.profile, self.wide);
+
         let spill_count = u32::from(gpr_pressure.saturating_sub(budget.gpr))
             .saturating_add(u32::from(vector_pressure.saturating_sub(budget.vector)));
         let cycles_q4 =

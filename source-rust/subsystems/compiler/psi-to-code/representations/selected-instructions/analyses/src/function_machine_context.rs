@@ -9,14 +9,17 @@
 //! A tuning profile supplies spill costs only. Query the destination block
 //! again after moving an operation and rebuild the context after CFG changes.
 
-use crate::feature_availability::{FeatureAvailability, analyze_feature_availability};
+use crate::feature_availability::{
+    FeatureAvailability, analyze_feature_availability_with_entry, compute_x86_entry_feature,
+};
 use crate::loop_optimization::legality::LoopVectorBank;
 use crate::simd_cost::{RegisterBudget, SimdProfile};
 use calling_conventions::CallingPolicy;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{SelectedBlockId, SelectedFunction, SelectedProgramContracts};
 use target::{
-    NativeTarget, TargetProfile, X86FeatureSet, X86TargetFeature, target_cpu_feature_policies,
+    CpuFeatureSet, NativeTarget, TargetCpuFeaturePolicies, TargetProfile, X86FeatureSet,
+    X86TargetFeature, target_cpu_feature_policies,
 };
 
 #[derive(Debug)]
@@ -25,6 +28,7 @@ pub struct FunctionMachineContext {
     calling_policy: CallingPolicy,
     deployment_x86_features: X86FeatureSet,
     feature_availability: FeatureAvailability,
+    entry: X86FeatureSet,
     gpr_capacity: u16,
     baseline_vector_capacity: u16,
     evex_vector_capacity: u16,
@@ -38,11 +42,64 @@ impl FunctionMachineContext {
         contracts: &SelectedProgramContracts,
         environment: &ValidatedTargetRegisterEnvironment,
     ) -> Option<Self> {
+        Self::with_entry(function, contracts, environment, X86FeatureSet::EMPTY)
+    }
+
+    /// Compute caller proofs on the original program before rewriting any body.
+    pub fn entry_features<F: std::borrow::Borrow<SelectedFunction>>(
+        functions: &[F],
+        contracts: Option<&SelectedProgramContracts>,
+        requested: &[X86TargetFeature],
+    ) -> Vec<X86FeatureSet> {
+        let mut entries = vec![X86FeatureSet::EMPTY; functions.len()];
+        let Some(contracts) = contracts else {
+            return entries;
+        };
+        let deployment = contracts.x86_deployment_features().with_implied();
+        let mut probes = X86FeatureSet::EMPTY;
+        for function in functions {
+            for instruction in function.borrow().instructions() {
+                if let selected_instructions::SelectedInstructionKind::RegisterAccess {
+                    operation:
+                        selected_instructions::RegisterOperation::CpuFeatureProbe(
+                            target::CpuFeature::X86_64(feature),
+                        ),
+                } = instruction.kind
+                {
+                    probes = probes.union(X86FeatureSet::from_feature(feature));
+                }
+            }
+        }
+        for &feature in requested {
+            if deployment.contains(feature) || !probes.with_implied().contains(feature) {
+                continue;
+            }
+            for (entry, proved) in entries
+                .iter_mut()
+                .zip(compute_x86_entry_feature(functions, contracts, feature))
+            {
+                if proved {
+                    *entry = entry
+                        .union(X86FeatureSet::from_feature(feature))
+                        .with_implied();
+                }
+            }
+        }
+        entries
+    }
+
+    pub fn with_entry(
+        function: &SelectedFunction,
+        contracts: &SelectedProgramContracts,
+        environment: &ValidatedTargetRegisterEnvironment,
+        entry: X86FeatureSet,
+    ) -> Option<Self> {
         Self::derive(
             function,
             contracts.function_abi(function.machine)?.call_plan.policy,
             contracts.profile()?,
             contracts.x86_deployment_features(),
+            entry,
             environment,
         )
     }
@@ -52,6 +109,7 @@ impl FunctionMachineContext {
         calling_policy: CallingPolicy,
         profile: TargetProfile,
         deployment: X86FeatureSet,
+        entry: X86FeatureSet,
         environment: &ValidatedTargetRegisterEnvironment,
     ) -> Option<Self> {
         let target = environment.target();
@@ -61,21 +119,92 @@ impl FunctionMachineContext {
         let deployment_x86_features = deployment.with_implied();
         let policies =
             target_cpu_feature_policies(profile, deployment_x86_features, &[]).ok()??;
-        let feature_availability = analyze_feature_availability(function, policies);
+        Some(Self::from_policies(
+            function,
+            environment,
+            calling_policy,
+            policies,
+            entry,
+        ))
+    }
+
+    /// Contract-free normalization may use physical capacity and local proofs only.
+    pub fn baseline(
+        function: &SelectedFunction,
+        environment: &ValidatedTargetRegisterEnvironment,
+    ) -> Self {
+        let policies = if environment.target().architecture == target::Architecture::X86_64 {
+            TargetCpuFeaturePolicies::X86_64 {
+                guaranteed: X86FeatureSet::BASELINE_X86_64,
+                disabled: X86FeatureSet::EMPTY,
+            }
+        } else {
+            TargetCpuFeaturePolicies::None
+        };
+        Self::from_policies(
+            function,
+            environment,
+            CallingPolicy::native_for_target(environment.target()),
+            policies,
+            X86FeatureSet::EMPTY,
+        )
+    }
+
+    pub fn from_policies(
+        function: &SelectedFunction,
+        environment: &ValidatedTargetRegisterEnvironment,
+        calling_policy: CallingPolicy,
+        policies: TargetCpuFeaturePolicies,
+        entry: X86FeatureSet,
+    ) -> Self {
+        let target = environment.target();
+        let deployment_x86_features = match policies {
+            TargetCpuFeaturePolicies::X86_64 { guaranteed, .. } => guaranteed.with_implied(),
+            TargetCpuFeaturePolicies::Aarch64 { .. } | TargetCpuFeaturePolicies::None => {
+                X86FeatureSet::EMPTY
+            }
+        };
+        let feature_availability = analyze_feature_availability_with_entry(
+            function,
+            policies,
+            Some(CpuFeatureSet::X86_64(entry)),
+        );
         let capacities = |bank: LoopVectorBank| {
             bank.capacities(environment.physical(), environment.reservations())
         };
         let (gpr_capacity, baseline_vector_capacity) = capacities(LoopVectorBank::Baseline);
-        Some(Self {
+        Self {
             target,
             calling_policy,
             deployment_x86_features,
             feature_availability,
+            entry,
             gpr_capacity,
             baseline_vector_capacity,
             evex_vector_capacity: capacities(LoopVectorBank::ShortEvex).1,
             zmm_vector_capacity: capacities(LoopVectorBank::Zmm).1,
-        })
+        }
+    }
+
+    /// Refresh block proofs after a CFG rewrite without recounting physical units.
+    pub fn refresh(&mut self, function: &SelectedFunction) {
+        self.feature_availability = analyze_feature_availability_with_entry(
+            function,
+            self.feature_availability.policies(),
+            Some(CpuFeatureSet::X86_64(self.entry)),
+        );
+    }
+
+    pub fn availability(&self) -> &FeatureAvailability {
+        &self.feature_availability
+    }
+
+    pub fn baseline_vector_capacity(&self) -> u16 {
+        self.baseline_vector_capacity
+    }
+
+    pub fn gpr_capacity(&self) -> u16 {
+        self.gpr_capacity
     }
 
     pub fn target(&self) -> NativeTarget {
@@ -120,6 +249,14 @@ impl FunctionMachineContext {
         }
     }
 
+    pub fn vector_bank_capacity(&self, block: SelectedBlockId, bank: LoopVectorBank) -> u16 {
+        self.vector_capacity_at_block(
+            block,
+            bank == LoopVectorBank::ShortEvex,
+            bank == LoopVectorBank::Zmm,
+        )
+    }
+
     pub fn register_budget_at_block(
         &self,
         block: SelectedBlockId,
@@ -152,6 +289,7 @@ mod tests {
             policy,
             profile,
             deployment,
+            X86FeatureSet::EMPTY,
             &environment,
         )
         .unwrap()

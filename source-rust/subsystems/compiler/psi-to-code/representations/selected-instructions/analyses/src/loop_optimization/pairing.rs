@@ -178,14 +178,22 @@ pub fn evaluate_paired_shape(
     let parts = shape.execution_parts(target.zmm_execution);
     let zmm_streams = if zmm { streams } else { 0 };
     let addresses = workload.indexed_addresses.saturating_mul(zmm_streams);
-    let tier1 = workload
-        .demand
-        .evaluate_with_execution(shape, target.zmm_execution, addresses);
     let mut constraints = *constraints;
     constraints.body_peak_gprs = constraints
         .body_peak_gprs
         .saturating_add(u16::from(addresses > 0));
     let tier2 = validate_loop_shape_tier2(target, profile, &constraints, shape);
+    let tier1_budget = crate::simd_cost::RegisterBudget {
+        gpr: tier2.available_gprs,
+        vector: tier2.available_vectors,
+        ..profile.loop_registers(workload.demand.wide || paired)
+    };
+    let tier1 = workload.demand.evaluate_with_execution(
+        shape,
+        target.zmm_execution,
+        addresses,
+        tier1_budget,
+    );
 
     // Four independent rows form two YMM pairs, then one vinserti64x4
     // (or vextracti64x4). Contiguous 64-byte transfers need neither step.
@@ -262,7 +270,7 @@ pub fn evaluate_paired_shape(
     // Avoid double-counting Tier-1 raw spill cycles when Tier-2 provides exact
     // constraint-aware spill + callee-save + 2-address penalties: subtract Tier-1's
     // flat spill estimate and apply Tier-2's exact penalty.
-    let tier1_budget = shape.budget(profile, workload.demand.wide);
+
     let tier1_flat_spills_q4 = tier1_budget
         .spill_cycles(tier1.gpr_pressure, tier1.vector_pressure)
         .saturating_mul(4);
@@ -625,15 +633,17 @@ mod tests {
         use crate::loop_optimization::cost::ZmmExecution;
         use target::{X86FeatureSet, X86TargetFeature};
         let profile = &SimdProfile::X86_64_ZEN4;
-        let environment =
-            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
-                .unwrap();
         let foundation = X86FeatureSet::from_feature(X86TargetFeature::Avx512f);
         let features = foundation.with(X86TargetFeature::Avx512bw);
         let baseline =
             LoopLegalityTarget::from_target_profile(NativeTarget::linux_x64(), profile, true);
         let proved = |features| {
-            baseline.with_zmm_widening(features, environment.physical(), environment.reservations())
+            LoopLegalityTarget::test_x86(
+                NativeTarget::linux_x64(),
+                calling_conventions::CallingPolicy::SystemVAMD64,
+                features,
+                crate::loop_optimization::legality::LoopVectorBank::Baseline,
+            )
         };
         let target = proved(features);
         let xmm = LoopShape::vector_group(1, 1, 1, false);
@@ -687,17 +697,12 @@ mod tests {
     fn separated_halves_and_strided_rows_pay_for_every_join_and_split() {
         use target::{X86FeatureSet, X86TargetFeature};
         let profile = &SimdProfile::X86_64_ZEN4;
-        let environment =
-            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
-                .unwrap();
-        let target =
-            LoopLegalityTarget::from_target_profile(NativeTarget::linux_x64(), profile, true)
-                .with_zmm_widening(
-                    X86FeatureSet::from_feature(X86TargetFeature::Avx512f)
-                        .with(X86TargetFeature::Avx512bw),
-                    environment.physical(),
-                    environment.reservations(),
-                );
+        let target = LoopLegalityTarget::test_x86(
+            NativeTarget::linux_x64(),
+            calling_conventions::CallingPolicy::SystemVAMD64,
+            X86FeatureSet::from_feature(X86TargetFeature::Avx512bw),
+            crate::loop_optimization::legality::LoopVectorBank::Baseline,
+        );
         let constraints = LoopRegisterConstraints::default();
         let zmm = LoopShape::vector_group(4, 1, 1, false);
         let halves = PairedLoopWorkload {

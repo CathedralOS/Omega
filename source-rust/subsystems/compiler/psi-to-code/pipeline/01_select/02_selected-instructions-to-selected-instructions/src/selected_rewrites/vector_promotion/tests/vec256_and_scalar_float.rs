@@ -909,10 +909,9 @@ fn late_vzeroupper_preserves_normalized_foreign_call_floating_control_envelope_a
             ownership: Vec::new(),
         });
 
-    let contracts = selected_instructions::SelectedProgramContracts::default()
-        .with_x86_deployment_features(target::X86FeatureSet::from_feature(
-            target::X86TargetFeature::Avx2,
-        ));
+    let contracts = native_contracts(env.target(), function.machine).with_x86_deployment_features(
+        target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx2),
+    );
     promote_and_simplify_with_contracts(
         std::slice::from_mut(&mut function),
         &env,
@@ -8017,7 +8016,7 @@ fn vec256_promotion_escaped_direct_store_invalidates_external_vector_cache() {
     let mut next_inst = 10u32;
     let mut next_vreg = 10u32;
     let mut next_val = 10u64;
-    let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 1);
+    let mut budget = super::super::VectorParameterBudget::for_fixture(&func, &env);
     let mut mem_delete = super::super::InstSet::new();
 
     super::super::vec256_promotion::promote_wide_vectors::<4>(
@@ -8248,7 +8247,7 @@ fn vec256_promotion_splat_run_extension_invalidates_overlapping_slot_vectors() {
     let mut next_inst = 10u32;
     let mut next_vreg = 10u32;
     let mut next_val = 10u64;
-    let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 1);
+    let mut budget = super::super::VectorParameterBudget::for_fixture(&func, &env);
     let mut mem_delete = super::super::InstSet::new();
 
     super::super::vec256_promotion::promote_wide_vectors::<4>(
@@ -8385,7 +8384,7 @@ fn vec256_promotion_preserves_obligation_bearing_packed_load256() {
     let mut next_inst = 10u32;
     let mut next_vreg = 10u32;
     let mut next_val = 10u64;
-    let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 1);
+    let mut budget = super::super::VectorParameterBudget::for_fixture(&func, &env);
     let mut mem_delete = super::super::InstSet::new();
 
     super::super::vec256_promotion::promote_wide_vectors::<4>(
@@ -8692,7 +8691,7 @@ fn vec256_promotion_hoists_synthesized_frame_address_before_live_flag_producer()
     let mut next_inst = 20u32;
     let mut next_vreg = 20u32;
     let mut next_val = 20u64;
-    let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 3);
+    let mut budget = super::super::VectorParameterBudget::for_fixture(&func, &env);
     let mut mem_delete = super::super::InstSet::new();
 
     super::super::vec256_promotion::promote_wide_vectors::<4>(
@@ -8951,7 +8950,7 @@ fn scalar_float_promotion_preserves_obligation_reads_and_gpr_used_load_provenanc
     let mut next_inst = 20u32;
     let mut next_vreg = 20u32;
     let mut next_val = 20u64;
-    let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 1);
+    let mut budget = super::super::VectorParameterBudget::for_fixture(&func, &env);
     let mut folded_groups = Vec::new();
     super::super::scalar_float_promotion::promote_scalar_floats(
         &mut func,
@@ -9121,7 +9120,7 @@ fn scalar_float_promotion_retires_pending_load_aliases_across_copy_i64() {
     let mut next_inst = 10u32;
     let mut next_vreg = 10u32;
     let mut next_val = 10u64;
-    let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 1);
+    let mut budget = super::super::VectorParameterBudget::for_fixture(&func, &env);
     let mut folded_groups = Vec::new();
     super::super::scalar_float_promotion::promote_scalar_floats(
         &mut func,
@@ -9303,7 +9302,7 @@ fn scalar_float_promotion_invalidates_indexed_local_pending_load_on_store() {
     let mut next_inst = 10u32;
     let mut next_vreg = 10u32;
     let mut next_val = 10u64;
-    let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 1);
+    let mut budget = super::super::VectorParameterBudget::for_fixture(&func, &env);
     let mut folded_groups = Vec::new();
     super::super::scalar_float_promotion::promote_scalar_floats(
         &mut func,
@@ -9450,7 +9449,7 @@ fn vec256_promotion_preserves_inlined_obligations_and_flushes_overlapping_edge_l
         let mut next_inst = 10u32;
         let mut next_vreg = 10u32;
         let mut next_val = 10u64;
-        let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 1);
+        let mut budget = super::super::VectorParameterBudget::for_fixture(&func, &env);
         let mut mem_delete = super::super::InstSet::new();
 
         super::super::vec256_promotion::promote_wide_vectors::<4>(
@@ -9749,7 +9748,7 @@ fn vec256_promotion_preserves_inlined_obligations_and_flushes_overlapping_edge_l
         let mut next_inst = 20u32;
         let mut next_vreg = 20u32;
         let mut next_val = 20u64;
-        let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 4);
+        let mut budget = super::super::VectorParameterBudget::for_fixture(&func, &env);
         let mut mem_delete = super::super::InstSet::new();
 
         super::super::vec256_promotion::promote_wide_vectors::<4>(
