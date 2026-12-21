@@ -41,6 +41,7 @@ public machine pointer(
             event.input.horizontal = window.input.horizontal;
             event.input.vertical = window.input.vertical;
             event.input.pressed = words[5] == 1;
+            event.input.click_count = 0;
             event.input.button = match words[4] {
                 272 -> 1,
                 273 -> 2,

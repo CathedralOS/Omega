@@ -77,10 +77,11 @@ machine input_test(
         && event.input.vertical == 17.0;
     words[1] = 0x180003;
     words[3] = 5;
+    event.input.click_count = 2;
     words[4] = 272;
     words[5] = 1;
     |seat|::pointer(window, @mutable event, @words);
-    let click: bool = event.kind == |input|::BUTTON && event.input.timestamp_ms == 5 && event.input.pressed && event.input.button == 1;
+    let click: bool = event.kind == |input|::BUTTON && event.input.timestamp_ms == 5 && event.input.click_count == 0 && event.input.pressed && event.input.button == 1;
     let buttons: bool = drag_buttons(window, @mutable event, @mutable words);
     words[1] = 0x140004;
     words[2] = 71;

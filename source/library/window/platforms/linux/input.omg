@@ -160,6 +160,7 @@ public machine decode(
                         _ -> 0
                     };
                     event.input.pressed = kind == 4;
+                    event.input.click_count = 0;
                     |input|::set_button(@mutable state.buttons, event.input.button, event.input.pressed);
                     true
                 }

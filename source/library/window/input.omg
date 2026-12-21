@@ -55,6 +55,8 @@ public data Details {
     repeated: bool;
     scalar: u32;
     button: u32;
+    // Native press count, or zero for releases and uncounted presses.
+    click_count: u64;
     horizontal: f64;
     vertical: f64;
     unit: u32;
