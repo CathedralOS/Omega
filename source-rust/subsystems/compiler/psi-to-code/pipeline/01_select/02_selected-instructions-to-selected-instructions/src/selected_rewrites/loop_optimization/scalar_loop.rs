@@ -438,7 +438,7 @@ fn analyze_scalar_body(
             return None;
         }
         // Reject packed vector ops here; those belong to the vector loop optimizer.
-        if is_packed_vector_instruction(instruction.kind) {
+        if instruction.kind.vector_metadata().is_some() {
             return None;
         }
         for operand in &instruction.operands {
@@ -618,22 +618,6 @@ fn is_pure_binary_reduction_update(
     }
     (lhs.virtual_register == accumulator && rhs.virtual_register != accumulator)
         || (rhs.virtual_register == accumulator && lhs.virtual_register != accumulator)
-}
-
-fn is_packed_vector_instruction(kind: SelectedInstructionKind) -> bool {
-    matches!(
-        kind,
-        SelectedInstructionKind::PackedLoad128Indexed { .. }
-            | SelectedInstructionKind::PackedStore128Indexed { .. }
-            | SelectedInstructionKind::PackedLoad256Indexed { .. }
-            | SelectedInstructionKind::PackedStore256Indexed { .. }
-            | SelectedInstructionKind::PackedAddF32x4Reg
-            | SelectedInstructionKind::PackedAddF32x8Reg
-            | SelectedInstructionKind::PackedAddI16x8Reg
-            | SelectedInstructionKind::PackedAddI16x16Reg
-            | SelectedInstructionKind::PackedAddU8x16Reg
-            | SelectedInstructionKind::PackedAddU8x32Reg
-    )
 }
 
 fn match_header_branch(

@@ -681,6 +681,8 @@ impl<'a> BlockDisjointInfo<'a> {
             };
         }
 
+        // Base-only ZMM transfers (including materialized scaled addresses)
+        // are handled above by pointer_access with their full 64-byte extent.
         // Case 3: `mid` is an indexed pointer load/store (e.g. `Load64Indexed`), whose base
         // is not derived from a non-escaping slot. If our target access IS a non-escaping
         // local or pre-call outgoing slot and `mid` does not read any pointer into that slot,

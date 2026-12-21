@@ -1305,6 +1305,37 @@ pub(super) fn split_x86_tbl_u8x16(
     changed
 }
 
+fn literal_has_no_i16_min(kind: SelectedInstructionKind, bytes: &[u8], base: usize) -> bool {
+    // Broadcasts read fewer bytes than the vector they define.
+    let Some((false, offset, width)) = kind.pointer_access() else {
+        return false;
+    };
+    let Some(slice) = base
+        .checked_add(offset as usize)
+        .and_then(|start| bytes.get(start..))
+        .and_then(|tail| tail.get(..width))
+    else {
+        return false;
+    };
+    slice
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .all(|&lane| i16::from_le_bytes(lane) != i16::MIN)
+}
+
+#[test]
+fn literal_proof_covers_the_entire_vector() {
+    let mut bytes = [0; 66];
+    let ymm = SelectedInstructionKind::PackedLoad256 { byte_offset: 1 };
+    let zmm = SelectedInstructionKind::PackedLoad512 { byte_offset: 1 };
+    assert!(literal_has_no_i16_min(zmm, &bytes, 1));
+    assert!(!literal_has_no_i16_min(zmm, &bytes[..65], 1));
+    bytes[64..].copy_from_slice(&i16::MIN.to_le_bytes());
+    assert!(literal_has_no_i16_min(ymm, &bytes, 1));
+    assert!(!literal_has_no_i16_min(zmm, &bytes, 1));
+}
+
 /// On x86-64, `PackedMulHighRoundScaleI16x{8,16}Reg` emits a 5-instruction
 /// sequence (`vpmulhrsw` + 4-insn `-32768 * -32768 -> +32767` saturation fixup)
 /// that clobbers `xmm0..3` / `ymm0..3`. Because `(-32768, -32768)` is the ONLY
@@ -1429,20 +1460,6 @@ pub(super) fn elide_x86_mul_high_round_scale_clamp(
         }
     }
 
-    let slice_has_no_i16_min = |bytes: &[u8], offset: usize, width: usize| -> bool {
-        let Some(end) = offset.checked_add(width) else {
-            return false;
-        };
-        let Some(slice) = bytes.get(offset..end) else {
-            return false;
-        };
-        slice
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .all(|&lane| i16::from_le_bytes(lane) != i16::MIN)
-    };
-
     let mut no_i16_min_vregs = StampSet::new();
     let mut progress = true;
     while progress {
@@ -1473,48 +1490,22 @@ pub(super) fn elide_x86_mul_high_round_scale_clamp(
                         };
                         safe.then_some(dst)
                     }
-                    SelectedInstructionKind::PackedLoad128 { byte_offset }
-                    | SelectedInstructionKind::PackedBroadcastLoad128To256 { byte_offset }
-                        if inst.operands.len() == 2 =>
+                    kind if inst.operands.len() == 2
+                        && kind.vector_metadata().is_some_and(|metadata| {
+                            metadata.memory_role == selected_instructions::VectorMemoryRole::Load
+                        }) =>
                     {
-                        let ptr = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let safe = literal_ptrs.get(ptr.0).is_some_and(|&(bytes, base)| {
-                            usize::try_from(byte_offset)
-                                .ok()
-                                .and_then(|off| base.checked_add(off))
-                                .is_some_and(|off| slice_has_no_i16_min(bytes, off, 16))
+                        let pointer = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let safe = literal_ptrs.get(pointer.0).is_some_and(|&(bytes, base)| {
+                            literal_has_no_i16_min(kind, bytes, base)
                         });
-                        safe.then_some(dst)
-                    }
-                    SelectedInstructionKind::PackedLoad256 { byte_offset }
-                        if inst.operands.len() == 2 =>
-                    {
-                        let ptr = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let safe = literal_ptrs.get(ptr.0).is_some_and(|&(bytes, base)| {
-                            usize::try_from(byte_offset)
-                                .ok()
-                                .and_then(|off| base.checked_add(off))
-                                .is_some_and(|off| slice_has_no_i16_min(bytes, off, 32))
-                        });
-                        safe.then_some(dst)
-                    }
-                    SelectedInstructionKind::PackedBroadcastLoad64To256 { byte_offset }
-                        if inst.operands.len() == 2 =>
-                    {
-                        let ptr = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let safe = literal_ptrs.get(ptr.0).is_some_and(|&(bytes, base)| {
-                            usize::try_from(byte_offset)
-                                .ok()
-                                .and_then(|off| base.checked_add(off))
-                                .is_some_and(|off| slice_has_no_i16_min(bytes, off, 8))
-                        });
-                        safe.then_some(dst)
+                        safe.then_some(destination)
                     }
                     SelectedInstructionKind::PackedCopy128Reg
                     | SelectedInstructionKind::PackedCopy256Reg
+                    | SelectedInstructionKind::PackedCopy512Reg
+                    | SelectedInstructionKind::PackedExtract256Of512Reg { .. }
                     | SelectedInstructionKind::PackedExtractLow128Of256Reg
                     | SelectedInstructionKind::PackedExtractHigh128Of256Reg
                         if inst.operands.len() == 2 =>

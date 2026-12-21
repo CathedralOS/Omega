@@ -2,6 +2,7 @@
 // x86-64 memory-source ALU addressing modes directly into selected loads and stores.
 
 use super::*;
+use crate::selected_rewrites::address_and_load_rewrites::address_fold::admission::fold_displacement;
 use selected_instructions::scratch::{StampMap, StampSet};
 
 /// Compact sorted vector map with O(1) in-order append, cache-friendly binary
@@ -665,20 +666,6 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             }
         }
 
-        let offset_admitted = |combined: u32, scale: u32, allow_unscaled_255: bool| -> bool {
-            match arch {
-                target::Architecture::Aarch64 => {
-                    (combined.is_multiple_of(scale) && combined / scale <= 4095)
-                        || (allow_unscaled_255 && combined <= 255)
-                }
-                target::Architecture::X86_64 => combined <= i32::MAX as u32,
-                target::Architecture::Alpha
-                | target::Architecture::Riscv64
-                | target::Architecture::Wasm32
-                | target::Architecture::Wasm64 => false,
-            }
-        };
-
         for block in &mut function.blocks {
             // Track implicit register units (e.g. x86-64 `condition_flags`) live after
             // each instruction using a flat `u128` bitmask (with an overflow list only
@@ -834,135 +821,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         if let Some(&(base, off1)) = local_addr_off
                             .get(&ptr)
                             .or_else(|| global_addr_off.get(ptr.0))
+                            && let Ok(new_kind) = fold_displacement(inst.kind, off1, arch, true)
                         {
-                            #[allow(clippy::wildcard_enum_match_arm)]
-                            // Targeted offset-folding consumer recognizer; other instructions are left unchanged.
-                            let fold_spec = match inst.kind {
-                                SelectedInstructionKind::Load8 { byte_offset } => {
-                                    Some((byte_offset, 1_u32, false))
-                                }
-                                SelectedInstructionKind::Load16 { byte_offset } => {
-                                    Some((byte_offset, 2, false))
-                                }
-                                SelectedInstructionKind::Load32 { byte_offset } => {
-                                    Some((byte_offset, 4, false))
-                                }
-                                SelectedInstructionKind::Load64 { byte_offset } => {
-                                    Some((byte_offset, 8, false))
-                                }
-                                SelectedInstructionKind::Store {
-                                    byte_offset,
-                                    byte_size,
-                                } if matches!(byte_size, 1 | 2 | 4 | 8) => {
-                                    Some((byte_offset, u32::from(byte_size), false))
-                                }
-                                SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset }
-                                | SelectedInstructionKind::PackedStore32 { byte_offset } => {
-                                    Some((byte_offset, 4, true))
-                                }
-                                SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset }
-                                | SelectedInstructionKind::PackedStore64 { byte_offset } => {
-                                    Some((byte_offset, 8, true))
-                                }
-                                SelectedInstructionKind::PackedLoad128 { byte_offset }
-                                | SelectedInstructionKind::PackedStore128 { byte_offset } => {
-                                    Some((byte_offset, 16, true))
-                                }
-                                SelectedInstructionKind::PackedLoad256 { byte_offset }
-                                | SelectedInstructionKind::PackedStore256 { byte_offset }
-                                    if is_x86_64 =>
-                                {
-                                    Some((byte_offset, 32, true))
-                                }
-                                SelectedInstructionKind::AddressOffset { byte_offset } => {
-                                    Some((byte_offset, 1, false))
-                                }
-                                _ => None,
-                            };
-                            if let Some((off2, scale, allow_unscaled)) = fold_spec
-                                && let Some(combined) = off1.checked_add(off2)
-                                && offset_admitted(combined, scale, allow_unscaled)
-                            {
-                                #[allow(clippy::wildcard_enum_match_arm)]
-                                // Guarded by fold_spec above which enumerates the exact foldable kinds.
-                                let new_kind = match inst.kind {
-                                    SelectedInstructionKind::Load8 { .. } => {
-                                        SelectedInstructionKind::Load8 {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::Load16 { .. } => {
-                                        SelectedInstructionKind::Load16 {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::Load32 { .. } => {
-                                        SelectedInstructionKind::Load32 {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::Load64 { .. } => {
-                                        SelectedInstructionKind::Load64 {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::Store { byte_size, .. } => {
-                                        SelectedInstructionKind::Store {
-                                            byte_offset: combined,
-                                            byte_size,
-                                        }
-                                    }
-                                    SelectedInstructionKind::PackedLoad32ZeroExtend { .. } => {
-                                        SelectedInstructionKind::PackedLoad32ZeroExtend {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::PackedStore32 { .. } => {
-                                        SelectedInstructionKind::PackedStore32 {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::PackedLoad64ZeroExtend { .. } => {
-                                        SelectedInstructionKind::PackedLoad64ZeroExtend {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::PackedStore64 { .. } => {
-                                        SelectedInstructionKind::PackedStore64 {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::PackedLoad128 { .. } => {
-                                        SelectedInstructionKind::PackedLoad128 {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::PackedStore128 { .. } => {
-                                        SelectedInstructionKind::PackedStore128 {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::PackedLoad256 { .. } => {
-                                        SelectedInstructionKind::PackedLoad256 {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::PackedStore256 { .. } => {
-                                        SelectedInstructionKind::PackedStore256 {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    SelectedInstructionKind::AddressOffset { .. } => {
-                                        SelectedInstructionKind::AddressOffset {
-                                            byte_offset: combined,
-                                        }
-                                    }
-                                    _ => unreachable!(),
-                                };
-                                inst.kind = new_kind;
-                                inst.operands[0].virtual_register = base;
-                                pass_changed = true;
-                            }
+                            inst.kind = new_kind;
+                            inst.operands[0].virtual_register = base;
+                            pass_changed = true;
                         }
                     }
 

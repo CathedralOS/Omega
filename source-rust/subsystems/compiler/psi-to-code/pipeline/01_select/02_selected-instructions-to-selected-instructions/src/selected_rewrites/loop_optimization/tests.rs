@@ -1465,3 +1465,46 @@ fn zmm_integer_group_requires_foundation_and_byte_word_and_keeps_tail() {
         .unwrap();
     }
 }
+
+#[test]
+fn zmm_address_keeps_scale_and_byte_offset_separate() {
+    use selected_instructions::SelectedInstructionKind as Kind;
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    for scale in [0, 1, 2, 3, 4, 8, 16] {
+        for (indexed, direct) in [
+            (
+                Kind::PackedLoad256Indexed {
+                    byte_offset: 65,
+                    scale,
+                },
+                Kind::PackedLoad512 { byte_offset: 65 },
+            ),
+            (
+                Kind::PackedStore256Indexed {
+                    byte_offset: 65,
+                    scale,
+                },
+                Kind::PackedStore512 { byte_offset: 65 },
+            ),
+        ] {
+            let result = super::widening::zmm_form(indexed, &keys);
+            if matches!(scale, 1 | 2 | 4 | 8) {
+                let (kind, _, address) = result.unwrap();
+                assert_eq!(kind, direct);
+                assert_eq!(
+                    address,
+                    Some(if scale == 1 {
+                        Kind::WrappingAddI64
+                    } else {
+                        Kind::AddShiftedLeftI64 {
+                            shift: scale.trailing_zeros() as u8,
+                        }
+                    })
+                );
+            } else {
+                assert!(result.is_none());
+            }
+        }
+    }
+}
