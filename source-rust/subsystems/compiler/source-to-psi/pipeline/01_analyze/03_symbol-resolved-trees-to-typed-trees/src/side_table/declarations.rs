@@ -876,7 +876,7 @@ impl<'input> SideTableTyper<'input> {
             self.active_const_param_values = saved_const_params;
             let bindings =
                 generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
-            return expanded.map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
+            return expanded.map(|ty| self.substitute_alias_arguments(ty, &bindings, span));
         }
         let expanded = self.resolve_alias_type(owner_symbol_id, span)?;
         let bindings =
@@ -908,7 +908,7 @@ impl<'input> SideTableTyper<'input> {
                     .intern_generic_instance(owner_symbol_id, lowered_args),
             );
         }
-        let substituted = substitute_type(&mut self.typed.type_pool, expanded, &bindings);
+        let substituted = self.substitute_alias_arguments(expanded, &bindings, span);
         if self.typed.type_pool.kind(substituted) == Some(TypeKind::Machine)
             && self.type_contains_unbound_generic_param(substituted, 0)
         {

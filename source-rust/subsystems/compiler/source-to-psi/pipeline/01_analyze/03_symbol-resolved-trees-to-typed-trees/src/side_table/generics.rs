@@ -221,10 +221,21 @@ pub(super) fn substitute_type(
     type_id: TypeId,
     bindings: &[(u32, TypeId)],
 ) -> TypeId {
+    substitute_type_with_applications(pool, type_id, bindings, |_| {})
+}
+
+/// Report each application whose arguments changed, even when interning
+/// returns an existing type. Wrappers need no separate traversal.
+pub(super) fn substitute_type_with_applications(
+    pool: &mut TypePool,
+    type_id: TypeId,
+    bindings: &[(u32, TypeId)],
+    mut on_application: impl FnMut(TypeId),
+) -> TypeId {
     if bindings.is_empty() {
         return type_id;
     }
-    substitute_type_bounded(pool, type_id, bindings, 0)
+    substitute_type_bounded(pool, type_id, bindings, 0, &mut on_application)
 }
 
 fn substitute_type_bounded(
@@ -232,6 +243,7 @@ fn substitute_type_bounded(
     type_id: TypeId,
     bindings: &[(u32, TypeId)],
     depth: usize,
+    on_application: &mut impl FnMut(TypeId),
 ) -> TypeId {
     if depth >= MAX_SUBSTITUTION_DEPTH {
         return type_id;
@@ -250,7 +262,8 @@ fn substitute_type_bounded(
             let Some(referent) = TypeId::new(row.data_first) else {
                 return type_id;
             };
-            let substituted = substitute_type_bounded(pool, referent, bindings, depth + 1);
+            let substituted =
+                substitute_type_bounded(pool, referent, bindings, depth + 1, on_application);
             if substituted == referent {
                 type_id
             } else {
@@ -261,7 +274,8 @@ fn substitute_type_bounded(
             let Some(element) = TypeId::new(row.data_first) else {
                 return type_id;
             };
-            let substituted = substitute_type_bounded(pool, element, bindings, depth + 1);
+            let substituted =
+                substitute_type_bounded(pool, element, bindings, depth + 1, on_application);
             if substituted == element {
                 type_id
             } else {
@@ -272,7 +286,8 @@ fn substitute_type_bounded(
             let Some(element) = TypeId::new(row.data_first) else {
                 return type_id;
             };
-            let substituted_element = substitute_type_bounded(pool, element, bindings, depth + 1);
+            let substituted_element =
+                substitute_type_bounded(pool, element, bindings, depth + 1, on_application);
             let extent = pool.array_extent(type_id);
             let substituted_extent = match extent {
                 FixedArrayExtent::ConstParameter { symbol_slot } => bindings
@@ -311,10 +326,15 @@ fn substitute_type_bounded(
                 row.data_third,
                 bindings,
                 depth,
+                on_application,
                 std::convert::identity,
             );
             match arguments {
-                Some(arguments) => pool.intern_generic_instance(row.data_first, &arguments),
+                Some(arguments) => {
+                    let applied = pool.intern_generic_instance(row.data_first, &arguments);
+                    on_application(applied);
+                    applied
+                }
                 None => type_id,
             }
         }
@@ -325,6 +345,7 @@ fn substitute_type_bounded(
                 row.data_second,
                 bindings,
                 depth,
+                on_application,
                 |raw| TypeId::new(raw).unwrap_or(TypeId::UNIT),
             );
             if row.kind == TypeKind::Tuple {
@@ -334,7 +355,8 @@ fn substitute_type_bounded(
                 };
             }
             let result = TypeId::new(row.data_third).unwrap_or(TypeId::UNIT);
-            let applied = substitute_type_bounded(pool, result, bindings, depth + 1);
+            let applied =
+                substitute_type_bounded(pool, result, bindings, depth + 1, on_application);
             match parameters {
                 Some(parameters) => pool.intern_machine(&parameters, applied),
                 None if applied == result => type_id,
@@ -370,6 +392,7 @@ fn substitute_arguments<T>(
     count: u32,
     bindings: &[(u32, TypeId)],
     depth: usize,
+    on_application: &mut impl FnMut(TypeId),
     decode: impl Fn(u32) -> T,
 ) -> Option<Vec<T>> {
     let mut replacements = None;
@@ -379,7 +402,7 @@ fn substitute_arguments<T>(
         let Some(argument) = TypeId::new(raw) else {
             continue;
         };
-        let applied = substitute_type_bounded(pool, argument, bindings, depth + 1);
+        let applied = substitute_type_bounded(pool, argument, bindings, depth + 1, on_application);
         if applied != argument {
             let slots = replacements.get_or_insert_with(|| {
                 pool.arguments_slice(start, count)
