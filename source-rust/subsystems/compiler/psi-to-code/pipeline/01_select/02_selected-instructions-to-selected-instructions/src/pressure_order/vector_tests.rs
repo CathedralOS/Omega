@@ -39,8 +39,7 @@ fn filter(target: NativeTarget, width: u16, taps: u32) -> SelectedFunction {
         source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
         parameter_index: 0,
     };
-    let rows = &mut function.blocks[0].instructions;
-    rows.clear();
+    let mut rows = Vec::new();
     let mut emit = |kind, key, inputs: &[VirtualRegisterId]| {
         let position = SelectedInstructionId(rows.len() as u32);
         let result = VirtualRegisterId(function.virtual_registers.len() as u32);
@@ -97,6 +96,7 @@ fn filter(target: NativeTarget, width: u16, taps: u32) -> SelectedFunction {
         &[address, accumulator],
     ));
     let count = rows.len();
+    function.blocks[0].instructions = rows;
     let terminal = terminator_instruction_mut(&mut function.blocks[0].terminator);
     terminal.id = SelectedInstructionId(count as u32);
     terminal.operands[0].virtual_register = address;
@@ -137,30 +137,37 @@ fn evaluate(function: &SelectedFunction, width: u16) -> (Vec<u32>, Vec<u8>) {
             .vreg_uses()
             .filter(|value| value.0 != 0)
             .map(|value| values[value.0 as usize].as_ref().unwrap());
-        let result = match row.kind {
-            Kind::PackedLoad128 { byte_offset }
-            | Kind::PackedLoad256 { byte_offset }
-            | Kind::PackedLoad512 { byte_offset } => {
-                loads.push(byte_offset);
-                (0..width / 8)
-                    .map(|lane| ((byte_offset / 16 + 7 * u32::from(lane)) % 251) as u8)
-                    .collect()
-            }
+        let result = if let Kind::PackedLoad128 { byte_offset }
+        | Kind::PackedLoad256 { byte_offset }
+        | Kind::PackedLoad512 { byte_offset } = row.kind
+        {
+            loads.push(byte_offset);
+            (0..width / 8)
+                .map(|lane| ((byte_offset / 16 + 7 * u32::from(lane)) % 251) as u8)
+                .collect()
+        } else if matches!(
+            row.kind,
             Kind::PackedAddU8x16Reg
-            | Kind::PackedAddU8x32Reg
-            | Kind::PackedIntegerBinary512 {
-                operation: IntegerBinary512::AddByte,
-            } => inputs
+                | Kind::PackedAddU8x32Reg
+                | Kind::PackedIntegerBinary512 {
+                    operation: IntegerBinary512::AddByte,
+                }
+        ) {
+            inputs
                 .next()
                 .unwrap()
                 .iter()
                 .zip(inputs.next().unwrap())
                 .map(|(left, right)| left.wrapping_add(*right))
-                .collect(),
-            Kind::PackedStore128 { .. }
-            | Kind::PackedStore256 { .. }
-            | Kind::PackedStore512 { .. } => return (loads, inputs.next().unwrap().clone()),
-            other => panic!("unexpected {other:?}"),
+                .collect()
+        } else {
+            assert!(matches!(
+                row.kind,
+                Kind::PackedStore128 { .. }
+                    | Kind::PackedStore256 { .. }
+                    | Kind::PackedStore512 { .. }
+            ));
+            return (loads, inputs.next().unwrap().clone());
         };
         values[row.vreg_defs().next().unwrap().0 as usize] = Some(result);
     }

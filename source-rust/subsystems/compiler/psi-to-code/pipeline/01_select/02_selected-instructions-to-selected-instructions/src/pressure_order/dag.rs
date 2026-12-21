@@ -220,6 +220,7 @@ fn packed(kind: Kind) -> bool {
             | Kind::PackedBroadcastGpr { .. }
             | Kind::PackedMaterializeZero
             | Kind::PackedMaterializeZero256
+            | Kind::PackedMaterializeZero512
             | Kind::PackedBitAndI16x8Reg
             | Kind::PackedBitAndNotI16x8Reg
             | Kind::PackedBitAndU32x4Reg
