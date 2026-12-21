@@ -391,13 +391,15 @@ public machine canonical_projection_and_qualification_carrier_test()
         field_id: 100u64,
         identity: 100u32,
         erased: false,
-        child_type: 2u64
+        child_type: 2u64,
+        ..
     };
     fields[1u64] = |sp|::StructuralFieldRow {
         field_id: 101u64,
         identity: 101u32,
         erased: true,
-        child_type: 2u64
+        child_type: 2u64,
+        ..
     };
 
     mutable cases: [|sp|::StructuralCaseRow; 2];
@@ -466,13 +468,15 @@ public machine projection_requires_unique_nonzero_types_test()
             field_id: 3u64,
             identity: 3u32,
             erased: false,
-            child_type: 9u64
+            child_type: 9u64,
+            ..
         },
         |sp|::StructuralFieldRow {
             field_id: 3u64,
             identity: 3u32,
             erased: false,
-            child_type: 7u64
+            child_type: 7u64,
+            ..
         }
     ];
     let cases: [|sp|::StructuralCaseRow; 1] = [|sp|::StructuralCaseRow { case_id: 1u64, fields_start: 0u64, fields_len: 1u64 }];
@@ -747,4 +751,65 @@ public machine test_wired_structural_projections_entrypoints()
     expect(|spe|::proj_byte_carrier_geometry_matches(bc_ok, bc_ok) && !|spe|::proj_byte_carrier_geometry_matches(bc_bad, bc_bad));
     let empty_p: [|sp|::PathSegment; 0] = [];
     expect(!|spe|::proj_structural_window_selects_child(@empty_p[..], false));
+}
+
+public machine test_nominal_member_requires_unique_declaration_and_field_type()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap {
+    mutable types: [|sp|::StructuralTypeRow; 2] = [
+        |sp|::StructuralTypeRow {
+            type_id: 10,
+            declaration_identity: 19,
+            shape: |sp|::SP_SHAPE_RECORD,
+            fields_len: 1,
+            ..
+        },
+        |sp|::StructuralTypeRow {
+            type_id: 20,
+            declaration_identity: 19,
+            shape: |sp|::SP_SHAPE_MIXED,
+            fields_start: 1,
+            fields_len: 1,
+            cases_len: 1,
+            ..
+        }
+    ];
+    let declared: |sp|::StructuralFieldRow = |sp|::StructuralFieldRow {
+        field_id: 5,
+        identity: 7,
+        declaration_identity: 31,
+        child_type: 9,
+        ..
+    };
+    mutable fields: [|sp|::StructuralFieldRow; 3] = [declared, declared, declared];
+    mutable cases: [|sp|::StructuralCaseRow; 1] = [|sp|::StructuralCaseRow { case_id: 14, fields_start: 2, fields_len: 1 }];
+    let path: [|sp|::PathSegment; 0] = [];
+    fields[1].field_id = 77;
+    fields[1].identity = 8;
+    fields[2].field_id = 4294967301;
+    expect(|sp|::projected_member(@types[..], @fields[..], @cases[..], 20, @path[..], 10, 5) == 4294967301);
+    fields[1].identity = 7;
+    expect(|sp|::projected_member(@types[..], @fields[..], @cases[..], 20, @path[..], 10, 5) == 0);
+    fields[1].declaration_identity = 32;
+    fields[2].erased = true;
+    expect(|sp|::projected_member(@types[..], @fields[..], @cases[..], 20, @path[..], 10, 5) == 0);
+    fields[2].erased = false;
+    fields[2].child_type = 8;
+    expect(|sp|::projected_member(@types[..], @fields[..], @cases[..], 20, @path[..], 10, 5) == 0);
+    fields[2].child_type = 9;
+    fields[2].inline_type = 10;
+    fields[0].inline_type = 11;
+    expect(|sp|::projected_member(@types[..], @fields[..], @cases[..], 20, @path[..], 10, 5) == 0);
+    fields[0].inline_type = 10;
+    expect(|sp|::projected_member(@types[..], @fields[..], @cases[..], 20, @path[..], 10, 5) == 4294967301);
+    types[1].declaration_identity = 20;
+    expect(|sp|::projected_member(@types[..], @fields[..], @cases[..], 20, @path[..], 10, 5) == 0);
+    types[1].declaration_identity = 19;
+    fields[2].declaration_identity = 0;
+    fields[0].declaration_identity = 0;
+    expect(|sp|::projected_member(@types[..], @fields[..], @cases[..], 20, @path[..], 10, 5) == 0);
+    fields[2].declaration_identity = 31;
+    fields[0].declaration_identity = 31;
+    cases[0].fields_start = 18446744073709551615;
+    expect(|sp|::projected_member(@types[..], @fields[..], @cases[..], 20, @path[..], 10, 5) == 0);
 }

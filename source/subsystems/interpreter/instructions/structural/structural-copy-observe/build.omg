@@ -7,5 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "interpreter_structural_copy_observe" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../memory/memory-references" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../compiler/psi/semantics/structural/shared-mutation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../compiler/psi/semantics/structural/projections" }));
     _ = builder.tests.group::<|tests|::StructuralCopyObserveTests::run>();
 }

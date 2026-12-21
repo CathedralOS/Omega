@@ -3,6 +3,8 @@
 // Nominal package-owner field remapping, fast-path empty-reference observation
 // routing, and little-endian ByteSequenceRead (1/4/8 byte widths).
 
+use {psi_semantics_structural_projections}/static_path.omg as sp;
+
 public const OBS_OK: u64 = 0u64;
 public const OBS_MALFORMED: u64 = 1u64;
 
@@ -11,18 +13,14 @@ public const ROUTE_BYTE_REGION: u64 = 2u64;
 public const ROUTE_AGGREGATE_VIEW: u64 = 3u64;
 public const ROUTE_REFERENT_PATH: u64 = 4u64;
 
-public data OwnerStorageRow [copy] {
+public data RuntimePlace [copy] {
     opaque_identity: u64;
-    depth: u64;
-    stored_type: u64;
-    remapped_field: u64;
-    present: bool8;
-    ambiguous: bool8;
+    path: |sp|::PathSpan;
 }
 
-public data OwnerRemapResult [copy] {
-    status: u64;
-    field_id: u64;
+public data OwnerStorageRow [copy] {
+    place: RuntimePlace;
+    stored_type: u64;
 }
 
 public data ByteSeqReadResult [copy] {
@@ -30,56 +28,104 @@ public data ByteSeqReadResult [copy] {
     value: u64;
 }
 
-// Rows for this root describe candidate ancestors along the selected path.
-// Resolve the nearest live owner before considering its field mapping.
-public machine resolve_package_owner_member(
-    owners: @[OwnerStorageRow],
-    owner_count: u64,
-    identity: u64,
-    path_depth: u64,
-    public_type: u64,
-    public_field: u64
-) -> OwnerRemapResult {
-    transition owner_count <= owners.length {
-        false -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
-        true -> {
-            let live: @[OwnerStorageRow] = @owners[..owner_count];
-            let nearest: u64 = nearest_owner(live, identity, path_depth, 0u64, live.length);
-            transition nearest < live.length {
-                false -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-                true -> {
-                    let owner: OwnerStorageRow = live[nearest];
-                    transition {
-                        owner.stored_type == public_type -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-                        owner.ambiguous -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
-                        _ -> OwnerRemapResult { status: OBS_OK, field_id: owner.remapped_field }
-                    }
-                }
+// Resident selectors identify actual storage. Field steps use terminal
+// identities, while the leaf field in the operation uses a structural ID.
+machine resident_path(
+    steps: @[|sp|::PathSegment],
+    index: u64
+) -> bool8
+    requires index <= steps.length
+    terminates by steps.length - index {
+    transition {
+        index == steps.length -> true,
+        _ -> {
+            let step: |sp|::PathSegment = steps[index];
+            let valid: bool8 = match {
+                step.kind == |sp|::SP_SEG_FIELD -> step.a != 0 && step.a <= 4294967295,
+                step.kind == |sp|::SP_SEG_CASE -> step.a != 0,
+                step.kind == |sp|::SP_SEG_REFERENT -> step.a == 0,
+                _ -> step.kind == |sp|::SP_SEG_FIXED_INDEX
+            };
+            match valid && step.b == 0 {
+                false -> false,
+                true -> resident_path(steps, index + 1)
             }
         }
     }
+}
 
-    // The length marks no match. Keep the first row at each depth and
-    // visit each candidate at most once, even for sparse paths.
-    machine nearest_owner(
-        owners: @[OwnerStorageRow],
-        identity: u64,
-        path_depth: u64,
-        row_index: u64,
-        nearest: u64
-    ) -> u64
-        requires row_index <= owners.length
-        terminates by owners.length - row_index {
-        transition row_index < owners.length {
-            false -> nearest,
-            true -> {
-                let row: OwnerStorageRow = owners[row_index];
-                let same_root: bool8 = row.present && row.opaque_identity == identity;
-                transition {
-                    same_root && row.depth == path_depth -> row_index,
-                    same_root && row.depth < path_depth && (nearest >= owners.length || row.depth > owners[nearest].depth) ->
-                        nearest_owner(owners, identity, path_depth, row_index + 1u64, row_index),
-                    _ -> nearest_owner(owners, identity, path_depth, row_index + 1u64, nearest)
+machine valid_span(
+    steps: @[|sp|::PathSegment],
+    path: |sp|::PathSpan
+) -> bool8 {
+    path.start <= steps.length && path.len <= steps.length - path.start
+}
+
+// Owner rows are the live map. Zero is the missing-owner handle. A duplicate
+// nearest ancestor or invalid span cannot silently change the selected backing.
+data OwnerMatch [copy] {
+    valid: bool8;
+    handle: u64;
+}
+
+machine nearest_owner(
+    owners: @[OwnerStorageRow],
+    steps: @[|sp|::PathSegment],
+    parent: RuntimePlace,
+    index: u64,
+    nearest: OwnerMatch
+) -> OwnerMatch
+    requires index <= owners.length && nearest.handle <= index
+    terminates by owners.length - index {
+    transition {
+        index == owners.length -> nearest,
+        owners[index].place.opaque_identity != parent.opaque_identity -> nearest_owner(owners, steps, parent, index + 1, nearest),
+        _ -> {
+            let path: |sp|::PathSpan = owners[index].place.path;
+            let prefix: |sp|::PathSpan = |sp|::PathSpan { start: parent.path.start, len: path.len };
+            match {
+                !valid_span(steps, path) -> OwnerMatch { valid: false, handle: 0 },
+                path.len > parent.path.len || !|sp|::structural_paths_select_same_location(steps, prefix, path) ->
+                    nearest_owner(owners, steps, parent, index + 1, nearest),
+                nearest.handle == 0 || path.len > owners[nearest.handle - 1].place.path.len ->
+                    nearest_owner(owners, steps, parent, index + 1, OwnerMatch { valid: true, handle: index + 1 }),
+                path.len == owners[nearest.handle - 1].place.path.len ->
+                    nearest_owner(owners, steps, parent, index + 1, OwnerMatch { valid: false, handle: nearest.handle }),
+                _ -> nearest_owner(owners, steps, parent, index + 1, nearest)
+            }
+        }
+    }
+}
+
+// Zero reports malformed storage. Without a package owner the operation
+// already names the stored field.
+public machine resolve_package_owner_member(
+    owners: @[OwnerStorageRow],
+    steps: @[|sp|::PathSegment],
+    parent: RuntimePlace,
+    public_type: u64,
+    public_field: u64,
+    types: @[|sp|::StructuralTypeRow],
+    fields: @[|sp|::StructuralFieldRow],
+    cases: @[|sp|::StructuralCaseRow]
+) -> u64 {
+    let path: |sp|::PathSpan = parent.path;
+    transition {
+        path.start > steps.length || path.len > steps.length - path.start -> 0,
+        _ -> {
+            let selected: @[|sp|::PathSegment] = @steps[path.start..path.start + path.len];
+            let owner: OwnerMatch = nearest_owner(owners, steps, parent, 0, OwnerMatch { valid: true, handle: 0 });
+            match {
+                !owner.valid || !resident_path(selected, 0) -> 0,
+                owner.handle == 0 -> public_field,
+                owner.handle > owners.length -> 0,
+                _ -> {
+                    let row: OwnerStorageRow = owners[owner.handle - 1];
+                    let skip: u64 = row.place.path.len;
+                    match skip <= selected.length {
+                        false -> 0,
+                        true -> |sp|::projected_member(types, fields, cases, row.stored_type, @selected[skip..], public_type, public_field)
+                    }
                 }
             }
         }

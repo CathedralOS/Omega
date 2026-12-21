@@ -163,6 +163,7 @@ public data PathSpan [copy] {
 // Canonical paths name 64-bit structural fields. Qualification paths name
 // the 32-bit terminal identity stored on that same field declaration.
 public data StructuralTypeRow [copy] {
+    declaration_identity: u32;
     type_id: u64;
     child_type: u64;
     literal_len: u64;
@@ -175,6 +176,9 @@ public data StructuralTypeRow [copy] {
 }
 
 public data StructuralFieldRow [copy] {
+    declaration_identity: u32;
+    // Interned StructuralFieldType for inline fields. Zero for Structural(child_type).
+    inline_type: u64;
     field_id: u64;
     child_type: u64;
     identity: u32;
@@ -639,5 +643,139 @@ public machine qualification_path_carrier(
     transition handle > 0u64 && handle <= types.length {
         true -> types[handle - 1u64].type_id,
         false -> 0u64
+    }
+}
+
+// Object fields can have different physical IDs on a public type and its
+// stored realization. Compare their source declarations and exact field types.
+// An inline field's canonical type includes restrictions and access, even
+// when it shares the carrier used for further projection.
+machine same_member(
+    expected: StructuralFieldRow,
+    candidate: StructuralFieldRow
+) -> bool8 {
+    let same_type: bool8 = match expected.inline_type == 0 {
+        true -> candidate.inline_type == 0 && expected.child_type != 0 && candidate.child_type == expected.child_type,
+        false -> candidate.inline_type == expected.inline_type
+    };
+    expected.declaration_identity != 0 && candidate.declaration_identity == expected.declaration_identity && expected.identity == candidate.identity
+        && expected.erased == candidate.erased && same_type
+}
+
+data MemberSelection [copy] {
+    invalid: bool8;
+    handle: u64;
+}
+
+machine scan_members(
+    fields: @[StructuralFieldRow],
+    index: u64,
+    remaining: u64,
+    requested: StructuralFieldRow,
+    by_declaration: bool8,
+    found: MemberSelection
+) -> MemberSelection
+    terminates by remaining {
+    transition {
+        remaining == 0 && index <= fields.length -> found,
+        found.invalid || index >= fields.length -> MemberSelection { invalid: true, handle: 0 },
+        remaining > fields.length - index -> MemberSelection { invalid: true, handle: 0 },
+        _ -> {
+            let candidate: StructuralFieldRow = fields[index];
+            let selected: bool8 = match by_declaration {
+                true -> same_member(requested, candidate),
+                false -> requested.field_id == candidate.field_id
+            };
+            let next: MemberSelection = match selected {
+                true -> MemberSelection {
+                        invalid: found.handle != 0 || candidate.field_id == 0,
+                        handle: index + 1
+                    },
+                false -> found
+            };
+            scan_members(fields, index + 1, remaining - 1, requested, by_declaration, next)
+        }
+    }
+}
+
+// StructuralTypeShape::fields includes both direct fields and case payloads.
+machine member_handle(
+    owner: StructuralTypeRow,
+    fields: @[StructuralFieldRow],
+    cases: @[StructuralCaseRow],
+    requested: StructuralFieldRow,
+    by_declaration: bool8
+) -> u64 {
+    let empty: MemberSelection = MemberSelection { invalid: false, handle: 0 };
+    let direct: MemberSelection = match has_direct_fields(owner.shape) {
+        true -> scan_members(fields, owner.fields_start, owner.fields_len, requested, by_declaration, empty),
+        false -> empty
+    };
+    transition {
+        direct.invalid -> 0,
+        !has_cases(owner.shape) -> direct.handle,
+        _ -> payloads(fields, cases, owner.cases_start, owner.cases_len, requested, by_declaration, direct)
+    }
+
+    machine payloads(
+        fields: @[StructuralFieldRow],
+        cases: @[StructuralCaseRow],
+        index: u64,
+        remaining: u64,
+        requested: StructuralFieldRow,
+        by_declaration: bool8,
+        found: MemberSelection
+    ) -> u64
+        terminates by remaining {
+        transition {
+            remaining == 0 && index <= cases.length && !found.invalid -> found.handle,
+            found.invalid || index >= cases.length -> 0,
+            remaining > cases.length - index -> 0,
+            _ -> {
+                let variant: StructuralCaseRow = cases[index];
+                let next: MemberSelection = scan_members(fields, variant.fields_start, variant.fields_len, requested, by_declaration, found);
+                payloads(fields, cases, index + 1, remaining - 1, requested, by_declaration, next)
+            }
+        }
+    }
+}
+
+// Zero means that the owner, path or unique declaration did not resolve.
+public machine projected_member(
+    types: @[StructuralTypeRow],
+    fields: @[StructuralFieldRow],
+    cases: @[StructuralCaseRow],
+    stored_type: u64,
+    suffix: @[PathSegment],
+    public_type: u64,
+    field: u64
+) -> u64 {
+    // Record carriers retain terminal field identities on their runtime path.
+    let tip: u64 = projection_declaration(types, fields, cases, stored_type, suffix, 0, true);
+    transition {
+        tip == 0 || tip > types.length || field == 0 -> 0,
+        types[tip - 1].type_id == public_type -> field,
+        _ -> {
+            let source: u64 = unique_type_handle(types, public_type, 0, 0);
+            let actual: StructuralTypeRow = types[tip - 1];
+            match {
+                source == 0 || source > types.length || actual.declaration_identity == 0 -> 0,
+                types[source - 1].declaration_identity != actual.declaration_identity -> 0,
+                _ -> {
+                    let requested: StructuralFieldRow = StructuralFieldRow { field_id: field, .. };
+                    let member: u64 = member_handle(types[source - 1], fields, cases, requested, false);
+                    match member > 0 && member <= fields.length {
+                        false -> 0,
+                        true -> {
+                            let selected: u64 = member_handle(actual, fields, cases, fields[member - 1], true);
+                            match selected > 0 && selected <= fields.length {
+                                true -> fields[selected - 1].field_id,
+                                false -> 0
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
