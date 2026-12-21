@@ -80,8 +80,7 @@ public machine plan_entry_transport(
     functions: @[|cpu|::FunctionCpuRow],
     instrs: @[|cpu|::PhysicalInstrRow],
     callable_targets: @[u64],
-    worklist: @mutable [u64],
-    step_budget: u64
+    worklist: @mutable [|cpu|::FunctionVisit]
 ) -> PlannedCallableEntryResult {
     let arch: u8 = |conventions|::policy_architecture(request.context.internal.policy);
     transition !|recipes|::valid_context(request.context) || arch != |conventions|::policy_architecture(request.context.inbound.policy) {
@@ -98,8 +97,7 @@ public machine plan_entry_transport(
                 functions,
                 instrs,
                 callable_targets,
-                worklist,
-                step_budget
+                worklist
             );
             transition {
                 cpu_res.status != |cpu|::CPU_STATUS_OK -> fail_entry(ENTRY_STATUS_CPU_PLAN_FAILED, cpu_res.status),
