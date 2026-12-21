@@ -10324,43 +10324,62 @@ machine OmegaScalarCompiler::guarded_payload_field(
 ) -> i32 {
     let guard: OmegaBranchFact = self.value_guard;
     transition guard.condition >= 0 {
-        true -> check(guard.condition)
-        _ -> -1
+        true -> check(guard.condition, guard.truth)
+        _ -> statement(self.parser.machine_states[self.local_state_row(state)])
     }
-    machine check(condition: i32) {
+    // Statement matches retain their edge separately from expression guards.
+    machine statement(body: OmegaMachineStateSyntax) {
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> edge(self.enclosing_match_edges[body.first_statement + before])
+            _ -> -1
+        }
+    }
+    machine edge(index: i32) {
+        transition index > 0 {
+            true -> check(self.parser.statements[index - 1].item_index, 1)
+            _ -> negative(index)
+        }
+    }
+    machine negative(index: i32) {
+        transition index < 0 {
+            true -> check(self.parser.statements[-1 - index].item_index, 0)
+            _ -> -1
+        }
+    }
+    machine check(condition: i32, truth: i32) {
         transition self.value_kinds[condition] {
-            OmegaCheckedValueKind::CaseMembership -> subject(condition,
+            OmegaCheckedValueKind::CaseMembership -> subject(truth, condition,
                 self.parser.expressions[condition].payload0, self.value_payloads[condition])
             _ -> -1
         }
     }
-    machine subject(condition: i32, read: i32, tag: i32) {
+    machine subject(truth: i32, condition: i32, read: i32, tag: i32) {
         transition self.value_kinds[read] {
-            OmegaCheckedValueKind::Place -> same(condition, read, tag)
+            OmegaCheckedValueKind::Place -> same(truth, condition, read, tag)
             _ -> -1
         }
     }
-    machine same(condition: i32, read: i32, tag: i32) {
+    machine same(truth: i32, condition: i32, read: i32, tag: i32) {
         transition (self.value_states[condition] == state) &&
             (self.place_types[read] == 100000 + declaration) &&
             (self.place_roots[read] == self.place_roots[expression]) &&
             (self.place_indirect[read] == self.place_indirect[expression]) &&
             (self.place_offsets[read] == self.place_offsets[expression]) &&
             (self.place_fields[read] == self.place_fields[expression]) {
-            true -> preserved(self.value_befores[condition], self.place_roots[read], self.place_offsets[read], tag)
+            true -> preserved(truth, self.value_befores[condition], self.place_roots[read], self.place_offsets[read], tag)
             _ -> -1
         }
     }
-    machine preserved(start: i32, root: i32, offset: i32, tag: i32) {
+    machine preserved(truth: i32, start: i32, root: i32, offset: i32, tag: i32) {
         transition (self.place_unchanged_between(state, start, before, root, offset, 8) == 1) &&
             (self.call_effects.preserves_since(state, before, before, root, offset) == 1) {
-            true -> select_case(tag, self.parser.data_items[declaration])
+            true -> select_case(truth, tag, self.parser.data_items[declaration])
             _ -> -1
         }
     }
     // A negative test identifies a unique alternative only for a binary sum.
-    machine select_case(tag: i32, item: OmegaDataSyntax) {
-        transition self.value_guard.truth {
+    machine select_case(truth: i32, tag: i32, item: OmegaDataSyntax) {
+        transition truth {
             1 -> self.resolve_payload_field(source, item.first_case + tag, name.start, name.end)
             0 -> other_case(tag, item)
             _ -> -1
@@ -10568,13 +10587,13 @@ machine OmegaScalarCompiler::check_place_syntax(
         let field: i32 = self.resolve_field(source, declaration, name.start, name.end);
         transition field >= 0 {
             true -> placement(row, offset, declaration, field)
-            _ -> payload_read(row, offset, declaration, name)
+            _ -> payload_member(row, offset, declaration, name)
         }
     }
     // A payload is visible only under a conclusive case test on this same
-    // place. Restrict lookup to the final member of a read-only path.
-    machine payload_read(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan) {
-        transition (access == 0) && (offset + 1 == row.payload1) &&
+    // place. Only the final member may project a payload.
+    machine payload_member(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan) {
+        transition ((access == 0) || (access == 1)) && (offset + 1 == row.payload1) &&
             (self.affine_discardable_sum(100000 + declaration) == 1) {
             true -> payload_slot(row, offset, declaration, name, self.guarded_payload_field(
                 source, state_index, before, expression, declaration, name))
@@ -10583,8 +10602,30 @@ machine OmegaScalarCompiler::check_place_syntax(
     }
     machine payload_slot(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan, field: i32) {
         transition field >= 16384 {
-            true -> placement(row, offset, declaration, field)
+            true -> payload_access(row, offset, declaration, name, field)
             _ -> missing(name.start)
+        }
+    }
+    // An exclusive loan must not bypass an invariant on the path to the sum.
+    // Only a record payload can be reborrowed here. Stores use access 2.
+    machine payload_access(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan, field: i32) {
+        transition access == 0 {
+            true -> placement(row, offset, declaration, field)
+            _ -> exclusive(row, offset, declaration, name, field)
+        }
+    }
+    machine exclusive(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan, field: i32) {
+        transition self.place_writable[expression] == 1 {
+            true -> unconstrained(row, offset, declaration, field)
+            _ -> missing(name.start)
+        }
+    }
+    machine unconstrained(row: OmegaExpressionSyntax, offset: i32, declaration: i32, field: i32) {
+        transition (self.affine_record(self.field_types[field]) == 1) &&
+            (self.record_path_unconstrained(source, expression,
+                self.view_cell_type(self.place_roots[expression]), declaration) == 1) {
+            true -> placement(row, offset, declaration, field)
+            _ -> unsupported()
         }
     }
     machine placement(row: OmegaExpressionSyntax, offset: i32, declaration: i32, field: i32) {
@@ -11038,7 +11079,7 @@ machine OmegaScalarCompiler::check_borrow(
     machine scalar_field(owner_type: i32) {
         transition (self.place_fields[place_expression] >= 0) &&
             (self.place_extent[place_expression] == 8) &&
-            ((access == 0) || (self.record_path_unconstrained(source, place_expression, owner_type) == 1)) {
+            ((access == 0) || (self.record_path_unconstrained(source, place_expression, owner_type, -1) == 1)) {
             true -> available()
             _ -> unsupported()
         }
@@ -11070,10 +11111,10 @@ machine OmegaScalarCompiler::check_borrow(
     machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
 }
 
-// Mutable scalar borrows of record fields are permitted only when no
-// enclosing record along the projection path carries a declared invariant.
+// A mutable scalar loan checks every field. A guarded payload loan has
+// already resolved its final case member, so check through the sum itself.
 machine OmegaScalarCompiler::record_path_unconstrained(
-    @mutable self, source: @[u8], expression: i32, owner_type: i32
+    @mutable self, source: @[u8], expression: i32, owner_type: i32, payload_owner: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
@@ -11100,6 +11141,12 @@ machine OmegaScalarCompiler::record_path_unconstrained(
         }
     }
     machine next(row: OmegaExpressionSyntax, offset: i32, declaration: i32) {
+        transition (payload_owner == declaration) && (offset + 1 == row.payload1) {
+            true -> 1
+            _ -> member(row, offset, declaration)
+        }
+    }
+    machine member(row: OmegaExpressionSyntax, offset: i32, declaration: i32) {
         transition offset < row.payload1 {
             true -> field(row, offset, declaration, self.parser.members[row.payload0 + offset])
             _ -> 1
