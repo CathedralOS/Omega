@@ -79,7 +79,7 @@ fn with_permissions<ResultValue>(
         .unwrap();
     let mut context = PermissionsContext {
         shared_callers: (0..256).map(|_| std::sync::Mutex::default()).collect(),
-        unrestricted: UnrestrictedBranches::new(),
+        unrestricted: UnrestrictedBranches::new(module.machines.len()),
         module,
         any_scalar_rules: false,
         governed_scalars: GovernedScalars::new(module),
@@ -209,4 +209,24 @@ fn direct_edges_survive_machine_reset_but_keep_the_executing_principal() {
         assert_eq!(captured.subjects.len(), 1);
         assert!(!captured.subjects[0].active_principal);
     });
+}
+
+// Each access fans back through the same recursive forwarding component.
+// The dispatcher calls the first forwarding machine as well as each leaf.
+#[test]
+fn repeated_caller_closure() {
+    let mut module = caller_graph(1, 384, 128);
+    let dispatcher = &mut module.machines[384];
+    let mut recursive_call = dispatcher.blocks[0].operations[0].clone();
+    recursive_call.id = OperationId::new(129).unwrap();
+    let OperationKind::CallUnit { callee, .. } = &mut recursive_call.kind else {
+        unreachable!()
+    };
+    *callee = MachineId::new(1).unwrap();
+    dispatcher.blocks[0].operations.push(recursive_call);
+    for _ in 0..5 {
+        let (elapsed, misses) = measure(std::hint::black_box(&module), 128);
+        eprintln!("recursive callers misses={misses} elapsed={elapsed:?}");
+        assert_eq!(misses, 385 + 2 * 128);
+    }
 }

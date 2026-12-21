@@ -871,21 +871,29 @@ fn validate_shape_from_facts_all(
         declaration_start.elapsed().as_nanos() as usize,
         std::sync::atomic::Ordering::Relaxed,
     );
-    #[cfg(feature = "publication-profile")]
-    let routed = crate::publication_profile::ROUTED.start(module.machines.len());
-    if let Err(error) = validate_routed_replacements(rows) {
+    // Both checks consume the same frozen descriptor rows. Discover closed
+    // callers while checking replacements, then report in declaration order.
+    let (routed_result, permission_result) = worker_budget::join(
+        || {
+            #[cfg(feature = "publication-profile")]
+            let _routed = crate::publication_profile::ROUTED.start(module.machines.len());
+            validate_routed_replacements(rows)
+        },
+        || {
+            operation_permissions::validate_all(
+                permissions,
+                rows,
+                static_parameters,
+                source_witnesses,
+                private_helpers,
+                review_members,
+            )
+        },
+    );
+    if let Err(error) = routed_result {
         errors.push(error);
     }
-    #[cfg(feature = "publication-profile")]
-    drop(routed);
-    if let Err(mut permission_errors) = operation_permissions::validate_all(
-        permissions,
-        rows,
-        static_parameters,
-        source_witnesses,
-        private_helpers,
-        review_members,
-    ) {
+    if let Err(mut permission_errors) = permission_result {
         errors.append(&mut permission_errors);
     }
     if let Err(error) = validate_change_owners(module) {
