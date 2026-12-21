@@ -2074,10 +2074,17 @@ impl<'a> Permissions<'_, 'a> {
             || !header.membership_requires.is_empty()
             || !header.scalar_domain_requirements.is_empty()
             || !header.content_guarantees.is_empty()
-            || header
-                .requires
-                .iter()
-                .any(|requirement| has_operation_rules(self.module, requirement.domain))
+            // A root requirement repeated on a shared formal is proved
+            // against that exact operand below. Other governed requirements
+            // still need an independently checked frame.
+            || header.requires.iter().any(|requirement| {
+                has_operation_rules(self.module, requirement.domain)
+                    && !(requirement.path.is_empty()
+                        && header.structural_parameters.iter().any(|formal| {
+                            formal.position == requirement.argument_index
+                                && self.permits_shared_read(formal, requirement.domain)
+                        }))
+            })
         {
             return Ok(false);
         }
@@ -2129,15 +2136,9 @@ impl<'a> Permissions<'_, 'a> {
                     .map(|row| row.domain),
             ) {
                 if has_operation_rules(self.module, id) {
-                    if !allow_boundary_authority
-                        || !(self.boundary_authorizes_access(header, id, formal.access)
-                            || (formal.access == terminal_psi::StructuralAccess::SharedBorrow
-                                && crate::shared_mutation_indexed(
-                                    self.analysis.type_index(),
-                                    formal.structural_type,
-                                    &[],
-                                ) == crate::SharedMutation::None
-                                && self.permits_shared_read(id)))
+                    if !self.permits_shared_read(formal, id)
+                        && (!allow_boundary_authority
+                            || !self.boundary_authorizes_access(header, id, formal.access))
                     {
                         return Ok(false);
                     }
@@ -2352,24 +2353,35 @@ impl<'a> Permissions<'_, 'a> {
     // A shared operand with no interior mutation can expose any of its
     // fields to the boundary. Prove the whole read, including exposure,
     // without inferring callable authority from field permissions.
-    fn permits_shared_read(&self, domain_id: StructuralDomainId) -> bool {
+    fn permits_shared_read(
+        &self,
+        formal: &terminal_psi::StructuralParameterDeclaration,
+        domain_id: StructuralDomainId,
+    ) -> bool {
         use access_vocabulary::{AccessExposure, ObservationDemand};
-        domain(self.module, domain_id)
-            .and_then(|entry| entry.access_policy.as_ref())
-            .is_some_and(|policy| {
-                policy.readers.is_empty()
-                    && policy.reach.services().len() == 0
-                    && !policy.observations.is_empty()
-                    && policy.observations.iter().all(|(_, demand)| {
-                        matches!(
-                            demand,
-                            Some((
-                                ObservationDemand::Stable { read: true, .. },
-                                AccessExposure::Exported
-                            ))
-                        )
-                    })
-            })
+        formal.access == terminal_psi::StructuralAccess::SharedBorrow
+            && formal.qualifications.contains(&domain_id)
+            && crate::shared_mutation_indexed(
+                self.analysis.type_index(),
+                formal.structural_type,
+                &[],
+            ) == crate::SharedMutation::None
+            && domain(self.module, domain_id)
+                .and_then(|entry| entry.access_policy.as_ref())
+                .is_some_and(|policy| {
+                    policy.readers.is_empty()
+                        && policy.reach.services().len() == 0
+                        && !policy.observations.is_empty()
+                        && policy.observations.iter().all(|(_, demand)| {
+                            matches!(
+                                demand,
+                                Some((
+                                    ObservationDemand::Stable { read: true, .. },
+                                    AccessExposure::Exported
+                                ))
+                            )
+                        })
+                })
     }
 
     fn boundary_authorizes_access(
