@@ -5,7 +5,6 @@ use dataflow/liveness_flow.omg as lf;
 use dataflow/machine_effects.omg as me;
 use simd_cost.omg as sc;
 use analyses.omg as ae;
-use dataflow/dataflow.omg as df;
 
 public data DataflowTestBufs {
     tr_edges: [|tr|::TiedEdge; 8];
@@ -108,16 +107,20 @@ public machine test_tied_registers_union_find_and_early_clobber(
     bufs.tr_early[1u64] = 3u32;
     bufs.tr_early[2u64] = 11u32;
 
-    let counts: |tr|::TiedTableCounts = |tr|::build_tied_registers(
+    let counts: |tr|::TiedTable = |tr|::build_tied_registers(
         @mutable bufs.tr_edges[..],
         3u64,
         @bufs.tr_early[..],
         3u64,
-        @mutable bufs.tr_regs[..],
-        @mutable bufs.tr_comps[..]
+        @mutable bufs.tr_regs[..6],
+        @mutable bufs.tr_comps[..5]
     );
-    require_true(counts.edge_len == 3u64);
-    require_true(counts.reg_len == 5u64);
+    require_true(
+        match counts {
+            |tr|::TiedTable::Complete { edge_len, reg_len } -> edge_len == 3 && reg_len == 5,
+            |tr|::TiedTable::ShortScratch -> false
+        }
+    );
     require_true(|tr|::tied_contains(@bufs.tr_regs[..], 5u64, 1u32));
     require_true(!|tr|::tied_contains(@bufs.tr_regs[..], 5u64, 99u32));
     // Component {1,2,3} has 2 early definitions -> neither (1,2) nor (2,3) is the only early def.
@@ -125,10 +128,24 @@ public machine test_tied_registers_union_find_and_early_clobber(
     // Component {10,11} has 1 early definition -> (10,11) is valid!
     require_true(|tr|::is_only_early_definition(@bufs.tr_edges[..], 3u64, @bufs.tr_regs[..], @bufs.tr_comps[..], 5u64, 10u32, 11u32));
 
-    // Negative twin: undersized register/component scratch fails closed with zero counts instead of truncating edges.
+    // A short buffer must be distinguishable from a valid empty table.
+    let empty: |tr|::TiedTable = |tr|::build_tied_registers(
+        @mutable bufs.tr_edges[..],
+        0,
+        @bufs.tr_early[..],
+        0,
+        @mutable bufs.tr_regs[..0],
+        @mutable bufs.tr_comps[..0]
+    );
+    require_true(
+        match empty {
+            |tr|::TiedTable::Complete { edge_len, reg_len } -> edge_len == 0 && reg_len == 0,
+            |tr|::TiedTable::ShortScratch -> false
+        }
+    );
     mutable tiny_regs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable tiny_comps: [|tr|::TiedComponent; 4];
-    let ovf_counts: |tr|::TiedTableCounts = |tr|::build_tied_registers(
+    let ovf_counts: |tr|::TiedTable = |tr|::build_tied_registers(
         @mutable bufs.tr_edges[..],
         3u64,
         @bufs.tr_early[..],
@@ -136,7 +153,7 @@ public machine test_tied_registers_union_find_and_early_clobber(
         @mutable tiny_regs[..],
         @mutable tiny_comps[..]
     );
-    require_true(ovf_counts.edge_len == 0u64 && ovf_counts.reg_len == 0u64);
+    require_true(ovf_counts in |tr|::TiedTable::ShortScratch);
 }
 
 public machine test_register_writes_traversal_and_usage(
@@ -390,7 +407,14 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
         tied_to_ordinal: 0u16,
         early_clobber: true
     };
-    require_true(|lf|::reject_unsupported_constraints(@bufs.lf_cops[..], 2u64) == |lf|::LIVE_OK);
+    require_true(|lf|::reject_unsupported_constraints(
+        @bufs.lf_cops[..],
+        2u64,
+        @mutable bufs.tr_edges[..],
+        @mutable bufs.tr_early[..],
+        @mutable bufs.tr_regs[..],
+        @mutable bufs.tr_comps[..]
+    ) == |lf|::LIVE_OK);
 
     // Duplicate (instruction_id, operand_ordinal) target for a tied operand must fail closed.
     bufs.lf_cops[2u64] = |lf|::ConstraintOperand {
@@ -403,7 +427,14 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
         tied_to_ordinal: 0u16,
         early_clobber: false
     };
-    require_true(|lf|::reject_unsupported_constraints(@bufs.lf_cops[..], 3u64) == |lf|::LIVE_ERR_UNSUPPORTED_TIED_OPERAND);
+    require_true(|lf|::reject_unsupported_constraints(
+        @bufs.lf_cops[..],
+        3u64,
+        @mutable bufs.tr_edges[..],
+        @mutable bufs.tr_early[..],
+        @mutable bufs.tr_regs[..],
+        @mutable bufs.tr_comps[..]
+    ) == |lf|::LIVE_ERR_UNSUPPORTED_TIED_OPERAND);
 
     // UseDef operand and unknown access tags must both be rejected.
     bufs.lf_cops[2u64] = |lf|::ConstraintOperand {
@@ -416,10 +447,24 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
         tied_to_ordinal: 0u16,
         early_clobber: false
     };
-    require_true(|lf|::reject_unsupported_constraints(@bufs.lf_cops[..], 3u64) == |lf|::LIVE_ERR_UNSUPPORTED_USE_DEF);
+    require_true(|lf|::reject_unsupported_constraints(
+        @bufs.lf_cops[..],
+        3u64,
+        @mutable bufs.tr_edges[..],
+        @mutable bufs.tr_early[..],
+        @mutable bufs.tr_regs[..],
+        @mutable bufs.tr_comps[..]
+    ) == |lf|::LIVE_ERR_UNSUPPORTED_USE_DEF);
 
     bufs.lf_cops[2u64].access = 3u8;
-    require_true(|lf|::reject_unsupported_constraints(@bufs.lf_cops[..], 3u64) == |lf|::LIVE_ERR_UNSUPPORTED_USE_DEF);
+    require_true(|lf|::reject_unsupported_constraints(
+        @bufs.lf_cops[..],
+        3u64,
+        @mutable bufs.tr_edges[..],
+        @mutable bufs.tr_early[..],
+        @mutable bufs.tr_regs[..],
+        @mutable bufs.tr_comps[..]
+    ) == |lf|::LIVE_ERR_UNSUPPORTED_USE_DEF);
 
     // Out-of-bounds edge target/source, OOB substitution range, and vreg >= 64 must fail closed.
     bufs.lf_edges[0u64] = |lf|::LivenessEdge {
@@ -461,6 +506,10 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
     // Nine tied edges (18 distinct virtual registers) plus an untied early-clobber def
     // on one of those tied registers must still be rejected instead of overflowing the register table.
     mutable wide_operands: [|lf|::ConstraintOperand; 19];
+    mutable edges: [|tr|::TiedEdge; 9];
+    mutable early: [u32; 9];
+    mutable regs: [u32; 18];
+    mutable comps: [|tr|::TiedComponent; 18];
     fill_nine_tied_pairs(@mutable wide_operands[..], 0u64);
     wide_operands[18u64] = |lf|::ConstraintOperand {
         instruction_id: 20u32,
@@ -472,8 +521,8 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
         tied_to_ordinal: 0u16,
         early_clobber: true
     };
-    require_true(|lf|::reject_unsupported_constraints(@wide_operands[..], 18u64) == |lf|::LIVE_OK);
-    require_true(|lf|::reject_unsupported_constraints(@wide_operands[..], 19u64) == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
+    require_true(|lf|::reject_unsupported_constraints(@wide_operands[..], 18u64, @mutable edges[..], @mutable early[..], @mutable regs[..], @mutable comps[..]) == |lf|::LIVE_OK);
+    require_true(|lf|::reject_unsupported_constraints(@wide_operands[..], 19u64, @mutable edges[..], @mutable early[..], @mutable regs[..], @mutable comps[..]) == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
 
     machine fill_nine_tied_pairs(
         operands: @mutable [|lf|::ConstraintOperand],
@@ -1075,32 +1124,32 @@ public machine test_wired_selected_analyses_subpackages(
     require_true(|ae|::recovery_victim_role_code(5u32, 5u32, true, 2u16, false, 0u16) == 0u8);
 }
 
-public machine test_wired_all_direct_analyses_entrypoints(
+public machine test_empty_analysis_inputs_and_tied_register_membership(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
     crashes? Trap {
     // 1. liveness_flow.omg (empty edge list has no edge use)
-    require_true(!|df|::an_has_edge_use(@bufs.lf_edges[..], 0u64, @bufs.lf_subs[..], 1u32));
+    require_true(!|lf|::has_edge_use(@bufs.lf_edges[..], 0u64, @bufs.lf_subs[..], 1u32));
 
     // 2. machine_effects.omg (mismatched target id fails closed)
     mutable bad_spec: |me|::CatalogRootSpec;
     bad_spec.target_id = 1u64;
     bad_spec.catalog_target_id = 2u64;
-    require_true(|df|::an_validate_catalog_roots(bad_spec) != 0u32);
+    require_true(|me|::validate_catalog_roots(bad_spec) != 0u32);
 
     // 3. register_writes.omg
-    let zero_cnt: |rw|::TraversalCounters = |df|::an_zero_traversal_counters();
+    let zero_cnt: |rw|::TraversalCounters = |rw|::zero_traversal_counters();
     require_true(zero_cnt.status == |rw|::RW_OK && zero_cnt.write_count == 0u64);
 
     // 4. tied_registers.omg (positive member vs fail-closed absent register)
     bufs.tr_regs[0u64] = 10u32;
     bufs.tr_regs[1u64] = 20u32;
-    require_true(|df|::an_tied_contains(@bufs.tr_regs[..], 2u64, 20u32));
-    require_true(!|df|::an_tied_contains(@bufs.tr_regs[..], 2u64, 30u32));
+    require_true(|tr|::tied_contains(@bufs.tr_regs[..], 2u64, 20u32));
+    require_true(!|tr|::tied_contains(@bufs.tr_regs[..], 2u64, 30u32));
 
     // 5. work_accounting.omg (zero usage within budget)
-    let zero_u: |wa|::WorkUsage = |df|::an_zero_work_usage();
+    let zero_u: |wa|::WorkUsage = |wa|::zero_work_usage();
     let budget: |wa|::WorkBudget = |wa|::WorkBudget {
         max_rule_evaluations: 10u64,
         max_candidates: 10u64,
@@ -1108,7 +1157,7 @@ public machine test_wired_all_direct_analyses_entrypoints(
         max_commits: 10u64,
         max_iterations: 10u64
     };
-    require_true(|df|::an_work_within(zero_u, budget));
+    require_true(|wa|::work_within(zero_u, budget));
 }
 
 public machine test_liveness_multiword_worklist_past_64_vregs(
@@ -1181,7 +1230,7 @@ public machine test_liveness_multiword_worklist_past_64_vregs(
     mutable scratch_param: [u64; 3];
     mutable entry_out: [u64; 12];
 
-    let ok: u32 = |df|::an_compute_liveness_flow_words(
+    let ok: u32 = |lf|::compute_liveness_flow_words(
         4u64,
         3u64,
         5u64,
@@ -1213,7 +1262,7 @@ public machine test_liveness_multiword_worklist_past_64_vregs(
 
     // Omitting v180 from valid_words fails closed because block 1 (which has predecessors) has v180 live-in.
     let bad_valid: [u64; 3] = [m5, m70, m140];
-    let bad_rc: u32 = |df|::an_compute_liveness_flow_words(
+    let bad_rc: u32 = |lf|::compute_liveness_flow_words(
         4u64,
         3u64,
         5u64,
@@ -1296,7 +1345,7 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
     fill_tied_early_operands(0u64, 24u64, @mutable operands[..]);
 
     // Positive: 24 tied early-clobber pairs pass cleanly.
-    let rc_ok: u32 = |df|::an_reject_unsupported_constraints_with_scratch(
+    let rc_ok: u32 = |lf|::reject_unsupported_constraints(
         @operands[..],
         48u64,
         @mutable tied_edges[..],
@@ -1317,7 +1366,7 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
         tied_to_ordinal: 0u16,
         early_clobber: true
     };
-    let rc_conflict: u32 = |df|::an_reject_unsupported_constraints_with_scratch(
+    let rc_conflict: u32 = |lf|::reject_unsupported_constraints(
         @operands[..],
         49u64,
         @mutable tied_edges[..],
@@ -1328,7 +1377,7 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
     require_true(rc_conflict == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
 
     // Negative twin 2: undersized tied_edges_scratch fails closed.
-    let rc_small_edges: u32 = |df|::an_reject_unsupported_constraints_with_scratch(
+    let rc_small_edges: u32 = |lf|::reject_unsupported_constraints(
         @operands[..],
         48u64,
         @mutable tied_edges[0u64..16u64],
@@ -1336,10 +1385,10 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
         @mutable regs[..],
         @mutable comps[..]
     );
-    require_true(rc_small_edges == |lf|::LIVE_ERR_UNSUPPORTED_TIED_OPERAND);
+    require_true(rc_small_edges == |lf|::LIVE_ERR_SHORT_SCRATCH);
 
     // Negative twin 3: undersized regs_scratch fails closed.
-    let rc_small_regs: u32 = |df|::an_reject_unsupported_constraints_with_scratch(
+    let rc_small_regs: u32 = |lf|::reject_unsupported_constraints(
         @operands[..],
         48u64,
         @mutable tied_edges[..],
@@ -1347,7 +1396,23 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
         @mutable regs[0u64..32u64],
         @mutable comps[..]
     );
-    require_true(rc_small_regs == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
+    require_true(rc_small_regs == |lf|::LIVE_ERR_SHORT_SCRATCH);
+    require_true(|lf|::reject_unsupported_constraints(
+        @operands[..],
+        48,
+        @mutable tied_edges[..],
+        @mutable early_defs[..23],
+        @mutable regs[..],
+        @mutable comps[..]
+    ) == |lf|::LIVE_ERR_SHORT_SCRATCH);
+    require_true(|lf|::reject_unsupported_constraints(
+        @operands[..],
+        48,
+        @mutable tied_edges[..],
+        @mutable early_defs[..],
+        @mutable regs[..],
+        @mutable comps[..47]
+    ) == |lf|::LIVE_ERR_SHORT_SCRATCH);
 }
 
 public machine test_simd_cost_profiles_and_wasm_group_width(
