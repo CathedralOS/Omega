@@ -71,3 +71,5 @@ The encoder's emitted bytes decide final instruction size. Compute executable la
 Any representation change must preserve exact places, widths, call results, argument transfers, control flow, and byte/relocation mappings. Verify changes with affected crate tests, the repository sample gate (native and Psi against expected output), and x86-64/AArch64 encoder checks. Extending calls or frames requires exact stack ownership and non-overlap proofs rather than assuming whole-image addresses hold across component boundaries. Broader physical support belongs to frame and spill work; past selection failures alone do not show frame overlap.
 
 Component descriptions and installation records track artifact and deployment requirements separately from language semantics; a runtime package or Cathedral owns live deployment and re-access policy.
+
+[Host capabilities](admitted-native-inputs/host-providers/src/capabilities/services.rs) associate service requirements with filesystem facets and time operations, and identify reviewed POSIX operations by target and normalized locator. Provider admission checks their ABI, arguments and grants.
