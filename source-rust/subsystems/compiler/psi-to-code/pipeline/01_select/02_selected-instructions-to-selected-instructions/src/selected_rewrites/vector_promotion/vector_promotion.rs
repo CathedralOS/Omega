@@ -1,4 +1,6 @@
 use selected_instruction_analyses::FunctionMachineContext;
+#[path = "vectors/slp.rs"]
+mod slp;
 // We lift memory-based `Packed*` selected instructions into register-resident
 // vector operations (`VECTOR128`, plus wide 256/512-bit lanes via
 // `vec256_promotion`) and run the companion scalar/control-flow rewrites that
@@ -196,11 +198,29 @@ pub(crate) fn promote_and_simplify_with_contracts(
     let entries = FunctionMachineContext::entry_features(
         functions,
         contracts,
-        &[target::X86TargetFeature::Avx512vl],
+        &[
+            target::X86TargetFeature::Avx512vl,
+            target::X86TargetFeature::Avx512f,
+            target::X86TargetFeature::Avx512bw,
+            target::X86TargetFeature::Avx2,
+        ],
     );
     let run = |(index, function): (usize, &mut SelectedFunction)| {
         if is_checked_assembly_function(contracts, function.machine) {
             return Ok(());
+        }
+        if let Some(program) = contracts.filter(|program| program.allows_auto_vectorization())
+            && slp::has_candidates(function)
+            && let Some(machine) =
+                FunctionMachineContext::with_entry(function, program, environment, entries[index])
+        {
+            slp::pack(
+                function,
+                environment,
+                &constraints,
+                &machine,
+                program.profile(),
+            );
         }
         let ranges = contracts.and_then(|contracts| {
             crate::aegraph::EntryRanges::for_machine(contracts, function.machine)

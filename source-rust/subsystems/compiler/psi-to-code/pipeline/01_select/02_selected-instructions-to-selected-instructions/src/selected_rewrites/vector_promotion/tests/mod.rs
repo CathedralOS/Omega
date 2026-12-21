@@ -179,6 +179,7 @@ mod interleave_and_shuffle;
 mod licm_tests;
 mod origin_preservation;
 mod packed_promotion;
+mod slp_tests;
 mod vec256_and_scalar_float;
 mod x86_forms;
 mod zmm;
