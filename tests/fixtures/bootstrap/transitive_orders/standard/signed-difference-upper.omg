@@ -1,0 +1,16 @@
+const LIMIT: i128 = 42535295865117307932921825928971026432i128;
+const HIGH: i128 = 85070591730234615865843651857942052863i128;
+
+machine distance(left: i128, right: i128) -> i128 {
+    transition left >= -LIMIT && left <= HIGH && right >= -LIMIT && right <= HIGH {
+        true -> {
+            let gap: i128 = right - left;
+            gap + 85070591730234615865843651857942052863i128
+        },
+        false -> 0i128
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}
