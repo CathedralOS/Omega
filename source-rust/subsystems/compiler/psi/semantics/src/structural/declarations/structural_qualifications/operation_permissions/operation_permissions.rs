@@ -388,12 +388,17 @@ struct CallerShard {
 impl CallerShard {
     fn remember(&mut self, subject: &Subject, callers: &std::sync::Arc<SubjectCallers>) {
         // Bound both keys and fan-out. The per-machine table still covers
-        // leaves, large substitutions and the remainder of a full shard.
+        // leaves, large substitutions and any evicted edges.
         let cost = 1 + callers.subjects.len();
-        if cost <= 1024 - self.subjects && self.edges.get(subject).is_none() {
-            self.edges.insert(subject.clone(), callers.clone());
-            self.subjects += cost;
+        if cost > 1024 || self.edges.get(subject).is_some() {
+            return;
         }
+        if cost > 1024 - self.subjects {
+            self.edges.clear();
+            self.subjects = 0;
+        }
+        self.edges.insert(subject.clone(), callers.clone());
+        self.subjects += cost;
     }
 }
 
@@ -901,6 +906,14 @@ impl<'a> Permissions<'_, 'a> {
     }
 
     fn callers(&mut self, subject: &Subject) -> Judged<SubjectCallers> {
+        self.callers_with_query(subject, None)
+    }
+
+    fn callers_with_query(
+        &mut self,
+        subject: &Subject,
+        checked_query: Option<&DescriptorContentsQuery>,
+    ) -> Judged<SubjectCallers> {
         if let Some(known) = self.subject_callers.get(subject) {
             #[cfg(feature = "publication-profile")]
             let _copy = crate::publication_profile::CALLER_HIT.start(known.subjects.len());
@@ -921,7 +934,7 @@ impl<'a> Permissions<'_, 'a> {
         } else {
             #[cfg(feature = "publication-profile")]
             let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
-            let resolved = std::sync::Arc::new(self.resolve_callers(subject)?);
+            let resolved = std::sync::Arc::new(self.resolve_callers(subject, checked_query)?);
             if !resolved.subjects.is_empty() {
                 shard().remember(subject, &resolved);
             }
@@ -966,7 +979,11 @@ impl<'a> Permissions<'_, 'a> {
         self.is_extent_access_view_boundary(id)
     }
 
-    fn resolve_callers(&mut self, subject: &Subject) -> Judged<SubjectCallers> {
+    fn resolve_callers(
+        &mut self,
+        subject: &Subject,
+        checked_query: Option<&DescriptorContentsQuery>,
+    ) -> Judged<SubjectCallers> {
         // Literal storage has no lending activation. Its declaration can be in
         // another machine, so its place cannot be looked up in this frame.
         if matches!(
@@ -1004,7 +1021,11 @@ impl<'a> Permissions<'_, 'a> {
                     })?
                     .root
             }
-            source => self.query(subject.machine, source)?.root,
+            // Rule routes can arrive without a preceding access check.
+            source => match checked_query {
+                Some(query) => query.root,
+                None => self.query(subject.machine, source)?.root,
+            },
         };
         if !matches!(
             current.place_definition(root),
@@ -1762,6 +1783,7 @@ impl<'a> Permissions<'_, 'a> {
                 continue;
             }
             let mut requirements = Vec::new();
+            let mut checked_query = None;
             if let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
                 machine,
                 place,
@@ -1863,6 +1885,7 @@ impl<'a> Permissions<'_, 'a> {
                     include_contents,
                     &mut requirements,
                 )?;
+                checked_query = Some(query);
             }
             if let Some(input) = &subject.public_input {
                 let formal = input
@@ -1886,7 +1909,7 @@ impl<'a> Permissions<'_, 'a> {
             }
             let has_requirements = !requirements.is_empty();
             self.rules(&original, &subject, operation, requirements)?;
-            let callers = self.callers(&subject)?;
+            let callers = self.callers_with_query(&subject, checked_query.as_ref())?;
             // Every possible owner must reach the preparation that supplied
             // the bytes. Its own address cannot settle the backing policy.
             if retained && callers.subjects.is_empty() && !callers.has_empty_actuals {
@@ -2846,6 +2869,7 @@ impl<'a> Permissions<'_, 'a> {
                 continue;
             }
             let mut requirements = Vec::new();
+            let mut checked_query = None;
             if let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
                 machine,
                 place,
@@ -2905,6 +2929,7 @@ impl<'a> Permissions<'_, 'a> {
                     true,
                     &mut requirements,
                 )?;
+                checked_query = Some(query);
             }
             if let Some(input) = &subject.public_input {
                 let Some(formal) = input
@@ -2929,7 +2954,7 @@ impl<'a> Permissions<'_, 'a> {
             if self.has_any_operation_rule_outside(&requirements, allowed_domains) {
                 return Ok(false);
             }
-            let Ok(callers) = self.callers(&subject) else {
+            let Ok(callers) = self.callers_with_query(&subject, checked_query.as_ref()) else {
                 return Ok(false);
             };
             if retained && callers.subjects.is_empty() && !callers.has_empty_actuals {
