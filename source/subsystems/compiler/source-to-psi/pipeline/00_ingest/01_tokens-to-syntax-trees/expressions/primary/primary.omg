@@ -17,7 +17,7 @@ public machine starts_fixed_array_type(
         true -> {
             let body: @[u8] = @kinds[start_index + 1u64..];
             let semicolon: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
-            |delimiters|::scan_top_level(body, semicolon, |delimiters|::ScanScope::LeadingArray) < body.length
+            |delimiters|::scan_top_level(body, semicolon, |delimiters|::ScanScope::LeadingGroup) < body.length
         }
     }
 }

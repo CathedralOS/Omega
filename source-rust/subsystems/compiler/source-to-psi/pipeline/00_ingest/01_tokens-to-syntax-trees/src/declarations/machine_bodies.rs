@@ -4,7 +4,7 @@
 use crate::declarations::items::{ParsedDeclaration, parse_item, starts_machine_declaration};
 use crate::statements::sequence::parse_statements;
 use crate::token_input::cursor::{Input, ParseResult};
-use crate::token_input::delimiters::{LEFT_PAREN, RIGHT_PAREN};
+use crate::token_input::delimiters::closing_parenthesis;
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::{Item, MachineBody};
@@ -147,30 +147,18 @@ fn starts_retired_entry_member(input: Input<'_, '_>) -> bool {
     if after_name.at_name_like() {
         return true;
     }
-    let [LEFT_PAREN, body @ ..] = after_name.compact_kinds() else {
+    let Some(closing) = closing_parenthesis(after_name.compact_kinds()) else {
         return false;
     };
-    // An ordinary entry(...) call is a statement. Inspect only the first
-    // semantic token after the matching close, counting trivia in the offset.
-    let mut depth = 0usize;
-    for (offset, &kind) in body.iter().enumerate() {
-        match kind {
-            LEFT_PAREN => depth += 1,
-            RIGHT_PAREN if depth == 0 => {
-                let tail = after_name.restarted_from(offset + 2);
-                return matches!(
-                    tail.first_punctuation(),
-                    Some(PunctuationKind::LeftBrace | PunctuationKind::Arrow)
-                ) || matches!(
-                    tail.current_word_spelling(),
-                    Some("requires" | "ensures" | "crashes" | "reaches" | "blocks" | "suspends")
-                );
-            }
-            RIGHT_PAREN => depth -= 1,
-            _ => {}
-        }
-    }
-    false
+    // An ordinary entry(...) call is a statement unless a signature or body follows.
+    let tail = after_name.restarted_from(closing + 1);
+    matches!(
+        tail.first_punctuation(),
+        Some(PunctuationKind::LeftBrace | PunctuationKind::Arrow)
+    ) || matches!(
+        tail.current_word_spelling(),
+        Some("requires" | "ensures" | "crashes" | "reaches" | "blocks" | "suspends")
+    )
 }
 
 fn starts_retired_invariant_member(input: Input<'_, '_>) -> bool {

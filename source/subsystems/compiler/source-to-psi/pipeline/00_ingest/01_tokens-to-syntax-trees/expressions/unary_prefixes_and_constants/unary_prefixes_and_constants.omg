@@ -14,7 +14,6 @@ const DOLLAR: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOLLAR;
 const MINUS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS;
 const QUESTION: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION;
 const LEFT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
-const RIGHT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
 const PIPE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE;
 
 const OTHER: u8 = 0u8;
@@ -149,19 +148,6 @@ machine word_at(
     }
 }
 
-machine starts_parenthesized_call(
-    group: @[u8]
-) -> bool {
-    transition group.length > 0u64 && group[0u64] == LEFT_PAREN {
-        false -> false,
-        true -> {
-            let body: @[u8] = @group[1u64..];
-            let close: u64 = |delimiters|::scan_top_level(body, RIGHT_PAREN, |delimiters|::ScanScope::Input);
-            |tokens|::code_at(body, |tokens|::following(body, close)) == LEFT_PAREN
-        }
-    }
-}
-
 machine starts_non_clause_call_target(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -170,7 +156,10 @@ machine starts_non_clause_call_target(
 ) -> bool {
     let kind: u8 = |tokens|::code_at(kinds, index);
     transition {
-        kind == LEFT_PAREN && index < kinds.length -> starts_parenthesized_call(@kinds[index..]),
+        kind == LEFT_PAREN -> {
+            let closing: u64 = |delimiters|::closing_parenthesis(kinds, index);
+            |tokens|::code_at(kinds, |tokens|::following(kinds, closing)) == LEFT_PAREN
+        },
         kind == |tokens|::KIND_IDENTIFIER -> {
             let word: u8 = word_at(source, stream, kinds, index);
             word != CLAUSE && word != SUSPENDS && word != BLOCKS

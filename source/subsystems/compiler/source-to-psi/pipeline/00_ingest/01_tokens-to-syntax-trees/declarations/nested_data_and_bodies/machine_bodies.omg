@@ -96,31 +96,11 @@ machine starts_retired_entry_member(
     let kind: u8 = |tokens|::code_at(kinds, after_name);
     transition {
         |tokens|::compact_is_identifier_for_parser(kind) -> true,
-        kind == |delimiters|::LEFT_PAREN && after_name < kinds.length -> {
-            let close: u64 = find_close(kinds, after_name + 1u64, 0u64);
+        kind == |delimiters|::LEFT_PAREN -> {
+            let close: u64 = |delimiters|::closing_parenthesis(kinds, after_name);
             is_retired_entry_signature_tail(source, stream, kinds, |tokens|::following(kinds, close))
         },
         _ -> false
-    }
-
-    machine find_close(
-        kinds: @[u8],
-        index: u64,
-        depth: u64
-    ) -> u64
-        requires depth <= index, index <= kinds.length
-        terminates by kinds.length - index {
-        transition index < kinds.length {
-            false -> kinds.length,
-            true -> {
-                transition {
-                    kinds[index] == |delimiters|::LEFT_PAREN -> find_close(kinds, index + 1u64, depth + 1u64),
-                    kinds[index] == |delimiters|::RIGHT_PAREN && depth == 0u64 -> index,
-                    kinds[index] == |delimiters|::RIGHT_PAREN && depth > 0u64 -> find_close(kinds, index + 1u64, depth - 1u64),
-                    _ -> find_close(kinds, index + 1u64, depth)
-                }
-            }
-        }
     }
 }
 

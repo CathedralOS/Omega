@@ -272,6 +272,24 @@ public machine test_nested_parenthesized_call()
     assert_true(prefix(source, @stream, 0u64, 13u64, false).prefix_kind == |upc|::PREFIX_ACKNOWLEDGE);
 }
 
+public machine test_unmatched_closer_ends_call_lookahead()
+    satisfies Stage01UnaryPrefixesAndConstantsTests::run
+    crashes? Trap {
+    let source: @[u8] = "blocks(next])(args)";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 19u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 6u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 7u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET, 11u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 12u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 13u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 14u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 18u32);
+    |tokens|::stream_finish(@mutable stream);
+    assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |upc|::PREFIX_NONE);
+}
+
 public machine test_unclosed_bracket()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
