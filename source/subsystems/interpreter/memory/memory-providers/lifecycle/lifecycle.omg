@@ -26,23 +26,11 @@ public const REJECTION_INCOMPATIBLE_SUPPLY: u8 = 1u8;
 public const REJECTION_OUT_OF_RANGE: u8 = 2u8;
 public const REJECTION_MISALIGNED: u8 = 3u8;
 
-public const MAX_DOMAINS: u64 = 16u64;
-
-public data DomainSet [copy] {
-    count: u64;
-    domains: [u64; 16];
-}
-
 // Inputs and outputs share the projected path tags used by provider receipts.
 // An inactive result path consumes no ownership claim.
 public data ResultClaimPath [copy] {
     path_tag: u64;
     active: bool8;
-}
-
-public data DomainUpdateOutcome [copy] {
-    ok: bool;
-    set: DomainSet;
 }
 
 public data SliceCountOutcome [copy] {
@@ -72,19 +60,17 @@ public data InitializationPlanInput [copy] {
     custody_claim_count: u64;
     completion_receipt_count: u64;
     binding: |storage|::ProviderStorageBinding;
-    image_length: u64;
-    image_bytes: [u8; 16];
 }
 
+// A run owns the resident and singleton qualifications. Its retained extent
+// loses the vacant qualification without acquiring either of them.
 public data InitializationPlanOutcome [copy] {
     status: u8;
-    updated_extent_domains: DomainSet;
-    updated_run_domains: DomainSet;
+    extent_domain_count: u64;
     staged_run_count: u64;
-    assigned_resident_slot: u64;
+    run_resident_domain: u64;
+    run_singleton_domain: u64;
     updated_binding: |storage|::ProviderStorageBinding;
-    updated_backing: |backing|::BackingState;
-    updated_resident: |storage|::ResidentSlotMeta;
 }
 
 public data RejectionOperandInput [copy] {
@@ -101,31 +87,6 @@ public data RejectionCheckOutcome [copy] {
     status: u8;
     failure_tag: u8;
     received_count: u64;
-}
-
-public machine empty_domain_set(
-) -> DomainSet {
-    DomainSet {
-        count: 0u64,
-        domains: [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ]
-    }
 }
 
 machine lower_bound_u64(
@@ -192,16 +153,6 @@ public machine domain_slice_contains(
     }
 }
 
-public machine domain_set_contains(
-    set: DomainSet,
-    target_domain: u64
-) -> bool {
-    transition set.count <= MAX_DOMAINS {
-        false -> false,
-        true -> domain_slice_contains(@set.domains[..], set.count, target_domain)
-    }
-}
-
 machine domain_remove_in_place_step(
     domains: @mutable [u64],
     count: u64,
@@ -242,21 +193,6 @@ public machine domain_slice_remove(
     }
 }
 
-public machine domain_set_remove(
-    set: DomainSet,
-    target_domain: u64
-) -> DomainSet {
-    transition set.count <= MAX_DOMAINS {
-        false -> empty_domain_set(),
-        true -> {
-            mutable next_set: DomainSet = set;
-            let kept_count: u64 = domain_slice_remove(@mutable next_set.domains[..], next_set.count, target_domain);
-            next_set.count = kept_count;
-            next_set
-        }
-    }
-}
-
 machine shift_u64_right(
     buffer: @mutable [u64],
     insert_index: u64,
@@ -275,7 +211,7 @@ machine shift_u64_right(
 }
 
 /// Unbounded sorted unique insertion into caller-owned `domains[0..count]`.
-/// Fails closed with `LIFECYCLE_ERR_CAPACITY` if `count >= domains.length`.
+/// A duplicate needs no space. Reject a new domain when the buffer is full.
 public machine domain_slice_insert_sorted(
     domains: @mutable [u64],
     count: u64,
@@ -307,26 +243,6 @@ machine insert_sorted_identity(
                             SliceCountOutcome { status: LIFECYCLE_OK, count: count + 1u64 }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-public machine domain_set_insert_sorted(
-    set: DomainSet,
-    new_domain: u64
-) -> DomainUpdateOutcome {
-    transition set.count <= MAX_DOMAINS {
-        false -> DomainUpdateOutcome { ok: false, set: set },
-        true -> {
-            mutable next_set: DomainSet = set;
-            let outcome: SliceCountOutcome = domain_slice_insert_sorted(@mutable next_set.domains[..], next_set.count, new_domain);
-            transition outcome.status == LIFECYCLE_OK {
-                false -> DomainUpdateOutcome { ok: false, set: set },
-                true -> {
-                    next_set.count = outcome.count;
-                    DomainUpdateOutcome { ok: true, set: next_set }
                 }
             }
         }
@@ -474,195 +390,134 @@ machine remove_transported_claim(
 
 machine fail_initialization(
     status: u8,
-    extent_domains: DomainSet,
-    binding: |storage|::ProviderStorageBinding,
-    backing_state: |backing|::BackingState
+    count: u64,
+    binding: |storage|::ProviderStorageBinding
 ) -> InitializationPlanOutcome {
     InitializationPlanOutcome {
         status: status,
-        updated_extent_domains: extent_domains,
-        updated_run_domains: empty_domain_set(),
+        extent_domain_count: count,
         staged_run_count: 0u64,
-        assigned_resident_slot: 0u64,
-        updated_binding: binding,
-        updated_backing: backing_state,
-        updated_resident: |storage|::empty_resident_slot()
+        run_resident_domain: 0u64,
+        run_singleton_domain: 0u64,
+        updated_binding: binding
     }
 }
 
 machine find_vacant_resident_slot(
     residents: @[|storage|::ResidentSlotMeta],
-    cursor: u64,
-    limit: u64
+    cursor: u64
 ) -> u64
-    requires limit <= residents.length
-    requires cursor <= limit
-    ensures result <= limit
-    terminates by limit - cursor {
-    transition cursor == limit {
-        true -> limit,
+    requires cursor <= residents.length
+    ensures result <= residents.length
+    terminates by residents.length - cursor {
+    transition cursor == residents.length {
+        true -> residents.length,
         false -> {
             transition !residents[cursor].live {
                 true -> cursor,
-                false -> find_vacant_resident_slot(residents, cursor + 1u64, limit)
+                false -> find_vacant_resident_slot(residents, cursor + 1u64)
             }
         }
     }
 }
 
-// Mirrors `lifecycle.rs::complete_access_initialization`:
-// validates vacant/resident qualification ownership, receipt count, multiplicity
-// transfer, writes prepared image bytes into the live provider backing window,
-// and installs a live resident slot.
+machine initialization_status(
+    input: InitializationPlanInput,
+    domains: @[u64],
+    count: u64
+) -> u8 {
+    let valid_owner: bool = input.owner_kind == OWNER_EXTENT || (input.owner_kind == OWNER_RUN && input.has_singleton_domain);
+    let valid_mults: bool = input.extent_multiplicity <= MULTIPLICITY_LINEAR && input.value_multiplicity <= MULTIPLICITY_LINEAR;
+    transition input.binding.has_resident || !valid_owner || !valid_mults || count > domains.length {
+        true -> LIFECYCLE_ERR_MALFORMED,
+        false -> {
+            let qualified: bool = domain_slice_contains(domains, count, input.granted_domain) && domain_slice_contains(domains, count, input.vacant_domain)
+                && !domain_slice_contains(domains, count, input.resident_domain);
+            transition !qualified || !input.extent_claim_is_root_only || input.extent_claim_count != 1u64 {
+                true -> LIFECYCLE_ERR_CLAIM_TRANSFER,
+                false -> {
+                    transition input.completion_receipt_count == 0u64 || input.completion_receipt_count - 1u64 != input.custody_claim_count {
+                        true -> LIFECYCLE_ERR_RECEIPT_MISMATCH,
+                        false -> {
+                            let extent_ok: bool = input.extent_multiplicity == MULTIPLICITY_UNRESTRICTED || input.extent_transfers;
+                            let value_ok: bool = input.value_multiplicity == MULTIPLICITY_UNRESTRICTED || input.value_transfers;
+                            transition extent_ok && value_ok {
+                                true -> LIFECYCLE_OK,
+                                false -> LIFECYCLE_ERR_CLAIM_TRANSFER
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check the complete transfer before writing the prepared image. Removing
+// the required vacant domain leaves room for the resident on an extent.
 public machine complete_access_initialization_plan(
     input: InitializationPlanInput,
-    extent_domains: DomainSet,
-    backing_state: |backing|::BackingState,
-    residents: @[|storage|::ResidentSlotMeta]
+    extent_domains: @mutable [u64],
+    extent_domain_count: u64,
+    header: |backing|::BackingHeader,
+    backing_bytes: @mutable [u8],
+    image: @[u8],
+    residents: @mutable [|storage|::ResidentSlotMeta]
 ) -> InitializationPlanOutcome {
-    let valid_owner: bool = input.owner_kind == OWNER_EXTENT || input.owner_kind == OWNER_RUN;
-    let valid_mults: bool = input.extent_multiplicity <= MULTIPLICITY_LINEAR && input.value_multiplicity <= MULTIPLICITY_LINEAR;
-    transition input.binding.has_resident || !valid_owner || !valid_mults {
-        true -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domains, input.binding, backing_state),
-        false -> {
-            let has_granted: bool = domain_set_contains(extent_domains, input.granted_domain);
-            let has_vacant: bool = domain_set_contains(extent_domains, input.vacant_domain);
-            let has_resident_dom: bool = domain_set_contains(extent_domains, input.resident_domain);
-            transition !input.extent_claim_is_root_only || input.extent_claim_count != 1u64 || !has_granted || !has_vacant || has_resident_dom {
-                true -> fail_initialization(LIFECYCLE_ERR_CLAIM_TRANSFER, extent_domains, input.binding, backing_state),
+    let binding: |storage|::ProviderStorageBinding = input.binding;
+    let status: u8 = initialization_status(input, @extent_domains[..], extent_domain_count);
+    transition status == LIFECYCLE_OK {
+        false -> fail_initialization(status, extent_domain_count, binding),
+        true -> {
+            transition image.length > binding.length || binding.offset > header.byte_length || binding.length > header.byte_length - binding.offset {
+                true -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domain_count, binding),
                 false -> {
-                    let receipt_overflow: bool = input.extent_claim_count > 18446744073709551615u64 - input.custody_claim_count;
-                    let expected_receipts: u64 = input.extent_claim_count +% input.custody_claim_count;
-                    transition receipt_overflow || input.completion_receipt_count != expected_receipts {
-                        true -> fail_initialization(LIFECYCLE_ERR_RECEIPT_MISMATCH, extent_domains, input.binding, backing_state),
-                        false -> {
-                            let extent_transfer_bad: bool = input.extent_multiplicity != MULTIPLICITY_UNRESTRICTED && !input.extent_transfers;
-                            let value_transfer_bad: bool = input.value_multiplicity != MULTIPLICITY_UNRESTRICTED && !input.value_transfers;
-                            transition extent_transfer_bad || value_transfer_bad {
-                                true -> fail_initialization(LIFECYCLE_ERR_CLAIM_TRANSFER, extent_domains, input.binding, backing_state),
-                                false -> {
-                                    transition input.image_length > input.binding.length {
-                                        true -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domains, input.binding, backing_state),
-                                        false -> {
-                                            let written: |backing|::BackingWriteResult = |backing|::write_backing_slice(
-                                                backing_state,
-                                                input.binding.offset,
-                                                input.image_bytes,
-                                                input.image_length
-                                            );
-                                            transition !written.ok {
-                                                true -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domains, input.binding, backing_state),
-                                                false -> {
-                                                    let limit: u64 = match residents.length < |storage|::MAX_SLOTS {
-                                                        true -> residents.length,
-                                                        _ -> |storage|::MAX_SLOTS
-                                                    };
-                                                    let resident_slot: u64 = find_vacant_resident_slot(residents, 0u64, limit);
-                                                    transition resident_slot == limit {
-                                                        true -> fail_initialization(LIFECYCLE_ERR_CAPACITY, extent_domains, input.binding, backing_state),
-                                                        false -> {
-                                                            let stripped: DomainSet = domain_set_remove(extent_domains, input.vacant_domain);
-                                                            transition input.owner_kind == OWNER_EXTENT {
-                                                                true -> {
-                                                                    let added: DomainUpdateOutcome = domain_set_insert_sorted(stripped, input.resident_domain);
-                                                                    transition !added.ok {
-                                                                        true ->
-                                                                            fail_initialization(
-                                                                                LIFECYCLE_ERR_CAPACITY,
-                                                                                extent_domains,
-                                                                                input.binding,
-                                                                                backing_state
-                                                                            ),
-                                                                        false -> {
-                                                                            let next_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-                                                                                allocation_slot: input.binding.allocation_slot,
-                                                                                offset: input.binding.offset,
-                                                                                length: input.binding.length,
-                                                                                has_resident: true,
-                                                                                resident_slot: resident_slot
-                                                                            };
-                                                                            let next_resident: |storage|::ResidentSlotMeta = |storage|::ResidentSlotMeta {
-                                                                                live: true,
-                                                                                window_alloc_slot: input.binding.allocation_slot,
-                                                                                window_offset: input.binding.offset,
-                                                                                window_length: input.binding.length,
-                                                                                cell_count: 1u64
-                                                                            };
-                                                                            InitializationPlanOutcome {
-                                                                                status: LIFECYCLE_OK,
-                                                                                updated_extent_domains: added.set,
-                                                                                updated_run_domains: empty_domain_set(),
-                                                                                staged_run_count: 0u64,
-                                                                                assigned_resident_slot: resident_slot,
-                                                                                updated_binding: next_binding,
-                                                                                updated_backing: written.state,
-                                                                                updated_resident: next_resident
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition !input.has_singleton_domain {
-                                                                        true ->
-                                                                            fail_initialization(
-                                                                                LIFECYCLE_ERR_MALFORMED,
-                                                                                extent_domains,
-                                                                                input.binding,
-                                                                                backing_state
-                                                                            ),
-                                                                        false -> {
-                                                                            let run_dom1: DomainUpdateOutcome = domain_set_insert_sorted(
-                                                                                empty_domain_set(),
-                                                                                input.resident_domain
-                                                                            );
-                                                                            let run_dom2: DomainUpdateOutcome = domain_set_insert_sorted(
-                                                                                run_dom1.set,
-                                                                                input.singleton_domain
-                                                                            );
-                                                                            transition !run_dom1.ok || !run_dom2.ok {
-                                                                                true ->
-                                                                                    fail_initialization(
-                                                                                        LIFECYCLE_ERR_CAPACITY,
-                                                                                        extent_domains,
-                                                                                        input.binding,
-                                                                                        backing_state
-                                                                                    ),
-                                                                                false -> {
-                                                                                    let next_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-                                                                                        allocation_slot: input.binding.allocation_slot,
-                                                                                        offset: input.binding.offset,
-                                                                                        length: input.binding.length,
-                                                                                        has_resident: true,
-                                                                                        resident_slot: resident_slot
-                                                                                    };
-                                                                                    let next_resident: |storage|::ResidentSlotMeta = |storage|::ResidentSlotMeta {
-                                                                                        live: true,
-                                                                                        window_alloc_slot: input.binding.allocation_slot,
-                                                                                        window_offset: input.binding.offset,
-                                                                                        window_length: input.binding.length,
-                                                                                        cell_count: 1u64
-                                                                                    };
-                                                                                    InitializationPlanOutcome {
-                                                                                        status: LIFECYCLE_OK,
-                                                                                        updated_extent_domains: stripped,
-                                                                                        updated_run_domains: run_dom2.set,
-                                                                                        staged_run_count: 1u64,
-                                                                                        assigned_resident_slot: resident_slot,
-                                                                                        updated_binding: next_binding,
-                                                                                        updated_backing: written.state,
-                                                                                        updated_resident: next_resident
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                    let slot: u64 = find_vacant_resident_slot(@residents[..], 0u64);
+                    transition slot < residents.length {
+                        false -> fail_initialization(LIFECYCLE_ERR_CAPACITY, extent_domain_count, binding),
+                        true -> {
+                            let written: |backing|::BackingHeaderResult = |backing|::write_backing_bytes_from(
+                                header,
+                                backing_bytes,
+                                binding.offset,
+                                image,
+                                image.length
+                            );
+                            transition written.ok {
+                                false -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domain_count, binding),
+                                true -> {
+                                    let stripped: u64 = domain_slice_remove(extent_domains, extent_domain_count, input.vacant_domain);
+                                    let run: bool = input.owner_kind == OWNER_RUN;
+                                    let domain_count: u64 = match run {
+                                        true -> stripped,
+                                        false -> domain_slice_insert_sorted(extent_domains, stripped, input.resident_domain).count
+                                    };
+                                    residents[slot] = |storage|::ResidentSlotMeta {
+                                        live: true,
+                                        window_alloc_slot: binding.allocation_slot,
+                                        window_offset: binding.offset,
+                                        window_length: binding.length,
+                                        cell_count: 1u64
+                                    };
+                                    mutable updated: |storage|::ProviderStorageBinding = binding;
+                                    updated.has_resident = true;
+                                    updated.resident_slot = slot;
+                                    InitializationPlanOutcome {
+                                        status: LIFECYCLE_OK,
+                                        extent_domain_count: domain_count,
+                                        staged_run_count: match run {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        },
+                                        run_resident_domain: match run {
+                                            true -> input.resident_domain,
+                                            false -> 0u64
+                                        },
+                                        run_singleton_domain: match run {
+                                            true -> input.singleton_domain,
+                                            false -> 0u64
+                                        },
+                                        updated_binding: updated
                                     }
                                 }
                             }
