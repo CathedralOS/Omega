@@ -1895,7 +1895,7 @@ impl<'a> Permissions<'_, 'a> {
                     "the compiler cannot trace this worker's released storage to its preparation",
                 ));
             }
-            walk.follow(subject, retained, has_requirements, callers);
+            walk.follow(has_requirements, callers);
         }
         Ok(())
     }
@@ -2922,7 +2922,7 @@ impl<'a> Permissions<'_, 'a> {
             if retained && callers.subjects.is_empty() && !callers.has_empty_actuals {
                 return Ok(false);
             }
-            walk.follow(subject, retained, !requirements.is_empty(), callers);
+            walk.follow(!requirements.is_empty(), callers);
         }
         Ok(true)
     }
@@ -3853,7 +3853,7 @@ fn validate_collecting(
     }
     let mut ctx = PermissionsContext {
         shared_callers: (0..256).map(|_| std::sync::Mutex::default()).collect(),
-        unrestricted: UnrestrictedBranches::new(),
+        unrestricted: UnrestrictedBranches::new(module.machines.len()),
         module,
         checked_boundaries: std::sync::OnceLock::new(),
         any_scalar_rules,
