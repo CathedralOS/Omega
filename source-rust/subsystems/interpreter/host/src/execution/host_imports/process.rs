@@ -617,6 +617,9 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                 self.u64_result(encoding.base())
             }
             WindowsCommandLineOperation::Copy(encoding) => {
+                if call.structural_arguments.len() != 1 || storage_buffers.len() != 1 {
+                    return Err(invalid());
+                }
                 let [
                     TerminalScalarValue::Integer {
                         scalar_type: src_type,
@@ -630,7 +633,12 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                 else {
                     return Err(invalid());
                 };
-                if *src_type != self.u64_type || *len_type != self.i32_type || *max_len <= 0 {
+                if *src_type != self.u64_type
+                    || *len_type != self.i32_type
+                    || !self.u64_type.admits(IntegerValue::Unsigned(*source))
+                    || !self.i32_type.admits(IntegerValue::Signed(*max_len))
+                    || *max_len <= 0
+                {
                     return Err(invalid());
                 }
                 let max_len = usize::try_from(*max_len).map_err(|_| invalid())?;
@@ -669,6 +677,17 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
 
 const MODELED_MACOS_PID: i32 = 1000;
 const MODELED_POSIX_ARGV0: &str = "omega-program";
+
+fn extract_nul_terminated_bytes(bytes: &[u8]) -> Option<&[u8]> {
+    let nul_pos = bytes.iter().position(|&b| b == 0)?;
+    Some(&bytes[..nul_pos])
+}
+
+fn clamped_sysctl_old_capacity(oldlen_bytes: [u8; 8], buffer_byte_size: u32) -> usize {
+    let requested = usize::try_from(u64::from_le_bytes(oldlen_bytes)).unwrap_or(usize::MAX);
+    let buffer_limit = usize::try_from(buffer_byte_size).unwrap_or(usize::MAX);
+    requested.min(buffer_limit)
+}
 
 fn format_linux_proc_cmdline(guest_arguments: &[String]) -> Vec<u8> {
     let capacity = MODELED_POSIX_ARGV0.len()
@@ -936,64 +955,75 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
         }
         match self.operation {
             LinuxCommandLineOperation::OpenAt => {
-                if !byte_buffers.is_empty() {
+                if !byte_buffers.is_empty()
+                    || call.structural_arguments.len() != 1
+                    || storage_buffers.len() != 1
+                {
                     return Err(invalid());
                 }
                 let [
                     TerminalScalarValue::Integer {
+                        scalar_type: dirfd_type,
                         value: IntegerValue::Signed(dirfd),
-                        ..
                     },
                     TerminalScalarValue::Integer {
+                        scalar_type: flags_type,
                         value: IntegerValue::Signed(flags),
-                        ..
                     },
                     TerminalScalarValue::Integer {
+                        scalar_type: mode_type,
                         value: IntegerValue::Signed(mode),
-                        ..
                     },
                 ] = call.arguments
                 else {
                     return Err(invalid());
                 };
+                if *dirfd_type != self.i32_type
+                    || *flags_type != self.i32_type
+                    || *mode_type != self.i32_type
+                    || !self.i32_type.admits(IntegerValue::Signed(*dirfd))
+                    || !self.i32_type.admits(IntegerValue::Signed(*flags))
+                    || !self.i32_type.admits(IntegerValue::Signed(*mode))
+                {
+                    return Err(invalid());
+                }
                 let layout = self.path_layout.as_ref().ok_or_else(invalid)?;
+                let byte_size = usize::try_from(layout.byte_size).map_err(|_| invalid())?;
                 let captured = CapturedStorage::capture(
                     0,
                     storage_buffers,
                     StructuralAccess::SharedBorrow,
                     Some(layout),
-                    layout.byte_size as usize,
+                    byte_size,
                     StorageTransfer::Observe,
                 )?;
-                let nul_pos = captured
-                    .bytes
-                    .iter()
-                    .position(|&b| b == 0)
-                    .unwrap_or(captured.bytes.len());
-                // AT_FDCWD (-100), O_RDONLY (0), mode 0 for `/proc/self/cmdline`; else -ENOENT (-2).
-                if *dirfd == -100
-                    && *flags == 0
-                    && *mode == 0
-                    && &captured.bytes[..nul_pos] == b"/proc/self/cmdline"
-                {
+                // AT_FDCWD (-100), O_RDONLY (0), mode 0 for NUL-terminated
+                // `/proc/self/cmdline`; else -ENOENT (-2).
+                let Some(path) = extract_nul_terminated_bytes(&captured.bytes) else {
+                    return self.i32_result(-2);
+                };
+                if *dirfd == -100 && *flags == 0 && *mode == 0 && path == b"/proc/self/cmdline" {
                     self.i32_result(self.files.open()?)
                 } else {
                     self.i32_result(-2)
                 }
             }
             LinuxCommandLineOperation::Read => {
-                if !storage_buffers.is_empty() {
+                if call.structural_arguments.len() != 1 || !storage_buffers.is_empty() {
                     return Err(invalid());
                 }
                 let [
                     TerminalScalarValue::Integer {
+                        scalar_type: fd_type,
                         value: IntegerValue::Signed(fd),
-                        ..
                     },
                 ] = call.arguments
                 else {
                     return Err(invalid());
                 };
+                if *fd_type != self.i32_type || !self.i32_type.admits(IntegerValue::Signed(*fd)) {
+                    return Err(invalid());
+                }
                 let [buffer] = byte_buffers else {
                     return Err(invalid());
                 };
@@ -1005,22 +1035,29 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                     return self.i64_result(-9); // -EBADF for closed or unknown descriptor.
                 };
                 let copy_len = range.len();
+                let written = i64::try_from(copy_len).map_err(|_| invalid())?;
                 destination[..copy_len].copy_from_slice(&self.payload[range]);
-                self.i64_result(i64::try_from(copy_len).unwrap_or(0))
+                self.i64_result(written)
             }
             LinuxCommandLineOperation::Close => {
-                if !byte_buffers.is_empty() || !storage_buffers.is_empty() {
+                if !call.structural_arguments.is_empty()
+                    || !byte_buffers.is_empty()
+                    || !storage_buffers.is_empty()
+                {
                     return Err(invalid());
                 }
                 let [
                     TerminalScalarValue::Integer {
+                        scalar_type: fd_type,
                         value: IntegerValue::Signed(fd),
-                        ..
                     },
                 ] = call.arguments
                 else {
                     return Err(invalid());
                 };
+                if *fd_type != self.i32_type || !self.i32_type.admits(IntegerValue::Signed(*fd)) {
+                    return Err(invalid());
+                }
                 self.i32_result(self.files.close(*fd)?)
             }
         }
@@ -1071,6 +1108,8 @@ pub(super) struct MacosCommandLineImport {
     boundary: BoundaryMachineId,
     operation: MacosCommandLineOperation,
     i32_type: IntegerType,
+    u32_type: IntegerType,
+    u64_type: IntegerType,
     name_layout: Option<NativeBorrowedStorageLayout>,
     oldp_layout: Option<NativeBorrowedStorageLayout>,
     payload: Vec<u8>, // Modeled KERN_PROCARGS2 buffer: u32 argc, exec_path, argv[0], and guest args.
@@ -1138,8 +1177,17 @@ impl MacosCommandLineImport {
                             BoundaryParameterKind::Scalar,
                         ]
                     || name_formal.access != StructuralAccess::SharedBorrow
+                    || name_formal.multiplicity != StructuralMultiplicity::Unrestricted
+                    || !name_formal.qualifications.is_empty()
+                    || !name_formal.projected_qualifications.is_empty()
                     || oldp_formal.access != StructuralAccess::MutableBorrow
+                    || oldp_formal.multiplicity != StructuralMultiplicity::Unrestricted
+                    || !oldp_formal.qualifications.is_empty()
+                    || !oldp_formal.projected_qualifications.is_empty()
                     || oldlenp_formal.access != StructuralAccess::MutableBorrow
+                    || oldlenp_formal.multiplicity != StructuralMultiplicity::Unrestricted
+                    || !oldlenp_formal.qualifications.is_empty()
+                    || !oldlenp_formal.projected_qualifications.is_empty()
                 {
                     return Err(invalid());
                 }
@@ -1181,6 +1229,8 @@ impl MacosCommandLineImport {
             boundary: declaration.id,
             operation,
             i32_type,
+            u32_type,
+            u64_type,
             name_layout,
             oldp_layout,
             payload: format_macos_procargs2(guest_arguments),
@@ -1236,29 +1286,44 @@ impl TerminalEffectHandler for MacosCommandLineImport {
         }
         match self.operation {
             MacosCommandLineOperation::GetPid => {
-                if !call.arguments.is_empty() || !storage_buffers.is_empty() {
+                if !call.arguments.is_empty()
+                    || !call.structural_arguments.is_empty()
+                    || !storage_buffers.is_empty()
+                {
                     return Err(invalid());
                 }
                 self.i32_result(MODELED_MACOS_PID)
             }
             MacosCommandLineOperation::Sysctl => {
+                if call.structural_arguments.len() != 3 || storage_buffers.len() != 3 {
+                    return Err(invalid());
+                }
                 let [
                     TerminalScalarValue::Integer {
+                        scalar_type: namelen_type,
                         value: IntegerValue::Unsigned(namelen),
-                        ..
                     },
                     TerminalScalarValue::Integer {
+                        scalar_type: newp_type,
                         value: IntegerValue::Unsigned(newp),
-                        ..
                     },
                     TerminalScalarValue::Integer {
+                        scalar_type: newlen_type,
                         value: IntegerValue::Unsigned(newlen),
-                        ..
                     },
                 ] = call.arguments
                 else {
                     return Err(invalid());
                 };
+                if *namelen_type != self.u32_type
+                    || *newp_type != self.u64_type
+                    || *newlen_type != self.u64_type
+                    || !self.u32_type.admits(IntegerValue::Unsigned(*namelen))
+                    || !self.u64_type.admits(IntegerValue::Unsigned(*newp))
+                    || !self.u64_type.admits(IntegerValue::Unsigned(*newlen))
+                {
+                    return Err(invalid());
+                }
                 if *namelen != 3 || *newp != 0 || *newlen != 0 {
                     return self.i32_result(-1);
                 }
@@ -1306,10 +1371,10 @@ impl TerminalEffectHandler for MacosCommandLineImport {
                     8,
                     StorageTransfer::Observe,
                 )?;
-                let cap =
-                    usize::try_from(u64::from_le_bytes(oldlenp.bytes[0..8].try_into().unwrap()))
-                        .unwrap_or(0)
-                        .min(oldp_layout.byte_size as usize);
+                let cap = clamped_sysctl_old_capacity(
+                    oldlenp.bytes[0..8].try_into().unwrap(),
+                    oldp_layout.byte_size,
+                );
                 let write_len = self.payload.len().min(cap);
                 let mut oldp = CapturedStorage::capture(
                     1,
@@ -1835,6 +1900,37 @@ mod tests {
             HostedProcessIdentityImport::admit(&getpid_decl, &unknown_binding)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn linux_cmdline_path_extraction_requires_nul_terminator() {
+        assert_eq!(
+            extract_nul_terminated_bytes(b"/proc/self/cmdline\0\0"),
+            Some(b"/proc/self/cmdline".as_slice())
+        );
+        assert_eq!(
+            extract_nul_terminated_bytes(b"/proc/self/cmdline\0ignored"),
+            Some(b"/proc/self/cmdline".as_slice())
+        );
+        assert_eq!(extract_nul_terminated_bytes(b"/proc/self/cmdline"), None);
+        assert_eq!(extract_nul_terminated_bytes(b""), None);
+    }
+
+    #[test]
+    fn macos_sysctl_capacity_saturates_large_oldlen_to_buffer_size() {
+        assert_eq!(clamped_sysctl_old_capacity(0u64.to_le_bytes(), 65536), 0);
+        assert_eq!(
+            clamped_sysctl_old_capacity(128u64.to_le_bytes(), 65536),
+            128
+        );
+        assert_eq!(
+            clamped_sysctl_old_capacity(u64::MAX.to_le_bytes(), 65536),
+            65536
+        );
+        assert_eq!(
+            clamped_sysctl_old_capacity(65536u64.to_le_bytes(), 4096),
+            4096
         );
     }
 }
