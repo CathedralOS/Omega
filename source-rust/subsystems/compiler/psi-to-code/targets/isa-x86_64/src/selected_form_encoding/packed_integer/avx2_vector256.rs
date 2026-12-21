@@ -174,6 +174,8 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedSubU8x32Reg
             | Kind::PackedSaturatingAddU8x32Reg
             | Kind::PackedSaturatingSubU8x32Reg
+            | Kind::PackedSaturatingAddI16x16Reg
+            | Kind::PackedSaturatingSubI16x16Reg
             | Kind::PackedXorU8x32Reg
             | Kind::PackedAndU8x32Reg
             | Kind::PackedOrU8x32Reg
@@ -932,6 +934,8 @@ fn spec(
         | Kind::PackedSubU8x32Reg
         | Kind::PackedSaturatingAddU8x32Reg
         | Kind::PackedSaturatingSubU8x32Reg
+        | Kind::PackedSaturatingAddI16x16Reg
+        | Kind::PackedSaturatingSubI16x16Reg
         | Kind::PackedMulHighRoundScaleI16x16RawReg
         | Kind::PackedXorU8x32Reg
         | Kind::PackedAndU8x32Reg
@@ -991,6 +995,8 @@ fn spec(
                 Kind::PackedSubU8x32Reg => Family::PackedSubU8x32Reg,
                 Kind::PackedSaturatingAddU8x32Reg => Family::PackedSaturatingAddU8x32Reg,
                 Kind::PackedSaturatingSubU8x32Reg => Family::PackedSaturatingSubU8x32Reg,
+                Kind::PackedSaturatingAddI16x16Reg => Family::PackedSaturatingAddI16x16Reg,
+                Kind::PackedSaturatingSubI16x16Reg => Family::PackedSaturatingSubI16x16Reg,
                 Kind::PackedMulHighRoundScaleI16x16RawReg => {
                     Family::PackedMulHighRoundScaleI16x16RawReg
                 }
@@ -1197,6 +1203,16 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedSaturatingSubU8x32Reg => Insn::VpsubusbYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSaturatingAddI16x16Reg => Insn::VpaddswYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSaturatingSubI16x16Reg => Insn::VpsubswYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,

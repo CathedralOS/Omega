@@ -1349,6 +1349,8 @@ pub(super) fn analyze_loop_at_header(
                                     || !matches!(
                                         inst.kind,
                                         SelectedInstructionKind::WrappingAddI64
+                                            | SelectedInstructionKind::SaturatingAdd { .. }
+                                            | SelectedInstructionKind::SaturatingSubtract { .. }
                                             | SelectedInstructionKind::WrappingSubtractI64
                                             | SelectedInstructionKind::WrappingMultiplyI64
                                             | SelectedInstructionKind::BitwiseAndI64

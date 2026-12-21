@@ -3463,6 +3463,10 @@ fn sse_integer_binary_forms_overwrite_only_the_left_xmm() {
     let untied = views(physical, &["xmm9", "xmm15", "xmm15"]);
     for (operation, opcode) in [
         (SseIntegerOp::AddBytes, &[0xfc][..]),
+        (SseIntegerOp::AddBytesUnsignedSaturating, &[0xdc]),
+        (SseIntegerOp::SubBytesUnsignedSaturating, &[0xd8]),
+        (SseIntegerOp::AddWordsSignedSaturating, &[0xed]),
+        (SseIntegerOp::SubWordsSignedSaturating, &[0xe9]),
         (SseIntegerOp::UnpackLowQuadwords, &[0x6c]),
         (SseIntegerOp::SubBytes, &[0xf8]),
         (SseIntegerOp::AddWords, &[0xfd]),

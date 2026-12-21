@@ -14,6 +14,26 @@ const HOSTED: [TargetProfile; 3] = [
     TargetProfile::WindowsX64,
 ];
 
+fn set_fixed_end(
+    function: &mut SelectedFunction,
+    end: u64,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+) {
+    let compare = &mut function.blocks[0].instructions[0];
+    *compare = build_inst(
+        compare.id,
+        Kind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(end.into()),
+        },
+        constraints.keys.compare_i64_immediate,
+        &[compare.operands[0].virtual_register],
+        catalog,
+        compare.provenance.clone(),
+    )
+    .unwrap();
+}
+
 fn select_map(
     profile: TargetProfile,
     feature: X86TargetFeature,
@@ -27,18 +47,7 @@ fn select_map(
         set_uniform_operand(&mut function, side, VirtualRegisterId(3));
     }
     if let Some(end) = fixed_end {
-        let compare = &mut function.blocks[0].instructions[0];
-        *compare = build_inst(
-            compare.id,
-            Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(end.into()),
-            },
-            constraints.keys.compare_i64_immediate,
-            &[compare.operands[0].virtual_register],
-            &catalog,
-            compare.provenance.clone(),
-        )
-        .unwrap();
+        set_fixed_end(&mut function, end, &constraints, &catalog);
     }
     let scalar_body = function.blocks[1].clone();
     let original_header = function.blocks[0].clone();
@@ -169,33 +178,32 @@ fn check_transfers(
     assert_eq!(transfers, [vectors; 3]);
 }
 
-#[test]
-fn zmm_saturation_matches_scalar_carrier_and_clamp_scratch() {
+fn saturating_map(
+    fixture: TestLoopKind,
+    scalar: Kind,
+    feature: X86TargetFeature,
+    fixed_end: Option<u64>,
+    uniform_left: bool,
+) -> SelectedFunction {
     use super::super::tests::stored_operation;
-    use selected_instructions::{SaturatingCarrier, instructions::IntegerBinary512 as Binary};
-    for (fixture, carrier, expected) in [
-        (
-            TestLoopKind::U8Add,
-            SaturatingCarrier::U8,
-            Some(Binary::AddUnsignedByteSaturating),
-        ),
-        (
-            TestLoopKind::I16Add,
-            SaturatingCarrier::I16,
-            Some(Binary::AddSignedWordSaturating),
-        ),
-        (TestLoopKind::I16Add, SaturatingCarrier::U8, None),
-        (TestLoopKind::I16Add, SaturatingCarrier::U16, None),
-    ] {
-        let profile = TargetProfile::WindowsX64;
-        let (mut function, structural, constraints, catalog) =
-            build_loop_fixture(profile.native_target(), fixture);
-        let original = stored_operation(&mut function).clone();
-        let mut registers: Vec<_> = original
-            .operands
-            .iter()
-            .map(|operand| operand.virtual_register)
-            .collect();
+    let profile = TargetProfile::WindowsX64;
+    let (mut function, structural, constraints, catalog) =
+        build_loop_fixture(profile.native_target(), fixture);
+    if uniform_left {
+        set_uniform_operand(&mut function, 0, VirtualRegisterId(3));
+    }
+    let original = stored_operation(&mut function).clone();
+    let mut registers: Vec<_> = original
+        .operands
+        .iter()
+        .map(|operand| operand.virtual_register)
+        .collect();
+    // Unsigned subtraction uses the three-operand scalar form. The other
+    // carriers need an extra temporary for the clamping sequence.
+    let keys = &constraints.keys;
+    let key = if matches!(scalar, Kind::SaturatingSubtract { carrier } if !carrier.is_signed()) {
+        keys.saturating_subtract_unsigned
+    } else {
         let scalar_type = function.virtual_register(registers[2]).unwrap().scalar_type;
         let scratch = push_vreg(
             &mut function,
@@ -206,38 +214,158 @@ fn zmm_saturation_matches_scalar_carrier_and_clamp_scratch() {
         )
         .unwrap();
         registers.push(scratch);
-        *stored_operation(&mut function) = build_inst(
-            original.id,
-            Kind::SaturatingAdd { carrier },
-            constraints.keys.saturating_add_clamped,
-            &registers,
-            &catalog,
-            original.provenance,
-        )
-        .unwrap();
-        vectorize_scalar_loops(
-            &mut function,
-            Some(&structural),
-            LoopPass::Selection {
-                allow_vector128_copy: true,
-                isa: LoopIsa::for_target(
-                    Some(profile),
-                    X86FeatureSet::from_feature(X86TargetFeature::Avx512bw),
-                ),
-            },
-            profile.native_target(),
-            &constraints,
-            &catalog,
-        )
-        .unwrap();
-        let selected = function.instructions().find_map(|instruction| {
-            if let Kind::PackedIntegerBinary512 { operation } = instruction.kind {
-                Some(operation)
-            } else {
-                None
+        if matches!(scalar, Kind::SaturatingAdd { .. }) {
+            keys.saturating_add_clamped
+        } else {
+            keys.saturating_subtract_clamped
+        }
+    };
+    *stored_operation(&mut function) = build_inst(
+        original.id,
+        scalar,
+        key,
+        &registers,
+        &catalog,
+        original.provenance,
+    )
+    .unwrap();
+    if let Some(end) = fixed_end {
+        set_fixed_end(&mut function, end, &constraints, &catalog);
+    }
+    let scalar_body = function.blocks[1].clone();
+    vectorize_scalar_loops(
+        &mut function,
+        Some(&structural),
+        LoopPass::Selection {
+            allow_vector128_copy: true,
+            isa: LoopIsa::for_target(Some(profile), X86FeatureSet::from_feature(feature)),
+        },
+        profile.native_target(),
+        &constraints,
+        &catalog,
+    )
+    .unwrap();
+    assert_eq!(function.blocks[1], scalar_body);
+    verify_selected_function_invariants_with_scratch(
+        &function,
+        &mut SelectedInvariantScratch::new(),
+    )
+    .unwrap();
+    function
+}
+
+#[test]
+fn saturating_maps_choose_the_widest_legal_complete_vector() {
+    use X86TargetFeature::{Avx2, Avx512bw, Avx512f, Sse2};
+    use selected_instructions::{SaturatingCarrier, instructions::IntegerBinary512 as Binary};
+    for (fixture, carrier, lanes, subtract, operation, ymm, wide) in [
+        (
+            TestLoopKind::U8Add,
+            SaturatingCarrier::U8,
+            16u64,
+            false,
+            SseIntegerOp::AddBytesUnsignedSaturating,
+            Kind::PackedSaturatingAddU8x32Reg,
+            Binary::AddUnsignedByteSaturating,
+        ),
+        (
+            TestLoopKind::U8Add,
+            SaturatingCarrier::U8,
+            16u64,
+            true,
+            SseIntegerOp::SubBytesUnsignedSaturating,
+            Kind::PackedSaturatingSubU8x32Reg,
+            Binary::SubUnsignedByteSaturating,
+        ),
+        (
+            TestLoopKind::I16Add,
+            SaturatingCarrier::I16,
+            8u64,
+            false,
+            SseIntegerOp::AddWordsSignedSaturating,
+            Kind::PackedSaturatingAddI16x16Reg,
+            Binary::AddSignedWordSaturating,
+        ),
+        (
+            TestLoopKind::I16Add,
+            SaturatingCarrier::I16,
+            8u64,
+            true,
+            SseIntegerOp::SubWordsSignedSaturating,
+            Kind::PackedSaturatingSubI16x16Reg,
+            Binary::SubSignedWordSaturating,
+        ),
+    ] {
+        let scalar = if subtract {
+            Kind::SaturatingSubtract { carrier }
+        } else {
+            Kind::SaturatingAdd { carrier }
+        };
+        let xmm = Kind::PackedSseBinary128Reg { operation };
+        let zmm = Kind::PackedIntegerBinary512 { operation: wide };
+        for (feature, end, expected) in [
+            (Sse2, None, Some(xmm)),
+            (Avx2, None, Some(ymm)),
+            (Avx2, Some(2 * lanes - 1), Some(xmm)),
+            (Avx512f, None, Some(ymm)),
+            (Avx512bw, None, Some(zmm)),
+            (Avx512bw, Some(4 * lanes), Some(zmm)),
+            (Avx512bw, Some(4 * lanes - 1), Some(ymm)),
+            (Avx512bw, Some(2 * lanes), Some(ymm)),
+            (Avx512bw, Some(2 * lanes - 1), Some(xmm)),
+            (Avx512bw, Some(lanes), Some(xmm)),
+            (Avx512bw, Some(lanes - 1), None),
+        ] {
+            let function = saturating_map(fixture, scalar, feature, end, false);
+            for kind in [xmm, ymm, zmm] {
+                assert_eq!(
+                    function
+                        .instructions()
+                        .any(|instruction| instruction.kind == kind),
+                    expected == Some(kind),
+                    "{scalar:?} {feature:?} {end:?} {kind:?}"
+                );
             }
-        });
-        assert_eq!(selected, expected);
+        }
+        if subtract {
+            let function = saturating_map(fixture, scalar, Sse2, None, true);
+            let broadcast = function
+                .instructions()
+                .find(|instruction| matches!(instruction.kind, Kind::PackedBroadcastGpr { .. }))
+                .unwrap()
+                .operands[1]
+                .virtual_register;
+            let difference = function
+                .instructions()
+                .find(|instruction| instruction.kind == xmm)
+                .unwrap();
+            let left = difference.operands[0].virtual_register;
+            assert!(function.instructions().any(|instruction| {
+                instruction.kind == Kind::PackedCopy128Reg
+                    && instruction.operands[0].virtual_register == broadcast
+                    && instruction.operands[1].virtual_register == left
+            }));
+        }
+    }
+}
+
+#[test]
+fn saturating_maps_reject_wrong_width_or_unsigned_word_carriers() {
+    use selected_instructions::SaturatingCarrier;
+    for carrier in [SaturatingCarrier::U8, SaturatingCarrier::U16] {
+        let function = saturating_map(
+            TestLoopKind::I16Add,
+            Kind::SaturatingAdd { carrier },
+            X86TargetFeature::Avx512bw,
+            None,
+            false,
+        );
+        assert!(
+            function
+                .memory_accesses
+                .iter()
+                .all(|access| access.byte_count < 16)
+        );
     }
 }
 

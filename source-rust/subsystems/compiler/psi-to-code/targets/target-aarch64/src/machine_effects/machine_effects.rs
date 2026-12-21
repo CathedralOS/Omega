@@ -2192,6 +2192,8 @@ fn encoded_effects(
         | S::PackedSubU8x32Reg
         | S::PackedSaturatingAddU8x32Reg
         | S::PackedSaturatingSubU8x32Reg
+        | S::PackedSaturatingAddI16x16Reg
+        | S::PackedSaturatingSubI16x16Reg
         | S::PackedXorU8x32Reg
         | S::PackedAndU8x32Reg
         | S::PackedOrU8x32Reg

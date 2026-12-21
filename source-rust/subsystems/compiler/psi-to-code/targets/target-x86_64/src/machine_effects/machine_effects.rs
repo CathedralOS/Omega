@@ -720,6 +720,8 @@ fn encoded_effects(
         | Semantic::PackedSubU8x32Reg
         | Semantic::PackedSaturatingAddU8x32Reg
         | Semantic::PackedSaturatingSubU8x32Reg
+        | Semantic::PackedSaturatingAddI16x16Reg
+        | Semantic::PackedSaturatingSubI16x16Reg
         | Semantic::PackedXorU8x32Reg
         | Semantic::PackedAndU8x32Reg
         | Semantic::PackedOrU8x32Reg
@@ -1192,6 +1194,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedSubU8x32Reg
         | Semantic::PackedSaturatingAddU8x32Reg
         | Semantic::PackedSaturatingSubU8x32Reg
+        | Semantic::PackedSaturatingAddI16x16Reg
+        | Semantic::PackedSaturatingSubI16x16Reg
         | Semantic::PackedXorU8x32Reg
         | Semantic::PackedAndU8x32Reg
         | Semantic::PackedOrU8x32Reg
