@@ -9,6 +9,10 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 const ALPHA_MEMSIZE: u64 = 137438953472u64;
 const ALPHA_TAPE_MAX: u64 = 16777212u64;
 const ALPHA_PAGE_SIZE: u64 = 65536u64;
+// A zeroed u32 per virtual page stores the physical slot plus one.
+// The 128 GiB address space needs an 8 MiB directory. The page data
+// itself grows only when a write first touches a page.
+const ALPHA_PAGE_COUNT: u64 = ALPHA_MEMSIZE / ALPHA_PAGE_SIZE;
 const ALPHA_INITIAL_SP: u64 = 268435456u64;
 
 public data AlphaObserveOutcome [linear] {
@@ -29,7 +33,7 @@ public machine release_alpha_outcome(
 }
 
 data SparseMemory [linear] {
-    page_ids: |byte_buffer|::ByteBuffer;
+    directory: |byte_buffer|::ByteBuffer;
     page_data: |byte_buffer|::ByteBuffer;
     page_count: u64;
 }
@@ -50,19 +54,19 @@ machine sparse_open(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    transition |byte_buffer|::buffer_open(ALPHA_PAGE_COUNT * 4u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> {
             crash Trap;
         },
-        |byte_buffer|::BufferOpenOutcome::Ok { buffer as page_ids } -> {
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as directory } -> {
             transition |byte_buffer|::buffer_open(ALPHA_PAGE_SIZE * 4u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> {
-                    |byte_buffer|::buffer_close(move page_ids);
+                    |byte_buffer|::buffer_close(move directory);
                     crash Trap;
                 },
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as page_data } ->
                     SparseMemory {
-                        page_ids: move page_ids,
+                        directory: move directory,
                         page_data: move page_data,
                         page_count: 0u64
                     }
@@ -77,9 +81,9 @@ machine sparse_close(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let SparseMemory { page_ids, page_data, page_count as _ } = move mem;
+    let SparseMemory { directory, page_data, page_count as _ } = move mem;
     |byte_buffer|::buffer_close(move page_data);
-    |byte_buffer|::buffer_close(move page_ids);
+    |byte_buffer|::buffer_close(move directory);
 }
 
 machine find_page(
@@ -87,31 +91,15 @@ machine find_page(
     page_id: u64
 ) -> PageLookup
     reaches none {
-    let ids_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@mem.page_ids.run);
-    let ids_len: u64 = |byte_buffer|::min_u64(mem.page_ids.length, ids_raw.length);
-    scan(@ids_raw[0..ids_len], mem.page_count, page_id, 0u64)
-
-    machine scan(
-        ids: @[u8],
-        count: u64,
-        target: u64,
-        index: u64
-    ) -> PageLookup
-        requires index <= count
-        terminates by count - index
-        reaches none {
-        transition index >= count {
-            true -> PageLookup { found: false, slot: 0u64 },
-            false -> {
-                let offset: u64 = index *| 8u64;
-                match ids.length >= 8u64 && offset <= ids.length - 8u64 {
-                    false -> PageLookup { found: false, slot: 0u64 },
-                    true ->
-                        match |byte_buffer|::read_u64_le(ids, offset) == target {
-                            true -> PageLookup { found: true, slot: index },
-                            false -> scan(ids, count, target, index + 1u64)
-                        }
-                }
+    let entries: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@mem.directory.run);
+    let offset: u64 = page_id *| 4u64;
+    transition entries.length >= 4u64 && offset <= entries.length - 4u64 {
+        false -> PageLookup { found: false, slot: 0u64 },
+        true -> {
+            let encoded: u64 = |byte_buffer|::read_u32_le(entries, offset) as u64;
+            match encoded > 0u64 && encoded <= mem.page_count {
+                true -> PageLookup { found: true, slot: encoded - 1u64 },
+                false -> PageLookup { found: false, slot: 0u64 }
             }
         }
     }
@@ -127,44 +115,49 @@ machine ensure_page(
     let hit: PageLookup = find_page(@mem, page_id);
     transition hit.found {
         true -> PageEnsureOutcome { ok: true, slot: hit.slot, mem: move mem },
-        false -> {
-            let SparseMemory { page_ids, page_data, page_count } = move mem;
-            match |byte_buffer|::buffer_push_u64_le(move page_ids, page_id) {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_ids } ->
-                    PageEnsureOutcome {
-                        ok: false,
-                        slot: 0u64,
-                        mem: SparseMemory {
-                            page_ids: move kept_ids,
-                            page_data: move page_data,
-                            page_count: page_count
-                        }
-                    },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_ids } ->
+        false ->
+            match page_id < ALPHA_PAGE_COUNT && mem.page_count < ALPHA_PAGE_COUNT {
+                false -> PageEnsureOutcome { ok: false, slot: 0u64, mem: move mem },
+                true -> {
+                    let SparseMemory { directory, page_data, page_count } = move mem;
                     match |byte_buffer|::buffer_push_repeat(move page_data, 0u8, ALPHA_PAGE_SIZE) {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_data } ->
                             PageEnsureOutcome {
                                 ok: false,
                                 slot: 0u64,
                                 mem: SparseMemory {
-                                    page_ids: move next_ids,
+                                    directory: move directory,
                                     page_data: move kept_data,
                                     page_count: page_count
                                 }
                             },
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_data } ->
-                            PageEnsureOutcome {
-                                ok: true,
-                                slot: page_count,
-                                mem: SparseMemory {
-                                    page_ids: move next_ids,
-                                    page_data: move next_data,
-                                    page_count: page_count +| 1u64
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_data } -> {
+                            mutable next: SparseMemory = SparseMemory {
+                                directory: move directory,
+                                page_data: move next_data,
+                                page_count: page_count
+                            };
+                            let entries: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable next.directory.run);
+                            let offset: u64 = page_id *| 4u64;
+                            match offset <= entries.length && 4u64 <= entries.length - offset {
+                                false -> PageEnsureOutcome { ok: false, slot: 0u64, mem: move next },
+                                true -> {
+                                    let encoded: u64 = page_count + 1u64;
+                                    let bytes: [u8; 4] = [
+                                        (encoded & 255u64) as u8,
+                                        ((encoded >> 8u64) & 255u64) as u8,
+                                        ((encoded >> 16u64) & 255u64) as u8,
+                                        ((encoded >> 24u64) & 255u64) as u8
+                                    ];
+                                    |byte_buffer|::copy_bytes(entries, offset, @bytes[..]);
+                                    next.page_count = encoded;
+                                    PageEnsureOutcome { ok: true, slot: page_count, mem: move next }
                                 }
                             }
+                        }
                     }
+                }
             }
-        }
     }
 }
 
@@ -198,28 +191,38 @@ machine write_byte_mem(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let page_id: u64 = address / ALPHA_PAGE_SIZE;
+    let bytes: [u8; 1] = [byte_value];
+    write_pages(move mem, address, @bytes[..], 0u64)
+}
+
+machine read_u64_mem(
+    mem: @SparseMemory,
+    address: u64
+) -> u64
+    reaches none {
     let offset: u64 = address % ALPHA_PAGE_SIZE;
-    let ensured: PageEnsureOutcome = ensure_page(move mem, page_id);
-    let PageEnsureOutcome { ok, slot, mem as next_mem } = move ensured;
-    transition ok {
-        false -> PageEnsureOutcome { ok: false, slot: 0u64, mem: move next_mem },
+    transition offset <= ALPHA_PAGE_SIZE - 8u64 {
+        false -> read_split_word(mem, address),
         true -> {
-            mutable mut_mem: SparseMemory = move next_mem;
-            let data_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable mut_mem.page_data.run);
-            let byte_pos: u64 = (slot *| ALPHA_PAGE_SIZE) +| offset;
-            match byte_pos < mut_mem.page_data.length && byte_pos < data_slice.length {
-                false -> PageEnsureOutcome { ok: false, slot: 0u64, mem: move mut_mem },
+            let hit: PageLookup = find_page(mem, address / ALPHA_PAGE_SIZE);
+            match hit.found {
+                false -> 0u64,
                 true -> {
-                    data_slice[byte_pos] = byte_value;
-                    PageEnsureOutcome { ok: true, slot: slot, mem: move mut_mem }
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@mem.page_data.run);
+                    let length: u64 = |byte_buffer|::min_u64(mem.page_data.length, raw.length);
+                    let pos: u64 = (hit.slot *| ALPHA_PAGE_SIZE) +| offset;
+                    match length >= 8u64 && pos <= length - 8u64 && raw.length >= 8u64 && pos <= raw.length - 8u64 {
+                        true -> |byte_buffer|::read_u64_le(raw, pos),
+                        false -> 0u64
+                    }
                 }
             }
         }
     }
 }
 
-machine read_u64_mem(
+// Adjacent virtual pages can have unrelated slots. Either can be absent.
+machine read_split_word(
     mem: @SparseMemory,
     address: u64
 ) -> u64
@@ -243,51 +246,40 @@ machine write_u64_mem(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    write_step(move mem, address, value, 0u64)
-
-    machine write_step(
-        mem: SparseMemory,
-        address: u64,
-        value: u64,
-        byte_index: u64
-    ) -> PageEnsureOutcome
-        requires byte_index <= 8u64
-        terminates by 8u64 - byte_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition byte_index >= 8u64 {
-            true -> PageEnsureOutcome { ok: true, slot: 0u64, mem: move mem },
-            false -> {
-                let byte_val: u8 = ((value >>(byte_index * 8u64)) & 255u64) as u8;
-                let res: PageEnsureOutcome = write_byte_mem(move mem, address +| byte_index, byte_val);
-                let PageEnsureOutcome { ok, slot as _, mem as next_mem } = move res;
-                match ok {
-                    false -> PageEnsureOutcome { ok: false, slot: 0u64, mem: move next_mem },
-                    true -> write_step(move next_mem, address, value, byte_index + 1u64)
-                }
-            }
-        }
-    }
+    let bytes: [u8; 8] = [
+        (value & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 56u64) & 255u64) as u8
+    ];
+    write_pages(move mem, address, @bytes[..], 0u64)
 }
 
-machine load_tape_bytes(
+// Tape loading and stores allocate the same zero-filled pages. Copy only
+// as far as the current page boundary before looking up the next slot.
+machine write_pages(
     mem: SparseMemory,
-    tape: @[u8],
+    base: u64,
+    bytes: @[u8],
     cursor: u64
 ) -> PageEnsureOutcome
-    requires cursor <= tape.length
-    terminates by tape.length - cursor
+    requires cursor <= bytes.length
+    terminates by bytes.length - cursor
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition cursor >= tape.length {
+    transition cursor >= bytes.length {
         true -> PageEnsureOutcome { ok: true, slot: 0u64, mem: move mem },
         false -> {
-            let page_id: u64 = cursor / ALPHA_PAGE_SIZE;
-            let offset: u64 = cursor % ALPHA_PAGE_SIZE;
+            let address: u64 = base +| cursor;
+            let page_id: u64 = address / ALPHA_PAGE_SIZE;
+            let offset: u64 = address % ALPHA_PAGE_SIZE;
             let avail: u64 = ALPHA_PAGE_SIZE - offset;
-            let take: u64 = |byte_buffer|::min_u64(tape.length - cursor, avail);
+            let take: u64 = |byte_buffer|::min_u64(bytes.length - cursor, avail);
             let ensured: PageEnsureOutcome = ensure_page(move mem, page_id);
             let PageEnsureOutcome { ok, slot, mem as next_mem } = move ensured;
             match ok {
@@ -300,8 +292,8 @@ machine load_tape_bytes(
                             && take <= data_slice.length - dest_pos {
                         false -> PageEnsureOutcome { ok: false, slot: 0u64, mem: move mut_mem },
                         true -> {
-                            |byte_buffer|::copy_bytes(data_slice, dest_pos, @tape[cursor..cursor + take]);
-                            load_tape_bytes(move mut_mem, tape, cursor + take)
+                            |byte_buffer|::copy_bytes(data_slice, dest_pos, @bytes[cursor..cursor + take]);
+                            write_pages(move mut_mem, base, bytes, cursor + take)
                         }
                     }
                 }
@@ -370,7 +362,7 @@ public machine observe_alpha_tape(
                     },
                 false -> {
                     let mem: SparseMemory = sparse_open();
-                    let loaded: PageEnsureOutcome = load_tape_bytes(move mem, tape, 0u64);
+                    let loaded: PageEnsureOutcome = write_pages(move mem, 0u64, tape, 0u64);
                     let PageEnsureOutcome { ok as load_ok, slot as _, mem as ready_mem } = move loaded;
                     match load_ok {
                         false -> {
