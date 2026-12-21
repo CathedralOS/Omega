@@ -789,6 +789,7 @@ machine selected_import(
 // Keep declarations and bodies outside the canonical publisher's coverage
 // out of executable applications, even if an earlier stage can parse them.
 machine direct_application(
+    entry_name: u32,
     entries: @[|tests|::Entry],
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
@@ -816,21 +817,48 @@ machine direct_application(
                 |parser|::Root::Use { index as ordinal } -> selected_import(roots, @workspace.resolved, ordinal),
                 |parser|::Root::Trait { .. } -> true,
                 |parser|::Root::Conformance { declaration } -> supported_conformance(roots, workspace, index as u32, declaration),
-                |parser|::Root::Machine { declaration } ->
-                    supported_machine(roots, declaration) || specialized_machine(roots, workspace, index as u32, declaration) || borrowed_result(
-                        roots,
-                        workspace,
-                        index as u32,
-                        declaration
-                    ) || (index < entries.length && entries[index].root == index && entries[index].machine_id != 0 && entries[index].requirement != 0
-                        && supported_shape(roots, declaration, 0, 0)),
+                |parser|::Root::Machine { declaration } -> supported_root_machine(roots, workspace, declaration, index as u32, entry_name, entries),
                 _ -> false
             };
             transition supported {
-                true -> direct_application(entries, roots, workspace, index + 1),
+                true -> direct_application(entry_name, entries, roots, workspace, index + 1),
                 false -> false
             }
         }
+    }
+}
+
+// Test publication supplies discovery results for the whole page.
+// Ordinary application publication only needs to check that a satisfier
+// is a separate, lowered declaration. It cannot choose one as its entry.
+machine supported_root_machine(
+    roots: @|parser|::ParsedRootItems,
+    workspace: @Stage06Workspace,
+    declaration: |machine_decl|::Machine,
+    index: u32,
+    entry_name: u32,
+    entries: @[|tests|::Entry]
+) -> bool8 {
+    let slot: u64 = index as u64;
+    transition {
+        declaration.satisfies_clause.arena_index == 0 ->
+            supported_machine(roots, declaration) || specialized_machine(roots, workspace, index, declaration) || borrowed_result(
+                roots,
+                workspace,
+                index,
+                declaration
+            ),
+        entries.length != 0 ->
+            slot < entries.length && entries[slot].root == slot && entries[slot].machine_id != 0 && entries[slot].requirement != 0 && supported_shape(
+                roots,
+                declaration,
+                0,
+                0,
+                entries[slot].direct
+            ),
+        _ ->
+            |tests|::application_sibling(roots, @workspace.resolved, @workspace.typed, @workspace.prepared, @workspace.lowered, declaration, index, entry_name)
+                && supported_shape(roots, declaration, 0, 0, true)
     }
 }
 
@@ -864,7 +892,7 @@ machine specialized_machine(
     declaration: |machine_decl|::Machine
 ) -> bool8 {
     let arity: u32 = declaration.generics.type_parameters.count;
-    transition arity > 0 && declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, arity, 0) {
+    transition arity > 0 && declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, arity, 0, false) {
         false -> false,
         true -> {
             let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
@@ -1148,7 +1176,7 @@ machine supported_machine(
     roots: @|parser|::ParsedRootItems,
     declaration: |machine_decl|::Machine
 ) -> bool8 {
-    declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, 0, 0)
+    declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, 0, 0, false)
 }
 
 // Stage 06 checks each return against the parameters named by the
@@ -1161,7 +1189,7 @@ machine borrowed_result(
 ) -> bool8 {
     let lifetimes: u32 = declaration.generics.lifetime_parameters.count;
     transition {
-        lifetimes == 0 || declaration.satisfies_clause.arena_index != 0 || !supported_shape(roots, declaration, 0, lifetimes) -> false,
+        lifetimes == 0 || declaration.satisfies_clause.arena_index != 0 || !supported_shape(roots, declaration, 0, lifetimes, false) -> false,
         _ -> {
             let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
             let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
@@ -1222,20 +1250,25 @@ machine supported_shape(
     roots: @|parser|::ParsedRootItems,
     declaration: |machine_decl|::Machine,
     static_arity: u32,
-    lifetime_arity: u32
+    lifetime_arity: u32,
+    proven: bool8
 ) -> bool8 {
     let children: |rel|::PageHandleSpan = declaration.nested_machines;
     let first: u64 = children.start.arena_index as u64;
     let used: u64 = roots.tables.nested_machines.used as u64;
     let valid_children: bool8 = children.count == 0 || (first > 0 && first <= used && children.count as u64 <= used - first + 1 && children.start.generation == declaration.path.start.generation);
     valid_children && !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
-        && supported_clauses(@roots.clauses, declaration.clauses.start.arena_index as u64, declaration.clauses.count as u64, declaration.parameters.count > 0)
-        && declaration.generics.type_parameters.count == static_arity && declaration.generics.lifetime_parameters.count == lifetime_arity
+        && supported_clauses(
+        @roots.clauses,
+        declaration.clauses.start.arena_index as u64,
+        declaration.clauses.count as u64,
+        proven || declaration.parameters.count > 0
+    ) && declaration.generics.type_parameters.count == static_arity && declaration.generics.lifetime_parameters.count == lifetime_arity
 }
 
 // Unguarded crash clauses (both `crashes?` and `crashes`), operational
 // ceilings, and helper contracts checked by Stage 06 are admitted.
-// Parameterless entry machines still cannot carry `requires` clauses.
+// A parameterless satisfier needs a direct proof before it can carry requires.
 machine supported_clauses(
     page: @|machine_decl|::ClausePage,
     first: u64,
@@ -2161,7 +2194,7 @@ public machine publish_checked_cli_application(
                 row.param_count != 1 || parameter >= workspace.lowered.locals.length || parameter >= (workspace.lowered.local_count as u64) ->
                     ApplicationPublication { .. },
                 !|views|::shared_byte_list(@workspace.typed.pool, workspace.lowered.locals[parameter].type_id) -> ApplicationPublication { .. },
-                !direct_application(@entries[..], @workspace.parsed.roots, workspace, 0) -> ApplicationPublication { .. },
+                !direct_application(name_id, @entries[..], @workspace.parsed.roots, workspace, 0) -> ApplicationPublication { .. },
                 _ -> {
                     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
                     let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
@@ -2267,7 +2300,8 @@ machine publish_direct(
 ) -> ApplicationPublication
     crashes? Trap {
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
-    transition entry_name.length > 0 && target != 0 && direct_application(entries, @workspace.parsed.roots, workspace, 0) {
+    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
+    transition entry_name.length > 0 && target != 0 && direct_application(name_id, entries, @workspace.parsed.roots, workspace, 0) {
         true -> {
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_for_entry(
                 @workspace.resolved,
