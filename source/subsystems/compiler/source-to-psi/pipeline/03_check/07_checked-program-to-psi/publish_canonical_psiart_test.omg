@@ -635,7 +635,7 @@ machine check_destination(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_boolean_scalar_publication_preserves_exact_byte_width()
+public machine test_boolean_scalar_publication_preserves_supported_widths()
     satisfies PublishCanonicalPsiartTests::scalar_views
     crashes? Trap {
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -646,12 +646,25 @@ public machine test_boolean_scalar_publication_preserves_exact_byte_width()
     require_ok(|scalar_body|::is_boolean(|storage_types|::scalar_type_for_type_id(@typed, byte)));
     require_ok(|storage_types|::scalar_referent(@typed, byte));
     require_ok(|storage_types|::scalar_field(@typed, byte));
-    refuse(@mutable typed, 1);
-    refuse(@mutable typed, 7);
-    refuse(@mutable typed, 9);
-    refuse(@mutable typed, 24);
+    accept(@mutable typed, 1);
+    accept(@mutable typed, 7);
+    accept(@mutable typed, 9);
+    accept(@mutable typed, 24);
+    accept(@mutable typed, 4096);
+    refuse(@mutable typed, 4097);
     refuse(@mutable typed, 4294967304u64);
     refuse(@mutable typed, 18446744073709551615u64);
+
+    machine accept(
+        table: @mutable |typed_table|::TypedSyntaxSideTable,
+        width: u64
+    )
+        crashes? Trap {
+        let id: u32 = |typed_table|::intern_boolean(@mutable table.pool, width);
+        let scalar: |scalar_body|::ScalarType = |storage_types|::scalar_type_for_type_id(table, id);
+        require_ok(|scalar_body|::is_boolean(scalar) && (scalar.width as u64) == width);
+        require_ok(|storage_types|::scalar_referent(table, id) && |storage_types|::scalar_field(table, id));
+    }
 
     machine refuse(
         table: @mutable |typed_table|::TypedSyntaxSideTable,
@@ -665,6 +678,98 @@ public machine test_boolean_scalar_publication_preserves_exact_byte_width()
         require_ok(!|storage_types|::scalar_referent(table, id));
         require_ok(!|storage_types|::scalar_field(table, id));
     }
+}
+
+public machine test_inequality_keeps_the_declared_result_width()
+    satisfies PublishCanonicalPsiartTests::scalar_views
+    crashes? Trap {
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let result: u32 = |typed_table|::intern_boolean(@mutable typed.pool, 24);
+    program.machines[0].return_type = result;
+    program.insts[2].op = |lowered_ir|::OP_NE;
+    program.insts[2].type_id = result;
+    program.insts[2].imm_u64 = 0;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(@mutable bufs, published);
+    let carrier: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(24);
+    require_ok(bufs.workspace.input.op_count == 4);
+    require_ok(bufs.workspace.input.ops[2].kind == |scalar_body|::INTEGER_EQUAL && |scalar_body|::same_type(
+        bufs.workspace.input.ops[2].result.scalar_type,
+        |scalar_body|::boolean_type()
+    ));
+    require_ok(bufs.workspace.input.ops[3].kind == |scalar_body|::BOOLEAN_NOT && |scalar_body|::same_type(
+        bufs.workspace.input.ops[3].result.scalar_type,
+        carrier
+    ));
+    require_ok(|scalar_body|::same_type(bufs.workspace.val_types[2], carrier));
+}
+
+public machine test_logical_join_converts_only_operands_with_a_different_width()
+    satisfies PublishCanonicalPsiartTests::scalar_views
+    crashes? Trap {
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let bit: u32 = |typed_table|::intern_boolean(@mutable typed.pool, 1);
+    let byte: u32 = |typed_table|::intern_boolean(@mutable typed.pool, 8);
+    let wide: u32 = |typed_table|::intern_boolean(@mutable typed.pool, 24);
+    program.insts[0].op = |lowered_ir|::OP_CONST_BOOL;
+    program.insts[0].type_id = bit;
+    program.insts[0].imm_u64 = 1;
+    program.insts[1].op = |lowered_ir|::OP_CONST_BOOL;
+    program.insts[1].type_id = byte;
+    program.insts[1].imm_u64 = 0;
+    program.insts[2].op = |lowered_ir|::OP_LOG_AND;
+    program.insts[2].type_id = wide;
+    program.insts[2].imm_u64 = 0;
+    program.machines[0].return_type = wide;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let both: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(@mutable bufs, both);
+    require_ok(bufs.workspace.input.op_count == 6 && bufs.workspace.input.blocks.params[0].scalar_type.width == 24);
+    require_ok(bufs.workspace.input.args[0] == bufs.workspace.input.ops[5].result.id && bufs.workspace.input.args[1] == bufs.workspace.input.ops[3].result.id);
+    require_ok(bufs.workspace.input.ops[2].left == bufs.workspace.val_remap[0] && bufs.workspace.input.ops[4].left == bufs.workspace.val_remap[1]);
+    require_ok(bufs.workspace.val_types[0].width == 1 && bufs.workspace.val_types[2].width == 24);
+
+    program.insts[2].op = |lowered_ir|::OP_LOG_OR;
+    program.insts[2].type_id = byte;
+    program.machines[0].return_type = byte;
+    let one: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(@mutable bufs, one);
+    require_ok(bufs.workspace.input.op_count == 4 && bufs.workspace.input.args[0] == bufs.workspace.input.ops[3].result.id);
+    require_ok(bufs.workspace.input.args[1] == bufs.workspace.val_remap[1]);
 }
 
 public machine test_logical_edges_require_a_supported_boolean_width()
@@ -684,6 +789,13 @@ public machine test_logical_edges_require_a_supported_boolean_width()
     let failed: |block_state|::MachineBlockState = |scalar_operations|::emit_logical(@typed, op, 2, state, @mutable workspace);
     require_ok(failed.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
     require_ok(workspace.input.blocks.count == 0 && workspace.input.arg_count == 0 && workspace.val_remap[2] == 0);
+
+    op.type_id = |typed_table|::intern_boolean(@mutable typed.pool, 24);
+    workspace.input.op_count = |canonical_publish|::CANONICAL_MAX_OPS - 3;
+    let full: |block_state|::MachineBlockState = |scalar_operations|::emit_logical(@typed, op, 2, state, @mutable workspace);
+    require_ok(full.error_code == |canonical_stage07|::CANONICAL_PUB_CAPACITY);
+    require_ok(workspace.input.op_count == |canonical_publish|::CANONICAL_MAX_OPS - 3 && workspace.input.blocks.count == 0 && workspace.input.arg_count == 0);
+    workspace.input.op_count = 0;
 
     op.type_id = |typed_table|::intern_boolean(@mutable typed.pool, 8);
     let next: |block_state|::MachineBlockState = |scalar_operations|::emit_logical(@typed, op, 2, state, @mutable workspace);

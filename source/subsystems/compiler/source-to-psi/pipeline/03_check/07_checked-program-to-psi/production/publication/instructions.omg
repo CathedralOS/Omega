@@ -1024,80 +1024,14 @@ machine emit_block_ops(
                         }
                     }
                 },
-                |boolean_edges|::logical(opcode) -> {
-                    let next: |block_state|::MachineBlockState = |scalar_operations|::emit_logical(typed, instruction, inst_slot, state, workspace);
+                |boolean_edges|::logical(opcode) || opcode == |lowered_ir|::OP_NE -> {
+                    let next: |block_state|::MachineBlockState = match opcode == |lowered_ir|::OP_NE {
+                        true -> |scalar_operations|::emit_inequality(typed, instruction, inst_slot, state, workspace),
+                        false -> |scalar_operations|::emit_logical(typed, instruction, inst_slot, state, workspace)
+                    };
                     transition next.error_code == |publisher|::CANONICAL_PUB_OK {
                         false -> next,
                         true -> emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
-                    }
-                },
-                opcode == |lowered_ir|::OP_NE -> {
-                    let target_slot: u64 = workspace.input.op_count;
-                    transition target_slot >= |canonical_publish|::CANONICAL_MAX_OPS - 1u64 {
-                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-                        false -> {
-                            let left_value: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_a);
-                            let right_value: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
-                            let left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
-                            let right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
-                            let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
-                            let operands_bool: bool = |scalar_body|::is_boolean(left_type) && |scalar_body|::is_boolean(right_type);
-                            let operands_int: bool = |value_bindings|::is_local_integer(left_type) && |value_bindings|::is_local_integer(right_type);
-                            transition left_value == 0u64 || right_value == 0u64 || !|scalar_body|::is_boolean(result_scalar_type) || (!operands_bool
-                                    && !operands_int) {
-                                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-                                false -> {
-                                    let equal_kind: u8 = match operands_bool {
-                                        true -> |scalar_body|::BOOLEAN_EQUAL,
-                                        false -> |scalar_body|::INTEGER_EQUAL
-                                    };
-                                    let equal_op_id: u64 = state.next_op_id;
-                                    let equal_val_id: u64 = state.next_value_id;
-                                    let not_op_id: u64 = |block_state|::increment_u64_clamped(equal_op_id);
-                                    let not_val_id: u64 = |block_state|::increment_u64_clamped(equal_val_id);
-                                    let boolean_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
-                                    workspace.input.ops[target_slot] = |scalar_body|::ScalarOperation {
-                                        id: equal_op_id,
-                                        result: |scalar_body|::ScalarValue { id: equal_val_id, scalar_type: boolean_ty },
-                                        kind: equal_kind,
-                                        constant: 0u64,
-                                        left: left_value,
-                                        right: right_value,
-                                        ..
-                                    };
-                                    workspace.input.ops[target_slot + 1u64] = |scalar_body|::ScalarOperation {
-                                        id: not_op_id,
-                                        result: |scalar_body|::ScalarValue { id: not_val_id, scalar_type: boolean_ty },
-                                        kind: |scalar_body|::BOOLEAN_NOT,
-                                        constant: 0u64,
-                                        left: equal_val_id,
-                                        right: 0u64,
-                                        ..
-                                    };
-                                    workspace.input.op_count = target_slot + 2u64;
-                                    workspace.val_remap[inst_slot] = not_val_id;
-                                    workspace.val_types[inst_slot] = boolean_ty;
-                                    let next_state: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
-                                        state,
-                                        |block_state|::increment_u64_clamped(not_op_id),
-                                        |block_state|::increment_u64_clamped(not_val_id)
-                                    );
-                                    emit_block_ops(
-                                        resolved,
-                                        typed,
-                                        verdict,
-                                        program,
-                                        inst_base,
-                                        offset + 1u64,
-                                        inst_count,
-                                        local_start,
-                                        local_count,
-                                        next_state,
-                                        workspace
-                                    )
-                                }
-                            }
-                        }
                     }
                 },
                 _ -> {
