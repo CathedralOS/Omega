@@ -341,18 +341,26 @@ fn validate_zero_initializable_type_indexed(
 ) -> Result<(), &'static str> {
     fn visit_scalar(scalar: ScalarType) -> Result<(), &'static str> {
         match scalar {
-            ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => Ok(()),
+            ScalarType::Integer(integer) if integer.bits().is_some() => Ok(()),
+            ScalarType::Boolean | ScalarType::IeeeFloat(_) => Ok(()),
             _ => Err("zeroed-run element contains a non-zero-initializable scalar"),
         }
     }
     fn visit_field(
         type_index: &StructuralTypeIndex<'_>,
-        field_type: &StructuralFieldType,
+        field: &terminal_psi::StructuralFieldDeclaration,
         active: &mut IdSet<StructuralTypeId>,
         verified: &mut IdSet<StructuralTypeId>,
     ) -> Result<(), &'static str> {
-        match field_type {
-            StructuralFieldType::Scalar(scalar) | StructuralFieldType::Atomic(scalar) => {
+        if field.relevance.is_erased() {
+            return Err("zeroed-run element cannot synthesize erased fields from zero bytes");
+        }
+        match &field.field_type {
+            StructuralFieldType::Scalar(scalar) => visit_scalar(*scalar),
+            StructuralFieldType::Atomic(scalar) => {
+                if semantic_vocabulary::AtomicCellType::from_scalar(*scalar).is_none() {
+                    return Err("zeroed-run element contains an unsupported atomic field");
+                }
                 visit_scalar(*scalar)
             }
             StructuralFieldType::IeeeFloat(_) => Ok(()),
@@ -390,30 +398,33 @@ fn validate_zero_initializable_type_indexed(
         let outcome = match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => visit_scalar(*scalar),
             StructuralTypeShape::AtomicCell(cell)
-                if !matches!(cell, semantic_vocabulary::AtomicCellType::BoundedInteger(_)) =>
+                if cell.is_supported()
+                    && !matches!(cell, semantic_vocabulary::AtomicCellType::BoundedInteger(_)) =>
             {
                 visit_scalar(cell.scalar_type())
             }
             StructuralTypeShape::FixedArray { element, .. } => {
                 visit(type_index, *element, active, verified)
             }
+            StructuralTypeShape::Record {
+                storage:
+                    terminal_psi::StructuralRecordStorage::AccessView(_)
+                    | terminal_psi::StructuralRecordStorage::Accessor(_),
+                ..
+            } => Err("zeroed-run element cannot be an access view or accessor record"),
             StructuralTypeShape::Record { fields, .. } => fields
                 .iter()
-                .filter(|field| !field.relevance.is_erased())
-                .try_for_each(|field| visit_field(type_index, &field.field_type, active, verified)),
+                .try_for_each(|field| visit_field(type_index, field, active, verified)),
             StructuralTypeShape::Sum { cases, .. } => {
                 // Zeroed initialization writes all-zero bytes, so the zero-tag (first) variant
-                // must exist and every non-erased field of its payload must itself be zero-initializable.
+                // must exist and every field of its payload must itself be zero-initializable.
                 let first = cases
                     .first()
                     .ok_or("zeroed-run sum element has no initial zero-tag variant")?;
                 first
                     .fields
                     .iter()
-                    .filter(|field| !field.relevance.is_erased())
-                    .try_for_each(|field| {
-                        visit_field(type_index, &field.field_type, active, verified)
-                    })
+                    .try_for_each(|field| visit_field(type_index, field, active, verified))
             }
             _ => Err("zeroed-run element type cannot be zero-initialized"),
         };
@@ -628,5 +639,128 @@ mod tests {
 
         assert!(validate_zero_initializable_type(&types, callable_id).is_err());
         assert!(validate_zero_initializable_type(&types, callable_array_id).is_err());
+    }
+
+    #[test]
+    fn zero_initializable_rejects_access_views_erased_fields_unbounded_ints_and_unsupported_atomics()
+     {
+        use language_core::BindingRelevance;
+        use semantic_vocabulary::{
+            AtomicCellType, AuthoredRecordStorage, IntegerType, StructuralCaseId,
+        };
+        use terminal_psi::{
+            StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralRecordStorage,
+        };
+
+        let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let i128_type = IntegerType::new(IntegerSign::Signed, 128).unwrap();
+        let u32_scalar = ScalarType::Integer(u32_type);
+        let unbounded_scalar = ScalarType::Integer(IntegerType::unbounded(IntegerSign::Unsigned));
+        let f64_scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let geometry = AuthoredRecordStorage {
+            byte_size: 4,
+            byte_alignment: 4,
+        };
+        let field = |id: u64, relevance, field_type| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            inline_carrier: None,
+            relevance,
+            storage: None,
+            field_type,
+        };
+
+        let types = vec![
+            plain_type(
+                1,
+                StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Packed,
+                    fields: vec![field(
+                        1,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Atomic(u32_scalar),
+                    )],
+                },
+            ),
+            plain_type(
+                2,
+                StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::AccessView(geometry),
+                    fields: vec![field(
+                        2,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Scalar(u32_scalar),
+                    )],
+                },
+            ),
+            plain_type(
+                3,
+                StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Packed,
+                    fields: vec![field(
+                        3,
+                        BindingRelevance::Erased,
+                        StructuralFieldType::Scalar(u32_scalar),
+                    )],
+                },
+            ),
+            plain_type(
+                4,
+                StructuralTypeShape::Sum {
+                    cases: vec![StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(1),
+                        fields: vec![field(
+                            4,
+                            BindingRelevance::Erased,
+                            StructuralFieldType::Scalar(u32_scalar),
+                        )],
+                    }],
+                },
+            ),
+            plain_type(5, StructuralTypeShape::PrimitiveScalar(unbounded_scalar)),
+            plain_type(
+                6,
+                StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Packed,
+                    fields: vec![field(
+                        6,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Atomic(f64_scalar),
+                    )],
+                },
+            ),
+            plain_type(
+                7,
+                StructuralTypeShape::AtomicCell(AtomicCellType::Integer(i128_type)),
+            ),
+            plain_type(
+                8,
+                StructuralTypeShape::AtomicCell(AtomicCellType::Integer(u32_type)),
+            ),
+            plain_type(
+                9,
+                StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Accessor(geometry),
+                    fields: vec![field(
+                        9,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Scalar(u32_scalar),
+                    )],
+                },
+            ),
+        ];
+
+        let id = |raw| StructuralTypeId::new(raw).unwrap();
+        assert_eq!(validate_zero_initializable_type(&types, id(1)), Ok(()));
+        assert_eq!(validate_zero_initializable_type(&types, id(8)), Ok(()));
+        for bad in [2, 3, 4, 5, 6, 7, 9] {
+            assert!(
+                validate_zero_initializable_type(&types, id(bad)).is_err(),
+                "expected type {bad} to be rejected for zeroed-run initialization"
+            );
+        }
     }
 }
