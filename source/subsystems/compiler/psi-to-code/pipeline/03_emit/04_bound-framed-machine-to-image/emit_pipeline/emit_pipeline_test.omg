@@ -29,6 +29,7 @@ public data TestEmitWorkspace {
     text_bytes: [u8; 8192];
     functions: [|physical|::PhysicalStackFunction; 32];
     function_offsets: [u64; 32];
+    slot_calls: [|thk|::SlotCallSite; 257];
     call_patch_offsets: [u64; 32];
     calls: [|physical|::PhysicalStackCall; 32];
     nodes: [|demand|::VisitNode; 32];
@@ -99,6 +100,7 @@ machine emit_image_with_selections(
         @mutable workspace.state,
         @mutable workspace.functions[..],
         @mutable workspace.function_offsets[..],
+        @mutable workspace.slot_calls[..],
         @mutable workspace.call_patch_offsets[..],
         @mutable workspace.calls[..],
         @mutable workspace.nodes[..],
@@ -267,6 +269,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
             @mutable bufs.workspace.state,
             @mutable bufs.workspace.functions[..],
             @mutable bufs.workspace.function_offsets[..],
+            @mutable bufs.workspace.slot_calls[..],
             @mutable bufs.workspace.call_patch_offsets[..],
             @mutable bufs.workspace.calls[..],
             @mutable bufs.workspace.nodes[..],
@@ -348,21 +351,21 @@ public machine test_arm64_external_calls(
         call_arg_count: 3,
         ..
     };
-    let count: u64 = |arm64|::emit_external_call(@bufs.bound.external_imports, @mutable bytes[..], call, 0, state);
+    let count: u64 = |arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], call, 0, state);
     require_ok(count == 20 && read_le_u32_test(@bytes[..], 0) == 0xD2800808u32 && read_le_u32_test(@bytes[..], 16) == 0xD4000001u32);
     require_ok(state.slot_call_count == 0);
-    require_ok(|arm64|::emit_external_call(@bufs.bound.external_imports, @mutable bytes[..19], call, 0, state) == |text|::INVALID_OFFSET);
+    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..19], call, 0, state) == |text|::INVALID_OFFSET);
     call.call_arg_count = 7;
-    require_ok(|arm64|::emit_external_call(@bufs.bound.external_imports, @mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
+    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
     bufs.bound.external_imports.entries[0].is_process_exit = true;
     bufs.bound.external_imports.entries[0].param_count = 1;
     bufs.bound.external_imports.has_process_exit = true;
     call.call_arg_count = 1;
-    let exit: u64 = |arm64|::emit_external_call(@bufs.bound.external_imports, @mutable bytes[..], call, 0, state);
+    let exit: u64 = |arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], call, 0, state);
     require_ok(exit == 16 && read_le_u32_test(@bytes[..], 0) == 0x2A0003E0u32 && read_le_u32_test(@bytes[..], 4) == 0xD2800BC8u32);
     require_ok(read_le_u32_test(@bytes[..], 8) == 0xD4000001u32 && read_le_u32_test(@bytes[..], 12) == 0xD4200000u32);
     call.call_target_id = 1;
-    require_ok(|arm64|::emit_external_call(@bufs.bound.external_imports, @mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
+    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
     mutable site: [u8; 12] = |thk|::arm64_slot_call();
     require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..], 0, 0, 0x100000000u64) != |thk|::THUNK_OK);
     require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..11], 0, 0, 4096) != |thk|::THUNK_OK);
@@ -5654,6 +5657,7 @@ public machine test_jump_patch_crosses_text_page(
         @mutable bufs.workspace.state,
         @mutable bufs.workspace.functions[..],
         @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..],
         @mutable bufs.workspace.nodes[..],
@@ -6225,6 +6229,7 @@ public machine test_emit_pipeline_entrypoints(
         @mutable bufs.workspace.state,
         @mutable bufs.workspace.functions[..],
         @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..],
         @mutable bufs.workspace.nodes[..],
@@ -6488,6 +6493,7 @@ public machine test_emit_alpha_batched_relocatable_link(
         @mutable bufs.workspace.state,
         @mutable bufs.workspace.functions[..],
         @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..],
         @mutable bufs.workspace.nodes[..],
@@ -6537,6 +6543,7 @@ public machine test_emit_alpha_batched_relocatable_link(
         @mutable bufs.workspace.state,
         @mutable bufs.workspace.functions[..],
         @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..],
         @mutable bufs.workspace.nodes[..],
@@ -6660,6 +6667,7 @@ machine run_alpha_chain_batches(
     };
     seed_alpha_chain_batch(bound, first_index, batch_count, total_functions);
     let no_opts: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+    mutable no_slots: [|thk|::SlotCallSite; 0];
     let res: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
         text_store,
         bound,
@@ -6668,6 +6676,7 @@ machine run_alpha_chain_batches(
         workspace,
         functions,
         function_offsets,
+        @mutable no_slots[..],
         call_patch_offsets,
         calls,
         nodes,
@@ -7057,27 +7066,48 @@ public machine test_emit_windows_import_calls(
                 },
             false -> |bound_ir|::ScalarCallLayout { register_count: 8, registers: [0, 1, 2, 3, 4, 5, 6, 7], .. }
         };
-        state.bound.instruction_count = 2;
-        state.bound.blocks[0].instructions_len = 2;
-        let call: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
-            opcode: |machine_forms|::OP_CALL_EXTERNAL,
-            destination_preg: 0,
-            destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
-            ..
-        };
-        state.bound.instructions[0] = call;
-        state.bound.instructions[1] = call;
-        state.bound.instructions[1].call_target_id = 1;
+        // Two imports can be called arbitrarily often. Exhaust the caller's
+        // patch storage, then retry with exactly enough for all 257 calls.
+        fill_calls(@mutable state.bound.instructions[..258], 0);
+        state.bound.instruction_count = 258;
+        state.bound.blocks[0].instructions_len = 258;
         state.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
+        state.image_output[0] = 77;
+        let short: |emitter|::EmittedNativeImage = emit_image(@state.bound, profile, @mutable state.workspace, @mutable state.image_output[..]);
+        require_ok(!short.admitted && state.workspace.state.slot_call_count == 257 && state.image_output[0] == 77);
+        state.bound.instruction_count = 257;
+        state.bound.blocks[0].instructions_len = 257;
         let result_image: |emitter|::EmittedNativeImage = emit_image(@state.bound, profile, @mutable state.workspace, @mutable state.image_output[..]);
         require_ok(result_image.admitted && result_image.object_format == |target_profile_mod|::FMT_COFF);
-        require_ok(state.workspace.state.slot_call_count == 2 && result_image.image_byte_length <= state.image_output.length);
+        require_ok(state.workspace.state.slot_call_count == 257 && result_image.image_byte_length <= state.image_output.length);
         let image: @[u8] = @state.image_output[..result_image.image_byte_length];
         require_ok(checked_word(image, 0x110) == 0x2000 && checked_word(image, 0x114) == 40);
         let iat: u64 = checked_word(image, 0x168) as u64;
         require_ok(iat > 0x2000 && iat % 8 == 0 && checked_word(image, 0x16c) == 24);
-        check_slot(image, arch, result_image.text_file_offset, state.workspace.state.slot_calls[0].text_offset, iat);
-        check_slot(image, arch, result_image.text_file_offset, state.workspace.state.slot_calls[1].text_offset, iat +| 8);
+        check_slot(image, arch, result_image.text_file_offset, state.workspace.slot_calls[0].text_offset, iat);
+        check_slot(image, arch, result_image.text_file_offset, state.workspace.slot_calls[1].text_offset, iat +| 8);
+        check_slot(image, arch, result_image.text_file_offset, state.workspace.slot_calls[256].text_offset, iat);
+    }
+
+    machine fill_calls(
+        instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+        index: u64
+    )
+        requires index <= instructions.length
+        terminates by instructions.length - index {
+        match index < instructions.length {
+            true -> {
+                instructions[index] = |bound_ir|::BoundInstructionEntry {
+                    opcode: |machine_forms|::OP_CALL_EXTERNAL,
+                    destination_preg: 0,
+                    destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                    call_target_id: index % 2,
+                    ..
+                };
+                fill_calls(instructions, index + 1)
+            },
+            false -> {}
+        }
     }
 
     machine check_slot(
@@ -7233,14 +7263,14 @@ public machine test_emit_macho_external_imports_and_refusals(
     require_ok(bufs.workspace.state.slot_call_count == 2);
     check_arm_slot(
         image,
-        arm.text_file_offset +| bufs.workspace.state.slot_calls[0].text_offset,
-        0x100000000u64 +| arm.text_file_offset +| bufs.workspace.state.slot_calls[0].text_offset,
+        arm.text_file_offset +| bufs.workspace.slot_calls[0].text_offset,
+        0x100000000u64 +| arm.text_file_offset +| bufs.workspace.slot_calls[0].text_offset,
         data
     );
     check_arm_slot(
         image,
-        arm.text_file_offset +| bufs.workspace.state.slot_calls[1].text_offset,
-        0x100000000u64 +| arm.text_file_offset +| bufs.workspace.state.slot_calls[1].text_offset,
+        arm.text_file_offset +| bufs.workspace.slot_calls[1].text_offset,
+        0x100000000u64 +| arm.text_file_offset +| bufs.workspace.slot_calls[1].text_offset,
         data + 8
     );
 

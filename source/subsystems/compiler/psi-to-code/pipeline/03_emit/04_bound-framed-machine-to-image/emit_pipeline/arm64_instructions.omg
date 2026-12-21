@@ -23,6 +23,7 @@ machine encode_aarch64_instruction(
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch,
+    slot_calls: @mutable [|thk|::SlotCallSite],
     call_patch_offsets: @mutable [u64],
     calls: @mutable [|physical|::PhysicalStackCall]
 ) -> |text|::EncodeCursor {
@@ -1127,7 +1128,7 @@ machine encode_aarch64_instruction(
             let patch_off: u64 = cursor.text_len;
             let external: bool8 = op == |machine_forms|::OP_CALL_EXTERNAL;
             let after_call: u64 = match external {
-                true -> emit_external_call(imports, text_store, inst, patch_off, workspace),
+                true -> emit_external_call(slot_calls, imports, text_store, inst, patch_off, workspace),
                 false -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_BL, patch_off, text_store)
             };
             let recorded: bool8 = after_call <= |text|::REL32_SPAN && (external || |patches|::record_call_patch(
@@ -1282,6 +1283,7 @@ machine encode_aarch64_instruction(
 }
 
 machine emit_external_call(
+    slot_calls: @mutable [|thk|::SlotCallSite],
     imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
     inst: |bound_ir|::BoundInstructionEntry,
@@ -1309,14 +1311,14 @@ machine emit_external_call(
                         false -> |text|::INVALID_OFFSET
                     }
                 },
-                slot >= workspace.slot_calls.length -> |text|::INVALID_OFFSET,
+                slot >= slot_calls.length -> |text|::INVALID_OFFSET,
                 _ -> {
                     let sequence: [u8; 12] = |thk|::arm64_slot_call();
                     let end: u64 = |text|::append_text_slice(@sequence[..], 12, offset, text_store);
                     transition end <= |text|::REL32_SPAN {
                         false -> |text|::INVALID_OFFSET,
                         true -> {
-                            workspace.slot_calls[slot] = |thk|::SlotCallSite { text_offset: offset, import_index: index };
+                            slot_calls[slot] = |thk|::SlotCallSite { text_offset: offset, import_index: index };
                             workspace.slot_call_count = slot + 1;
                             end
                         }

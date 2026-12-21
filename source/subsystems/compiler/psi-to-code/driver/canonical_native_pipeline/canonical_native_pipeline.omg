@@ -281,6 +281,7 @@ machine compile_batches(
                         @mutable workspace.emit_workspace.state,
                         @mutable workspace.emit_workspace.functions[..],
                         @mutable workspace.emit_workspace.function_offsets[..],
+                        @mutable workspace.emit_workspace.slot_calls[..],
                         @mutable workspace.emit_workspace.call_patch_offsets[..],
                         @mutable workspace.emit_workspace.calls[..],
                         @mutable workspace.emit_workspace.nodes[..],

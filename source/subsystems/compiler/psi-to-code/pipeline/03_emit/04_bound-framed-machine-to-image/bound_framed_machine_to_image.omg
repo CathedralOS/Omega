@@ -73,6 +73,7 @@ public machine stage04_emit_and_verify_native_image(
         @mutable workspace.state,
         @mutable workspace.functions[..],
         @mutable workspace.function_offsets[..],
+        @mutable workspace.slot_calls[..],
         @mutable workspace.call_patch_offsets[..],
         @mutable workspace.calls[..],
         @mutable workspace.nodes[..],
