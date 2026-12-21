@@ -1,3 +1,4 @@
+use {physical_recipes}/frame_and_imports.omg as physical;
 use {backend_target}/target_profile.omg as tp;
 use {physical_recipes}/hosted_entry.omg as recipe;
 use hosted_entry.omg as he;
@@ -165,14 +166,20 @@ public machine test_hosted_receiver_linux_darwin_and_windows_plans()
     crashes? Trap {
     let two_slots: [|he|::ReceiverStorageSpec; 2] = [
         |he|::ReceiverStorageSpec {
-            contents_len: 16u64,
-            observation_header_len: 8u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 16u64,
+                observation_header_bytes: 8u64
+            },
             runtime_position: 1u32,
             ..
         },
         |he|::ReceiverStorageSpec {
-            contents_len: 32u64,
-            observation_header_len: 8u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 32u64,
+                observation_header_bytes: 8u64
+            },
             runtime_position: 0u32,
             ..
         }
@@ -228,32 +235,47 @@ public machine test_hosted_receiver_linux_darwin_and_windows_plans()
 
     let five_slots: [|he|::ReceiverStorageSpec; 5] = [
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 4u32,
             ..
         },
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 3u32,
             ..
         },
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 2u32,
             ..
         },
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 1u32,
             ..
         },
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 0u32,
             ..
         }
@@ -280,20 +302,29 @@ public machine test_runtime_order_permutations_and_rejections()
     crashes? Trap {
     let valid: [|he|::ReceiverStorageSpec; 3] = [
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 2u32,
             ..
         },
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 0u32,
             ..
         },
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 1u32,
             ..
         }
@@ -308,14 +339,20 @@ public machine test_runtime_order_permutations_and_rejections()
 
     let dup: [|he|::ReceiverStorageSpec; 2] = [
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 0u32,
             ..
         },
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 0u32,
             ..
         }
@@ -324,14 +361,20 @@ public machine test_runtime_order_permutations_and_rejections()
 
     let oob: [|he|::ReceiverStorageSpec; 2] = [
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 0u32,
             ..
         },
         |he|::ReceiverStorageSpec {
-            contents_len: 8u64,
-            observation_header_len: 4u64,
+            extent: |physical|::PrivateRamExtent {
+                alignment: 8,
+                contents_bytes: 8u64,
+                observation_header_bytes: 4u64
+            },
             runtime_position: 2u32,
             ..
         }

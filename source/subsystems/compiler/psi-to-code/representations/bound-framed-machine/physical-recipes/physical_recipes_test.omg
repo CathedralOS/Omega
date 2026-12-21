@@ -7,7 +7,6 @@ use fixed_activation.omg as fa;
 use hosted_entry.omg as he;
 use frame_and_imports.omg as fi;
 use bridges_and_entry.omg as be;
-use physical_recipes.omg as pre;
 
 public data Trap [copy] {}
 
@@ -237,14 +236,12 @@ public machine test_stack_switch_validation_and_frame_recipes()
     require_true((weff.clobbered_state_mask & |pam_ad|::STATE_BIT_INSTRUCTION_POINTER) != 0u8);
 }
 
-public machine test_wired_physical_recipes_entrypoints()
+public machine test_call_stack_bias_and_empty_recipe()
     satisfies PhysicalRecipesTests::run
     crashes? Trap {
-    require_true(|pre|::pr_call_stack_bias(|tp|::ARCH_X86_64) == 8u32 && |pre|::pr_call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
-    let ctx_z: |fi|::HostedProgramContextSummary = zero_value::<|fi|::HostedProgramContextSummary>();
-    require_true(!|pre|::pr_hosted_context_has_receiver(ctx_z));
+    require_true(|be|::call_stack_bias(|tp|::ARCH_X86_64) == 8u32 && |be|::call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
     let empty_ops: [|he|::HostedEntryOperation; 0] = [];
-    require_true(|pre|::pr_count_calls(@empty_ops[..]) == 0u64);
+    require_true(|he|::count_calls(@empty_ops[..]) == 0u64);
 }
 
 public machine test_native_entry_parameters_and_identity_transport_beyond_64_params()
@@ -270,7 +267,7 @@ public machine test_native_entry_parameters_and_identity_transport_beyond_64_par
     require_true(out_params[68u64].inbound_ordinal == 71u32 && out_params[71u64].inbound_ordinal == 68u32);
 
     // Positive 2: O(N) scratch-backed build via entrypoint succeeds for 72 parameters.
-    require_true(|pre|::pr_build_native_entry_parameters_with_scratch(
+    require_true(|be|::build_native_entry_parameters_with_scratch(
         72u64,
         72u64,
         70u64,

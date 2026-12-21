@@ -1,357 +1,262 @@
-// Stage 03 hosted program entry mode, loader stack supply, and private RAM storage planning.
-// 1:1 port of source-rust/.../entry-planning/src/hosted/hosted_program/hosted_program.rs.
-
+// Bind the selected program entry to its measured stack and physical operations.
 use {native_stack_demand}/model/linux_stack.omg;
-use {backend_target}/target_profile.omg as profiles;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {backend_target}/target_profile.omg as tp;
+use {function_identity}/function_identity.omg as fi;
+use {physical_recipes}/hosted_entry.omg as recipe;
+use {physical_recipes}/frame_and_imports.omg as physical;
+use {entry_planning_hosted}/hosted_entry.omg as he;
 
-public const MODE_OWNED_STACK: u64 = 0u64;
-public const MODE_LOADER_STACK: u64 = 1u64;
-public const MODE_RECEIVER: u64 = 2u64;
-public const MODE_LINUX_ARGUMENTS: u64 = 3u64;
-
-public const SCHEMA_NONE: u64 = 0u64;
-public const SCHEMA_HOSTED_APP: u64 = 1u64;
-public const SCHEMA_LINUX_CLI: u64 = 2u64;
-public const SCHEMA_UEFI: u64 = 3u64;
-
-public const HOST_STATUS_OK: u64 = 0u64;
-public const HOST_STATUS_CUSTODY_MISMATCH: u64 = 1u64;
-public const HOST_STATUS_NEEDS_FREE_UNIT_ENTRY: u64 = 2u64;
-public const HOST_STATUS_LOADER_STACK_EXCEEDED: u64 = 3u64;
-public const HOST_STATUS_MISSING_FINITE_BOUND: u64 = 4u64;
-public const HOST_STATUS_INVALID_STORAGE: u64 = 5u64;
-
-const MAX_U64_VAL: u64 = 18446744073709551615u64;
-
-public data PrivateRamExtent [copy] {
-    alignment: u64;
-    contents_bytes: u64;
-    observation_header_bytes: u64;
+public data EntryFunction [copy] {
+    machine_id: u64;
+    unit_result: bool8;
+    entry_claim_count: u64;
+    parameter_count: u64;
+    structural_parameter_count: u64;
 }
 
-public data HostedEntryRequestSpec [copy] {
-    program_psi_hash: u64;
-    program_target_key: u64;
-    program_entry_machine: u64;
-    program_profile_schema: u64;
-    program_profile_id: u64;
-    override_machine: u64;
-    demand_psi_hash: u64;
-    demand_target_key: u64;
-    demand_entry_machine: u64;
-    demand_known_stack_bytes: u64;
-    demand_ceiling_bytes: u64;
-    receiver_psi_hash: u64;
-    receiver_entry_machine: u64;
-    receiver_profile_id: u64;
-    receiver_schema: u64;
-    call_overhead_bytes: u64;
-    loader_supply_bytes: u64;
-    loader_headroom_bytes: u64;
-    supports_unit_entry: bool8;
-    entry_is_free_unit: bool8;
-    has_entry_override: bool8;
-    demand_requires_host_stack: bool8;
-    demand_has_finite_ceiling: bool8;
-    has_receiver: bool8;
-    receiver_slot_matches: bool8;
-    has_loader_supply: bool8;
+public data ReceiverReceipt [copy] {
+    terminal: |fi|::TerminalPsiIdentity;
+    entry_machine: u64;
+    source_slot: |tp|::EntrySlotInfo;
+    physical_slot: |tp|::EntrySlotInfo;
 }
 
-public data HostedStorageResult [copy] {
-    status: u64;
+// Only the compiled primary may own a receiver.
+public data EntrySelection [copy] {
+    case Primary(function: EntryFunction);
+    case Cohort(function: EntryFunction);
+    case Receiver(receipt: ReceiverReceipt);
+}
+
+public data HostedProgramEntryRequest [copy] {
+    terminal: |fi|::TerminalPsiIdentity;
+    profile: u8;
+    primary: u64;
+    selection: EntrySelection;
+    demand_terminal: |fi|::TerminalPsiIdentity;
+    measured: |demand|::StackDemandResult;
+}
+
+public data HostedStackLayout [copy] {
     stack_byte_count: u64;
     minimum_end: u64;
 }
 
-public data HostedEntryPlanResult [copy] {
-    status: u64;
-    mode: u64;
-    selected_entry: u64;
-    uses_loader_backing: bool8;
-    stack_byte_count: u64;
-    minimum_end: u64;
+public data HostedStackBacking [copy] {
+    case Loader(reserve: u64);
+    case Linux(mapping_bytes: u64);
+    case LinuxArguments(receipt: ReceiverReceipt, mapping_bytes: u64);
+    case Owned(layout: HostedStackLayout);
+    case Receiver(receipt: ReceiverReceipt, layout: HostedStackLayout);
 }
 
-data CheckedU64 [copy] {
+public data HostedProgram [copy] {
+    profile: u8;
+    measured: |demand|::StackDemandResult;
+    entry: |he|::HostedEntryPlanResult;
+    backing: HostedStackBacking;
+}
+
+public data Plan [copy] {
+    case Planned(program: HostedProgram);
+    case CustodyMismatch;
+    case NeedsFreeUnitEntry;
+    case StackOverflow;
+    case MissingFiniteBound;
+    case InvalidStorage;
+    case EntryError(status: u64);
+}
+
+machine is_free_unit(
+    function: EntryFunction
+) -> bool8 {
+    function.unit_result && function.entry_claim_count == 0 && function.parameter_count == 0 && function.structural_parameter_count == 0
+}
+
+machine matches_selection(
+    request: HostedProgramEntryRequest
+) -> bool8 {
+    match request.measured.root {
+        |demand|::StackEntry::Primary { primary } -> {
+            match request.selection {
+                EntrySelection::Primary { function } -> primary == request.primary && primary == function.machine_id,
+                EntrySelection::Receiver { receipt } ->
+                    primary == request.primary && primary == receipt.entry_machine && |fi|::terminal_identity_equals(request.terminal, receipt.terminal)
+                        && |tp|::profile_recognizes_entry_slot(request.profile, receipt.source_slot) && |tp|::entry_slot_eq(
+                        receipt.source_slot,
+                        receipt.physical_slot
+                    ),
+                _ -> false
+            }
+        },
+        |demand|::StackEntry::Cohort { primary, member } -> {
+            match request.selection {
+                EntrySelection::Cohort { function } -> primary == request.primary && member == function.machine_id,
+                _ -> false
+            }
+        }
+    }
+}
+
+// Verify the private RAM allocation fits even at origin zero. Image layout
+// applies the same extents at the actual BSS origin.
+data Extent [copy] {
     ok: bool8;
-    value: u64;
+    end: u64;
 }
 
-machine checked_add_u64(
-    lhs: u64,
-    rhs: u64
-) -> CheckedU64 {
-    match rhs > MAX_U64_VAL - lhs {
-        true -> CheckedU64 { ok: false, value: 0u64 },
-        false -> CheckedU64 { ok: true, value: lhs + rhs }
-    }
-}
-
-machine is_pow2_u64(
-    value: u64
-) -> bool8 {
-    match value == 0u64 {
-        true -> false,
-        false -> (value & (value - 1u64)) == 0u64
-    }
-}
-
-machine checked_align_u64(
-    value: u64,
-    align: u64
-) -> CheckedU64 {
-    match align == 0u64 {
-        true -> CheckedU64 { ok: false, value: 0u64 },
-        false -> {
-            let rem: u64 = value % align;
-            match rem == 0u64 {
-                true -> CheckedU64 { ok: true, value: value },
-                false -> checked_add_u64(value, align - rem)
-            }
-        }
-    }
-}
-
-// Checks whether the loader stack supplies enough headroom for `known_stack_bytes + adapter_bytes`.
-public machine check_loader_stack_supply(
-    known_stack_bytes: u64,
-    adapter_bytes: u64,
-    has_supply: bool8,
-    supply_bytes: u64,
-    headroom_bytes: u64
-) -> bool8 {
-    let needed: CheckedU64 = checked_add_u64(known_stack_bytes, adapter_bytes);
-    has_supply && needed.ok && supply_bytes >= headroom_bytes && needed.value <= supply_bytes - headroom_bytes
-}
-
-machine lay_out_private_ram_step(
-    recipes: @[PrivateRamExtent],
+machine place_ram(
+    storage: @[|he|::ReceiverStorageSpec],
     cursor: u64,
-    end: u64,
-    minimum_end: u64
-) -> CheckedU64
-    requires end <= recipes.length
-    requires cursor <= end
-    terminates by end - cursor {
-    match cursor < end {
-        false -> CheckedU64 { ok: true, value: minimum_end },
-        true -> {
-            let recipe: PrivateRamExtent = recipes[cursor];
-            match is_pow2_u64(recipe.alignment) {
-                false -> CheckedU64 { ok: false, value: 0u64 },
-                true -> {
-                    let aligned: CheckedU64 = checked_align_u64(minimum_end, recipe.alignment);
-                    match aligned.ok {
-                        false -> CheckedU64 { ok: false, value: 0u64 },
-                        true -> {
-                            let with_contents: CheckedU64 = checked_add_u64(aligned.value, recipe.contents_bytes);
-                            match with_contents.ok {
-                                false -> CheckedU64 { ok: false, value: 0u64 },
-                                true -> {
-                                    let with_header: CheckedU64 = checked_add_u64(with_contents.value, recipe.observation_header_bytes);
-                                    match with_header.ok {
-                                        false -> CheckedU64 { ok: false, value: 0u64 },
-                                        true -> lay_out_private_ram_step(recipes, cursor + 1u64, end, with_header.value)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Plans owned hosted stack size (min 16B + call_overhead, rounded to 16B) and
-// verifies origin-zero fit for all private RAM extents.
-public machine plan_hosted_storage(
-    has_finite_stack: bool8,
-    finite_stack_bytes: u64,
-    call_overhead: u64,
-    recipes: @[PrivateRamExtent]
-) -> HostedStorageResult {
-    match has_finite_stack {
-        false -> HostedStorageResult {
-                status: HOST_STATUS_MISSING_FINITE_BOUND,
-                stack_byte_count: 0u64,
-                minimum_end: 0u64
-            },
-        true -> {
-            let clamped: u64 = match finite_stack_bytes >= 16u64 {
-                true -> finite_stack_bytes,
-                false -> 16u64
-            };
-            let sum: CheckedU64 = checked_add_u64(clamped, call_overhead);
-            match sum.ok {
-                false -> HostedStorageResult {
-                        status: HOST_STATUS_INVALID_STORAGE,
-                        stack_byte_count: 0u64,
-                        minimum_end: 0u64
-                    },
-                true -> {
-                    let stack_aligned: CheckedU64 = checked_align_u64(sum.value, 16u64);
-                    match stack_aligned.ok {
-                        false -> HostedStorageResult {
-                                status: HOST_STATUS_INVALID_STORAGE,
-                                stack_byte_count: 0u64,
-                                minimum_end: 0u64
-                            },
-                        true -> {
-                            let base_end: CheckedU64 = checked_add_u64(16u64, stack_aligned.value);
-                            match base_end.ok {
-                                false -> HostedStorageResult {
-                                        status: HOST_STATUS_INVALID_STORAGE,
-                                        stack_byte_count: 0u64,
-                                        minimum_end: 0u64
-                                    },
-                                true -> {
-                                    let laid: CheckedU64 = lay_out_private_ram_step(recipes, 0u64, recipes.length, base_end.value);
-                                    match laid.ok {
-                                        false -> HostedStorageResult {
-                                                status: HOST_STATUS_INVALID_STORAGE,
-                                                stack_byte_count: 0u64,
-                                                minimum_end: 0u64
-                                            },
-                                        true -> HostedStorageResult {
-                                                status: HOST_STATUS_OK,
-                                                stack_byte_count: stack_aligned.value,
-                                                minimum_end: laid.value
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine fail_hosted_plan(
-    status: u64
-) -> HostedEntryPlanResult {
-    HostedEntryPlanResult {
-        status: status,
-        mode: MODE_OWNED_STACK,
-        selected_entry: 0u64,
-        uses_loader_backing: false,
-        stack_byte_count: 0u64,
-        minimum_end: 0u64
-    }
-}
-
-// Selects hosted entry mode and backing after verifying exact PSI, target,
-// entry, receiver custody, and loader/owned stack supply invariants.
-public machine plan_hosted_program_entry(
-    req: HostedEntryRequestSpec,
-    recipes: @[PrivateRamExtent]
-) -> HostedEntryPlanResult {
-    let selected_entry: u64 = match req.has_entry_override {
-        true -> req.override_machine,
-        false -> req.program_entry_machine
-    };
-    let has_free_unit: bool8 = req.supports_unit_entry && req.entry_is_free_unit;
-    let needed: bool8 = match req.has_entry_override {
-        true -> req.program_profile_schema != SCHEMA_UEFI && has_free_unit,
-        false -> {
-            match req.has_receiver {
-                true -> req.receiver_schema != SCHEMA_UEFI,
-                false -> has_free_unit
-            }
-        }
-    };
-    let receiver_mismatch: bool8 = req.has_receiver && (req.receiver_psi_hash != req.program_psi_hash || req.receiver_entry_machine != selected_entry
-        || !req.receiver_slot_matches || req.program_profile_id != req.receiver_profile_id);
-    let custody_bad: bool8 = !needed || req.demand_psi_hash != req.program_psi_hash || req.demand_target_key != req.program_target_key || req.demand_entry_machine != selected_entry
-        || (req.has_entry_override && req.has_receiver) || receiver_mismatch;
-    let arguments: bool8 = req.has_receiver && req.receiver_schema == SCHEMA_LINUX_CLI;
-    let linux: bool8 = req.program_profile_id == (|profiles|::PROFILE_LINUX_X64 as u64) || req.program_profile_id == (|profiles|::PROFILE_LINUX_ARM64 as u64);
+    offset: u64
+) -> Extent
+    requires cursor <= storage.length
+    terminates by storage.length - cursor {
     transition {
-        custody_bad || (arguments && !linux) -> fail_hosted_plan(HOST_STATUS_CUSTODY_MISMATCH),
-        !req.has_receiver && req.demand_requires_host_stack && req.program_profile_schema != SCHEMA_HOSTED_APP ->
-            fail_hosted_plan(HOST_STATUS_NEEDS_FREE_UNIT_ENTRY),
-        !req.demand_requires_host_stack && (!req.demand_has_finite_ceiling || req.demand_ceiling_bytes != req.demand_known_stack_bytes) ->
-            fail_hosted_plan(HOST_STATUS_MISSING_FINITE_BOUND),
-        arguments || (!req.has_receiver && linux) -> {
-            let stack: |linux_stack|::LinuxStack = |linux_stack|::plan(
-                req.demand_known_stack_bytes,
-                req.call_overhead_bytes,
-                req.demand_requires_host_stack,
-                req.loader_supply_bytes,
-                req.loader_headroom_bytes
-            );
-            transition {
-                !req.has_loader_supply || !stack.ok -> fail_hosted_plan(HOST_STATUS_LOADER_STACK_EXCEEDED),
-                _ ->
-                    HostedEntryPlanResult {
-                        status: HOST_STATUS_OK,
-                        mode: match arguments {
-                            true -> MODE_LINUX_ARGUMENTS,
-                            false -> MODE_LOADER_STACK
-                        },
-                        selected_entry: selected_entry,
-                        uses_loader_backing: stack.mapping_bytes == 0,
-                        stack_byte_count: stack.mapping_bytes,
-                        minimum_end: 0
-                    }
-            }
-        },
-        !req.has_receiver && (req.program_profile_id == (|profiles|::PROFILE_MACOS_ARM64 as u64) || req.program_profile_id == (|profiles|::PROFILE_MACOS_X64 as u64)) -> {
-            let target: |profiles|::NativeTarget = |profiles|::profile_native_target(req.program_profile_id as u8, |profiles|::target_linux_x64());
-            let needed: CheckedU64 = checked_add_u64(req.demand_known_stack_bytes, req.call_overhead_bytes);
-            let reserve: |profiles|::OptU64 = |profiles|::macho_stack_size(target, needed.value);
-            transition {
-                !needed.ok || !reserve.some -> fail_hosted_plan(HOST_STATUS_LOADER_STACK_EXCEEDED),
-                _ ->
-                    HostedEntryPlanResult {
-                        status: HOST_STATUS_OK,
-                        mode: MODE_LOADER_STACK,
-                        selected_entry: selected_entry,
-                        uses_loader_backing: true,
-                        stack_byte_count: reserve.value,
-                        minimum_end: 0
-                    }
-            }
-        },
-        !req.has_receiver && req.demand_requires_host_stack -> {
-            match check_loader_stack_supply(
-                    req.demand_known_stack_bytes,
-                    req.call_overhead_bytes,
-                    req.has_loader_supply,
-                    req.loader_supply_bytes,
-                    req.loader_headroom_bytes
-                ) {
-                false -> fail_hosted_plan(HOST_STATUS_LOADER_STACK_EXCEEDED),
-                true ->
-                    HostedEntryPlanResult {
-                        status: HOST_STATUS_OK,
-                        mode: MODE_LOADER_STACK,
-                        selected_entry: selected_entry,
-                        uses_loader_backing: true,
-                        stack_byte_count: 0,
-                        minimum_end: 0
-                    }
-            }
-        },
+        cursor == storage.length -> Extent { ok: true, end: offset },
         _ -> {
-            let storage: HostedStorageResult = plan_hosted_storage(req.demand_has_finite_ceiling, req.demand_ceiling_bytes, req.call_overhead_bytes, recipes);
-            match storage.status == HOST_STATUS_OK {
-                false -> fail_hosted_plan(storage.status),
+            let extent: |physical|::PrivateRamExtent = storage[cursor].extent;
+            let mask: u64 = extent.alignment -% 1;
+            let start: u64 = (offset +% mask) & (~mask);
+            let header: u64 = start +% extent.contents_bytes;
+            let end: u64 = header +% extent.observation_header_bytes;
+            transition {
+                extent.alignment == 0 || (extent.alignment & mask) != 0 || start < offset || header < start || end < header -> Extent { ok: false, end: 0 },
+                _ -> place_ram(storage, cursor + 1, end)
+            }
+        }
+    }
+}
+
+machine publish(
+    request: HostedProgramEntryRequest,
+    entry: |he|::HostedEntryPlanResult,
+    backing: HostedStackBacking
+) -> Plan {
+    Plan::Planned {
+        program: HostedProgram {
+            profile: request.profile,
+            measured: request.measured,
+            entry: entry,
+            backing: backing
+        }
+    }
+}
+
+machine plan_owned(
+    request: HostedProgramEntryRequest,
+    entry: |he|::HostedEntryPlanResult,
+    storage: @[|he|::ReceiverStorageSpec]
+) -> Plan {
+    let peak: u64 = request.measured.known_stack_bytes;
+    let frame: u64 = match peak < 16 {
+        true -> 16,
+        false -> peak
+    };
+    let bytes: u64 = (frame +% entry.call_overhead +% 15) & (~15u64);
+    let offset: u64 = bytes +% 16;
+    transition {
+        !|demand|::stack_demand_has_finite_ceiling(request.measured) -> Plan::MissingFiniteBound,
+        bytes < frame || offset < bytes -> Plan::InvalidStorage,
+        _ -> {
+            let placed: Extent = place_ram(storage, 0, offset);
+            let layout: HostedStackLayout = HostedStackLayout { stack_byte_count: bytes, minimum_end: placed.end };
+            transition {
+                !placed.ok -> Plan::InvalidStorage,
+                _ -> {
+                    let backing: HostedStackBacking = match request.selection {
+                        EntrySelection::Receiver { receipt } -> HostedStackBacking::Receiver { receipt: receipt, layout: layout },
+                        _ -> HostedStackBacking::Owned { layout: layout }
+                    };
+                    publish(request, entry, backing)
+                }
+            }
+        }
+    }
+}
+
+machine plan_loader(
+    request: HostedProgramEntryRequest,
+    entry: |he|::HostedEntryPlanResult
+) -> Plan {
+    let target: |tp|::NativeTarget = |tp|::profile_native_target(request.profile, |tp|::target_linux_x64());
+    let needed: u64 = request.measured.known_stack_bytes +% entry.call_overhead;
+    let reserve: |tp|::OptU64 = match target.object_format == |tp|::FMT_MACHO {
+        true -> |tp|::macho_stack_size(target, needed),
+        false -> |tp|::loader_stack_supply_bytes(target, needed)
+    };
+    transition {
+        needed < request.measured.known_stack_bytes || !reserve.some -> Plan::StackOverflow,
+        _ -> publish(request, entry, HostedStackBacking::Loader { reserve: reserve.value })
+    }
+}
+
+public machine plan_hosted_program_entry(
+    request: HostedProgramEntryRequest,
+    storage: @[|he|::ReceiverStorageSpec],
+    operations: @mutable [|recipe|::HostedEntryOperation]
+) -> Plan {
+    let profile: u8 = request.profile;
+    let measured: |demand|::StackDemandResult = request.measured;
+    let free: bool8 = match request.selection {
+        EntrySelection::Primary { function } -> is_free_unit(function),
+        EntrySelection::Cohort { function } -> is_free_unit(function),
+        EntrySelection::Receiver { receipt } -> true
+    };
+    transition {
+        measured.status != |demand|::ERR_OK || measured.target_id != (profile as u32) || !|fi|::terminal_identity_equals(request.terminal, request.demand_terminal) || !|he|::supports_unit_entry(profile) || !matches_selection(request) ->
+            Plan::CustodyMismatch,
+        !free -> Plan::NeedsFreeUnitEntry,
+        _ -> {
+            let linux: bool8 = profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_LINUX_ARM64;
+            let host: bool8 = |demand|::stack_demand_requires_host_stack(measured);
+            let arguments: bool8 = match request.selection {
+                EntrySelection::Receiver { receipt } -> receipt.source_slot.schema == |tp|::ENTRY_SCHEMA_LINUX_CLI_APP,
+                _ -> false
+            };
+            let loader: bool8 = match request.selection {
+                EntrySelection::Receiver { receipt } -> arguments,
+                _ -> linux || host || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_MACOS_X64
+            };
+            let stack: |linux_stack|::LinuxStack = match linux && loader {
                 true ->
-                    HostedEntryPlanResult {
-                        status: HOST_STATUS_OK,
-                        mode: match req.has_receiver {
-                            true -> MODE_RECEIVER,
-                            false -> MODE_OWNED_STACK
-                        },
-                        selected_entry: selected_entry,
-                        uses_loader_backing: false,
-                        stack_byte_count: storage.stack_byte_count,
-                        minimum_end: storage.minimum_end
+                    |linux_stack|::plan(
+                        measured.known_stack_bytes,
+                        |he|::loader_call_overhead(profile, arguments),
+                        host,
+                        |tp|::POSIX_LOADER_STACK_LIMIT_BYTES,
+                        |tp|::LOADER_STACK_HEADROOM_BYTES
+                    ),
+                false -> |linux_stack|::LinuxStack { ok: true, mapping_bytes: 0 }
+            };
+            transition {
+                !stack.ok -> Plan::StackOverflow,
+                _ -> {
+                    let mode: |recipe|::HostedEntryMode = match {
+                        arguments -> |recipe|::HostedEntryMode::LinuxArguments { mapping_bytes: stack.mapping_bytes },
+                        loader -> |recipe|::HostedEntryMode::LoaderStack { mapping_bytes: stack.mapping_bytes },
+                        _ ->
+                            match request.selection {
+                                EntrySelection::Receiver { receipt } -> |recipe|::HostedEntryMode::Receiver,
+                                _ -> |recipe|::HostedEntryMode::OwnedStack
+                            }
+                    };
+                    let entry: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(profile, mode, storage, operations);
+                    transition {
+                        entry.status != |he|::STATUS_OK -> Plan::EntryError { status: entry.status },
+                        !loader -> plan_owned(request, entry, storage),
+                        !linux -> plan_loader(request, entry),
+                        _ -> {
+                            let backing: HostedStackBacking = match request.selection {
+                                EntrySelection::Receiver { receipt } ->
+                                    HostedStackBacking::LinuxArguments { receipt: receipt, mapping_bytes: stack.mapping_bytes },
+                                _ -> HostedStackBacking::Linux { mapping_bytes: stack.mapping_bytes }
+                            };
+                            publish(request, entry, backing)
+                        }
                     }
+                }
             }
         }
     }

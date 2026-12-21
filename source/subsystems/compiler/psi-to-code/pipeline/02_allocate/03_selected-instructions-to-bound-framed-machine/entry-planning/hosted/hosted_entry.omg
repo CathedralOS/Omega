@@ -1,3 +1,4 @@
+use {physical_recipes}/frame_and_imports.omg as physical;
 use {backend_target}/target_profile.omg as tp;
 use {physical_recipes}/hosted_entry.omg as recipe;
 public const STATUS_OK: u64 = 0u64;
@@ -34,9 +35,8 @@ public const WIN_OBS_OPEN_EXISTING: u32 = 3u32;
 
 public data ReceiverStorageSpec [copy] {
     contents_start: u64;
-    contents_len: u64;
+    extent: |physical|::PrivateRamExtent;
     observation_header_start: u64;
-    observation_header_len: u64;
     runtime_position: u32;
 }
 
@@ -360,7 +360,7 @@ machine emit_init_rows_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let len: u64 = storage[cursor].contents_len;
+            let len: u64 = storage[cursor].extent.contents_bytes;
             match len <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
                 true -> {
@@ -488,7 +488,7 @@ machine emit_a64_obs_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let hdr_len: u64 = storage[cursor].observation_header_len;
+            let hdr_len: u64 = storage[cursor].extent.observation_header_bytes;
             match hdr_len <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
                 true -> {
@@ -516,7 +516,7 @@ machine emit_a64_obs_step(
                                 true -> {
                                     let r2: EmitStepResult = emit_a64_obs_write(
                                         |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
-                                        storage[cursor].contents_len,
+                                        storage[cursor].extent.contents_bytes,
                                         darwin,
                                         ops,
                                         r1.op_count
@@ -734,7 +734,7 @@ machine emit_linux_x64_obs_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let hdr_len: u64 = storage[cursor].observation_header_len;
+            let hdr_len: u64 = storage[cursor].extent.observation_header_bytes;
             match hdr_len <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
                 true -> {
@@ -761,7 +761,7 @@ machine emit_linux_x64_obs_step(
                                 true -> {
                                     let r2: EmitStepResult = emit_linux_x64_obs_write(
                                         |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
-                                        storage[cursor].contents_len,
+                                        storage[cursor].extent.contents_bytes,
                                         ops,
                                         r1.op_count
                                     );
@@ -942,7 +942,7 @@ machine emit_win_a64_obs_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let hdr_len: u64 = storage[cursor].observation_header_len;
+            let hdr_len: u64 = storage[cursor].extent.observation_header_bytes;
             match hdr_len <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
                 true -> {
@@ -969,7 +969,7 @@ machine emit_win_a64_obs_step(
                                 true -> {
                                     let r2: EmitStepResult = emit_win_a64_obs_write(
                                         |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
-                                        storage[cursor].contents_len,
+                                        storage[cursor].extent.contents_bytes,
                                         ops,
                                         r1.op_count
                                     );
@@ -1398,7 +1398,7 @@ machine emit_win_x64_obs_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let hdr_len: u64 = storage[cursor].observation_header_len;
+            let hdr_len: u64 = storage[cursor].extent.observation_header_bytes;
             match hdr_len <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
                 true -> {
@@ -1425,7 +1425,7 @@ machine emit_win_x64_obs_step(
                                 true -> {
                                     let r2: EmitStepResult = emit_win_x64_obs_write(
                                         |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
-                                        storage[cursor].contents_len,
+                                        storage[cursor].extent.contents_bytes,
                                         ops,
                                         r1.op_count
                                     );

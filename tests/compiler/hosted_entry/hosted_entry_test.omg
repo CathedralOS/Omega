@@ -1,3 +1,8 @@
+use {entry_planning_entry_dispatch}/hosted_program.omg as hp;
+use {native_stack_demand}/model/physical_stack.omg as ps;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {function_identity}/function_identity.omg as fi;
+use {physical_recipes}/frame_and_imports.omg as physical;
 use {backend_target}/target_profile.omg as tp;
 use {entry_planning_hosted}/hosted_entry.omg as plan;
 use {physical_recipes}/hosted_entry.omg as recipe;
@@ -91,7 +96,7 @@ public machine test_windows_loader_fixups()
 public machine test_receiver_initialization_spans()
     satisfies HostedEntryTests::run
     crashes? Trap {
-    let storage: [|plan|::ReceiverStorageSpec; 1] = [|plan|::ReceiverStorageSpec { contents_start: 2, contents_len: 2, observation_header_start: 1, observation_header_len: 1, runtime_position: 0 }];
+    let storage: [|plan|::ReceiverStorageSpec; 1] = [|plan|::ReceiverStorageSpec { contents_start: 2, observation_header_start: 1, extent: |physical|::PrivateRamExtent { alignment: 8, contents_bytes: 2, observation_header_bytes: 1 }, runtime_position: 0 }];
     let pool: [u8; 4] = [0, 0x21, 0x42, 0x43];
     mutable ops: [|recipe|::HostedEntryOperation; 64];
     mutable out: [u8; 512];
@@ -146,38 +151,91 @@ machine check_linux_arguments(
     mutable out: [u8; 256];
     mutable fixups: [|enc|::EntryFixup; 1];
     mutable failures: [u64; 0];
-    let job: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(
-        profile,
-        |recipe|::HostedEntryMode::LinuxArguments { mapping_bytes: mapping },
-        @empty[..],
-        @mutable ops[..]
+    // The large case needs 16 MiB after adapter and loader headroom.
+    let frame: u64 = match mapping == 0 {
+        true -> 64,
+        false -> 16711680 -| expected_cost
+    };
+    let functions: [|ps|::PhysicalStackFunction; 1] = [|ps|::PhysicalStackFunction { machine_id: 1, local: |ps|::local_finite(frame),.. }];
+    let calls: [|ps|::PhysicalStackCall; 0] = [];
+    let foreign_calls: [|ps|::PhysicalForeignStackCall; 0] = [];
+    let callbacks: [u64; 0] = [];
+    let private_demands: [|ps|::PrivateDemandEntry; 0] = [];
+    mutable nodes: [|demand|::VisitNode; 1];
+    mutable stack: [|demand|::DfsFrame; 1];
+    mutable path: [u64; 1];
+    mutable contributing: [u64; 1];
+    let measured: |demand|::StackDemandResult = |demand|::derive_physical_stack_demand(
+        1,
+        |demand|::StackEntry::Primary { primary: 1 },
+        profile as u32,
+        @functions[..],
+        @calls[..],
+        @foreign_calls[..],
+        @callbacks[..],
+        @private_demands[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributing[..]
     );
-    check(job.status == |plan|::STATUS_OK && job.call_overhead == expected_cost && job.import_count == 0);
-    check(
-        match mapping == 0 {
-            true -> job.op_count == 3,
-            false ->
-                job.op_count == 4 && match ops[1] {
-                    |recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes } -> mapping_bytes == mapping,
+    let terminal: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 9, .. };
+    let slot: |tp|::EntrySlotInfo = |tp|::profile_alternate_entry_slot(profile);
+    let request: |hp|::HostedProgramEntryRequest = |hp|::HostedProgramEntryRequest {
+        terminal: terminal,
+        profile: profile,
+        primary: 1,
+        measured: measured,
+        demand_terminal: terminal,
+        selection: |hp|::EntrySelection::Receiver {
+            receipt: |hp|::ReceiverReceipt {
+                terminal: terminal,
+                entry_machine: 1,
+                source_slot: slot,
+                physical_slot: slot
+            }
+        }
+    };
+    match |hp|::plan_hosted_program_entry(request, @empty[..], @mutable ops[..]) {
+        |hp|::Plan::Planned { program } -> {
+            check(
+                match program.backing {
+                    |hp|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } -> mapping_bytes == mapping,
                     _ -> false
                 }
-        }
-    );
-    match job.op_count <= ops.length {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            let encoded: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-                job.architecture,
-                @ops[..job.op_count],
-                @data_pool[..],
-                @mutable out[..],
-                @mutable fixups[..],
-                @mutable failures[..]
             );
-            check(encoded.status == |enc|::HOSTED_ENCODE_OK && encoded.fixup_count == 1);
-            check(fixups[0].offset == expected_fixup && fixups[0].destination.kind == |recipe|::SYM_BODY);
+            let job: |plan|::HostedEntryPlanResult = program.entry;
+            check(job.status == |plan|::STATUS_OK && job.call_overhead == expected_cost && job.import_count == 0);
+            check(
+                match mapping == 0 {
+                    true -> job.op_count == 3,
+                    false ->
+                        job.op_count == 4 && match ops[1] {
+                            |recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes } -> mapping_bytes == mapping,
+                            _ -> false
+                        }
+                }
+            );
+            match job.op_count <= ops.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let encoded: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
+                        job.architecture,
+                        @ops[..job.op_count],
+                        @data_pool[..],
+                        @mutable out[..],
+                        @mutable fixups[..],
+                        @mutable failures[..]
+                    );
+                    check(encoded.status == |enc|::HOSTED_ENCODE_OK && encoded.fixup_count == 1);
+                    check(fixups[0].offset == expected_fixup && fixups[0].destination.kind == |recipe|::SYM_BODY);
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
         }
     };
 }

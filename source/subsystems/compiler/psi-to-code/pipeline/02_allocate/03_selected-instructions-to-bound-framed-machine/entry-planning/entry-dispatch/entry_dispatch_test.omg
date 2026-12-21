@@ -4,7 +4,11 @@ use {backend_calling_conventions}/plans/call_plan_evaluation.omg as cp;
 use {backend_calling_conventions}/plans/plan_identity.omg as pi;
 use retained_call.omg as rc;
 use hosted_program.omg as hp;
-use entry_dispatch.omg as entrypoints;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {function_identity}/function_identity.omg as fi;
+use {physical_recipes}/hosted_entry.omg as recipe;
+use {physical_recipes}/frame_and_imports.omg as physical;
+use {entry_planning_hosted}/hosted_entry.omg as he;
 
 public trait EntryDispatchTests {
     machine run()
@@ -96,246 +100,267 @@ public machine test_returning_job_homes_packing_and_fits()
     assert_true(failed.homes.bytes == 0u32);
 }
 
-public machine test_hosted_storage_layout_and_private_ram_extents()
+machine measured_request(
+    profile: u8,
+    frame: u64
+) -> |hp|::HostedProgramEntryRequest {
+    let measured: |demand|::StackDemandResult = |demand|::StackDemandResult {
+        root: |demand|::StackEntry::Primary { primary: 1 },
+        target_id: profile as u32,
+        known_stack_bytes: frame,
+        stack_alignment: 16,
+        ..
+    };
+    let terminal: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 9, .. };
+    |hp|::HostedProgramEntryRequest {
+        terminal: terminal,
+        profile: profile,
+        primary: 1,
+        selection: |hp|::EntrySelection::Primary {
+            function: |hp|::EntryFunction { machine_id: 1, unit_result: true, .. }
+        },
+        demand_terminal: terminal,
+        measured: measured
+    }
+}
+
+machine receipt(
+    req: |hp|::HostedProgramEntryRequest,
+    slot: |tp|::EntrySlotInfo
+) -> |hp|::ReceiverReceipt {
+    |hp|::ReceiverReceipt {
+        terminal: req.terminal,
+        entry_machine: req.primary,
+        source_slot: slot,
+        physical_slot: slot
+    }
+}
+
+machine plan_empty(
+    req: |hp|::HostedProgramEntryRequest,
+    ops: @mutable [|recipe|::HostedEntryOperation]
+) -> |hp|::Plan {
+    let empty: [|he|::ReceiverStorageSpec; 0] = [];
+    |hp|::plan_hosted_program_entry(req, @empty[..], ops)
+}
+
+public machine test_linux_arguments_use_measured_headroom()
     satisfies EntryDispatchTests::run
     crashes? Trap {
-    // finite_stack=8 -> clamped to 16, + call_overhead=12 -> 28, aligned16 -> 32.
-    // base_end = 16 + 32 = 48.
-    // recipe0: align 32 -> 64 + 10 + 6 = 80.
-    // recipe1: align 16 -> 80 + 24 + 8 = 112.
-    let recipes: [|hp|::PrivateRamExtent; 2] = [
-        |hp|::PrivateRamExtent {
-            alignment: 32u64,
-            contents_bytes: 10u64,
-            observation_header_bytes: 6u64
+    mutable ops: [|recipe|::HostedEntryOperation; 4];
+    let boundary: u64 = |tp|::POSIX_LOADER_STACK_LIMIT_BYTES - |tp|::LOADER_STACK_HEADROOM_BYTES - 24;
+    mutable req: |hp|::HostedProgramEntryRequest = measured_request(|tp|::PROFILE_LINUX_X64, boundary);
+    let slot: |tp|::EntrySlotInfo = |tp|::profile_alternate_entry_slot(req.profile);
+    req.selection = |hp|::EntrySelection::Receiver { receipt: receipt(req, slot) };
+    let small: |hp|::Plan = plan_empty(req, @mutable ops[..]);
+    assert_true(
+        match small {
+            |hp|::Plan::Planned { program } ->
+                match program.backing {
+                    |hp|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } ->
+                        mapping_bytes == 0 && program.entry.op_count == 3 && program.entry.call_overhead == 24,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    req.measured.known_stack_bytes = boundary + 1;
+    let large: |hp|::Plan = plan_empty(req, @mutable ops[..]);
+    let size: u64 = match ops[1] {
+        |recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes } -> mapping_bytes,
+        _ -> 0
+    };
+    assert_true(
+        match large {
+            |hp|::Plan::Planned { program } ->
+                match program.backing {
+                    |hp|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } -> {
+                        |tp|::entry_slot_eq(slot, receipt.source_slot) && size == mapping_bytes && size > |tp|::POSIX_LOADER_STACK_LIMIT_BYTES
+                            && program.entry.op_count == 4
+                    },
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    req.measured.known_stack_bytes = 18446744073709551615u64;
+    assert_true(
+        match plan_empty(req, @mutable ops[..]) {
+            |hp|::Plan::StackOverflow -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_target_loader_and_owned_reserves()
+    satisfies EntryDispatchTests::run
+    crashes? Trap {
+    mutable ops: [|recipe|::HostedEntryOperation; 16];
+    mutable req: |hp|::HostedProgramEntryRequest = measured_request(|tp|::PROFILE_WINDOWS_X64, 64);
+    assert_true(
+        match plan_empty(req, @mutable ops[..]) {
+            |hp|::Plan::Planned { program } ->
+                match program.backing {
+                    |hp|::HostedStackBacking::Owned { layout } ->
+                        layout.stack_byte_count == 112 && layout.minimum_end == 128 && program.entry.call_overhead == 40,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    req.measured.has_compiler_imports = true;
+    req.measured.known_stack_bytes = |tp|::WINDOWS_LOADER_STACK_RESERVE_BYTES;
+    assert_true(
+        match plan_empty(req, @mutable ops[..]) {
+            |hp|::Plan::Planned { program } ->
+                match program.backing {
+                    |hp|::HostedStackBacking::Loader { reserve } ->
+                        reserve == |tp|::WINDOWS_LOADER_STACK_RESERVE_BYTES + |tp|::LOADER_STACK_HEADROOM_BYTES && program.entry.import_count == 1,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    let mac: |hp|::HostedProgramEntryRequest = measured_request(|tp|::PROFILE_MACOS_ARM64, |tp|::POSIX_LOADER_STACK_LIMIT_BYTES);
+    assert_true(
+        match plan_empty(mac, @mutable ops[..]) {
+            |hp|::Plan::Planned { program } ->
+                match program.backing {
+                    |hp|::HostedStackBacking::Loader { reserve } -> reserve > |tp|::POSIX_LOADER_STACK_LIMIT_BYTES,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    req.measured.known_stack_bytes = 18446744073709551615u64;
+    assert_true(
+        match plan_empty(req, @mutable ops[..]) {
+            |hp|::Plan::StackOverflow -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_receiver_operations_and_storage_share_extents()
+    satisfies EntryDispatchTests::run
+    crashes? Trap {
+    mutable req: |hp|::HostedProgramEntryRequest = measured_request(|tp|::PROFILE_LINUX_X64, 8);
+    req.selection = |hp|::EntrySelection::Receiver {
+        receipt: receipt(req, |tp|::profile_program_entry_slot(req.profile))
+    };
+    mutable ops: [|recipe|::HostedEntryOperation; 128];
+    mutable storage: [|he|::ReceiverStorageSpec; 2] = [
+        |he|::ReceiverStorageSpec {
+            extent: |physical|::PrivateRamExtent {
+                alignment: 32,
+                contents_bytes: 10,
+                observation_header_bytes: 6
+            },
+            runtime_position: 0,
+            ..
         },
-        |hp|::PrivateRamExtent {
-            alignment: 16u64,
-            contents_bytes: 24u64,
-            observation_header_bytes: 8u64
+        |he|::ReceiverStorageSpec {
+            extent: |physical|::PrivateRamExtent {
+                alignment: 16,
+                contents_bytes: 24,
+                observation_header_bytes: 8
+            },
+            runtime_position: 1,
+            ..
         }
     ];
-    let ok_store: |hp|::HostedStorageResult = |hp|::plan_hosted_storage(true, 8u64, 12u64, @recipes[..]);
-    assert_eq_u64(ok_store.status, |hp|::HOST_STATUS_OK);
-    assert_eq_u64(ok_store.stack_byte_count, 32u64);
-    assert_eq_u64(ok_store.minimum_end, 112u64);
-
-    // Missing finite stack bound refuses.
-    let no_bound: |hp|::HostedStorageResult = |hp|::plan_hosted_storage(false, 0u64, 12u64, @recipes[..]);
-    assert_eq_u64(no_bound.status, |hp|::HOST_STATUS_MISSING_FINITE_BOUND);
-
-    // Non-power-of-two private RAM alignment refuses.
-    let bad_recipes: [|hp|::PrivateRamExtent; 1] = [|hp|::PrivateRamExtent { alignment: 24u64, contents_bytes: 8u64, observation_header_bytes: 0u64 }];
-    let bad_align: |hp|::HostedStorageResult = |hp|::plan_hosted_storage(true, 64u64, 0u64, @bad_recipes[..]);
-    assert_eq_u64(bad_align.status, |hp|::HOST_STATUS_INVALID_STORAGE);
+    let result: |hp|::Plan = |hp|::plan_hosted_program_entry(req, @storage[..], @mutable ops[..]);
+    assert_true(
+        match result {
+            |hp|::Plan::Planned { program } ->
+                match program.backing {
+                    |hp|::HostedStackBacking::Receiver { receipt, layout } ->
+                        layout.stack_byte_count == 32 && layout.minimum_end == 112 && program.entry.op_count > 2,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    req.measured.has_hosted_bindings = true;
+    assert_true(
+        match |hp|::plan_hosted_program_entry(req, @storage[..], @mutable ops[..]) {
+            |hp|::Plan::MissingFiniteBound -> true,
+            _ -> false
+        }
+    );
+    req.measured.has_hosted_bindings = false;
+    storage[0].extent.alignment = 24;
+    assert_true(
+        match |hp|::plan_hosted_program_entry(req, @storage[..], @mutable ops[..]) {
+            |hp|::Plan::InvalidStorage -> true,
+            _ -> false
+        }
+    );
+    storage[0].extent.alignment = 32;
+    req.measured.known_stack_bytes = 18446744073709551615u64;
+    assert_true(
+        match |hp|::plan_hosted_program_entry(req, @storage[..], @mutable ops[..]) {
+            |hp|::Plan::InvalidStorage -> true,
+            _ -> false
+        }
+    );
 }
 
-public machine test_hosted_program_mode_selection_and_loader_headroom()
-    satisfies EntryDispatchTests::run
-    crashes? Trap {
-    let empty_recipes: [|hp|::PrivateRamExtent; 0] = [];
-
-    // OwnedStack mode when free Unit entry does not require host stack.
-    let owned_req: |hp|::HostedEntryRequestSpec = |hp|::HostedEntryRequestSpec {
-        program_psi_hash: 100u64,
-        program_target_key: 1u64,
-        program_entry_machine: 1u64,
-        program_profile_schema: |hp|::SCHEMA_HOSTED_APP,
-        program_profile_id: 5u64,
-        supports_unit_entry: true,
-        entry_is_free_unit: true,
-        has_entry_override: false,
-        override_machine: 0u64,
-        demand_psi_hash: 100u64,
-        demand_target_key: 1u64,
-        demand_entry_machine: 1u64,
-        demand_requires_host_stack: false,
-        demand_known_stack_bytes: 64u64,
-        demand_has_finite_ceiling: true,
-        demand_ceiling_bytes: 64u64,
-        has_receiver: false,
-        receiver_psi_hash: 0u64,
-        receiver_entry_machine: 0u64,
-        receiver_slot_matches: false,
-        receiver_profile_id: 0u64,
-        receiver_schema: |hp|::SCHEMA_NONE,
-        call_overhead_bytes: 16u64,
-        has_loader_supply: true,
-        loader_supply_bytes: 1048576u64,
-        loader_headroom_bytes: 65536u64
-    };
-    let owned_res: |hp|::HostedEntryPlanResult = |hp|::plan_hosted_program_entry(owned_req, @empty_recipes[..]);
-    assert_eq_u64(owned_res.status, |hp|::HOST_STATUS_OK);
-    assert_eq_u64(owned_res.mode, |hp|::MODE_OWNED_STACK);
-    assert_true(!owned_res.uses_loader_backing);
-    assert_eq_u64(owned_res.stack_byte_count, 80u64);
-
-    // LoaderStack mode checks headroom and refuses when known + overhead > supply - headroom.
-    let loader_bad: |hp|::HostedEntryRequestSpec = |hp|::HostedEntryRequestSpec {
-        program_psi_hash: 100u64,
-        program_target_key: 1u64,
-        program_entry_machine: 1u64,
-        program_profile_schema: |hp|::SCHEMA_HOSTED_APP,
-        program_profile_id: 5u64,
-        supports_unit_entry: true,
-        entry_is_free_unit: true,
-        has_entry_override: false,
-        override_machine: 0u64,
-        demand_psi_hash: 100u64,
-        demand_target_key: 1u64,
-        demand_entry_machine: 1u64,
-        demand_requires_host_stack: true,
-        demand_known_stack_bytes: 1000000u64,
-        demand_has_finite_ceiling: false,
-        demand_ceiling_bytes: 0u64,
-        has_receiver: false,
-        receiver_psi_hash: 0u64,
-        receiver_entry_machine: 0u64,
-        receiver_slot_matches: false,
-        receiver_profile_id: 0u64,
-        receiver_schema: |hp|::SCHEMA_NONE,
-        call_overhead_bytes: 16u64,
-        has_loader_supply: true,
-        loader_supply_bytes: 1048576u64,
-        loader_headroom_bytes: 65536u64
-    };
-    let loader_bad_res: |hp|::HostedEntryPlanResult = |hp|::plan_hosted_program_entry(loader_bad, @empty_recipes[..]);
-    assert_eq_u64(loader_bad_res.status, |hp|::HOST_STATUS_LOADER_STACK_EXCEEDED);
-
-    // LinuxCliApplication receiver selects LinuxArguments with loader backing.
-    mutable cli_req: |hp|::HostedEntryRequestSpec = |hp|::HostedEntryRequestSpec {
-        program_psi_hash: 100u64,
-        program_target_key: 1u64,
-        program_entry_machine: 1u64,
-        program_profile_schema: |hp|::SCHEMA_LINUX_CLI,
-        program_profile_id: 1u64,
-        supports_unit_entry: true,
-        entry_is_free_unit: false,
-        has_entry_override: false,
-        override_machine: 0u64,
-        demand_psi_hash: 100u64,
-        demand_target_key: 1u64,
-        demand_entry_machine: 1u64,
-        demand_requires_host_stack: true,
-        demand_known_stack_bytes: 4096u64,
-        demand_has_finite_ceiling: false,
-        demand_ceiling_bytes: 0u64,
-        has_receiver: true,
-        receiver_psi_hash: 100u64,
-        receiver_entry_machine: 1u64,
-        receiver_slot_matches: true,
-        receiver_profile_id: 1u64,
-        receiver_schema: |hp|::SCHEMA_LINUX_CLI,
-        call_overhead_bytes: 32u64,
-        has_loader_supply: true,
-        loader_supply_bytes: 1048576u64,
-        loader_headroom_bytes: 65536u64
-    };
-    let cli_res: |hp|::HostedEntryPlanResult = |hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]);
-    assert_eq_u64(cli_res.status, |hp|::HOST_STATUS_OK);
-    assert_eq_u64(cli_res.mode, |hp|::MODE_LINUX_ARGUMENTS);
-    assert_true(cli_res.uses_loader_backing);
-
-    cli_req.loader_supply_bytes = 8388608;
-    cli_req.call_overhead_bytes = 16;
-    cli_req.demand_known_stack_bytes = 8323056;
-    assert_true(|hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]).uses_loader_backing);
-    cli_req.demand_known_stack_bytes = 8323057;
-    let mapped: |hp|::HostedEntryPlanResult = |hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]);
-    assert_true(mapped.status == |hp|::HOST_STATUS_OK && !mapped.uses_loader_backing);
-    assert_eq_u64(mapped.mode, |hp|::MODE_LINUX_ARGUMENTS);
-    assert_eq_u64(mapped.stack_byte_count, 16842752);
-    cli_req.demand_known_stack_bytes = 18446744073709551615u64;
-    assert_eq_u64(|hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]).status, |hp|::HOST_STATUS_LOADER_STACK_EXCEEDED);
-
-    cli_req.demand_requires_host_stack = false;
-    cli_req.demand_known_stack_bytes = 32;
-    assert_eq_u64(|hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]).status, |hp|::HOST_STATUS_MISSING_FINITE_BOUND);
-    cli_req.demand_has_finite_ceiling = true;
-    cli_req.demand_ceiling_bytes = 32;
-    assert_true(|hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]).uses_loader_backing);
-
-    // Loader stack headroom boundary and overflow/underflow checks.
-    assert_true(|hp|::check_loader_stack_supply(0u64, 0u64, true, 65536u64, 65536u64));
-    assert_true(!|hp|::check_loader_stack_supply(0u64, 0u64, true, 65535u64, 65536u64));
-    assert_true(!|hp|::check_loader_stack_supply(18446744073709551615u64, 1u64, true, 18446744073709551615u64, 0u64));
+machine custody_mismatch(
+    req: |hp|::HostedProgramEntryRequest
+) -> bool8 {
+    mutable ops: [|recipe|::HostedEntryOperation; 16];
+    match plan_empty(req, @mutable ops[..]) {
+        |hp|::Plan::CustodyMismatch -> true,
+        _ -> false
+    }
 }
 
-public machine test_hosted_program_custody_and_override_guards()
+public machine test_entry_selection_custody()
     satisfies EntryDispatchTests::run
     crashes? Trap {
-    let empty_recipes: [|hp|::PrivateRamExtent; 0] = [];
-
-    // Cohort entry override for machine 7 succeeds when free Unit entry and no receiver.
-    let cohort_req: |hp|::HostedEntryRequestSpec = |hp|::HostedEntryRequestSpec {
-        program_psi_hash: 200u64,
-        program_target_key: 2u64,
-        program_entry_machine: 1u64,
-        program_profile_schema: |hp|::SCHEMA_HOSTED_APP,
-        program_profile_id: 5u64,
-        supports_unit_entry: true,
-        entry_is_free_unit: true,
-        has_entry_override: true,
-        override_machine: 7u64,
-        demand_psi_hash: 200u64,
-        demand_target_key: 2u64,
-        demand_entry_machine: 7u64,
-        demand_requires_host_stack: false,
-        demand_known_stack_bytes: 32u64,
-        demand_has_finite_ceiling: true,
-        demand_ceiling_bytes: 32u64,
-        has_receiver: false,
-        receiver_psi_hash: 0u64,
-        receiver_entry_machine: 0u64,
-        receiver_slot_matches: false,
-        receiver_profile_id: 0u64,
-        receiver_schema: |hp|::SCHEMA_NONE,
-        call_overhead_bytes: 16u64,
-        has_loader_supply: false,
-        loader_supply_bytes: 0u64,
-        loader_headroom_bytes: 0u64
+    mutable ops: [|recipe|::HostedEntryOperation; 16];
+    assert_true(custody_mismatch(measured_request(|tp|::PROFILE_UEFI_X64, 64)));
+    mutable req: |hp|::HostedProgramEntryRequest = measured_request(|tp|::PROFILE_LINUX_ARM64, 64);
+    mutable binding: |hp|::ReceiverReceipt = receipt(req, |tp|::profile_alternate_entry_slot(req.profile));
+    binding.physical_slot.visible_param_count = 0;
+    req.selection = |hp|::EntrySelection::Receiver { receipt: binding };
+    assert_true(custody_mismatch(req));
+    binding.source_slot = binding.physical_slot;
+    req.selection = |hp|::EntrySelection::Receiver { receipt: binding };
+    assert_true(custody_mismatch(req));
+    req.selection = |hp|::EntrySelection::Receiver {
+        receipt: receipt(req, |tp|::profile_alternate_entry_slot(req.profile))
     };
-    let cohort_res: |hp|::HostedEntryPlanResult = |hp|::plan_hosted_program_entry(cohort_req, @empty_recipes[..]);
-    assert_eq_u64(cohort_res.status, |hp|::HOST_STATUS_OK);
-    assert_eq_u64(cohort_res.selected_entry, 7u64);
-    assert_eq_u64(cohort_res.mode, |hp|::MODE_OWNED_STACK);
-
-    // Entry override combined with receiver refuses as custody mismatch.
-    let conflict_req: |hp|::HostedEntryRequestSpec = |hp|::HostedEntryRequestSpec {
-        program_psi_hash: 200u64,
-        program_target_key: 2u64,
-        program_entry_machine: 1u64,
-        program_profile_schema: |hp|::SCHEMA_HOSTED_APP,
-        program_profile_id: 5u64,
-        supports_unit_entry: true,
-        entry_is_free_unit: true,
-        has_entry_override: true,
-        override_machine: 7u64,
-        demand_psi_hash: 200u64,
-        demand_target_key: 2u64,
-        demand_entry_machine: 7u64,
-        demand_requires_host_stack: false,
-        demand_known_stack_bytes: 32u64,
-        demand_has_finite_ceiling: true,
-        demand_ceiling_bytes: 32u64,
-        has_receiver: true,
-        receiver_psi_hash: 200u64,
-        receiver_entry_machine: 7u64,
-        receiver_slot_matches: true,
-        receiver_profile_id: 5u64,
-        receiver_schema: |hp|::SCHEMA_HOSTED_APP,
-        call_overhead_bytes: 16u64,
-        has_loader_supply: false,
-        loader_supply_bytes: 0u64,
-        loader_headroom_bytes: 0u64
-    };
-    let conflict_res: |hp|::HostedEntryPlanResult = |hp|::plan_hosted_program_entry(conflict_req, @empty_recipes[..]);
-    assert_eq_u64(conflict_res.status, |hp|::HOST_STATUS_CUSTODY_MISMATCH);
-}
-
-public machine test_wired_all_entry_dispatch_entrypoints()
-    satisfies EntryDispatchTests::run
-    crashes? Trap {
-    assert_true(|entrypoints|::entry_dispatch_check_loader_stack_supply(64u64, 16u64, true, 128u64, 16u64));
-    assert_true(!|entrypoints|::entry_dispatch_check_loader_stack_supply(128u64, 16u64, true, 128u64, 16u64));
+    req.measured.root = |demand|::StackEntry::Cohort { primary: 1, member: 7 };
+    assert_true(custody_mismatch(req));
+    mutable member: |hp|::EntryFunction = |hp|::EntryFunction { machine_id: 7, unit_result: true, .. };
+    req.selection = |hp|::EntrySelection::Cohort { function: member };
+    assert_true(
+        match plan_empty(req, @mutable ops[..]) {
+            |hp|::Plan::Planned { program } -> |demand|::entry_machine(program.measured.root) == 7 && program.entry.op_count == 2,
+            _ -> false
+        }
+    );
+    member.structural_parameter_count = 1;
+    req.selection = |hp|::EntrySelection::Cohort { function: member };
+    assert_true(
+        match plan_empty(req, @mutable ops[..]) {
+            |hp|::Plan::NeedsFreeUnitEntry -> true,
+            _ -> false
+        }
+    );
+    req.measured.root = |demand|::StackEntry::Primary { primary: 7 };
+    assert_true(custody_mismatch(req));
+    req.measured.root = |demand|::StackEntry::Cohort { primary: 2, member: 7 };
+    assert_true(custody_mismatch(req));
+    req = measured_request(|tp|::PROFILE_LINUX_X64, 64);
+    req.measured.target_id = |tp|::PROFILE_MACOS_X64 as u32;
+    assert_true(custody_mismatch(req));
+    req.measured.target_id = req.profile as u32;
+    req.demand_terminal.program_fingerprint[31] = 1;
+    assert_true(custody_mismatch(req));
+    req.demand_terminal = req.terminal;
+    req.measured.status = |demand|::ERR_CYCLE;
+    assert_true(custody_mismatch(req));
 }
