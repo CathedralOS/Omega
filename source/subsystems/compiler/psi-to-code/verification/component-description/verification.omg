@@ -1394,6 +1394,22 @@ machine find_called_sealed_status(
     }
 }
 
+machine opt_package_eq(
+    has_left: u64,
+    left_id: u64,
+    has_right: u64,
+    right_id: u64
+) -> bool8 {
+    match has_left <= 1u64 && has_right <= 1u64 && has_left == has_right {
+        false -> false,
+        true ->
+            match has_left == 0u64 {
+                true -> true,
+                false -> left_id == right_id
+            }
+    }
+}
+
 machine count_matching_checked_exports(
     plan: @|rp|::ProviderPlanInput,
     row: |rp|::RetainedPlanRow,
@@ -1408,7 +1424,12 @@ machine count_matching_checked_exports(
         true -> {
             let candidate: CheckedExportCandidate = checked_exports[candidate_index];
             let matches_candidate: bool8 = candidate.body_matches_candidate && candidate.requirement_id == row.requirement_id && candidate.provider_id == plan.provider_id
-                && candidate.candidate_machine_id == row.adapter_machine_id && candidate.has_package == row.has_adapter_package && candidate.package_id == row.adapter_package_id;
+                && candidate.candidate_machine_id == row.adapter_machine_id && opt_package_eq(
+                candidate.has_package,
+                candidate.package_id,
+                row.has_adapter_package,
+                row.adapter_package_id
+            );
             let next_count: u64 = match matches_candidate {
                 true -> match_count + 1u64,
                 false -> match_count
@@ -1427,8 +1448,12 @@ public machine is_checked_export(
     row: |rp|::RetainedPlanRow,
     checked_exports: @[CheckedExportCandidate]
 ) -> bool8 {
-    let adapter_valid: bool8 = row.has_checked_adapter != 0u64 && plan.provider_id != 0u64 && plan.has_provider_package == row.has_adapter_package
-        && plan.provider_package_id == row.adapter_package_id && plan.has_origin_package == row.has_adapter_package && plan.origin_package_id == row.adapter_package_id;
+    let adapter_valid: bool8 = row.has_checked_adapter == 1u64 && plan.provider_id != 0u64 && opt_package_eq(
+        plan.has_provider_package,
+        plan.provider_package_id,
+        row.has_adapter_package,
+        row.adapter_package_id
+    ) && opt_package_eq(plan.has_origin_package, plan.origin_package_id, row.has_adapter_package, row.adapter_package_id);
     match adapter_valid {
         false -> false,
         true -> count_matching_checked_exports(plan, row, checked_exports, 0u64, 0u64) == 1u64
@@ -1820,7 +1845,12 @@ machine ver_count_matching_checked_exports_summary(
         true -> {
             let candidate: CheckedExportCandidate = checked_exports[candidate_index];
             let matches_candidate: bool8 = candidate.body_matches_candidate && candidate.requirement_id == row.requirement_id && candidate.provider_id == plan.provider_id
-                && candidate.candidate_machine_id == row.adapter_machine_id && candidate.has_package == row.has_adapter_package && candidate.package_id == row.adapter_package_id;
+                && candidate.candidate_machine_id == row.adapter_machine_id && opt_package_eq(
+                candidate.has_package,
+                candidate.package_id,
+                row.has_adapter_package,
+                row.adapter_package_id
+            );
             let next_count: u64 = match matches_candidate {
                 true -> match_count + 1u64,
                 false -> match_count
@@ -1835,8 +1865,12 @@ public machine is_checked_export_summary(
     row: |rp|::RetainedPlanRow,
     checked_exports: @[CheckedExportCandidate]
 ) -> bool8 {
-    let adapter_valid: bool8 = row.has_checked_adapter != 0u64 && plan.provider_id != 0u64 && plan.has_provider_package == row.has_adapter_package
-        && plan.provider_package_id == row.adapter_package_id && plan.has_origin_package == row.has_adapter_package && plan.origin_package_id == row.adapter_package_id;
+    let adapter_valid: bool8 = row.has_checked_adapter == 1u64 && plan.provider_id != 0u64 && opt_package_eq(
+        plan.has_provider_package,
+        plan.provider_package_id,
+        row.has_adapter_package,
+        row.adapter_package_id
+    ) && opt_package_eq(plan.has_origin_package, plan.origin_package_id, row.has_adapter_package, row.adapter_package_id);
     match adapter_valid {
         false -> false,
         true -> ver_count_matching_checked_exports_summary(plan, row, checked_exports, 0u64, 0u64) == 1u64

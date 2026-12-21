@@ -1054,3 +1054,240 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         @mutable req_slots[..]
     ).status == |rp|::ERR_TRAILING_BYTES);
 }
+
+public machine test_membership_invocation_ordering_and_package_canonicalization()
+    satisfies RetainedPlanTests::run
+    crashes? Trap
+    reaches none {
+    mutable methods: [|rp|::MethodSchema; 16];
+    methods[0] = |rp|::MethodSchema {
+        name_id: 10,
+        requirement_id: 100,
+        parameter_count: 2,
+        has_result: 1,
+        claim_start: 0,
+        claim_count: 0,
+        result_claim_start: 0,
+        result_claim_count: 0,
+        membership_start: 0,
+        membership_count: 1,
+        invocation_start: 0,
+        invocation_count: 5,
+        premise_start: 0,
+        premise_count: 0,
+        calling_app_start: 0,
+        calling_app_count: 0
+    };
+
+    mutable ec: [|rp|::EntryClaim; 16];
+    mutable rc: [|rp|::ResultClaim; 16];
+    mutable ms: [|rp|::DomainMembership; 16];
+    ms[0] = |rp|::DomainMembership {
+        subject_kind: |rp|::SUBJECT_NORMAL_RESULT,
+        subject_index: 0,
+        path_hash: 1,
+        domain_id: 5
+    };
+
+    mutable iv: [|rp|::SyncInvocation; 16];
+    iv[0] = |rp|::SyncInvocation {
+        kind: |rp|::INVOCATION_PARAMETER,
+        parameter_index: 0,
+        service_id: 0,
+        path_hash: 0
+    };
+    iv[1] = |rp|::SyncInvocation {
+        kind: |rp|::INVOCATION_SERVICE,
+        parameter_index: 0,
+        service_id: 100,
+        path_hash: 0
+    };
+    iv[2] = |rp|::SyncInvocation {
+        kind: |rp|::INVOCATION_SERVICE,
+        parameter_index: 0,
+        service_id: 200,
+        path_hash: 0
+    };
+    iv[3] = |rp|::SyncInvocation {
+        kind: |rp|::INVOCATION_PROJECTED_PARAMETER,
+        parameter_index: 0,
+        service_id: 0,
+        path_hash: 10
+    };
+    iv[4] = |rp|::SyncInvocation {
+        kind: |rp|::INVOCATION_PROJECTED_PARAMETER,
+        parameter_index: 0,
+        service_id: 0,
+        path_hash: 20
+    };
+
+    mutable pr: [|rp|::ProgressPremise; 16];
+    mutable ca: [|rp|::CallingApplication; 16];
+    mutable rows: [|rp|::RawProviderRow; 16];
+    rows[0].name_id = 10;
+    rows[0].requirement_id = 100;
+    rows[0].declared_requirement_id = 100;
+    rows[0].partition_hash = 1;
+    rows[0].binding_tag = |rp|::BINDING_SCALAR;
+
+    // 1. Positive baseline + absent package canonicalization (stale package IDs cleared to 0).
+    mutable absent_pkg_hdr: |rp|::ProviderPlanHeader = valid_header();
+    absent_pkg_hdr.has_provider_package = 0;
+    absent_pkg_hdr.provider_package_id = 777;
+    absent_pkg_hdr.has_origin_package = 0;
+    absent_pkg_hdr.origin_package_id = 888;
+    let ok_plan: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        absent_pkg_hdr,
+        @methods[..],
+        1,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        1,
+        @iv[..],
+        5,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        1
+    );
+    require_true(ok_plan.status == |rp|::STATUS_OK && ok_plan.has_provider_package == 0 && ok_plan.provider_package_id == 0 && ok_plan.has_origin_package == 0
+        && ok_plan.origin_package_id == 0);
+
+    mutable out_rows: [|rp|::RetainedPlanRow; 1];
+    mutable covered: [u8; 1];
+    mutable empty_slots: [u64; 0];
+    let ok_summary: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+        absent_pkg_hdr,
+        @methods[..],
+        1,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        1,
+        @iv[..],
+        5,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        1,
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable empty_slots[..]
+    );
+    require_true(ok_summary.status == |rp|::STATUS_OK && ok_summary.has_provider_package == 0 && ok_summary.provider_package_id == 0 && ok_summary.has_origin_package == 0
+        && ok_summary.origin_package_id == 0);
+
+    // 2. SUBJECT_NORMAL_RESULT with nonzero subject_index is refused (prevents duplicate bypass).
+    mutable bad_ms: [|rp|::DomainMembership; 16] = ms;
+    bad_ms[0].subject_index = 1;
+    require_true(|rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        1,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @bad_ms[..],
+        1,
+        @iv[..],
+        5,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        1
+    ).status == |rp|::ERR_MEMBERSHIP_SUBJECT);
+
+    // 3. INVOCATION_SERVICE with descending service_id disguised by ascending unused parameter_index is refused.
+    mutable bad_svc_iv: [|rp|::SyncInvocation; 16] = iv;
+    bad_svc_iv[1].parameter_index = 0;
+    bad_svc_iv[1].service_id = 200;
+    bad_svc_iv[2].parameter_index = 1;
+    bad_svc_iv[2].service_id = 100;
+    require_true(|rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        1,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        1,
+        @bad_svc_iv[..],
+        5,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        1
+    ).status == |rp|::ERR_INVOCATION_INVALID);
+
+    // 4. Duplicate INVOCATION_PARAMETER disguised by differing unused service_id/path_hash is refused.
+    mutable dup_param_iv: [|rp|::SyncInvocation; 16] = iv;
+    dup_param_iv[1] = |rp|::SyncInvocation {
+        kind: |rp|::INVOCATION_PARAMETER,
+        parameter_index: 0,
+        service_id: 99,
+        path_hash: 1
+    };
+    require_true(|rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        1,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        1,
+        @dup_param_iv[..],
+        5,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        1
+    ).status == |rp|::ERR_INVOCATION_INVALID);
+
+    // 5. Duplicate INVOCATION_PROJECTED_PARAMETER disguised by differing unused service_id is refused.
+    mutable dup_proj_iv: [|rp|::SyncInvocation; 16] = iv;
+    dup_proj_iv[4] = |rp|::SyncInvocation {
+        kind: |rp|::INVOCATION_PROJECTED_PARAMETER,
+        parameter_index: 0,
+        service_id: 55,
+        path_hash: 10
+    };
+    require_true(|rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        1,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        1,
+        @dup_proj_iv[..],
+        5,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        1
+    ).status == |rp|::ERR_INVOCATION_INVALID);
+}

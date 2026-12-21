@@ -383,7 +383,7 @@ machine membership_has_subject(
     has_result: u64
 ) -> bool8 {
     match m.subject_kind == SUBJECT_NORMAL_RESULT {
-        true -> has_result == 1,
+        true -> has_result == 1 && m.subject_index == 0,
         _ ->
             match m.subject_kind == SUBJECT_INPUT || m.subject_kind == SUBJECT_NORMAL_INPUT {
                 true -> m.subject_index < parameter_count,
@@ -434,6 +434,32 @@ machine validate_memberships(
     }
 }
 
+machine sync_invocation_lt(
+    prev: SyncInvocation,
+    cur: SyncInvocation
+) -> bool8 {
+    match prev.kind < cur.kind {
+        true -> true,
+        _ ->
+            match prev.kind > cur.kind {
+                true -> false,
+                _ ->
+                    match cur.kind == INVOCATION_PARAMETER {
+                        true -> prev.parameter_index < cur.parameter_index,
+                        _ ->
+                            match cur.kind == INVOCATION_SERVICE {
+                                true -> prev.service_id < cur.service_id,
+                                _ ->
+                                    match cur.kind == INVOCATION_PROJECTED_PARAMETER {
+                                        true -> tuple2_lt(prev.parameter_index, prev.path_hash, cur.parameter_index, cur.path_hash),
+                                        _ -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 machine validate_invocations(
     invocations: @[SyncInvocation],
     total: u64,
@@ -464,16 +490,7 @@ machine validate_invocations(
                     match idx > start {
                         true -> {
                             let prev: SyncInvocation = invocations[idx - 1];
-                            match tuple4_lt(
-                                    prev.kind,
-                                    prev.parameter_index,
-                                    prev.service_id,
-                                    prev.path_hash,
-                                    cur.kind,
-                                    cur.parameter_index,
-                                    cur.service_id,
-                                    cur.path_hash
-                                ) {
+                            match sync_invocation_lt(prev, cur) {
                                 true -> validate_invocations(invocations, total, start, end, parameter_count, idx + 1),
                                 _ -> ERR_INVOCATION_INVALID
                             }
@@ -971,9 +988,15 @@ public machine read_provider_plan_input(
                                                 provider_id: header.provider_id,
                                                 target_id: header.target_id,
                                                 has_provider_package: header.has_provider_package,
-                                                provider_package_id: header.provider_package_id,
+                                                provider_package_id: match header.has_provider_package == 1 {
+                                                    true -> header.provider_package_id,
+                                                    _ -> 0
+                                                },
                                                 has_origin_package: header.has_origin_package,
-                                                origin_package_id: header.origin_package_id,
+                                                origin_package_id: match header.has_origin_package == 1 {
+                                                    true -> header.origin_package_id,
+                                                    _ -> 0
+                                                },
                                                 row_count: row_count,
                                                 rows: out_rows
                                             }
@@ -1469,9 +1492,15 @@ public machine read_provider_plan_input_unbounded(
                                                                 provider_id: header.provider_id,
                                                                 target_id: header.target_id,
                                                                 has_provider_package: header.has_provider_package,
-                                                                provider_package_id: header.provider_package_id,
+                                                                provider_package_id: match header.has_provider_package == 1 {
+                                                                    true -> header.provider_package_id,
+                                                                    _ -> 0
+                                                                },
                                                                 has_origin_package: header.has_origin_package,
-                                                                origin_package_id: header.origin_package_id,
+                                                                origin_package_id: match header.has_origin_package == 1 {
+                                                                    true -> header.origin_package_id,
+                                                                    _ -> 0
+                                                                },
                                                                 row_count: row_count
                                                             }
                                                     }

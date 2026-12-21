@@ -399,9 +399,9 @@ public machine encode_component_description_slices(
                 match write_tail_pos.ok && write_tail_pos.next_pos <= output_bytes.length {
                     true -> {
                         let write_digest_pos: |codec_bytes|::WriteResult = write_raw32(output_bytes, write_tail_pos.next_pos, @header.realization_identity[..]);
-                        EncodeResult {
-                            ok: write_digest_pos.ok == true,
-                            written: write_digest_pos.next_pos
+                        match write_digest_pos.ok {
+                            true -> EncodeResult { ok: true, written: write_digest_pos.next_pos },
+                            _ -> EncodeResult { ok: false, written: 0u64 }
                         }
                     },
                     _ -> EncodeResult { ok: false, written: 0u64 }
@@ -409,9 +409,9 @@ public machine encode_component_description_slices(
             },
             _ -> {
                 let write_tail_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos, 0u8);
-                EncodeResult {
-                    ok: write_tail_pos.ok == true,
-                    written: write_tail_pos.next_pos
+                match write_tail_pos.ok {
+                    true -> EncodeResult { ok: true, written: write_tail_pos.next_pos },
+                    _ -> EncodeResult { ok: false, written: 0u64 }
                 }
             }
         }
@@ -1331,6 +1331,7 @@ public machine decode_component_description_slices(
     match bytes.length > |records_mod|::MAX_COMPONENT_DESCRIPTION_BYTES {
         true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
         _ -> {
+            mutable zero_digest: [u8; 32];
             out_header.artifact_len = 0u64;
             out_header.text_len = 0u64;
             out_header.service_id_count = 0u64;
@@ -1342,9 +1343,11 @@ public machine decode_component_description_slices(
             out_header.service_bound_count = 0u64;
             out_header.custody_count = 0u64;
             out_header.provider_count = 0u64;
+            out_header.provider_closure_digest = zero_digest;
             out_header.obligation_count = 0u64;
             out_header.assumption_count = 0u64;
             out_header.has_realization_identity = false;
+            out_header.realization_identity = zero_digest;
             mutable cursor: |wire_cursor|::Cursor = |wire_cursor|::cursor_new();
             decode_header_and_body(
                 @mutable cursor,
