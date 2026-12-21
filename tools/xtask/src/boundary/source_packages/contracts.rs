@@ -44,6 +44,21 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         imported.is_none_or(|name| file.strip_prefix(owner) == Some(consumer) && name == module)
     };
 
+    // Structural copy reads the live descriptor map and discharges the same
+    // decoded field requirements as Psi. Neither input grants a package tree.
+    if owner == "source/subsystems/interpreter/instructions/structural/structural-copy-observe" {
+        return match provider {
+            "source/subsystems/interpreter/memory/memory-references" => reads(&[
+                "views/capture.omg",
+                "views/reference_returns.omg",
+                "views/origin_backings.omg",
+            ]),
+            "source/subsystems/compiler/psi/semantics/structural/shared-mutation" => {
+                reads(&["decoded_record.omg"])
+            }
+            _ => false,
+        };
+    }
     if owner == "source/subsystems/interpreter" {
         return provider == "source/subsystems/compiler/psi/semantics/work"
             && reads(&["meter.omg", "schedule.omg"]);
@@ -1088,6 +1103,27 @@ mod tests {
             "driver.omg",
             api
         ));
+    }
+
+    #[test]
+    fn structural_copy_uses_only_resident_paths_and_decoded_requirements() {
+        let copy = "source/subsystems/interpreter/instructions/structural/structural-copy-observe";
+        let memory = "source/subsystems/interpreter/memory/memory-references";
+        let semantics = "source/subsystems/compiler/psi/semantics/structural/shared-mutation";
+        for (provider, input, unrelated) in [
+            (memory, "views/reference_returns.omg", "placed/placed.omg"),
+            (semantics, "decoded_record.omg", "shared_mutation.omg"),
+        ] {
+            assert!(permits(copy, provider, "build.omg", None));
+            assert!(permits(copy, provider, "leaf_copy.omg", Some(input)));
+            assert!(!permits(copy, provider, "leaf_copy.omg", Some(unrelated)));
+            assert!(!permits(
+                &format!("{copy}/other"),
+                provider,
+                "build.omg",
+                None
+            ));
+        }
     }
 
     #[test]

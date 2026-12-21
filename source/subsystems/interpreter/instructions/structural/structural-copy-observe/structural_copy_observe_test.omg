@@ -4,7 +4,10 @@
 use byte_record.omg as br;
 use byte_region_projection.omg as brp;
 use leaf_copy.omg as lc;
-use structural_copy_observe.omg as entry;
+use {interpreter_memory_references}/views/capture.omg as cap;
+use {interpreter_memory_references}/views/reference_returns.omg as rr;
+use {interpreter_memory_references}/views/origin_backings.omg as ob;
+use {psi_semantics_shared_mutation}/decoded_record.omg as dr;
 use structural_observations.omg as obs;
 
 public trait StructuralCopyObserveTests {
@@ -24,112 +27,181 @@ machine assert_true(
     }
 }
 
+machine field(
+    id: u32,
+    offset: u64,
+    width: u64,
+    maximum: u128
+) -> |br|::ByteRecordLeaf {
+    |br|::ByteRecordLeaf {
+        field_id: id,
+        scalar_type_tag: 128,
+        offset: offset,
+        byte_width: width,
+        max_value: maximum,
+        has_field_qualifications: false
+    }
+}
+
+machine operand(
+    id: u32
+) -> |dr|::DecodedOperand {
+    |dr|::DecodedOperand {
+        kind: |dr|::OPERAND_DIRECT_FIELD,
+        is_current_root_one: true,
+        field_id: id,
+        scalar_type_tag: 128,
+        literal_value: |dr|::unsigned(0)
+    }
+}
+
+machine window(
+    length: u64,
+    start: u64,
+    size: u64,
+    implicit_zero: bool8
+) -> |br|::RecordWindow {
+    |br|::RecordWindow {
+        length: length,
+        start: start,
+        size: size,
+        implicit_zero: implicit_zero
+    }
+}
+
 public machine test_byte_carrier_record_decode()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap {
-    // Two u16 fields at offsets 0 and 2 (total 4 bytes) starting at index 2:
-    // bytes[2..4] = 0x0102 = 258, bytes[4..6] = 0x0203 = 515.
-    let buf: [u64; 16] = [
-        0u64,
-        0u64,
-        2u64,
-        1u64,
-        3u64,
-        2u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+    mutable bytes: [u64; 8] = [0, 0, 2, 1, 3, 2, 9, 0];
+    mutable fields: [|br|::ByteRecordLeaf; 3] = [
+        field(11, 0, 2, 65535),
+        field(8, 2, 2, 65535),
+        field(3, 4, 1, 10)
     ];
-    let f0: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 1u64,
-        offset: 0u64,
-        byte_width: 2u64,
-        max_value: 65535u128,
-        has_field_qualifications: false
-    };
-    let f1: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 2u64,
-        offset: 2u64,
-        byte_width: 2u64,
-        max_value: 65535u128,
-        has_field_qualifications: false
-    };
-    let layout: |br|::ByteRecordLayout = |br|::ByteRecordLayout {
-        total_size: 4u64,
-        field_count: 2u64,
-        fields: [f0, f1, f0, f0],
-        require_ordered_pair: true
-    };
-    let ok: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(buf, 8u64, 2u64, true, layout);
-    assert_true(ok.status == |br|::DECODE_OK);
-    assert_true(ok.values[0u64] == 258u128 && ok.values[1u64] == 515u128);
-
-    // Out of bounds start index 6 (6 + 4 > 8) fails cleanly.
-    let oob: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(buf, 8u64, 6u64, true, layout);
-    assert_true(oob.status == |br|::DECODE_OUT_OF_BOUNDS);
-
-    // Requirement violation when first field > second field.
-    let bad_buf: [u64; 16] = [
-        9u64,
-        0u64,
-        2u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+    mutable required: [|dr|::DecodedRequirementRow; 2] = [
+        |dr|::DecodedRequirementRow { cmp_op: |dr|::CMP_LT, lhs: operand(3), rhs: operand(11) },
+        |dr|::DecodedRequirementRow { cmp_op: |dr|::CMP_LE, lhs: operand(11), rhs: operand(8) }
     ];
-    let viol: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(bad_buf, 8u64, 0u64, true, layout);
-    assert_true(viol.status == |br|::DECODE_REQUIREMENT_VIOLATED);
+    mutable work: [|dr|::DecodedFieldRow; 3];
+    mutable dest: [|dr|::DecodedFieldRow; 3];
+    let area: |br|::RecordWindow = window(8, 2, 5, false);
+    let ok: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable dest[..]);
+    assert_true(ok.status == |br|::DECODE_OK && ok.field_count == 3);
+    assert_true(dest[0].field_id == 3 && dest[0].value.magnitude == 9);
+    assert_true(dest[1].field_id == 8 && dest[1].value.magnitude == 515);
+    assert_true(dest[2].field_id == 11 && dest[2].value.magnitude == 258);
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..], window(8, 6, 5, false), true, @fields[..], @required[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_OUT_OF_BOUNDS);
+    // The first requirement passes. Violating the next one cannot publish a partial record.
+    bytes[3] = 3;
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_REQUIREMENT_VIOLATED);
+    bytes[6] = 11;
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_VALUE_INVALID);
+    bytes[6] = 10;
+    fields[2].offset = 5;
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_MALFORMED);
+    fields[2].offset = 4;
+    fields[2].has_field_qualifications = true;
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_UNSUPPORTED_DOMAIN);
+    fields[2].has_field_qualifications = false;
+    required[0].lhs = operand(99);
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_UNSUPPORTED_REQUIREMENT);
+    assert_true(dest[0].value.magnitude == 9 && dest[1].value.magnitude == 515 && dest[2].value.magnitude == 258);
+}
 
-    // Field with declared scalar domain qualifications is refused.
-    let fq: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 1u64,
-        offset: 0u64,
-        byte_width: 2u64,
-        max_value: 65535u128,
-        has_field_qualifications: true
-    };
-    let q_layout: |br|::ByteRecordLayout = |br|::ByteRecordLayout {
-        total_size: 4u64,
-        field_count: 2u64,
-        fields: [fq, f1, f0, f0],
-        require_ordered_pair: false
-    };
-    let unsup: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(buf, 8u64, 2u64, true, q_layout);
-    assert_true(unsup.status == |br|::DECODE_UNSUPPORTED_DOMAIN);
+public machine test_implicit_zero_checks_declarations()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap {
+    let empty: [u64; 0] = [];
+    mutable fields: [|br|::ByteRecordLeaf; 2] = [field(1, 0, 4, 100), field(2, 4, 4, 200)];
+    mutable reqs: [|dr|::DecodedRequirementRow; 1] = [|dr|::DecodedRequirementRow { cmp_op: |dr|::CMP_LT, lhs: operand(1), rhs: operand(2) }];
+    mutable work: [|dr|::DecodedFieldRow; 2];
+    mutable dest: [|dr|::DecodedFieldRow; 2];
+    dest[1].value = |dr|::unsigned(22);
+    let area: |br|::RecordWindow = window(64, 56, 8, true);
+    assert_true(|br|::decode_byte_carrier_record(@empty[..], area, true, @fields[..], @reqs[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_REQUIREMENT_VIOLATED);
+    assert_true(dest[1].value.magnitude == 22);
+    reqs[0].cmp_op = |dr|::CMP_EQ;
+    assert_true(|br|::decode_byte_carrier_record(@empty[..], window(64, 57, 8, true), true, @fields[..], @reqs[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_OUT_OF_BOUNDS);
+    assert_true(|br|::decode_byte_carrier_record(@empty[..], area, false, @fields[..], @reqs[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_MALFORMED);
+    fields[1].has_field_qualifications = true;
+    assert_true(|br|::decode_byte_carrier_record(@empty[..], area, true, @fields[..], @reqs[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_UNSUPPORTED_DOMAIN);
+    assert_true(dest[1].value.magnitude == 22);
+    fields[1].has_field_qualifications = false;
+    assert_true(|br|::decode_byte_carrier_record(@empty[..], area, true, @fields[..], @reqs[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_OK);
+    assert_true(dest[0].value.magnitude == 0 && dest[1].value.magnitude == 0);
+}
 
-    // Leaf extending past layout.total_size (even while inside buf_len) must fail malformed.
-    let past_leaf: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 2u64,
-        offset: 4u64,
-        byte_width: 2u64,
-        max_value: 65535u128,
-        has_field_qualifications: false
-    };
-    let past_layout: |br|::ByteRecordLayout = |br|::ByteRecordLayout {
-        total_size: 4u64,
-        field_count: 2u64,
-        fields: [f0, past_leaf, f0, f0],
-        require_ordered_pair: false
-    };
-    let past_res: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(buf, 8u64, 0u64, true, past_layout);
-    assert_true(past_res.status == |br|::DECODE_MALFORMED);
+public machine test_wide_fields_atomic_reads_and_padding()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap {
+    let high: u128 = (1u128 <<% 127u64) | 4660u128;
+    mutable bytes: [u64; 35];
+    bytes[0] = 256;
+    bytes[1] = 52;
+    bytes[2] = 18;
+    bytes[16] = 128;
+    bytes[17] = 256;
+    bytes[18] = 53;
+    bytes[19] = 18;
+    mutable fields: [|br|::ByteRecordLeaf; 2] = [field(1, 0, 16, high), field(2, 17, 16, high)];
+    let reqs: [|dr|::DecodedRequirementRow; 1] = [|dr|::DecodedRequirementRow { cmp_op: |dr|::CMP_LE, lhs: operand(1), rhs: operand(2) }];
+    let area: |br|::RecordWindow = window(35, 1, 33, false);
+    mutable work: [|dr|::DecodedFieldRow; 2];
+    mutable dest: [|dr|::DecodedFieldRow; 3];
+    dest[0].value = |dr|::unsigned(71);
+    dest[1].value = |dr|::unsigned(72);
+    dest[2].value = |dr|::unsigned(73);
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @reqs[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_REQUIREMENT_VIOLATED);
+    bytes[33] = 256;
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @reqs[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_MALFORMED);
+    assert_true(dest[0].value.magnitude == 71 && dest[1].value.magnitude == 72);
+    bytes[33] = 128;
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @reqs[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_VALUE_INVALID);
+    bytes[18] = 52;
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @reqs[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_OK);
+    assert_true(dest[0].value.magnitude == high && dest[1].value.magnitude == high && dest[2].value.magnitude == 73);
+    fields[1].byte_width = 17;
+    assert_true(|br|::decode_byte_carrier_record(@bytes[..0], window(35, 0, 35, true), true, @fields[..], @reqs[..], @mutable work[..], @mutable dest[..]).status == |br|::DECODE_MALFORMED);
+    assert_true(dest[0].value.magnitude == high && dest[1].value.magnitude == high);
+}
+
+machine home(
+    identity: u64,
+    start: u64,
+    end: u64
+) -> |rr|::ReferentKey {
+    |rr|::ReferentKey {
+        opaque_identity: identity,
+        path: |cap|::PathSpan { start: start, end: end }
+    }
+}
+
+machine resident(
+    descriptor: |rr|::ReferentKey,
+    access: u8
+) -> |rr|::ResidentReference {
+    |rr|::ResidentReference {
+        descriptor: descriptor,
+        backing: |rr|::ReferenceBackingEntry {
+            opaque_identity: 33,
+            path: |cap|::PathSpan { start: 0, end: 0 },
+            structural_type: 22,
+            access: access
+        }
+    }
+}
+
+machine copy_types(
+    kind: u64
+) -> |lc|::CopyTypes {
+    |lc|::CopyTypes {
+        source: 3,
+        result: 3,
+        carrier_kind: kind,
+        opened_package_field: false,
+        quotient_adaptation: false,
+        shared_descriptor_matches: false
+    }
 }
 
 public machine test_leaf_copy_and_range_referents()
@@ -138,57 +210,39 @@ public machine test_leaf_copy_and_range_referents()
     assert_true(|lc|::validate_leaf_copy_header(false, |lc|::MULT_UNRESTRICTED, false, false, false) == |lc|::COPY_OK);
     assert_true(|lc|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, false, false, false) == |lc|::COPY_AFFINE_CASE_FORBIDDEN);
     assert_true(|lc|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, true, false, false) == |lc|::COPY_OK);
-    assert_true(|lc|::classify_leaf_copy_carrier(false, false, false, false, |lc|::CARRIER_OTHER) == |lc|::COPY_DELEGATE_BYTE_RECORD);
-
-    // Sorted referent table across identities 10, 20, 30.
-    // Query for identity 20 jumps via binary search and stops at identity 30.
-    let r0: |lc|::ReferentRow = |lc|::ReferentRow {
-        opaque_identity: 10u64,
-        root_segment: 1u64,
-        has_root_segment: true,
-        is_shared_borrow: false
-    };
-    let r1: |lc|::ReferentRow = |lc|::ReferentRow {
-        opaque_identity: 20u64,
-        root_segment: 1u64,
-        has_root_segment: true,
-        is_shared_borrow: true
-    };
-    let r2: |lc|::ReferentRow = |lc|::ReferentRow {
-        opaque_identity: 20u64,
-        root_segment: 2u64,
-        has_root_segment: true,
-        is_shared_borrow: false
-    };
-    let r3: |lc|::ReferentRow = |lc|::ReferentRow {
-        opaque_identity: 30u64,
-        root_segment: 1u64,
-        has_root_segment: true,
-        is_shared_borrow: false
-    };
-    let z: |lc|::ReferentRow = |lc|::ReferentRow {
-        opaque_identity: 0u64,
-        root_segment: 0u64,
-        has_root_segment: false,
-        is_shared_borrow: false
-    };
-    let table: |lc|::ReferentTable = |lc|::ReferentTable { rows: [r0, r1, r2, r3, z, z, z, z], len: 4u64 };
-
-    // Copying subtree (identity=20, segment=1) sees r1 (shared ok), skips r2 (segment 2), breaks at r3.
-    let ok_sub: |lc|::LeafCopyCheckResult = |lc|::verify_copied_referents_shared(table, 20u64, true, 1u64, true);
-    assert_true(ok_sub.status == |lc|::COPY_OK && ok_sub.rows_scanned == 3u64);
-
-    // Copying whole identity=20 fails immediately on r2 (non-shared).
-    let bad_whole: |lc|::LeafCopyCheckResult = |lc|::verify_copied_referents_shared(table, 20u64, false, 0u64, false);
-    assert_true(bad_whole.status == |lc|::COPY_REFERENT_NOT_SHARED);
-
-    // Missing referent when Reference carrier requires exact referent fails malformed.
-    let missing: |lc|::LeafCopyCheckResult = |lc|::verify_copied_referents_shared(table, 25u64, false, 0u64, true);
-    assert_true(missing.status == |lc|::COPY_MALFORMED);
-
-    // Oversized referent table fails malformed instead of clamping to MAX_REFERENTS.
-    let oversized_table: |lc|::ReferentTable = |lc|::ReferentTable { rows: [r0, r1, r2, r3, z, z, z, z], len: 9u64 };
-    assert_true(|lc|::verify_copied_referents_shared(oversized_table, 20u64, true, 1u64, true).status == |lc|::COPY_MALFORMED);
+    assert_true(|lc|::validate_leaf_copy_header(true, 99, false, false, false) == |lc|::COPY_MALFORMED);
+    let step: |cap|::PathSegmentEntry = |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIELD, value: 3, detail: 0 };
+    let index: |cap|::PathSegmentEntry = |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIXED_INDEX, value: 3, detail: 0 };
+    let steps: [|cap|::PathSegmentEntry; 8] = [step, step, step, step, step, step, step, index];
+    let selected: |rr|::ReferentKey = home(20, 0, 4);
+    let other: |rr|::ReferentKey = home(20, 4, 8);
+    let rows: [|rr|::ResidentReference; 4] = [
+        resident(home(10, 0, 4), |ob|::ACCESS_MUTABLE_BORROW),
+        resident(selected, |ob|::ACCESS_SHARED_BORROW),
+        resident(other, |ob|::ACCESS_MUTABLE_BORROW),
+        resident(home(30, 0, 4), |ob|::ACCESS_MUTABLE_BORROW)
+    ];
+    let bytes: [|lc|::ByteDescriptorRow; 2] = [
+        |lc|::ByteDescriptorRow { home: selected, is_immutable_binding: true },
+        |lc|::ByteDescriptorRow { home: other, is_immutable_binding: false }
+    ];
+    mutable conversion: |lc|::CopyTypes = copy_types(|lc|::CARRIER_OTHER);
+    conversion.result = 4;
+    assert_true(|lc|::plan_leaf_copy(conversion, selected, @steps[..], @rows[..], @bytes[..]).status == |lc|::COPY_DELEGATE_BYTE_RECORD);
+    conversion.quotient_adaptation = true;
+    assert_true(|lc|::plan_leaf_copy(conversion, selected, @steps[..], @rows[..], @bytes[..]).status == |lc|::COPY_OK);
+    let exact: |lc|::CopyPlan = |lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_REFERENCE), selected, @steps[..], @rows[..], @bytes[..]);
+    assert_true(exact.status == |lc|::COPY_OK && exact.transplant);
+    assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_REFERENCE), home(20, 0, 3), @steps[..], @rows[..], @bytes[..]).status == |lc|::COPY_MALFORMED);
+    assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_OTHER), home(20, 0, 3), @steps[..], @rows[..], @bytes[..]).status == |lc|::COPY_REFERENT_NOT_SHARED);
+    assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_REFERENCE), home(25, 0, 0), @steps[..], @rows[..], @bytes[..]).status == |lc|::COPY_MALFORMED);
+    assert_true(|lc|::plan_leaf_copy(copy_types(99), selected, @steps[..], @rows[..], @bytes[..]).status == |lc|::COPY_MALFORMED);
+    assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_OTHER), home(20, 0, 9), @steps[..], @rows[..], @bytes[..]).status == |lc|::COPY_MALFORMED);
+    // Only the byte-sequence result has already installed a shared reborrow.
+    let shared: |lc|::CopyPlan = |lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_BYTE_SEQUENCE), other, @steps[..], @rows[..0], @bytes[..]);
+    assert_true(shared.status == |lc|::COPY_OK && !shared.transplant);
+    assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_OTHER), other, @steps[..], @rows[..0], @bytes[..]).status == |lc|::COPY_MALFORMED);
+    assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_ELEMENT_VIEW), selected, @steps[..], @rows[..0], @bytes[..]).transplant);
 }
 
 public machine test_structural_observations_and_byte_seq_read()
@@ -221,15 +275,15 @@ public machine test_structural_observations_and_byte_seq_read()
     let owners: [|obs|::OwnerStorageRow; 4] = [owner_row, stale_row, empty_row, empty_row];
 
     // Fast path when owner_count == 0 returns public_field directly.
-    let fast: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(owners, 0u64, 7u64, 2u64, 10u64, 5u64);
+    let fast: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 0u64, 7u64, 2u64, 10u64, 5u64);
     assert_true(fast.status == |obs|::OBS_OK && fast.field_id == 5u64);
 
     // Only the first row is live. Ignore the stale exact match at depth 2.
-    let remapped: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(owners, 1u64, 7u64, 2u64, 10u64, 5u64);
+    let remapped: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 1u64, 7u64, 2u64, 10u64, 5u64);
     assert_true(remapped.status == |obs|::OBS_OK && remapped.field_id == 42u64);
 
-    // Oversized owner_count (> MAX_OWNERS) fails malformed.
-    assert_true(|obs|::resolve_package_owner_member(owners, 5u64, 7u64, 2u64, 10u64, 5u64).status == |obs|::OBS_MALFORMED);
+    // Owner count beyond the supplied rows fails malformed.
+    assert_true(|obs|::resolve_package_owner_member(@owners[..], 5u64, 7u64, 2u64, 10u64, 5u64).status == |obs|::OBS_MALFORMED);
 
     // Empty referent/backing tables route directly to scalar field storage.
     assert_true(|obs|::select_observation_route(false, false, false, false) == |obs|::ROUTE_SCALAR_FIELD);
@@ -255,11 +309,11 @@ public machine test_structural_observations_and_byte_seq_read()
         0u64,
         0u64
     ];
-    let r32: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(seq, 1u64, 8u64, 32u64);
+    let r32: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(@seq[..], 1u64, 8u64, 32u64);
     assert_true(r32.status == |obs|::OBS_OK && r32.value == 305419896u64);
-    let r16_bad: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(seq, 1u64, 8u64, 16u64);
+    let r16_bad: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(@seq[..], 1u64, 8u64, 16u64);
     assert_true(r16_bad.status == |obs|::OBS_MALFORMED);
-    let r_oob: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(seq, 6u64, 8u64, 32u64);
+    let r_oob: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(@seq[..], 6u64, 8u64, 32u64);
     assert_true(r_oob.status == |obs|::OBS_MALFORMED);
 }
 
@@ -301,17 +355,15 @@ public machine test_sparse_owners_select_nearest_live_ancestor()
         ambiguous: true
     };
 
-    let fixed: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member(owners, 4u64, 7u64, maximum_depth, 10u64, 5u64);
-    let sliced: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member_slice(@owners[..], 4u64, 7u64, maximum_depth, 10u64, 5u64);
-    assert_true(fixed.status == |obs|::OBS_OK && fixed.field_id == 42u64);
-    assert_true(sliced.status == fixed.status && sliced.field_id == fixed.field_id);
+    let nearest: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 4u64, 7u64, maximum_depth, 10u64, 5u64);
+    assert_true(nearest.status == |obs|::OBS_OK && nearest.field_id == 42u64);
 
-    let ambiguous: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member(owners, 4u64, 7u64, 3u64, 10u64, 5u64);
+    let ambiguous: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 4u64, 7u64, 3u64, 10u64, 5u64);
     assert_true(ambiguous.status == |obs|::OBS_MALFORMED);
-    let same_type: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member(owners, 4u64, 7u64, 2u64, 88u64, 5u64);
+    let same_type: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 4u64, 7u64, 2u64, 88u64, 5u64);
     assert_true(same_type.status == |obs|::OBS_OK && same_type.field_id == 5u64);
     owners[1u64].present = false;
-    let missing: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member(owners, 4u64, 7u64, 3u64, 10u64, 5u64);
+    let missing: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 4u64, 7u64, 3u64, 10u64, 5u64);
     assert_true(missing.status == |obs|::OBS_OK && missing.field_id == 5u64);
 }
 
@@ -323,14 +375,14 @@ public machine test_byte_reads_validate_only_the_requested_window()
     bytes[1u64] = 255u64;
     bytes[4u64] = 128u64;
     bytes[5u64] = 256u64;
-    let valid: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read(bytes, 1u64, 5u64, 32u64);
+    let valid: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(@bytes[..], 1u64, 5u64, 32u64);
     assert_true(valid.status == |obs|::OBS_OK && valid.value == 2147483903u64);
-    let invalid: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read(bytes, 0u64, 5u64, 8u64);
+    let invalid: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(@bytes[..], 0u64, 5u64, 8u64);
     assert_true(invalid.status == |obs|::OBS_MALFORMED && invalid.value == 0u64);
-    let late: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read_slice(@bytes[..], 2u64, 6u64, 32u64);
+    let late: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(@bytes[..], 2u64, 6u64, 32u64);
     assert_true(late.status == |obs|::OBS_MALFORMED && late.value == 0u64);
-    assert_true(|entry|::execute_byte_sequence_read_slice(@bytes[..], 18446744073709551615u64, 16u64, 64u64).status == |obs|::OBS_MALFORMED);
-    assert_true(|entry|::execute_byte_sequence_read_slice(@bytes[..], 1u64, 17u64, 8u64).status == |obs|::OBS_MALFORMED);
+    assert_true(|obs|::execute_byte_sequence_read(@bytes[..], 18446744073709551615u64, 16u64, 64u64).status == |obs|::OBS_MALFORMED);
+    assert_true(|obs|::execute_byte_sequence_read(@bytes[..], 1u64, 17u64, 8u64).status == |obs|::OBS_MALFORMED);
 }
 
 public machine test_byte_region_projection_and_anchor_agreement()
@@ -446,12 +498,12 @@ public machine test_byte_region_projection_and_anchor_agreement()
     assert_true(|brp|::project_byte_region_scalar_access(@non_scalar_table[..], 1u64, 10u64, 1u64, 2u64).status == |brp|::PROJ_UNSUPPORTED_GEOMETRY);
 }
 
-public machine test_unified_structural_copy_observe_entrypoints()
+public machine test_structural_copy_layout_and_observation_bounds()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap {
     // byte_record: layout bounds fit positive + fail-closed overflow.
-    assert_true(|entry|::layout_fits_at(4u64, 8u64, 16u64));
-    assert_true(!|entry|::layout_fits_at(12u64, 8u64, 16u64));
+    assert_true(|br|::layout_fits_at(4u64, 8u64, 16u64));
+    assert_true(!|br|::layout_fits_at(12u64, 8u64, 16u64));
 
     // byte_region_projection: identity lookup positive + fail-closed empty slice.
     let anchor: |brp|::ByteRegionAnchor = |brp|::ByteRegionAnchor {
@@ -469,17 +521,17 @@ public machine test_unified_structural_copy_observe_entrypoints()
         has_scalar_geometry: true
     };
     let anchors: [|brp|::ByteRegionAnchor; 1] = [anchor];
-    assert_true(|entry|::has_byte_region_for_identity(@anchors[..], 1u64, 10u64));
-    assert_true(!|entry|::has_byte_region_for_identity(@anchors[..], 1u64, 99u64));
-    assert_true(|entry|::project_byte_region_scalar_access(@anchors[..], 1u64, 10u64, 2u64, 1u64).status == |brp|::PROJ_MALFORMED);
+    assert_true(|brp|::has_byte_region_for_identity(@anchors[..], 1u64, 10u64));
+    assert_true(!|brp|::has_byte_region_for_identity(@anchors[..], 1u64, 99u64));
+    assert_true(|brp|::project_byte_region_scalar_access(@anchors[..], 1u64, 10u64, 2u64, 1u64).status == |brp|::PROJ_MALFORMED);
 
     // leaf_copy: unrestricted copy header admitted vs affine case-copy refused.
-    assert_true(|entry|::validate_leaf_copy_header(false, |lc|::MULT_UNRESTRICTED, false, false, false) == |lc|::COPY_OK);
-    assert_true(|entry|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, false, false, false) == |lc|::COPY_AFFINE_CASE_FORBIDDEN);
+    assert_true(|lc|::validate_leaf_copy_header(false, |lc|::MULT_UNRESTRICTED, false, false, false) == |lc|::COPY_OK);
+    assert_true(|lc|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, false, false, false) == |lc|::COPY_AFFINE_CASE_FORBIDDEN);
 
     // structural_observations: observation routing + byte-sequence read bounds.
-    assert_true(|entry|::select_observation_route(true, false, true, false) == |obs|::ROUTE_REFERENT_PATH);
-    assert_true(|entry|::select_observation_route(false, false, false, false) == |obs|::ROUTE_SCALAR_FIELD);
+    assert_true(|obs|::select_observation_route(true, false, true, false) == |obs|::ROUTE_REFERENT_PATH);
+    assert_true(|obs|::select_observation_route(false, false, false, false) == |obs|::ROUTE_SCALAR_FIELD);
     let seq: [u64; 16] = [
         0x11u64,
         0x22u64,
@@ -498,43 +550,8 @@ public machine test_unified_structural_copy_observe_entrypoints()
         0u64,
         0u64
     ];
-    assert_true(|entry|::execute_byte_sequence_read(seq, 0u64, 2u64, 8u64).status == |obs|::OBS_OK);
-    assert_true(|entry|::execute_byte_sequence_read(seq, 2u64, 2u64, 8u64).status == |obs|::OBS_MALFORMED);
-}
-
-public machine test_decode_zeroed_byte_carrier_record()
-    satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
-    let f0: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 1u64,
-        offset: 0u64,
-        byte_width: 4u64,
-        max_value: 4294967295u128,
-        has_field_qualifications: false
-    };
-    let f1: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 2u64,
-        offset: 4u64,
-        byte_width: 4u64,
-        max_value: 4294967295u128,
-        has_field_qualifications: false
-    };
-    let layout: |br|::ByteRecordLayout = |br|::ByteRecordLayout {
-        total_size: 8u64,
-        field_count: 2u64,
-        fields: [f0, f1, f0, f0],
-        require_ordered_pair: true
-    };
-    let ok: |br|::DecodedByteRecord = |br|::decode_zeroed_byte_carrier_record(64u64, 56u64, true, layout);
-    assert_true(ok.status == |br|::DECODE_OK && ok.field_count == 2u64 && ok.values[0u64] == 0u128 && ok.values[1u64] == 0u128);
-
-    // Out-of-bounds start index fails closed.
-    let oob: |br|::DecodedByteRecord = |br|::decode_zeroed_byte_carrier_record(64u64, 57u64, true, layout);
-    assert_true(oob.status == |br|::DECODE_OUT_OF_BOUNDS);
-
-    // Non-plain unrestricted record fails closed.
-    let bad_plain: |br|::DecodedByteRecord = |br|::decode_zeroed_byte_carrier_record(64u64, 0u64, false, layout);
-    assert_true(bad_plain.status == |br|::DECODE_MALFORMED);
+    assert_true(|obs|::execute_byte_sequence_read(@seq[..], 0u64, 2u64, 8u64).status == |obs|::OBS_OK);
+    assert_true(|obs|::execute_byte_sequence_read(@seq[..], 2u64, 2u64, 8u64).status == |obs|::OBS_MALFORMED);
 }
 
 machine populate_eight_fields_and_bytes(
@@ -558,7 +575,8 @@ machine populate_eight_fields_and_bytes(
             bytes[base + 2u64] = 0u64;
             bytes[base + 3u64] = 0u64;
             fields[field_index] = |br|::ByteRecordLeaf {
-                field_id: 1u64 + field_index,
+                field_id: (1u64 + field_index) as u32,
+                scalar_type_tag: 128,
                 offset: offset,
                 byte_width: 4u64,
                 max_value: 1000u128,
@@ -570,26 +588,20 @@ machine populate_eight_fields_and_bytes(
 }
 
 machine populate_sorted_referents(
-    rows: @mutable [|lc|::ReferentRow],
-    row_index: u64,
-    row_count: u64
+    rows: @mutable [|rr|::ResidentReference],
+    i: u64
 )
-    requires row_index <= row_count
-    requires row_count == 16u64
-    requires rows.length >= 16u64
-    terminates by row_count - row_index {
-    transition row_index < row_count {
-        false -> {},
-        true -> {
-            let identity: u64 = 100u64 + (row_index / 2u64) * 100u64;
-            let is_shared: bool8 = identity != 800u64 || (row_index % 2u64) == 0u64;
-            rows[row_index] = |lc|::ReferentRow {
-                opaque_identity: identity,
-                root_segment: row_index % 2u64,
-                has_root_segment: true,
-                is_shared_borrow: is_shared
+    requires rows.length == 16 && i <= 16
+    terminates by 16 - i {
+    transition i == 16 {
+        true -> {},
+        false -> {
+            let access: u8 = match i == 15 {
+                true -> |ob|::ACCESS_MUTABLE_BORROW,
+                false -> |ob|::ACCESS_SHARED_BORROW
             };
-            populate_sorted_referents(rows, row_index + 1u64, row_count)
+            rows[i] = resident(home(100 + i / 2, 0, i % 2), access);
+            populate_sorted_referents(rows, i + 1)
         }
     }
 }
@@ -622,69 +634,52 @@ machine populate_ten_owners(
 public machine test_structural_copy_observe_unbounded_slices()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap {
-    // 1. Byte record decoding: 40-byte buffer (> legacy 16) and 8 fields (> legacy 4) at start_index 8.
+    // 1. Byte record decoding: 40-byte buffer and 8 fields at start_index 8.
     mutable bytes_40: [u64; 40];
     mutable fields_8: [|br|::ByteRecordLeaf; 8];
     populate_eight_fields_and_bytes(@mutable bytes_40[..], @mutable fields_8[..], 0u64, 8u64);
-    mutable decoded_fields: [u128; 8];
-    let rec_ok: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_byte_carrier_record_slices(
+    mutable work: [|dr|::DecodedFieldRow; 8];
+    mutable dest: [|dr|::DecodedFieldRow; 8];
+    let reqs: [|dr|::DecodedRequirementRow; 1] = [|dr|::DecodedRequirementRow { cmp_op: |dr|::CMP_LE, lhs: operand(2), rhs: operand(8) }];
+    let area: |br|::RecordWindow = window(40, 8, 32, false);
+    let result: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(
         @bytes_40[..],
-        40u64,
-        8u64,
+        area,
         true,
-        32u64,
         @fields_8[..],
-        8u64,
-        true,
-        @mutable decoded_fields[..]
+        @reqs[..],
+        @mutable work[..],
+        @mutable dest[..]
     );
-    assert_true(rec_ok.status == |br|::DECODE_OK && rec_ok.field_count == 8u64);
-    assert_true(decoded_fields[0u64] == 266u128 && decoded_fields[7u64] == 273u128);
-
-    // Negative twin: undersized output slice fails closed.
-    let rec_short: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_byte_carrier_record_slices(
-        @bytes_40[..],
-        40u64,
-        8u64,
+    assert_true(result.status == |br|::DECODE_OK && result.field_count == 8);
+    assert_true(dest[0].value.magnitude == 266 && dest[7].value.magnitude == 273);
+    assert_true(|br|::decode_byte_carrier_record(@bytes_40[..], area, true, @fields_8[..], @reqs[..], @mutable work[..4], @mutable dest[..]).status == |br|::DECODE_MALFORMED);
+    assert_true(|br|::decode_byte_carrier_record(@bytes_40[..], area, true, @fields_8[..], @reqs[..], @mutable work[..], @mutable dest[..4]).status == |br|::DECODE_MALFORMED);
+    assert_true(|br|::decode_byte_carrier_record(
+        @bytes_40[..0],
+        window(1024, 992, 32, true),
         true,
-        32u64,
         @fields_8[..],
-        8u64,
-        true,
-        @mutable decoded_fields[0u64..4u64]
-    );
-    assert_true(rec_short.status == |br|::DECODE_MALFORMED);
+        @reqs[..],
+        @mutable work[..],
+        @mutable dest[..]
+    ).status == |br|::DECODE_OK);
+    assert_true(dest[0].value.magnitude == 0 && dest[7].value.magnitude == 0);
 
-    // Zeroed 8-field decode over a 1024-byte unmaterialized byte array.
-    let zero_ok: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_zeroed_byte_carrier_record_slices(
-        1024u64,
-        992u64,
-        true,
-        32u64,
-        @fields_8[..],
-        8u64,
-        @mutable decoded_fields[..]
-    );
-    assert_true(zero_ok.status == |br|::DECODE_OK && decoded_fields[0u64] == 0u128 && decoded_fields[7u64] == 0u128);
+    let step: [|cap|::PathSegmentEntry; 1] = [|cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIELD, value: 1, detail: 0 }];
+    let empty: [|lc|::ByteDescriptorRow; 0] = [];
+    mutable rows: [|rr|::ResidentReference; 16];
+    populate_sorted_referents(@mutable rows[..], 0);
+    assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_REFERENCE), home(106, 0, 0), @step[..], @rows[..], @empty[..]).status == |lc|::COPY_OK);
+    assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_OTHER), home(107, 0, 0), @step[..], @rows[..], @empty[..]).status == |lc|::COPY_REFERENT_NOT_SHARED);
+    assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_REFERENCE), home(108, 0, 0), @step[..], @rows[..], @empty[..]).status == |lc|::COPY_MALFORMED);
 
-    // 2. Leaf-copy referent check over 16 sorted rows (> legacy MAX_REFERENTS = 8).
-    mutable referents_16: [|lc|::ReferentRow; 16];
-    populate_sorted_referents(@mutable referents_16[..], 0u64, 16u64);
-    let ref_ok: |lc|::LeafCopyCheckResult = |entry|::verify_copied_referents_shared_slice(@referents_16[..], 16u64, 700u64, false, 0u64, true);
-    assert_true(ref_ok.status == |lc|::COPY_OK && ref_ok.rows_scanned == 3u64);
-    // Negative twin: identity 800 has a mutable referent -> COPY_REFERENT_NOT_SHARED.
-    let ref_mut: |lc|::LeafCopyCheckResult = |entry|::verify_copied_referents_shared_slice(@referents_16[..], 16u64, 800u64, false, 0u64, true);
-    assert_true(ref_mut.status == |lc|::COPY_REFERENT_NOT_SHARED);
-    // Negative twin: missing required exact referent -> COPY_MALFORMED.
-    let ref_missing: |lc|::LeafCopyCheckResult = |entry|::verify_copied_referents_shared_slice(@referents_16[..], 16u64, 950u64, false, 0u64, true);
-    assert_true(ref_missing.status == |lc|::COPY_MALFORMED);
-
-    // 3. Structural observations: 10 package owners (> legacy MAX_OWNERS = 4) and 32-byte sequence read (> legacy 16).
+    // 3. Structural observations: 10 package owners and 32-byte sequence read.
     mutable owners_10: [|obs|::OwnerStorageRow; 10];
     populate_ten_owners(@mutable owners_10[..], 0u64, 10u64);
-    let remap_ok: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member_slice(@owners_10[..], 10u64, 500u64, 8u64, 1u64, 42u64);
+    let remap_ok: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners_10[..], 10u64, 500u64, 8u64, 1u64, 42u64);
     assert_true(remap_ok.status == |obs|::OBS_OK && remap_ok.field_id == 78u64);
-    let remap_ambig: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member_slice(@owners_10[..], 10u64, 500u64, 9u64, 1u64, 42u64);
+    let remap_ambig: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners_10[..], 10u64, 500u64, 9u64, 1u64, 42u64);
     assert_true(remap_ambig.status == |obs|::OBS_MALFORMED);
 
     mutable seq_32: [u64; 32];
@@ -696,294 +691,8 @@ public machine test_structural_copy_observe_unbounded_slices()
     seq_32[29u64] = 0xdeu64;
     seq_32[30u64] = 0xbcu64;
     seq_32[31u64] = 0x9au64;
-    let seq_ok: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read_slice(@seq_32[..], 24u64, 32u64, 64u64);
+    let seq_ok: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(@seq_32[..], 24u64, 32u64, 64u64);
     assert_true(seq_ok.status == |obs|::OBS_OK && seq_ok.value == 0x9abcdef012345678u64);
-    let seq_oob: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read_slice(@seq_32[..], 25u64, 32u64, 64u64);
+    let seq_oob: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(@seq_32[..], 25u64, 32u64, 64u64);
     assert_true(seq_oob.status == |obs|::OBS_MALFORMED);
-}
-
-public machine test_leaf_copy_shared_byte_view_reborrow_skips_transplant()
-    satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
-    // Mirrors Rust `#20629` (`byte_carrier_leaf_copy_tests.rs`):
-    // 1. Positive twin: shared byte-view reborrow (`CARRIER_BYTE_SEQUENCE`) skips
-    //    `transplant_subtree` even when `source_identity` holds a live mutable
-    //    `ByteSequenceBinding` in `structural_byte_descriptors`.
-    assert_true(!|entry|::should_transplant_leaf_copy_subtree(|lc|::CARRIER_BYTE_SEQUENCE));
-    assert_true(|entry|::should_transplant_leaf_copy_subtree(|lc|::CARRIER_OTHER));
-    assert_true(|entry|::should_transplant_leaf_copy_subtree(|lc|::CARRIER_REFERENCE));
-    assert_true(|entry|::should_transplant_leaf_copy_subtree(|lc|::CARRIER_ELEMENT_VIEW));
-
-    let descriptors: [|lc|::ByteDescriptorRow; 3] = [
-        |lc|::ByteDescriptorRow {
-            opaque_identity: 100u64,
-            is_root_path: true,
-            is_immutable_binding: false
-        },
-        |lc|::ByteDescriptorRow {
-            opaque_identity: 200u64,
-            is_root_path: false,
-            is_immutable_binding: true
-        },
-        |lc|::ByteDescriptorRow {
-            opaque_identity: 300u64,
-            is_root_path: false,
-            is_immutable_binding: false
-        }
-    ];
-    let reborrow_ok: |lc|::LeafCopyCheckResult = |entry|::validate_leaf_copy_subtree_transplant(|lc|::CARRIER_BYTE_SEQUENCE, @descriptors[..], 3u64, 100u64);
-    assert_true(reborrow_ok.status == |lc|::COPY_OK && reborrow_ok.rows_scanned == 0u64);
-
-    // 2. Negative twin: record leaf-copy (`CARRIER_OTHER`) still runs `transplant_subtree`
-    //    and refuses nested mutable byte descriptors as malformed.
-    let nested_mut_refused: |lc|::LeafCopyCheckResult = |entry|::validate_leaf_copy_subtree_transplant(|lc|::CARRIER_OTHER, @descriptors[..], 3u64, 300u64);
-    assert_true(nested_mut_refused.status == |lc|::COPY_MALFORMED);
-
-    // Record leaf-copy with only immutable nested byte descriptors succeeds.
-    let nested_immut_ok: |lc|::LeafCopyCheckResult = |entry|::validate_leaf_copy_subtree_transplant(|lc|::CARRIER_OTHER, @descriptors[..], 3u64, 200u64);
-    assert_true(nested_immut_ok.status == |lc|::COPY_OK && nested_immut_ok.rows_scanned == 3u64);
-
-    // Fail-closed on descriptor_count > slice length.
-    let bad_count: |lc|::LeafCopyCheckResult = |entry|::validate_leaf_copy_subtree_transplant(|lc|::CARRIER_OTHER, @descriptors[..], 4u64, 200u64);
-    assert_true(bad_count.status == |lc|::COPY_MALFORMED);
-}
-
-public machine test_record_field_uses_all_sixteen_bytes()
-    satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
-    let expected: u128 = (1u128 << 127u128) | 4660u128;
-    let field: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 1u64,
-        offset: 0u64,
-        byte_width: 16u64,
-        max_value: expected,
-        has_field_qualifications: false
-    };
-    mutable layout: |br|::ByteRecordLayout = |br|::ByteRecordLayout {
-        total_size: 16u64,
-        field_count: 1u64,
-        fields: [field, field, field, field],
-        require_ordered_pair: false
-    };
-    mutable bytes: [u64; 16];
-    bytes[0u64] = 52u64;
-    bytes[1u64] = 18u64;
-    bytes[15u64] = 128u64;
-    let decoded: |br|::DecodedByteRecord = |entry|::decode_byte_carrier_record(bytes, 16u64, 0u64, true, layout);
-    assert_true(decoded.status == |br|::DECODE_OK && decoded.values[0u64] == expected);
-    layout.fields[0u64].max_value = 4660u128;
-    let refused: |br|::DecodedByteRecord = |entry|::decode_byte_carrier_record(bytes, 16u64, 0u64, true, layout);
-    assert_true(refused.status == |br|::DECODE_VALUE_INVALID && refused.field_count == 0u64);
-}
-
-public machine test_wide_record_ordering_and_implicit_zeros()
-    satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
-    let expected: u128 = (1u128 << 71u128) | 4660u128;
-    let first: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 1u64,
-        offset: 0u64,
-        byte_width: 9u64,
-        max_value: expected,
-        has_field_qualifications: false
-    };
-    mutable second: |br|::ByteRecordLeaf = first;
-    second.field_id = 2u64;
-    second.offset = 9u64;
-    mutable fields: [|br|::ByteRecordLeaf; 2] = [first, second];
-    mutable bytes: [u64; 19];
-    bytes[1u64] = 52u64;
-    bytes[2u64] = 18u64;
-    bytes[9u64] = 128u64;
-    bytes[10u64] = 53u64;
-    bytes[11u64] = 18u64;
-    mutable values: [u128; 2] = [71u128, 72u128];
-    // The low bytes alone would put the values in ascending order.
-    let rejected: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_byte_carrier_record_slices(
-        @bytes[..],
-        19u64,
-        1u64,
-        true,
-        18u64,
-        @fields[..],
-        2u64,
-        true,
-        @mutable values[..]
-    );
-    assert_true(rejected.status == |br|::DECODE_REQUIREMENT_VIOLATED && values[0u64] == 71u128 && values[1u64] == 72u128);
-    bytes[10u64] = 52u64;
-    bytes[18u64] = 128u64;
-    let accepted: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_byte_carrier_record_slices(
-        @bytes[..],
-        19u64,
-        1u64,
-        true,
-        18u64,
-        @fields[..],
-        2u64,
-        true,
-        @mutable values[..]
-    );
-    assert_true(accepted.status == |br|::DECODE_OK && values[0u64] == expected && values[1u64] == expected);
-    fields[1u64].byte_width = 17u64;
-    let oversized: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_zeroed_byte_carrier_record_slices(
-        26u64,
-        0u64,
-        true,
-        26u64,
-        @fields[..],
-        2u64,
-        @mutable values[..]
-    );
-    assert_true(oversized.status == |br|::DECODE_MALFORMED && values[0u64] == expected && values[1u64] == expected);
-    fields[1u64].byte_width = 16u64;
-    let zeroed: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_zeroed_byte_carrier_record_slices(
-        26u64,
-        1u64,
-        true,
-        25u64,
-        @fields[..],
-        2u64,
-        @mutable values[..]
-    );
-    assert_true(zeroed.status == |br|::DECODE_OK && values[0u64] == 0u128 && values[1u64] == 0u128);
-}
-
-public machine test_record_bytes_must_fit_without_truncation()
-    satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
-    let first: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 1u64,
-        offset: 0u64,
-        byte_width: 1u64,
-        max_value: 255u128,
-        has_field_qualifications: false
-    };
-    mutable second: |br|::ByteRecordLeaf = first;
-    second.field_id = 2u64;
-    second.offset = 2u64;
-    let layout: |br|::ByteRecordLayout = |br|::ByteRecordLayout {
-        total_size: 3u64,
-        field_count: 2u64,
-        fields: [first, second, first, first],
-        require_ordered_pair: false
-    };
-    mutable bytes: [u64; 16];
-    bytes[1u64] = 17u64;
-    bytes[3u64] = 256u64;
-    mutable values: [u128; 3] = [81u128, 82u128, 83u128];
-    let refused: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_byte_carrier_record_slices(
-        @bytes[..],
-        4u64,
-        1u64,
-        true,
-        layout.total_size,
-        @layout.fields[..],
-        layout.field_count,
-        false,
-        @mutable values[..]
-    );
-    assert_true(refused.status == |br|::DECODE_MALFORMED && refused.field_count == 0u64);
-    assert_true(values[0u64] == 81u128 && values[1u64] == 82u128 && values[2u64] == 83u128);
-    let fixed: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(bytes, 4u64, 1u64, true, layout);
-    assert_true(fixed.status == |br|::DECODE_MALFORMED && fixed.field_count == 0u64 && fixed.values[0u64] == 0u128);
-
-    // Bytes outside the record and padding between fields are never read.
-    bytes[0u64] = 256u64;
-    bytes[2u64] = 256u64;
-    bytes[3u64] = 255u64;
-    let accepted: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_byte_carrier_record_slices(
-        @bytes[..],
-        4u64,
-        1u64,
-        true,
-        layout.total_size,
-        @layout.fields[..],
-        layout.field_count,
-        false,
-        @mutable values[..]
-    );
-    assert_true(accepted.status == |br|::DECODE_OK && accepted.field_count == 2u64);
-    assert_true(values[0u64] == 17u128 && values[1u64] == 255u128 && values[2u64] == 83u128);
-}
-
-public machine test_copy_observe_hardened_atomic_decodes_and_tags()
-    satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
-    // 1. decode_byte_carrier_record_slices is atomic on late field error and ordered-pair violation.
-    let bytes: [u64; 8] = [10u64, 0u64, 5u64, 0u64, 200u64, 0u64, 0u64, 0u64];
-    let f0: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 1u64,
-        offset: 0u64,
-        byte_width: 2u64,
-        max_value: 100u128,
-        has_field_qualifications: false
-    };
-    let f1: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 2u64,
-        offset: 2u64,
-        byte_width: 2u64,
-        max_value: 100u128,
-        has_field_qualifications: false
-    };
-    let f2_bad: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 3u64,
-        offset: 4u64,
-        byte_width: 2u64,
-        max_value: 100u128,
-        has_field_qualifications: false
-    };
-    let fields_bad_val: [|br|::ByteRecordLeaf; 3] = [f0, f1, f2_bad];
-    mutable output_values: [u128; 3] = [901u128, 902u128, 903u128];
-    let bad_val: |br|::DecodedByteRecordSliceOutcome = |br|::decode_byte_carrier_record_slices(
-        @bytes[..],
-        8u64,
-        0u64,
-        true,
-        6u64,
-        @fields_bad_val[..],
-        3u64,
-        false,
-        @mutable output_values[..]
-    );
-    assert_true(bad_val.status == |br|::DECODE_VALUE_INVALID && output_values[0u64] == 901u128 && output_values[1u64] == 902u128 && output_values[2u64] == 903u128);
-
-    let fields_ordered: [|br|::ByteRecordLeaf; 2] = [f0, f1];
-    let bad_ord: |br|::DecodedByteRecordSliceOutcome = |br|::decode_byte_carrier_record_slices(
-        @bytes[..],
-        8u64,
-        0u64,
-        true,
-        4u64,
-        @fields_ordered[..],
-        2u64,
-        true,
-        @mutable output_values[..]
-    );
-    assert_true(bad_ord.status == |br|::DECODE_REQUIREMENT_VIOLATED && output_values[0u64] == 901u128 && output_values[1u64] == 902u128);
-
-    // 2. decode_zeroed_byte_carrier_record_slices is atomic on late unsupported domain.
-    let f1_qual: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
-        field_id: 2u64,
-        offset: 2u64,
-        byte_width: 2u64,
-        max_value: 100u128,
-        has_field_qualifications: true
-    };
-    let fields_zero_bad: [|br|::ByteRecordLeaf; 2] = [f0, f1_qual];
-    let bad_zero: |br|::DecodedByteRecordSliceOutcome = |br|::decode_zeroed_byte_carrier_record_slices(
-        8u64,
-        0u64,
-        true,
-        4u64,
-        @fields_zero_bad[..],
-        2u64,
-        @mutable output_values[..]
-    );
-    assert_true(bad_zero.status == |br|::DECODE_UNSUPPORTED_DOMAIN && output_values[0u64] == 901u128 && output_values[1u64] == 902u128);
-
-    // 3. Unknown multiplicity and unknown carrier kind fail closed as COPY_MALFORMED.
-    assert_true(|lc|::validate_leaf_copy_header(true, 99u64, false, false, false) == |lc|::COPY_MALFORMED);
-    let empty_descs: [|lc|::ByteDescriptorRow; 1] = [|lc|::ByteDescriptorRow { opaque_identity: 1u64, is_root_path: false, is_immutable_binding: true }];
-    assert_true(|lc|::validate_leaf_copy_subtree_transplant(99u64, @empty_descs[..], 0u64, 1u64).status == |lc|::COPY_MALFORMED);
 }

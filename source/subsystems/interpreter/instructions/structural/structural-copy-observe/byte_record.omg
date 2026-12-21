@@ -1,42 +1,35 @@
-// 1:1 Omega port of
-// source-rust/subsystems/interpreter/instructions/structural/byte_record.rs.
-// Decodes a fixed-layout scalar record from a byte array slice only after
-// checking footprint bounds, field-domain eligibility, and value bounds.
+// A materialized byte array and an implicit zero array obey the same
+// footprint, scalar and record requirements.
+use {psi_semantics_shared_mutation}/decoded_record.omg as dr;
 
-public const MAX_RECORD_BYTES: u64 = 16u64;
-public const MAX_RECORD_FIELDS: u64 = 4u64;
-// Matches the u128 accumulator in read_record_field in byte_record.rs.
-const MAX_FIELD_BYTES: u64 = 16u64;
+// One scalar fits in u128. The record and its field list are caller-sized.
+const MAX_FIELD_BYTES: u64 = 16;
 
-public const DECODE_OK: u64 = 0u64;
-public const DECODE_MALFORMED: u64 = 1u64;
-public const DECODE_OUT_OF_BOUNDS: u64 = 2u64;
-public const DECODE_UNSUPPORTED_DOMAIN: u64 = 3u64;
-public const DECODE_VALUE_INVALID: u64 = 4u64;
-public const DECODE_REQUIREMENT_VIOLATED: u64 = 5u64;
+public const DECODE_OK: u64 = 0;
+public const DECODE_MALFORMED: u64 = 1;
+public const DECODE_OUT_OF_BOUNDS: u64 = 2;
+public const DECODE_UNSUPPORTED_DOMAIN: u64 = 3;
+public const DECODE_VALUE_INVALID: u64 = 4;
+public const DECODE_REQUIREMENT_VIOLATED: u64 = 5;
+public const DECODE_UNSUPPORTED_REQUIREMENT: u64 = 6;
 
 public data ByteRecordLeaf [copy] {
-    field_id: u64;
+    field_id: u32;
+    scalar_type_tag: u16;
     offset: u64;
     byte_width: u64;
     max_value: u128;
     has_field_qualifications: bool8;
 }
 
-public data ByteRecordLayout [copy] {
-    total_size: u64;
-    field_count: u64;
-    fields: [ByteRecordLeaf; 4];
-    require_ordered_pair: bool8;
+public data RecordWindow [copy] {
+    length: u64;
+    start: u64;
+    size: u64;
+    implicit_zero: bool8;
 }
 
 public data DecodedByteRecord [copy] {
-    status: u64;
-    field_count: u64;
-    values: [u128; 4];
-}
-
-public data DecodedByteRecordSliceOutcome [copy] {
     status: u64;
     field_count: u64;
 }
@@ -53,249 +46,127 @@ public machine layout_fits_at(
     }
 }
 
-// The fixed-size entry points supply storage to the same slice decoders.
-public machine decode_byte_carrier_record(
-    bytes: [u64; 16],
-    byte_length: u64,
-    start_index: u64,
-    is_plain_unrestricted: bool8,
-    layout: ByteRecordLayout
-) -> DecodedByteRecord {
-    mutable result: DecodedByteRecord;
-    let outcome: DecodedByteRecordSliceOutcome = decode_byte_carrier_record_slices(
-        @bytes[..],
-        byte_length,
-        start_index,
-        is_plain_unrestricted,
-        layout.total_size,
-        @layout.fields[..],
-        layout.field_count,
-        layout.require_ordered_pair,
-        @mutable result.values[..]
-    );
-    result.status = outcome.status;
-    result.field_count = outcome.field_count;
-    result
-}
-
-public machine decode_zeroed_byte_carrier_record(
-    byte_length: u64,
-    start_index: u64,
-    is_plain_unrestricted: bool8,
-    layout: ByteRecordLayout
-) -> DecodedByteRecord {
-    mutable result: DecodedByteRecord;
-    let outcome: DecodedByteRecordSliceOutcome = decode_zeroed_byte_carrier_record_slices(
-        byte_length,
-        start_index,
-        is_plain_unrestricted,
-        layout.total_size,
-        @layout.fields[..],
-        layout.field_count,
-        @mutable result.values[..]
-    );
-    result.status = outcome.status;
-    result.field_count = outcome.field_count;
-    result
-}
-
-// A field belongs to the record, even when the enclosing array is larger.
-machine field_status(
-    field: ByteRecordLeaf,
-    record_size: u64
-) -> u64
-    ensures result != DECODE_OK || (field.byte_width <= MAX_FIELD_BYTES && field.offset <= record_size && field.byte_width <= record_size - field.offset) {
-    transition {
-        field.has_field_qualifications -> DECODE_UNSUPPORTED_DOMAIN,
-        field.byte_width == 0u64 || field.byte_width > MAX_FIELD_BYTES -> DECODE_MALFORMED,
-        layout_fits_at(field.byte_width, field.offset, record_size) -> DECODE_OK,
-        _ -> DECODE_MALFORMED
-    }
-}
-
-data DecodedField [copy] {
+public data DecodedField [copy] {
     status: u64;
     value: u128;
 }
 
-// Input slots must contain actual bytes. Padding is never a field input.
-machine read_record_field(
-    record: @[u64],
+public machine read_record_field(
+    bytes: @[u64],
+    window: RecordWindow,
     field: ByteRecordLeaf
 ) -> DecodedField {
-    let status: u64 = field_status(field, record.length);
-    transition status == DECODE_OK {
-        false -> DecodedField { status: status, value: 0u128 },
-        true -> read_bytes(@record[field.offset..field.offset + field.byte_width], 0u64, 0u128)
+    let bad: DecodedField = DecodedField { status: DECODE_MALFORMED, value: 0 };
+    transition {
+        !layout_fits_at(window.size, window.start, window.length) -> DecodedField { status: DECODE_OUT_OF_BOUNDS, value: 0 },
+        field.has_field_qualifications -> DecodedField { status: DECODE_UNSUPPORTED_DOMAIN, value: 0 },
+        field.byte_width == 0 || field.byte_width > MAX_FIELD_BYTES -> bad,
+        !layout_fits_at(field.byte_width, field.offset, window.size) -> bad,
+        window.implicit_zero && bytes.length == 0 -> DecodedField { status: DECODE_OK, value: 0 },
+        window.implicit_zero || window.length > bytes.length -> bad,
+        _ -> {
+            let record: @[u64] = @bytes[window.start..window.start + window.size];
+            let raw: DecodedField = read_bytes(@record[field.offset..field.offset + field.byte_width], 0, 0);
+            match raw.value > field.max_value {
+                true -> DecodedField { status: DECODE_VALUE_INVALID, value: 0 },
+                false -> raw
+            }
+        }
     }
 
     machine read_bytes(
-        bytes: @[u64],
-        position: u64,
+        input: @[u64],
+        index: u64,
         value: u128
     ) -> DecodedField
-        requires bytes.length <= MAX_FIELD_BYTES, position <= bytes.length
-        terminates by bytes.length - position {
-        transition position < bytes.length {
-            false -> DecodedField { status: DECODE_OK, value: value },
-            true -> {
-                let byte: u64 = bytes[position];
-                // A validated byte at position 0..15 occupies bits 0..127.
-                match byte > 255u64 {
-                    true -> DecodedField { status: DECODE_MALFORMED, value: 0u128 },
-                    false -> read_bytes(bytes, position + 1u64, value | ((byte as u128) <<% (position * 8u64)))
-                }
-            }
+        requires input.length <= MAX_FIELD_BYTES && index <= input.length
+        terminates by input.length - index {
+        transition {
+            index == input.length -> DecodedField { status: DECODE_OK, value: value },
+            input[index] > 255 -> DecodedField { status: DECODE_MALFORMED, value: 0 },
+            _ -> read_bytes(input, index + 1, value | ((input[index] as u128) <<% (index * 8)))
         }
     }
 }
 
-// Finish validating every field before checking the record requirement.
-machine check_fields(
-    record: @[u64],
-    fields: @[ByteRecordLeaf],
-    field_index: u64,
-    require_ordered_pair: bool8,
-    first_value: u128,
-    second_value: u128
-) -> u64
-    requires field_index <= fields.length
-    terminates by fields.length - field_index {
-    transition field_index < fields.length {
-        false ->
-            match require_ordered_pair && fields.length >= 2u64 && first_value > second_value {
-                true -> DECODE_REQUIREMENT_VIOLATED,
-                false -> DECODE_OK
-            },
-        true -> {
-            let field: ByteRecordLeaf = fields[field_index];
-            let decoded: DecodedField = read_record_field(record, field);
-            transition {
-                decoded.status != DECODE_OK -> decoded.status,
-                decoded.value > field.max_value -> DECODE_VALUE_INVALID,
-                _ -> {
-                    let first: u128 = match field_index == 0u64 {
-                        true -> decoded.value,
-                        false -> first_value
-                    };
-                    let second: u128 = match field_index == 1u64 {
-                        true -> decoded.value,
-                        false -> second_value
-                    };
-                    check_fields(record, fields, field_index + 1u64, require_ordered_pair, first, second)
-                }
-            }
-        }
-    }
-}
-
-// Re-read the same immutable fields after validation. This keeps caller storage
-// untouched on rejection without allocating a second record-sized buffer.
-machine publish_fields(
-    record: @[u64],
-    fields: @[ByteRecordLeaf],
-    field_index: u64,
-    out_values: @mutable [u128]
-)
-    requires fields.length <= out_values.length, field_index <= fields.length
-    terminates by fields.length - field_index {
-    transition field_index < fields.length {
-        false -> {},
-        true -> {
-            out_values[field_index] = read_record_field(record, fields[field_index]).value;
-            publish_fields(record, fields, field_index + 1u64, out_values)
-        }
-    }
-}
-
-public machine decode_byte_carrier_record_slices(
+machine stage_fields(
     bytes: @[u64],
-    byte_length: u64,
-    start_index: u64,
-    is_plain_unrestricted: bool8,
-    total_size: u64,
+    window: RecordWindow,
     fields: @[ByteRecordLeaf],
-    field_count: u64,
-    require_ordered_pair: bool8,
-    out_values: @mutable [u128]
-) -> DecodedByteRecordSliceOutcome {
+    scratch: @mutable [|dr|::DecodedFieldRow],
+    index: u64
+) -> u64
+    requires fields.length <= scratch.length && index <= fields.length
+    terminates by fields.length - index {
     transition {
-        !is_plain_unrestricted || byte_length > bytes.length || field_count > fields.length || field_count > out_values.length ->
-            DecodedByteRecordSliceOutcome { status: DECODE_MALFORMED, field_count: 0u64 },
-        !layout_fits_at(total_size, start_index, byte_length) -> DecodedByteRecordSliceOutcome { status: DECODE_OUT_OF_BOUNDS, field_count: 0u64 },
+        index == fields.length -> DECODE_OK,
         _ -> {
-            let record: @[u64] = @bytes[start_index..start_index + total_size];
-            let active_fields: @[ByteRecordLeaf] = @fields[..field_count];
-            let status: u64 = check_fields(record, active_fields, 0u64, require_ordered_pair, 0u128, 0u128);
-            match status == DECODE_OK {
-                false -> DecodedByteRecordSliceOutcome { status: status, field_count: 0u64 },
+            let field: ByteRecordLeaf = fields[index];
+            let decoded: DecodedField = read_record_field(bytes, window, field);
+            match decoded.status == DECODE_OK {
+                false -> decoded.status,
                 true -> {
-                    publish_fields(record, active_fields, 0u64, out_values);
-                    DecodedByteRecordSliceOutcome { status: DECODE_OK, field_count: field_count }
+                    scratch[index] = |dr|::DecodedFieldRow {
+                        field_id: field.field_id,
+                        scalar_type_tag: field.scalar_type_tag,
+                        value: |dr|::unsigned(decoded.value)
+                    };
+                    stage_fields(bytes, window, fields, scratch, index + 1)
                 }
             }
         }
     }
 }
 
-// An implicit zero satisfies every unsigned maximum and ordered pair.
-// Only field metadata needs validation, regardless of the array extent.
-public machine decode_zeroed_byte_carrier_record_slices(
-    byte_length: u64,
-    start_index: u64,
+// Publish tagged rows only after every leaf and declaration succeeds.
+// Requirement evaluation may reorder the working rows by semantic field ID.
+public machine decode_byte_carrier_record(
+    bytes: @[u64],
+    window: RecordWindow,
     is_plain_unrestricted: bool8,
-    total_size: u64,
     fields: @[ByteRecordLeaf],
-    field_count: u64,
-    out_values: @mutable [u128]
-) -> DecodedByteRecordSliceOutcome {
+    requirements: @[|dr|::DecodedRequirementRow],
+    scratch: @mutable [|dr|::DecodedFieldRow],
+    output: @mutable [|dr|::DecodedFieldRow]
+) -> DecodedByteRecord {
     transition {
-        !is_plain_unrestricted || field_count > fields.length || field_count > out_values.length ->
-            DecodedByteRecordSliceOutcome { status: DECODE_MALFORMED, field_count: 0u64 },
-        !layout_fits_at(total_size, start_index, byte_length) -> DecodedByteRecordSliceOutcome { status: DECODE_OUT_OF_BOUNDS, field_count: 0u64 },
+        !is_plain_unrestricted || fields.length > scratch.length || fields.length > output.length ->
+            DecodedByteRecord { status: DECODE_MALFORMED, field_count: 0 },
+        (window.implicit_zero && bytes.length != 0) || (!window.implicit_zero && window.length > bytes.length) ->
+            DecodedByteRecord { status: DECODE_MALFORMED, field_count: 0 },
+        !layout_fits_at(window.size, window.start, window.length) -> DecodedByteRecord { status: DECODE_OUT_OF_BOUNDS, field_count: 0 },
         _ -> {
-            let status: u64 = check_layout(@fields[..field_count], total_size, 0u64);
+            let status: u64 = stage_fields(bytes, window, fields, scratch, 0);
             match status == DECODE_OK {
-                false -> DecodedByteRecordSliceOutcome { status: status, field_count: 0u64 },
+                false -> DecodedByteRecord { status: status, field_count: 0 },
                 true -> {
-                    clear_fields(@mutable out_values[..field_count], 0u64);
-                    DecodedByteRecordSliceOutcome { status: DECODE_OK, field_count: field_count }
+                    let checked: u8 = |dr|::check_decoded_record_requirements(requirements, @mutable scratch[..fields.length]);
+                    match {
+                        checked == |dr|::DECODED_VIOLATED -> DecodedByteRecord { status: DECODE_REQUIREMENT_VIOLATED, field_count: 0 },
+                        checked != |dr|::DECODED_OK -> DecodedByteRecord { status: DECODE_UNSUPPORTED_REQUIREMENT, field_count: 0 },
+                        _ -> {
+                            publish(@scratch[..fields.length], output, 0);
+                            DecodedByteRecord { status: DECODE_OK, field_count: fields.length }
+                        }
+                    }
                 }
             }
         }
     }
 
-    machine check_layout(
-        fields: @[ByteRecordLeaf],
-        total_size: u64,
-        field_index: u64
-    ) -> u64
-        requires field_index <= fields.length
-        terminates by fields.length - field_index {
-        transition field_index < fields.length {
-            false -> DECODE_OK,
-            true -> {
-                let status: u64 = field_status(fields[field_index], total_size);
-                match status == DECODE_OK {
-                    true -> check_layout(fields, total_size, field_index + 1u64),
-                    false -> status
-                }
-            }
-        }
-    }
-
-    machine clear_fields(
-        values: @mutable [u128],
-        field_index: u64
+    machine publish(
+        staged: @[|dr|::DecodedFieldRow],
+        dest: @mutable [|dr|::DecodedFieldRow],
+        index: u64
     )
-        requires field_index <= values.length
-        terminates by values.length - field_index {
-        transition field_index < values.length {
-            false -> {},
+        requires staged.length <= dest.length && index <= staged.length
+        terminates by staged.length - index {
+        transition index < staged.length {
             true -> {
-                values[field_index] = 0u128;
-                clear_fields(values, field_index + 1u64)
-            }
+                dest[index] = staged[index];
+                publish(staged, dest, index + 1)
+            },
+            false -> {}
         }
     }
 }

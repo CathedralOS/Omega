@@ -1208,6 +1208,11 @@ public machine test_record_constructors_bytes_and_structural_storage_twins()
     assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@host_mut_bad).status == |memrec|::MEMORY_ERR_STRUCTURAL_STORAGE_GUARD);
 
     // Negative twin 6: affine case leaf copy forbidden fails closed.
+    mutable padded: |memrec|::StructuralStorageAndMutateRequest = struct_req;
+    padded.byte_read_length = 3;
+    padded.byte_read_index = 2;
+    assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@padded).status == |memrec|::MEMORY_ERR_STRUCTURAL_COPY_OBSERVE);
+
     mutable copy_bad: |memrec|::StructuralStorageAndMutateRequest = struct_req;
     copy_bad.leaf_copy_is_case = true;
     copy_bad.leaf_copy_multiplicity = |scopy_leaf|::MULT_AFFINE;

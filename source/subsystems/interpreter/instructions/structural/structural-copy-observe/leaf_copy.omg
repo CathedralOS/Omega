@@ -1,9 +1,6 @@
-// 1:1 Omega port of
-// source-rust/subsystems/interpreter/instructions/structural/leaf_copy.rs.
-// Leaf-copy multiplicity/carrier eligibility, range-scoped sorted referent
-// prefix validation, and mutually exclusive carrier dispatch.
-
-public const MAX_REFERENTS: u64 = 8u64;
+use {interpreter_memory_references}/views/capture.omg as cap;
+use {interpreter_memory_references}/views/reference_returns.omg as rr;
+use {interpreter_memory_references}/views/origin_backings.omg as ob;
 
 public const MULT_UNRESTRICTED: u64 = 0u64;
 public const MULT_AFFINE: u64 = 1u64;
@@ -19,24 +16,6 @@ public const COPY_AFFINE_CASE_FORBIDDEN: u64 = 1u64;
 public const COPY_MALFORMED: u64 = 2u64;
 public const COPY_REFERENT_NOT_SHARED: u64 = 3u64;
 public const COPY_DELEGATE_BYTE_RECORD: u64 = 4u64;
-
-// Sorted referent entry keyed by (opaque_identity, path_prefix_depth, path_tag).
-public data ReferentRow [copy] {
-    opaque_identity: u64;
-    root_segment: u64;
-    has_root_segment: bool8;
-    is_shared_borrow: bool8;
-}
-
-public data ReferentTable [copy] {
-    rows: [ReferentRow; 8];
-    len: u64;
-}
-
-public data LeafCopyCheckResult [copy] {
-    status: u64;
-    rows_scanned: u64;
-}
 
 public machine validate_leaf_copy_header(
     is_case_copy: bool8,
@@ -63,318 +42,101 @@ public machine validate_leaf_copy_header(
     }
 }
 
-public machine classify_leaf_copy_carrier(
-    types_match: bool8,
-    is_opened_package_field: bool8,
-    is_quotient_adaptation: bool8,
-    shared_descriptor_matches: bool8,
-    carrier_kind: u64
-) -> u64 {
-    transition (!types_match && !is_opened_package_field && !is_quotient_adaptation && !shared_descriptor_matches) {
-        true -> COPY_DELEGATE_BYTE_RECORD,
-        false -> carrier_kind
-    }
+public data CopyTypes [copy] {
+    source: u64;
+    result: u64;
+    carrier_kind: u64;
+    opened_package_field: bool8;
+    quotient_adaptation: bool8;
+    shared_descriptor_matches: bool8;
 }
-
-machine lower_bound_identity(
-    rows: [ReferentRow; 8],
-    lo: u64,
-    span: u64,
-    identity: u64
-) -> u64
-    requires lo <= MAX_REFERENTS
-    requires span <= MAX_REFERENTS
-    terminates by span {
-    transition (span == 0u64) {
-        true -> lo,
-        false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            let mid: u64 = lo + half;
-            transition (half <= span_minus_one && mid < MAX_REFERENTS) {
-                true -> {
-                    transition (rows[mid].opaque_identity < identity) {
-                        true -> lower_bound_identity(rows, mid + 1u64, span_minus_one - half, identity),
-                        false -> lower_bound_identity(rows, lo, half, identity)
-                    }
-                },
-                false -> lo
-            }
-        }
-    }
-}
-
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64
-    ensures result <= a
-    ensures result <= b {
-    transition (a < b) {
-        true -> a,
-        false -> b
-    }
-}
-
-// Range-scoped scan over sorted `ReferentTable` starting at `lower_bound(identity)`:
-// verifies that every referent under `(identity, prefix)` is a `SharedBorrow`,
-// breaking immediately as soon as `opaque_identity` advances past `identity`.
-public machine verify_copied_referents_shared(
-    table: ReferentTable,
-    identity: u64,
-    filter_by_segment: bool8,
-    root_segment: u64,
-    require_exact_referent: bool8
-) -> LeafCopyCheckResult {
-    transition (table.len > MAX_REFERENTS) {
-        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
-        false -> {
-            let raw_start: u64 = lower_bound_identity(table.rows, 0u64, table.len, identity);
-            let start: u64 = min_u64(raw_start, MAX_REFERENTS);
-            scan_referents_loop(table.rows, start, table.len, identity, filter_by_segment, root_segment, require_exact_referent, false, 0u64)
-        }
-    }
-}
-
-machine scan_referents_loop(
-    rows: [ReferentRow; 8],
-    pos: u64,
-    len: u64,
-    identity: u64,
-    filter_by_segment: bool8,
-    root_segment: u64,
-    require_exact_referent: bool8,
-    found_match: bool8,
-    scanned: u64
-) -> LeafCopyCheckResult
-    requires pos <= MAX_REFERENTS
-    requires len <= MAX_REFERENTS
-    requires scanned <= MAX_REFERENTS
-    terminates by MAX_REFERENTS - pos {
-    transition (pos >= len || pos >= MAX_REFERENTS) {
-        true -> {
-            transition (require_exact_referent && !found_match) {
-                true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: scanned },
-                false -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: scanned }
-            }
-        },
-        false -> {
-            let row: ReferentRow = rows[pos];
-            let next_scanned: u64 = min_u64(scanned + 1u64, MAX_REFERENTS);
-            transition (row.opaque_identity != identity) {
-                true -> {
-                    transition (require_exact_referent && !found_match) {
-                        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: next_scanned },
-                        false -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: next_scanned }
-                    }
-                },
-                false -> {
-                    let path_matches: bool8 = !filter_by_segment || (row.has_root_segment && row.root_segment == root_segment);
-                    transition (path_matches && !row.is_shared_borrow) {
-                        true -> LeafCopyCheckResult { status: COPY_REFERENT_NOT_SHARED, rows_scanned: next_scanned },
-                        false ->
-                            scan_referents_loop(
-                                rows,
-                                pos + 1u64,
-                                len,
-                                identity,
-                                filter_by_segment,
-                                root_segment,
-                                require_exact_referent,
-                                found_match || path_matches,
-                                next_scanned
-                            )
-                    }
-                }
-            }
-        }
-    }
-}
-
-// =========================================================================
-// Unbounded slice-backed referent validation (removes MAX_REFERENTS = 8)
-// =========================================================================
-
-machine lower_bound_identity_slice(
-    rows: @[ReferentRow],
-    low_index: u64,
-    high_index: u64,
-    identity: u64
-) -> u64
-    requires high_index <= rows.length
-    requires low_index <= high_index
-    ensures result <= high_index
-    terminates by high_index - low_index {
-    transition (low_index == high_index) {
-        true -> low_index,
-        false -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition (rows[middle_index].opaque_identity < identity) {
-                true -> {
-                    let next_low: u64 = middle_index + 1u64;
-                    transition (high_index - next_low < high_index - low_index) {
-                        true -> lower_bound_identity_slice(rows, next_low, high_index, identity),
-                        false -> high_index
-                    }
-                },
-                false -> {
-                    transition (middle_index - low_index < high_index - low_index) {
-                        true -> lower_bound_identity_slice(rows, low_index, middle_index, identity),
-                        false -> middle_index
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine scan_referents_slice_loop(
-    rows: @[ReferentRow],
-    row_index: u64,
-    row_count: u64,
-    identity: u64,
-    filter_by_segment: bool8,
-    root_segment: u64,
-    require_exact_referent: bool8,
-    found_match: bool8,
-    scanned_count: u64
-) -> LeafCopyCheckResult
-    requires row_count <= rows.length
-    requires row_index <= row_count
-    terminates by row_count - row_index {
-    transition (row_index >= row_count) {
-        true -> {
-            transition (require_exact_referent && !found_match) {
-                true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: scanned_count },
-                false -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: scanned_count }
-            }
-        },
-        false -> {
-            let row: ReferentRow = rows[row_index];
-            let next_scanned: u64 = match scanned_count < 18446744073709551615u64 {
-                true -> scanned_count + 1u64,
-                false -> scanned_count
-            };
-            transition (row.opaque_identity != identity) {
-                true -> {
-                    transition (require_exact_referent && !found_match) {
-                        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: next_scanned },
-                        false -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: next_scanned }
-                    }
-                },
-                false -> {
-                    let path_matches: bool8 = !filter_by_segment || (row.has_root_segment && row.root_segment == root_segment);
-                    transition (path_matches && !row.is_shared_borrow) {
-                        true -> LeafCopyCheckResult { status: COPY_REFERENT_NOT_SHARED, rows_scanned: next_scanned },
-                        false ->
-                            scan_referents_slice_loop(
-                                rows,
-                                row_index + 1u64,
-                                row_count,
-                                identity,
-                                filter_by_segment,
-                                root_segment,
-                                require_exact_referent,
-                                found_match || path_matches,
-                                next_scanned
-                            )
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine verify_copied_referents_shared_slice(
-    rows: @[ReferentRow],
-    row_count: u64,
-    identity: u64,
-    filter_by_segment: bool8,
-    root_segment: u64,
-    require_exact_referent: bool8
-) -> LeafCopyCheckResult {
-    transition (row_count > rows.length) {
-        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
-        false -> {
-            let start_index: u64 = lower_bound_identity_slice(rows, 0u64, row_count, identity);
-            scan_referents_slice_loop(rows, start_index, row_count, identity, filter_by_segment, root_segment, require_exact_referent, false, 0u64)
-        }
-    }
-}
-
-// =========================================================================
-// Leaf-copy subtree transplant gating (`leaf_copy.rs`, #20629)
-// =========================================================================
 
 public data ByteDescriptorRow [copy] {
-    opaque_identity: u64;
-    is_root_path: bool8;
+    home: |rr|::ReferentKey;
     is_immutable_binding: bool8;
 }
 
-// Mirrors `execute_structural_leaf_copy` (`#20629`):
-// `CARRIER_BYTE_SEQUENCE` (`result_kind == 2`) has already validated and
-// installed its reborrowed immutable view into `byte_sequence_values` and has
-// no nested structural children, so it must skip `transplant_subtree`.
-// Non-byte-sequence carriers (`CARRIER_OTHER`, `CARRIER_REFERENCE`,
-// `CARRIER_ELEMENT_VIEW`) still transplant and reject nested mutable byte
-// descriptors in `stage_subtree`.
-public machine should_transplant_leaf_copy_subtree(
-    carrier_kind: u64
-) -> bool8 {
-    carrier_kind != CARRIER_BYTE_SEQUENCE
+public data CopyPlan [copy] {
+    status: u64;
+    transplant: bool8;
 }
 
-// Mirrors `execute_structural_leaf_copy` + `stage_subtree` (`#20629`):
-// - For `CARRIER_BYTE_SEQUENCE`, skips subtree transplant even when the source
-//   carries a live mutable `ByteSequenceBinding` at its root (e.g. a cross-
-//   package `@mutable [u8]` reborrowed as `@[u8]`).
-// - For all other carriers, rejects any descriptor under `source_identity`
-//   whose binding is mutable (matching `stage_subtree` in `storage.rs:1326`,
-//   which enforces `!is_immutable_byte_binding` before skipping root paths).
-public machine validate_leaf_copy_subtree_transplant(
+// Select the source subtree by full path. A reference result also requires
+// a descriptor at the selected home itself. A descendant alone is insufficient.
+public machine plan_leaf_copy(
+    types: CopyTypes,
+    source: |rr|::ReferentKey,
+    steps: @[|cap|::PathSegmentEntry],
+    residents: @[|rr|::ResidentReference],
+    descriptors: @[ByteDescriptorRow]
+) -> CopyPlan {
+    transition {
+        types.carrier_kind > CARRIER_ELEMENT_VIEW -> CopyPlan { status: COPY_MALFORMED, transplant: false },
+        types.source != types.result && !types.opened_package_field && !types.quotient_adaptation && !types.shared_descriptor_matches ->
+            CopyPlan { status: COPY_DELEGATE_BYTE_RECORD, transplant: false },
+        _ -> plan_descriptor_copy(types.carrier_kind, source, steps, residents, descriptors)
+    }
+}
+
+machine plan_descriptor_copy(
     carrier_kind: u64,
-    descriptors: @[ByteDescriptorRow],
-    descriptor_count: u64,
-    source_identity: u64
-) -> LeafCopyCheckResult {
-    transition (carrier_kind > CARRIER_ELEMENT_VIEW) {
-        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
-        false -> {
-            transition (!should_transplant_leaf_copy_subtree(carrier_kind)) {
-                true -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: 0u64 },
-                false -> {
-                    transition (descriptor_count > descriptors.length) {
-                        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
-                        false -> scan_descriptors(descriptors, 0u64, descriptor_count, source_identity, 0u64)
-                    }
-                }
+    source: |rr|::ReferentKey,
+    steps: @[|cap|::PathSegmentEntry],
+    residents: @[|rr|::ResidentReference],
+    descriptors: @[ByteDescriptorRow]
+) -> CopyPlan {
+    let bad: CopyPlan = CopyPlan { status: COPY_MALFORMED, transplant: false };
+    let scope: |rr|::ResidentRange = |rr|::resident_range(steps, residents, source);
+    transition {
+        !scope.ok || scope.start > scope.end || scope.end > residents.length -> bad,
+        source.path.start > source.path.end || source.path.end > steps.length -> bad,
+        _ -> {
+            let path: @[|cap|::PathSegmentEntry] = @steps[source.path.start..source.path.end];
+            let selected: @[|rr|::ResidentReference] = @residents[scope.start..scope.end];
+            match {
+                carrier_kind == CARRIER_REFERENCE && (selected.length == 0 || !|cap|::path_matches(path, steps, selected[0].descriptor.path)) -> bad,
+                !shared(selected, 0) -> CopyPlan { status: COPY_REFERENT_NOT_SHARED, transplant: false },
+                // A byte sequence has already installed its immutable reborrow.
+                carrier_kind == CARRIER_BYTE_SEQUENCE -> CopyPlan { status: COPY_OK, transplant: false },
+                !can_transplant(descriptors, steps, source, 0) -> bad,
+                _ -> CopyPlan { status: COPY_OK, transplant: true }
             }
         }
     }
+}
 
-    machine scan_descriptors(
-        rows: @[ByteDescriptorRow],
-        idx: u64,
-        count: u64,
-        identity: u64,
-        scanned: u64
-    ) -> LeafCopyCheckResult
-        requires count <= rows.length
-        requires idx <= count
-        terminates by count - idx {
-        transition (idx >= count) {
-            true -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: scanned },
-            false -> {
-                let row: ByteDescriptorRow = rows[idx];
-                let next_scanned: u64 = match scanned < 18446744073709551615u64 {
-                    true -> scanned + 1u64,
-                    false -> scanned
-                };
-                transition (row.opaque_identity == identity && !row.is_immutable_binding) {
-                    true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: next_scanned },
-                    false -> scan_descriptors(rows, idx + 1u64, count, identity, next_scanned)
-                }
+machine shared(
+    selected: @[|rr|::ResidentReference],
+    index: u64
+) -> bool8
+    requires index <= selected.length
+    terminates by selected.length - index {
+    transition {
+        index == selected.length -> true,
+        selected[index].backing.access != |ob|::ACCESS_SHARED_BORROW -> false,
+        _ -> shared(selected, index + 1)
+    }
+}
+
+machine can_transplant(
+    descriptors: @[ByteDescriptorRow],
+    steps: @[|cap|::PathSegmentEntry],
+    source: |rr|::ReferentKey,
+    index: u64
+) -> bool8
+    requires index <= descriptors.length
+    terminates by descriptors.length - index {
+    transition {
+        index == descriptors.length -> true,
+        _ -> {
+            let row: ByteDescriptorRow = descriptors[index];
+            let path: |cap|::PathSpan = row.home.path;
+            match {
+                path.start > path.end || path.end > steps.length -> false,
+                !|cap|::valid_path(@steps[path.start..path.end], 0) -> false,
+                row.home.opaque_identity == source.opaque_identity && !row.is_immutable_binding && |cap|::covers_prefix(@steps[path.start..path.end], steps, source.path) ->
+                    false,
+                _ -> can_transplant(descriptors, steps, source, index + 1)
             }
         }
     }
