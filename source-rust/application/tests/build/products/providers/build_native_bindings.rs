@@ -64,9 +64,27 @@ fn a_binding_of_each_requirement_is_admitted() {
 /// the one in the helper must keep their selected imports through emission.
 #[test]
 fn native_services_in_separate_modules_may_share_a_name() {
+    let image = windows_fixture("same_named_native_services");
+    for import in [b"GetCurrentProcessId\0".as_slice(), b"GetCurrentThreadId\0"] {
+        assert!(
+            image.windows(import.len()).any(|bytes| bytes == import),
+            "missing import {import:?}"
+        );
+    }
+}
+
+#[test]
+fn one_native_method_supports_distinct_buffer_sizes() {
+    let image = windows_fixture("generic_native_buffer");
+    let import = b"GetCurrentDirectoryW\0";
+    assert!(image.windows(import.len()).any(|bytes| bytes == import));
+}
+
+fn windows_fixture(name: &str) -> Vec<u8> {
     let directory = support::repository_root()
-        .join("source-rust/application/tests/fixtures/providers/pass/same_named_native_services");
-    let build = project::stage("same-named-services", &[]);
+        .join("source-rust/application/tests/fixtures/providers/pass")
+        .join(name);
+    let build = project::stage(name, &[]);
     let output = project::omega(
         &directory,
         &[
@@ -79,13 +97,7 @@ fn native_services_in_separate_modules_may_share_a_name() {
         ],
     );
     assert!(output.status.success(), "{output:?}");
-    let image = std::fs::read(build.path().join("omega-program.exe")).unwrap();
-    for import in [b"GetCurrentProcessId\0".as_slice(), b"GetCurrentThreadId\0"] {
-        assert!(
-            image.windows(import.len()).any(|bytes| bytes == import),
-            "missing import {import:?}"
-        );
-    }
+    std::fs::read(build.path().join("omega-program.exe")).unwrap()
 }
 
 #[test]
