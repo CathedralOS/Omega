@@ -9,7 +9,7 @@
 // `simd::classify_chunk64` builds byte-class bitmasks in vector registers, pre-merges
 // unambiguous two-byte punctuation (`::`, `->`, `==`, `+=`, etc.) into `starts`, and drains
 // clean chunks 4 tokens per iteration using `FAST_TOKEN_KIND_U8` (256-byte direct table) and
-// the 128-entry perfect hash `KEYWORD_HASH_TABLE`. Chunks containing strings, comments,
+// the 128-entry prefix table in `compact_prefixes`. Chunks containing strings, comments,
 // floats, radix literals, or cross-boundary tokens route through `scan_chunk_with_complex_compact`,
 // and any remaining `< 72`-byte tail finishes in `fill_tokens_scalar_compact`.
 
@@ -29,6 +29,7 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod bitmask_index;
+mod compact_prefixes;
 mod literals {
     mod numbers;
     mod quoted_bytes;
@@ -52,11 +53,14 @@ pub use simd_compact::{
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use compact_prefixes::{
+    FAST_TOKEN_KIND_U8, classify_ident_or_keyword, is_punctuation_pair, resolve_fast_kind_compact,
+};
 use diagnostics::{Diagnostic, LexRefusalKind};
 use source_text::{SourcePosition, Span};
 use tokens::{
-    CommentKind, CompactTokenKind, IntegerLiteralKind, KeywordKind, NumericBase,
-    NumericLiteralKind, PunctuationKind, TokenKind, TokenScratch, TokenStream,
+    CommentKind, CompactTokenKind, IntegerLiteralKind, NumericBase, NumericLiteralKind,
+    PunctuationKind, TokenKind, TokenScratch, TokenStream,
 };
 
 // Across source/ files over 512 bytes the 95th percentile is one token
@@ -290,256 +294,6 @@ pub(crate) fn resolve_thread_count(requested: usize, work_items: usize) -> usize
     };
     base.max(1).min(work_items.max(1))
 }
-
-/// Direct byte -> `TokenKind` table for the zero-branch Stage 2 fast path.
-pub(crate) const FAST_TOKEN_KIND: [TokenKind; 256] = {
-    let mut table = [TokenKind::Whitespace; 256];
-    table[b' ' as usize] = TokenKind::Whitespace;
-    table[b'\t' as usize] = TokenKind::Whitespace;
-    table[b'\r' as usize] = TokenKind::Whitespace;
-    table[b'\n' as usize] = TokenKind::Whitespace;
-
-    let mut b = b'a';
-    while b <= b'z' {
-        table[b as usize] = TokenKind::Identifier;
-        b += 1;
-    }
-    let mut b = b'A';
-    while b <= b'Z' {
-        table[b as usize] = TokenKind::Identifier;
-        b += 1;
-    }
-    table[b'_' as usize] = TokenKind::Identifier;
-
-    let mut b = b'0';
-    while b <= b'9' {
-        table[b as usize] =
-            TokenKind::NumericLiteral(NumericLiteralKind::Integer(IntegerLiteralKind {
-                base: NumericBase::Decimal,
-                empty_digits: false,
-                has_suffix: false,
-            }));
-        b += 1;
-    }
-
-    table[b'(' as usize] = TokenKind::Punctuation(PunctuationKind::LeftParen);
-    table[b')' as usize] = TokenKind::Punctuation(PunctuationKind::RightParen);
-    table[b',' as usize] = TokenKind::Punctuation(PunctuationKind::Comma);
-    table[b';' as usize] = TokenKind::Punctuation(PunctuationKind::Semicolon);
-    table[b'{' as usize] = TokenKind::Punctuation(PunctuationKind::LeftBrace);
-    table[b'}' as usize] = TokenKind::Punctuation(PunctuationKind::RightBrace);
-    table[b'[' as usize] = TokenKind::Punctuation(PunctuationKind::LeftBracket);
-    table[b']' as usize] = TokenKind::Punctuation(PunctuationKind::RightBracket);
-    table[b'@' as usize] = TokenKind::Punctuation(PunctuationKind::At);
-    table[b'$' as usize] = TokenKind::Punctuation(PunctuationKind::Dollar);
-    table[b'^' as usize] = TokenKind::Punctuation(PunctuationKind::Caret);
-    table[b'#' as usize] = TokenKind::Punctuation(PunctuationKind::Hash);
-    table[b'~' as usize] = TokenKind::Punctuation(PunctuationKind::Tilde);
-    table[b'?' as usize] = TokenKind::Punctuation(PunctuationKind::Question);
-    table[b'\\' as usize] = TokenKind::Punctuation(PunctuationKind::Backslash);
-    table[b'\'' as usize] = TokenKind::Punctuation(PunctuationKind::Apostrophe);
-
-    table[b':' as usize] = TokenKind::Punctuation(PunctuationKind::Colon);
-    table[b'=' as usize] = TokenKind::Punctuation(PunctuationKind::Equal);
-    table[b'!' as usize] = TokenKind::Punctuation(PunctuationKind::Exclamation);
-    table[b'>' as usize] = TokenKind::Punctuation(PunctuationKind::Greater);
-    table[b'&' as usize] = TokenKind::Punctuation(PunctuationKind::Ampersand);
-    table[b'|' as usize] = TokenKind::Punctuation(PunctuationKind::Pipe);
-    table[b'+' as usize] = TokenKind::Punctuation(PunctuationKind::Plus);
-    table[b'-' as usize] = TokenKind::Punctuation(PunctuationKind::Minus);
-    table[b'*' as usize] = TokenKind::Punctuation(PunctuationKind::Asterisk);
-    table[b'%' as usize] = TokenKind::Punctuation(PunctuationKind::Percent);
-    table[b'<' as usize] = TokenKind::Punctuation(PunctuationKind::Less);
-    table[b'.' as usize] = TokenKind::Punctuation(PunctuationKind::Dot);
-    table[b'/' as usize] = TokenKind::Punctuation(PunctuationKind::Slash);
-
-    table
-};
-
-/// Direct byte -> 1-byte compact `TokenKind` table (256 bytes, 4 cache lines).
-const FAST_TOKEN_KIND_U8: [u8; 256] = {
-    let mut table = [0u8; 256];
-    let mut byte_index = 0;
-    while byte_index < 256 {
-        table[byte_index] = CompactTokenKind::from_token_kind(FAST_TOKEN_KIND[byte_index]).0;
-        byte_index += 1;
-    }
-    table
-};
-
-/// Compact 16-byte aligned slot for the 128-entry perfect hash table (2 KiB total).
-#[derive(Clone, Copy)]
-#[repr(C, align(16))]
-pub(crate) struct KeywordSlot {
-    pub(crate) word: u64, // First <= 8 bytes of the keyword/operator packed little-endian; `u64::MAX` means empty slot.
-    pub(crate) kind: TokenKind,
-    pub(crate) len: u8, // Exact byte length for <= 8-byte entries; `0xFF` sentinel for the 3 longer keywords checked by `verify_long_keyword`.
-    pub(crate) shift: u8, // `(8 - len) * 8` for <= 8-byte entries so `((word ^ kw.word) << shift) == 0` masks off trailing bytes.
-    pub(crate) compact_kind: u8,
-    _pad: u8,
-}
-
-const EMPTY_KW_SLOT: KeywordSlot = KeywordSlot {
-    word: u64::MAX,
-    kind: TokenKind::Identifier,
-    len: 0,
-    shift: 0,
-    compact_kind: 0,
-    _pad: 0,
-};
-
-#[inline(always)]
-pub(crate) const fn fast_multi_slot(w16: u16, len: usize) -> usize {
-    (((w16 as usize) ^ (len << 8)).wrapping_mul(46189) >> 11) & 127
-}
-
-const FAST_MULTI_ENTRIES: &[(&[u8], TokenKind)] = &[
-    (b"as", TokenKind::Keyword(KeywordKind::As)),
-    (
-        b"calling_convention",
-        TokenKind::Keyword(KeywordKind::CallingConvention),
-    ),
-    (b"capability", TokenKind::Keyword(KeywordKind::Capability)),
-    (b"contains", TokenKind::Keyword(KeywordKind::Contains)),
-    (b"data", TokenKind::Keyword(KeywordKind::Data)),
-    (b"else", TokenKind::Keyword(KeywordKind::Else)),
-    (b"false", TokenKind::Keyword(KeywordKind::False)),
-    (b"foreign", TokenKind::Keyword(KeywordKind::Foreign)),
-    (b"host", TokenKind::Keyword(KeywordKind::Host)),
-    (b"if", TokenKind::Keyword(KeywordKind::If)),
-    (b"let", TokenKind::Keyword(KeywordKind::Let)),
-    (b"library", TokenKind::Keyword(KeywordKind::Library)),
-    (b"loop", TokenKind::Keyword(KeywordKind::Loop)),
-    (b"machine", TokenKind::Keyword(KeywordKind::Machine)),
-    (b"match", TokenKind::Keyword(KeywordKind::Match)),
-    (b"owns", TokenKind::Keyword(KeywordKind::Owns)),
-    (b"platform", TokenKind::Keyword(KeywordKind::Platform)),
-    (b"public", TokenKind::Keyword(KeywordKind::Public)),
-    (b"return", TokenKind::Keyword(KeywordKind::Return)),
-    (b"self", TokenKind::Keyword(KeywordKind::SelfValue)),
-    (b"state", TokenKind::Keyword(KeywordKind::State)),
-    (b"struct", TokenKind::Keyword(KeywordKind::Struct)),
-    (b"target", TokenKind::Keyword(KeywordKind::Target)),
-    (b"transition", TokenKind::Keyword(KeywordKind::Transition)),
-    (b"true", TokenKind::Keyword(KeywordKind::True)),
-    (b"use", TokenKind::Keyword(KeywordKind::Use)),
-    (b"when", TokenKind::Keyword(KeywordKind::When)),
-    (b"while", TokenKind::Keyword(KeywordKind::While)),
-    // All 24 unambiguous two-byte punctuation operators (`<<` and `..` can extend to 3 bytes)
-    (b"::", TokenKind::Punctuation(PunctuationKind::ColonColon)),
-    (b"==", TokenKind::Punctuation(PunctuationKind::EqualEqual)),
-    (
-        b"!=",
-        TokenKind::Punctuation(PunctuationKind::ExclamationEqual),
-    ),
-    (b">=", TokenKind::Punctuation(PunctuationKind::GreaterEqual)),
-    (b"&&", TokenKind::Punctuation(PunctuationKind::AndAnd)),
-    (b"||", TokenKind::Punctuation(PunctuationKind::PipePipe)),
-    (b"+%", TokenKind::Punctuation(PunctuationKind::PlusWrapping)),
-    (
-        b"+|",
-        TokenKind::Punctuation(PunctuationKind::PlusSaturating),
-    ),
-    (b"+!", TokenKind::Punctuation(PunctuationKind::PlusTrapping)),
-    (b"+=", TokenKind::Punctuation(PunctuationKind::PlusEqual)),
-    (b"->", TokenKind::Punctuation(PunctuationKind::Arrow)),
-    (
-        b"-%",
-        TokenKind::Punctuation(PunctuationKind::MinusWrapping),
-    ),
-    (
-        b"-|",
-        TokenKind::Punctuation(PunctuationKind::MinusSaturating),
-    ),
-    (
-        b"-!",
-        TokenKind::Punctuation(PunctuationKind::MinusTrapping),
-    ),
-    (b"-=", TokenKind::Punctuation(PunctuationKind::MinusEqual)),
-    (
-        b"*%",
-        TokenKind::Punctuation(PunctuationKind::AsteriskWrapping),
-    ),
-    (
-        b"*|",
-        TokenKind::Punctuation(PunctuationKind::AsteriskSaturating),
-    ),
-    (
-        b"*!",
-        TokenKind::Punctuation(PunctuationKind::AsteriskTrapping),
-    ),
-    (
-        b"*=",
-        TokenKind::Punctuation(PunctuationKind::AsteriskEqual),
-    ),
-    (
-        b"%%",
-        TokenKind::Punctuation(PunctuationKind::PercentWrapping),
-    ),
-    (
-        b"%|",
-        TokenKind::Punctuation(PunctuationKind::PercentSaturating),
-    ),
-    (
-        b"%!",
-        TokenKind::Punctuation(PunctuationKind::PercentTrapping),
-    ),
-    (b"%=", TokenKind::Punctuation(PunctuationKind::PercentEqual)),
-    (b"<=", TokenKind::Punctuation(PunctuationKind::LessEqual)),
-];
-
-pub(crate) const KEYWORD_HASH_TABLE: [KeywordSlot; 128] = {
-    let mut table = [EMPTY_KW_SLOT; 128];
-    let mut entry_index = 0;
-    while entry_index < FAST_MULTI_ENTRIES.len() {
-        let (bytes, kind) = FAST_MULTI_ENTRIES[entry_index];
-        let leading_byte_pair = u16::from_le_bytes([bytes[0], bytes[1]]);
-        let slot = fast_multi_slot(leading_byte_pair, bytes.len());
-        assert!(
-            table[slot].word == u64::MAX,
-            "fast multi perfect hash collision"
-        );
-        let mut word = 0u64;
-        let mut packed_byte_index = 0;
-        let packed_byte_count = if bytes.len() < 8 { bytes.len() } else { 8 };
-        while packed_byte_index < packed_byte_count {
-            word |= (bytes[packed_byte_index] as u64) << (packed_byte_index * 8);
-            packed_byte_index += 1;
-        }
-        let shift = if bytes.len() <= 8 {
-            ((8 - bytes.len()) * 8) as u8
-        } else {
-            0
-        };
-        table[slot] = KeywordSlot {
-            word,
-            kind,
-            len: if bytes.len() <= 8 {
-                bytes.len() as u8
-            } else {
-                0xFF
-            },
-            shift,
-            compact_kind: CompactTokenKind::from_token_kind(kind).0,
-            _pad: 0,
-        };
-        entry_index += 1;
-    }
-    table
-};
-
-const KEYWORD_BYTES_TABLE: [&[u8]; 128] = {
-    let mut table: [&[u8]; 128] = [b""; 128];
-    let mut entry_index = 0;
-    while entry_index < FAST_MULTI_ENTRIES.len() {
-        let (bytes, _) = FAST_MULTI_ENTRIES[entry_index];
-        let leading_byte_pair = u16::from_le_bytes([bytes[0], bytes[1]]);
-        let slot = fast_multi_slot(leading_byte_pair, bytes.len());
-        table[slot] = bytes;
-        entry_index += 1;
-    }
-    table
-};
 
 /// Source loading has already admitted UTF-8. Syntax delimiters are ASCII, so
 /// the scanner can skip comment and literal contents using byte offsets.
@@ -1078,17 +832,16 @@ fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
         while pending_pairs != 0 {
             let punctuation_offset = pending_pairs.trailing_zeros() as usize;
             let punctuation_word = simd::load_u16_le(window, punctuation_offset);
-            let kw = KEYWORD_HASH_TABLE[fast_multi_slot(punctuation_word, 2)];
-            let is_op2 = (kw.len == 2) & ((kw.word as u16) == punctuation_word);
+            let is_pair = is_punctuation_pair(punctuation_word);
             let first_byte = punctuation_word as u8;
-            let is_single = !is_op2 & (first_byte != b'.') & (first_byte != b'<');
-            let op2_bit = (is_op2 as u64) << punctuation_offset;
+            let is_single = !is_pair & (first_byte != b'.') & (first_byte != b'<');
+            let pair_bit = (is_pair as u64) << punctuation_offset;
             let single_bit = (is_single as u64) << punctuation_offset;
-            let skip_next = is_op2
+            let skip_next = is_pair
                 | (punctuation_word == u16::from_le_bytes(*b"<<"))
                 | (punctuation_word == u16::from_le_bytes(*b".."));
-            starts &= !(op2_bit << 1);
-            bad &= !(op2_bit | (op2_bit << 1) | single_bit);
+            starts &= !(pair_bit << 1);
+            bad &= !(pair_bit | (pair_bit << 1) | single_bit);
             pending_pairs &= !((skip_next as u64) << (punctuation_offset + 1));
             pending_pairs &= pending_pairs - 1;
         }
@@ -1099,46 +852,6 @@ fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
     // of being truncated at the chunk boundary.
     let last_bit = 63 - starts.leading_zeros();
     (m, starts, bad, last_bit)
-}
-
-#[inline(always)]
-fn resolve_fast_kind_compact(window: &[u8; 72], b: usize, word: u64, tok_len: usize) -> u8 {
-    let base_kind = FAST_TOKEN_KIND_U8[(word as u8) as usize];
-    let slot = fast_multi_slot(word as u16, tok_len);
-    let kw = KEYWORD_HASH_TABLE[slot];
-    let matched = ((word ^ kw.word) << kw.shift) == 0;
-    let is_short_kw = matched & (kw.len as usize == tok_len);
-    let mut kind = if is_short_kw {
-        kw.compact_kind
-    } else {
-        base_kind
-    };
-    if ((kw.len == 0xFF) & matched) && verify_long_keyword(window, b, tok_len) {
-        kind = kw.compact_kind;
-    }
-    kind
-}
-
-/// Inline tail verification for the 3 keywords longer than 8 bytes
-/// (`capability`, `transition`, `calling_convention`), after the first 8 bytes matched.
-#[cold]
-#[inline(never)]
-fn verify_long_keyword(window: &[u8; 72], b: usize, tok_len: usize) -> bool {
-    if tok_len == 10 {
-        let tail = simd::load_u16_le(window, (b + 8) & 63);
-        if simd::load_u8(window, b) == b'c' {
-            tail == u16::from_le_bytes(*b"ty")
-        } else {
-            tail == u16::from_le_bytes(*b"on")
-        }
-    } else if tok_len == 18 && b + 18 <= 64 {
-        // `calling_convention` (len 18): bytes 8..18 == b"convention"
-        let mid = simd::load_u64_le(window, b + 8);
-        let tail = simd::load_u16_le(window, b + 16);
-        mid == u64::from_le_bytes(*b"conventi") && tail == u16::from_le_bytes(*b"on")
-    } else {
-        false
-    }
 }
 
 #[inline(always)]
@@ -1215,21 +928,6 @@ pub(crate) fn scan_multi_punct(first: u8, slice: &[u8]) -> (PunctuationKind, usi
         },
         _ => unreachable!(),
     }
-}
-
-/// O(1) perfect-hash keyword classification matching `KeywordKind::from_lexeme`.
-#[inline(always)]
-pub(crate) fn classify_ident_or_keyword(bytes: &[u8]) -> TokenKind {
-    let len = bytes.len();
-    if len < 2 {
-        return TokenKind::Identifier;
-    }
-    let w16 = u16::from_le_bytes([bytes[0], bytes[1]]);
-    let slot = fast_multi_slot(w16, len);
-    if bytes == KEYWORD_BYTES_TABLE[slot] {
-        return KEYWORD_HASH_TABLE[slot].kind;
-    }
-    TokenKind::Identifier
 }
 
 pub(crate) fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
@@ -1396,36 +1094,8 @@ mod tests {
     }
 
     #[test]
-    fn fast_keyword_classifier_matches_token_vocabulary() {
+    fn keyword_lookalikes_remain_identifiers() {
         let samples = [
-            "as",
-            "calling_convention",
-            "capability",
-            "contains",
-            "data",
-            "else",
-            "false",
-            "foreign",
-            "host",
-            "if",
-            "let",
-            "library",
-            "loop",
-            "machine",
-            "match",
-            "owns",
-            "platform",
-            "public",
-            "return",
-            "self",
-            "state",
-            "struct",
-            "target",
-            "transition",
-            "true",
-            "use",
-            "when",
-            "while",
             "a",
             "IF",
             "_if",
@@ -1434,11 +1104,12 @@ mod tests {
             "calling_convention_extra",
             "zzzz",
         ];
-        for s in samples {
-            let expected = KeywordKind::from_lexeme(s)
-                .map(TokenKind::Keyword)
-                .unwrap_or(TokenKind::Identifier);
-            assert_eq!(classify_ident_or_keyword(s.as_bytes()), expected, "{s}");
+        for sample in samples {
+            assert_eq!(
+                classify_ident_or_keyword(sample.as_bytes()),
+                TokenKind::Identifier,
+                "{sample}"
+            );
         }
     }
 

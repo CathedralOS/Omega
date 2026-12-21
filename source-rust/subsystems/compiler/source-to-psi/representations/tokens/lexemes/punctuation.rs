@@ -15,7 +15,7 @@ macro_rules! define_punctuation {
         }
 
         impl PunctuationKind {
-            pub(super) const IN_CODE_ORDER: &[Self] = &[$($(Self::$kind,)*)*];
+            pub const IN_CODE_ORDER: &[Self] = &[$($(Self::$kind,)*)*];
 
             #[cfg(test)]
             fn ordered_lexemes() -> &'static [(&'static str, Self)] {
@@ -36,7 +36,7 @@ macro_rules! define_punctuation {
                 }
             }
 
-            pub fn lexeme(self) -> &'static str {
+            pub const fn lexeme(self) -> &'static str {
                 match self {
                     $($(Self::$kind => $spelling,)*)*
                 }

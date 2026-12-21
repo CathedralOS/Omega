@@ -13,7 +13,9 @@ public const PAIR_KIND: [u8; 4096] = build_pair_kinds();
 machine build_pair_kinds(
 ) -> [u8; 4096] {
     mutable kinds: [u8; 4096];
-    fill(@mutable kinds, 0);
+    // Bind once so constant evaluation shares the defaults across all pages.
+    let defaults: [u8; 256] = build_first_kinds();
+    fill(@mutable kinds, @defaults, 0);
     refine(@mutable kinds, 0);
     mark_keywords(@mutable kinds, 0);
     kinds
@@ -23,13 +25,14 @@ machine build_pair_kinds(
     // keeps constant evaluation within its work budget.
     machine fill(
         kinds: @mutable [u8; 4096],
+        defaults: @[u8; 256],
         first: u64
     )
         requires first <= 256
         terminates by 256 - first {
         transition first < 256 {
             true -> {
-                let base: u8 = FIRST_KIND[first];
+                let base: u8 = defaults[first];
                 let kind: u8 = match base == CHECK_KEYWORD {
                     true -> |tokens_ir|::KIND_IDENTIFIER,
                     false -> base
@@ -50,7 +53,7 @@ machine build_pair_kinds(
                 kinds[3328 + first] = kind;
                 kinds[3584 + first] = kind;
                 kinds[3840 + first] = kind;
-                fill(kinds, first + 1)
+                fill(kinds, defaults, first + 1)
             },
             false -> {}
         }
@@ -125,414 +128,145 @@ machine build_pair_kinds(
     }
 }
 
-// Hash the leading pair and width into 64 slots. Compare all bytes of the
-// identifier so collisions and unused slots never produce a keyword.
+// Only these single-byte punctuation marks can be decided without lookahead.
+// Leave r to the raw quote check even though it also starts a keyword.
+public const FIRST_KIND: [u8; 256] = build_first_kinds();
+
+machine build_first_kinds(
+) -> [u8; 256] {
+    mutable kinds: [u8; 256];
+    fill(@mutable kinds, 0);
+    kinds[35] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_HASH;
+    kinds[36] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOLLAR;
+    kinds[40] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
+    kinds[41] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
+    kinds[44] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_COMMA;
+    kinds[59] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
+    kinds[63] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION;
+    kinds[64] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_AT;
+    kinds[91] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET;
+    kinds[93] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET;
+    kinds[94] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_CARET;
+    kinds[123] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE;
+    kinds[125] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
+    kinds[126] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_TILDE;
+    mark_initials(@mutable kinds, 0);
+    kinds[114] = |tokens_ir|::TAG_INVALID;
+    kinds
+
+    machine fill(
+        kinds: @mutable [u8; 256],
+        first: u64
+    )
+        requires first <= 256
+        terminates by 256 - first {
+        transition first < 256 {
+            true -> {
+                kinds[first] = match {
+                    first == 9 || first == 10 || first == 13 || first == 32 -> |tokens_ir|::KIND_WHITESPACE,
+                    (first >= 65 && first <= 90) || first == 95 || (first >= 97 && first <= 122) -> |tokens_ir|::KIND_IDENTIFIER,
+                    _ -> |tokens_ir|::TAG_INVALID
+                };
+                fill(kinds, first + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine mark_initials(
+        kinds: @mutable [u8; 256],
+        keyword: u8
+    )
+        requires keyword <= |keywords|::KW_COUNT
+        terminates by |keywords|::KW_COUNT - keyword {
+        transition keyword < |keywords|::KW_COUNT {
+            true -> {
+                let spelling: @[u8] = |keywords|::keyword_lexeme(keyword);
+                match spelling.length > 0 {
+                    true -> {
+                        kinds[spelling[0] as u64] = CHECK_KEYWORD;
+                    },
+                    false -> {}
+                };
+                mark_initials(kinds, keyword + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+// The leading pair and width select a candidate. The full word comparison
+// ignores lookahead bytes and rejects unrelated identifiers in the same slot.
+machine short_slot(
+    word: u64,
+    width: u64
+) -> u64
+    ensures result < 64 {
+    let key: u64 = (word & 65535u64) ^ (width <<% 8u64);
+    ((key *% 949u64) >> 10u64) & 63u64
+}
+
+data ShortKeywords {
+    words: [u64; 64];
+    kinds: [u8; 64];
+}
+
+const SHORT_KEYWORDS: ShortKeywords = build_short_keywords();
+
+machine build_short_keywords(
+) -> ShortKeywords {
+    mutable table: ShortKeywords;
+    insert(@mutable table, 0);
+    table
+
+    machine insert(
+        table: @mutable ShortKeywords,
+        keyword: u8
+    )
+        requires keyword <= |keywords|::KW_COUNT
+        terminates by |keywords|::KW_COUNT - keyword {
+        transition keyword < |keywords|::KW_COUNT {
+            true -> {
+                let spelling: @[u8] = |keywords|::keyword_lexeme(keyword);
+                match spelling.length >= 2 && spelling.length <= 8 {
+                    true -> {
+                        let word: u64 = pack(spelling, 0, 0);
+                        let slot: u64 = short_slot(word, spelling.length);
+                        table.words[slot] = word;
+                        table.kinds[slot] = |tokens_ir|::compact_encode_keyword(keyword);
+                    },
+                    false -> {}
+                };
+                insert(table, keyword + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine pack(
+        spelling: @[u8],
+        index: u64,
+        word: u64
+    ) -> u64
+        requires index <= spelling.length, spelling.length <= 8
+        terminates by spelling.length - index {
+        transition index < spelling.length {
+            true -> pack(spelling, index + 1, word | ((spelling[index] as u64) <<% (index * 8))),
+            false -> word
+        }
+    }
+}
+
 public machine short_identifier_kind(
     word: u64,
     width: u64
 ) -> u8
     requires width <= 8 {
-    let key: u64 = (word & 65535u64) ^ (width <<% 8u64);
-    let slot: u64 = ((key *% 949u64) >> 10u64) & 63u64;
+    let slot: u64 = short_slot(word, width);
     let padding_bits: u64 = (0u64 -% (width <<% 3u64)) % 64u64;
     let prefix: u64 = word & (18446744073709551615u64 >> padding_bits);
-    match prefix == SHORT_WORD[slot] {
-        true -> SHORT_KIND[slot],
+    match prefix == SHORT_KEYWORDS.words[slot] {
+        true -> SHORT_KEYWORDS.kinds[slot],
         false -> |tokens_ir|::KIND_IDENTIFIER
     }
 }
-
-// Indexed by the first byte. 0 and 2 are compact identifiers and whitespace.
-// 254 marks potential keyword initials. An r may start a raw quote.
-// 255 requests a second byte check or the full scanner.
-public const FIRST_KIND: [u8; 256] = [
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    2u8,
-    2u8,
-    255u8,
-    255u8,
-    2u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    2u8,
-    255u8,
-    255u8,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_HASH,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOLLAR,
-    255u8,
-    255u8,
-    255u8,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN,
-    255u8,
-    255u8,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_COMMA,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON,
-    255u8,
-    255u8,
-    255u8,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_AT,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET,
-    255u8,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_CARET,
-    0u8,
-    255u8,
-    CHECK_KEYWORD,
-    0u8,
-    CHECK_KEYWORD,
-    CHECK_KEYWORD,
-    CHECK_KEYWORD,
-    CHECK_KEYWORD,
-    0u8,
-    CHECK_KEYWORD,
-    CHECK_KEYWORD,
-    0u8,
-    0u8,
-    CHECK_KEYWORD,
-    CHECK_KEYWORD,
-    0u8,
-    CHECK_KEYWORD,
-    CHECK_KEYWORD,
-    0u8,
-    255u8,
-    CHECK_KEYWORD,
-    CHECK_KEYWORD,
-    CHECK_KEYWORD,
-    0u8,
-    CHECK_KEYWORD,
-    0u8,
-    0u8,
-    0u8,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE,
-    255u8,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE,
-    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_TILDE,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8,
-    255u8
-];
-
-const SHORT_WORD: [u64; 64] = [
-    0x6e676965726f66u64, // foreign
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0x6e656877u64, // when
-    0u64,
-    0x65757274u64, // true
-    0u64,
-    0u64,
-    0x74736f68u64, // host
-    0x65736c6166u64, // false
-    0u64,
-    0x706f6f6cu64, // loop
-    0x6669u64, // if
-    0x666c6573u64, // self
-    0x736e6961746e6f63u64, // contains
-    0x746375727473u64, // struct
-    0x686374616du64, // match
-    0x7361u64, // as
-    0x6d726f6674616c70u64, // platform
-    0x7972617262696cu64, // library
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0x746567726174u64, // target
-    0u64,
-    0u64,
-    0x6574617473u64, // state
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0x6e7275746572u64, // return
-    0u64,
-    0x74656cu64, // let
-    0x656e696863616du64, // machine
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0x656c696877u64, // while
-    0u64,
-    0u64,
-    0u64,
-    0x61746164u64, // data
-    0u64,
-    0x657375u64, // use
-    0u64,
-    0x736e776fu64, // owns
-    0x63696c627570u64, // public
-    0u64,
-    0u64,
-    0u64,
-    0x65736c65u64 // else
-];
-const SHORT_KIND: [u8; 64] = [
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_FOREIGN,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_WHEN,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_TRUE,
-    0u8,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_HOST,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_FALSE,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_LOOP,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_IF,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_CONTAINS,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_STRUCT,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_MATCH,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_AS,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_PLATFORM,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_LIBRARY,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_TARGET,
-    0u8,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_STATE,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_RETURN,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_LET,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_MACHINE,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_WHILE,
-    0u8,
-    0u8,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_DATA,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_USE,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_OWNS,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_PUBLIC,
-    0u8,
-    0u8,
-    0u8,
-    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_ELSE
-];

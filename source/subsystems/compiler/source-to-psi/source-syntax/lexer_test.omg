@@ -144,7 +144,12 @@ public machine test_every_keyword_and_punctuation_spelling()
     satisfies LexerTests::run
     crashes? Trap {
     mutable stream: |tokens_ir|::CompactTokenStream;
-    verify(@mutable stream, |tokens_ir|::KEYWORD_BASE)
+    verify(@mutable stream, |tokens_ir|::KEYWORD_BASE);
+    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing("capabilit_ transitio_ calling_conventio_", @mutable stream);
+    check(result.status == |lexer|::OK && stream.finished && stream.token_len == 5u64);
+    check(stream.kinds[0] == |tokens_ir|::KIND_IDENTIFIER);
+    check(stream.kinds[2] == |tokens_ir|::KIND_IDENTIFIER);
+    check(stream.kinds[4] == |tokens_ir|::KIND_IDENTIFIER);
 
     machine verify(
         stream: @mutable |tokens_ir|::CompactTokenStream,
@@ -183,10 +188,21 @@ public machine test_every_keyword_and_punctuation_spelling()
                 transition code < |tokens_ir|::PUNCT_BASE {
                     true -> {
                         check(kind == |prefixes|::CHECK_KEYWORD);
+                        let initial: u8 = match spelling[0] == 114 {
+                            true -> |tokens_ir|::TAG_INVALID,
+                            false -> |prefixes|::CHECK_KEYWORD
+                        };
+                        check(|prefixes|::FIRST_KIND[spelling[0] as u64] == initial);
                         match spelling.length <= 8 {
                             true -> {
                                 let word: u64 = pack(spelling, 0, 0);
-                                check(|prefixes|::short_identifier_kind(word, spelling.length) == code);
+                                let lookahead: u64 = match spelling.length < 8 {
+                                    true -> 255u64 <<% (spelling.length * 8),
+                                    false -> 0u64
+                                };
+                                check(|prefixes|::short_identifier_kind(word | lookahead, spelling.length) == code);
+                                let near_miss: u64 = word ^ (1u64 <<% ((spelling.length - 1) * 8));
+                                check(|prefixes|::short_identifier_kind(near_miss, spelling.length) == |tokens_ir|::KIND_IDENTIFIER);
                             },
                             false -> {}
                         };
