@@ -443,30 +443,34 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         if machine != self.entry(application)? {
             return Err("scalar observation names another entry activation".into());
         }
-        let expected = self
+        let mut expected: Option<ScalarType> = None;
+        for row in self
             .artifact
             .module()
             .scalars
             .scalar_applications
             .conditions
             .observations()
-            .find_map(|row| {
-                if let ScalarRangeObservation::EntryResult {
-                    application: owner,
-                    machine: entry,
-                    result: observed,
-                    scalar_type,
-                } = row
-                    && *owner == application
-                    && *entry == machine
-                    && *observed == result
+        {
+            if let ScalarRangeObservation::EntryResult {
+                application: owner,
+                machine: entry,
+                result: observed,
+                scalar_type,
+            } = row
+                && *owner == application
+                && *entry == machine
+                && *observed == result
+            {
+                if let Some(previous) = expected
+                    && previous != *scalar_type
                 {
-                    Some(*scalar_type)
-                } else {
-                    None
+                    return Err("scalar observation has conflicting entry result carriers".into());
                 }
-            })
-            .ok_or("scalar observation answers no retained entry result")?;
+                expected = Some(*scalar_type);
+            }
+        }
+        let expected = expected.ok_or("scalar observation answers no retained entry result")?;
         validate_value(&value, expected)?;
         let position = self.position(application)?;
         let extending = self.extends_completed_application(application);

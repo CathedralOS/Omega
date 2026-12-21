@@ -369,6 +369,9 @@ fn evaluate_range(
     maximum: &BigInt,
     inputs: &[(ScalarRangeObservation, Option<BigInt>)],
 ) -> Result<(), String> {
+    if minimum > maximum {
+        return Err("scalar range condition has inverted required bounds".into());
+    }
     let (low, high) = numerics::integer_bounds::evaluate(steps, &mut |observation| {
         lookup_input_integer(inputs, observation)
     })?;
@@ -508,5 +511,21 @@ impl EntryCheck {
         }
         self.complete = true;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evaluate_range_rejects_inverted_required_bounds() {
+        let steps = [IntegerBoundStep::Bounds {
+            low: BigInt::from_u64(7),
+            high: BigInt::from_u64(7),
+        }];
+        let err = evaluate_range(0, &steps, &BigInt::from_u64(10), &BigInt::from_u64(5), &[])
+            .unwrap_err();
+        assert!(err.contains("inverted required bounds"), "{err}");
     }
 }

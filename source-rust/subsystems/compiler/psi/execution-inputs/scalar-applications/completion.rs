@@ -400,7 +400,7 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
                 address_model.as_ref().map_err(Clone::clone)?.as_ref(),
             )?;
         }
-        if observations.artifact().identity() != self.artifact.identity()
+        if observations.artifact().custody_identity() != self.artifact.custody_identity()
             || !conditions.matches(&observations, self.primary.as_deref())
         {
             return Err(
