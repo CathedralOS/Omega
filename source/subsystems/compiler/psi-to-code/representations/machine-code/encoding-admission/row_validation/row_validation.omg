@@ -100,8 +100,8 @@ public machine admits_address_operation(
         |memory|::Resolution::Valid { address } ->
             address.kind != |memory|::AddressKind::Absent && address.kind == addr.kind && address.base_operand == addr.base_operand && address.index_operand == addr.index_operand
                 && address.byte_offset == addr.byte_offset && address.byte_size == addr.byte_size && address.scale == addr.scale && address.mem_on_left == addr.mem_on_left
-                && address.slot.kind == addr.slot.kind && address.slot.local_kind == addr.slot.local_kind && address.slot.slot_index == addr.slot.slot_index
-                && address.form.bytes == addr.form.bytes && address.form.write == addr.form.write && |program|::digest32_eq(@address.contract, @addr.contract)
+                && |ii|::same_frame_slot(address.slot, addr.slot) && address.form.bytes == addr.form.bytes && address.form.write == addr.form.write
+                && |program|::digest32_eq(@address.contract, @addr.contract)
     }
 }
 

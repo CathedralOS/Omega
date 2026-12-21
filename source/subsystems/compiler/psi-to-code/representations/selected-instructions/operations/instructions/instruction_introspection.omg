@@ -28,6 +28,8 @@ public const REMAT_READ_ONLY_PACKED_LOAD: u8 = 9u8;
 public const FRAME_SLOT_NONE: u8 = 0u8;
 public const FRAME_SLOT_LOCAL: u8 = 1u8;
 public const FRAME_SLOT_INCOMING: u8 = 2u8;
+public const FRAME_SLOT_ACTIVATION_BASE: u8 = 3u8;
+public const FRAME_SLOT_OUTGOING: u8 = 4u8;
 
 public const LOCAL_SLOT_ORDINARY: u8 = 0u8;
 public const LOCAL_SLOT_SPILL: u8 = 1u8;
@@ -194,7 +196,17 @@ public machine known_instruction_tag(
 public data FrameStorageSlotId [copy] {
     kind: u8;
     local_kind: u8;
+    // Index of the local, outgoing argument or incoming parameter.
     slot_index: u32;
+    // Incoming parameters additionally retain their ABI placement.
+    abi_stack_byte_offset: u32;
+}
+
+public machine same_frame_slot(
+    left: FrameStorageSlotId,
+    right: FrameStorageSlotId
+) -> bool8 {
+    left.kind == right.kind && left.local_kind == right.local_kind && left.slot_index == right.slot_index && left.abi_stack_byte_offset == right.abi_stack_byte_offset
 }
 
 public data LocalStorageSlotId [copy] {
@@ -298,6 +310,27 @@ public machine frame_slot_access_reads(
     access: FrameSlotAccessKind
 ) -> bool8 {
     access.kind == SLOT_ACCESS_LOAD
+}
+
+// Check symbolic slot identity before layout supplies actual frame extents.
+public machine valid_frame_access(
+    access: FrameSlotAccess
+) -> bool8 {
+    let slot: FrameStorageSlotId = access.slot;
+    let address: bool8 = access.access.kind == SLOT_ACCESS_ADDRESS;
+    match {
+        !access.some || (access.access.kind != SLOT_ACCESS_LOAD && access.access.kind != SLOT_ACCESS_STORE && !address) -> false,
+        slot.kind == FRAME_SLOT_LOCAL -> slot.local_kind <= LOCAL_SLOT_HOSTED_WRITE && slot.abi_stack_byte_offset == 0,
+        slot.local_kind != 0 -> false,
+        slot.kind == FRAME_SLOT_INCOMING ->
+            frame_slot_access_allows_incoming(access.access) && match address {
+                true -> access.byte_offset == 0,
+                false -> access.access.byte_width <= 16
+            },
+        slot.abi_stack_byte_offset != 0 -> false,
+        slot.kind == FRAME_SLOT_ACTIVATION_BASE -> slot.slot_index == 0 && address && access.byte_offset == 0,
+        _ -> slot.kind == FRAME_SLOT_OUTGOING
+    }
 }
 
 public machine frame_slot_access_allows_incoming(
@@ -1001,7 +1034,8 @@ public machine writes_frame_slot(
                         slot: FrameStorageSlotId {
                             kind: FRAME_SLOT_LOCAL,
                             local_kind: sr.dedicated_local.local_kind,
-                            slot_index: sr.dedicated_local.slot_index
+                            slot_index: sr.dedicated_local.slot_index,
+                            abi_stack_byte_offset: 0
                         }
                     },
                 false -> {

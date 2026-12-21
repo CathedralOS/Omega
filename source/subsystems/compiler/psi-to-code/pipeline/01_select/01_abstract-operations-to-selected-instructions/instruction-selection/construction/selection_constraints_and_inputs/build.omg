@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use selection_constraints_and_inputs_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selection_constraints_and_inputs" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/selected-instructions/operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../targets/target" }));
     _ = builder.tests.group::<|tests|::SelectionConstraintsAndInputsTests::run, |tests|::run_selection_constraints_and_inputs_test>();
 }

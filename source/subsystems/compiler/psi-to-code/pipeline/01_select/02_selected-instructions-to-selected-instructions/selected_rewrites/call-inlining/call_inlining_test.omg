@@ -1,3 +1,4 @@
+use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
 use policy/baseline_simd_and_provenance.omg as bsp;
 use policy/call_inlining_eligibility.omg as elig;
 use call_inlining.omg as cie;
@@ -803,6 +804,41 @@ public machine test_eligibility_incoming_slots_and_byte_literal_budget()
     dup_slots[1].role = |elig|::OUTGOING_ROLE_ARGUMENT;
     require_true(!|elig|::match_incoming_slot(@dup_slots[..], 2, 20, 4).matched);
 
+    // A selected instruction determines its slot access and image reference.
+    let none: |ii|::FrameStorageSlotId = |ii|::FrameStorageSlotId { kind: |ii|::FRAME_SLOT_NONE, .. };
+    mutable inst_in: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_IMAGE_ADDRESS, .. };
+    inst_in.image_ref_kind = |ii|::IMAGE_REF_BYTE_LITERAL;
+    require_true(|elig|::check_instruction_inline_safety(inst_in, none, @slots[0..0]));
+    inst_in.image_ref_kind = |ii|::IMAGE_REF_INLINED_BYTE_LITERAL;
+    require_true(|elig|::check_instruction_inline_safety(inst_in, none, @slots[0..0]));
+    inst_in.image_ref_kind = |ii|::IMAGE_REF_OTHER;
+    require_true(!|elig|::check_instruction_inline_safety(inst_in, none, @slots[0..0]));
+    inst_in.image_ref_kind = 99;
+    require_true(!|elig|::check_instruction_inline_safety(inst_in, none, @slots[0..0]));
+    inst_in.tag = |ii|::SIK_NORMALIZED_FOREIGN_CALL;
+    require_true(!|elig|::check_instruction_inline_safety(inst_in, none, @slots[0..0]));
+    inst_in = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_SAVE_FLOATING_CONTROL, .. };
+    inst_in.slot.kind = |ii|::FRAME_SLOT_LOCAL;
+    require_true(!|elig|::check_instruction_inline_safety(inst_in, inst_in.slot, @slots[0..0]));
+    inst_in.tag = |ii|::SIK_FRAME_ADDRESS;
+    require_true(|elig|::check_instruction_inline_safety(inst_in, inst_in.slot, @slots[0..0]));
+    require_true(!|elig|::check_instruction_inline_safety(inst_in, none, @slots[0..0]));
+    inst_in.slot.kind = 99;
+    require_true(!|elig|::check_instruction_inline_safety(inst_in, inst_in.slot, @slots[0..0]));
+    inst_in.slot.kind = |ii|::FRAME_SLOT_ACTIVATION_BASE;
+    require_true(|elig|::check_instruction_inline_safety(inst_in, none, @slots[0..0]));
+    inst_in.slot.kind = |ii|::FRAME_SLOT_OUTGOING;
+    require_true(!|elig|::check_instruction_inline_safety(inst_in, none, @slots[0..0]));
+    require_true(|elig|::check_instruction_inline_safety(inst_in, inst_in.slot, @slots[0..0]));
+    inst_in.slot.kind = |ii|::FRAME_SLOT_INCOMING;
+    inst_in.slot.abi_stack_byte_offset = 20;
+    inst_in.byte_offset = 4;
+    inst_in.tag = |ii|::SIK_LOAD64_FRAME;
+    require_true(|elig|::check_instruction_inline_safety(inst_in, none, @slots[0..2]));
+    require_true(!|elig|::check_instruction_inline_safety(inst_in, none, @dup_slots[0..2]));
+    inst_in.tag = |ii|::SIK_STORE64;
+    require_true(!|elig|::check_instruction_inline_safety(inst_in, none, @slots[0..2]));
+
     // 2. Byte-literal growth budgets (SIMD vs scalar + straight-line SIMD copy discounting).
     require_true(|elig|::evaluate_byte_literal_growth_budget(0, 128, 8, 16, true));
     require_true(!|elig|::evaluate_byte_literal_growth_budget(0, 128, 8, 17, true));
@@ -908,27 +944,7 @@ public machine test_eligibility_joins_demotion_and_safety()
     demote.candidate_constraint_matches[0] = true;
     require_true(!|elig|::check_demoted_tail_call_match(@demote).admitted);
 
-    // 3. Instruction inline safety & value copy capability.
-    mutable empty_out: [|elig|::OutgoingArgumentSlotRow; 16];
-    mutable inst_in: |elig|::InlineSafetyInstructionInput;
-    inst_in.image_ref_kind = |elig|::IMAGE_REF_BYTE_LITERAL;
-    require_true(|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
-    inst_in.image_ref_kind = |elig|::IMAGE_REF_INLINED_BYTE_LITERAL;
-    require_true(|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
-    inst_in.image_ref_kind = |elig|::IMAGE_REF_FUNCTION_SCOPED;
-    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
-    inst_in.image_ref_kind = 99;
-    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
-    // Dedicated local and unknown frame_slot_kind fail closed even with a mapped slot.
-    inst_in.image_ref_kind = |elig|::IMAGE_REF_NONE;
-    inst_in.frame_slot_kind = |elig|::FRAME_SLOT_LOCAL;
-    inst_in.slot_present_in_map = true;
-    inst_in.is_dedicated_local = true;
-    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
-    inst_in.is_dedicated_local = false;
-    inst_in.frame_slot_kind = 99;
-    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
-
+    // 3. Value copy capability.
     mutable caps: |elig|::CopyEnvCaps;
     caps.gp_copy_class = 1;
     caps.has_f64_bits_pair = true;

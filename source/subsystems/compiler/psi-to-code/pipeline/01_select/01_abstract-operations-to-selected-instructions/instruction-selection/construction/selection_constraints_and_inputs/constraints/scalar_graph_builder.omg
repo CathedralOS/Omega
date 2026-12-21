@@ -1,3 +1,5 @@
+use {backend_target}/target_profile.omg as tp;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
 // 1:1 port of instruction-selection `selection/scalar_graph/scalar_graph.rs`:
 //   - `ValueDefinitionTable`: dense O(1) first-definition-wins lookup
 //   - `BlockAddressTable`: block-synced CSE for scaled/indexed/offset addresses
@@ -16,17 +18,10 @@ public const SG_ERR_CUSTODY: u64 = 1u64;
 public const SG_ERR_UNSUPPORTED_SHAPE: u64 = 2u64;
 public const SG_ERR_CAPACITY: u64 = 3u64;
 
-public const ARCH_X86_64: u64 = 0u64;
-public const ARCH_AARCH64: u64 = 1u64;
-public const ARCH_OTHER: u64 = 2u64;
-
 public const HW_KIND_NONE: u64 = 0u64;
 public const HW_KIND_IDT_NO_ERR: u64 = 1u64;
 public const HW_KIND_IDT_ERR: u64 = 2u64;
 public const HW_KIND_SYSCALL: u64 = 3u64;
-
-public const FRAME_SLOT_LOCAL: u64 = 0u64;
-public const FRAME_SLOT_ACTIVATION_BASE: u64 = 1u64;
 
 public const SCALAR_TYPE_BOOL: u64 = 0u64;
 public const SCALAR_TYPE_U64: u64 = 1u64;
@@ -83,7 +78,7 @@ public data SgInstKind [copy] {
     case WrappingShiftLeftI64;
     case WrappingShiftRightI64;
     case WrappingShiftRightU64;
-    case FrameAddress;
+    case FrameAddress(slot: |ii|::FrameStorageSlotId);
     case AddressOffset;
     case Load64;
     case Store64;
@@ -263,11 +258,14 @@ public data BlockAddressTable [copy] {
     offset_addrs: [OffsetAddrEntry; 16];
 }
 
+public data InstalledEntry [copy] {
+    case None;
+    case Installed(target: |tp|::NativeTarget);
+}
+
 public data SgBuilderConfig [copy] {
-    arch: u64;
-    target_id: u64;
-    has_installed_entry: bool8;
-    installed_entry_target: u64;
+    target: |tp|::NativeTarget;
+    entry: InstalledEntry;
     gpr_class: u64;
     float64_class: u64;
     vec128_class: u64;
@@ -559,9 +557,9 @@ public machine get_wide_def(
 public machine crash_form(
     cfg: SgBuilderConfig
 ) -> SgCrashForm {
-    match cfg.has_installed_entry {
-        true ->
-            match cfg.installed_entry_target != cfg.target_id || !cfg.keys.has_privileged_crash {
+    match cfg.entry {
+        InstalledEntry::Installed { target } ->
+            match !|tp|::native_target_eq(target, cfg.target) || !cfg.keys.has_privileged_crash {
                 true -> SgCrashForm { ok: false, kind: SgInstKind::Crash, key: 0u64 },
                 false -> SgCrashForm {
                         ok: true,
@@ -569,7 +567,7 @@ public machine crash_form(
                         key: cfg.keys.privileged_crash
                     }
             },
-        false -> SgCrashForm { ok: true, kind: SgInstKind::Crash, key: cfg.keys.crash }
+        InstalledEntry::None -> SgCrashForm { ok: true, kind: SgInstKind::Crash, key: cfg.keys.crash }
     }
 }
 
@@ -699,14 +697,14 @@ public machine settle_provenance(
 }
 
 public machine max_add_shifted_left(
-    arch: u64
-) -> u64 {
-    match arch == ARCH_X86_64 {
-        true -> 3u64,
+    target: |tp|::NativeTarget
+) -> u8 {
+    match target.architecture == |tp|::ARCH_X86_64 {
+        true -> 3u8,
         false ->
-            match arch == ARCH_AARCH64 {
-                true -> 4u64,
-                false -> 0u64
+            match target.architecture == |tp|::ARCH_AARCH64 {
+                true -> 63u8,
+                false -> 0u8
             }
     }
 }
@@ -1950,14 +1948,13 @@ public machine builder_emit_frame_address(
     calls: @[SgCallRecord],
     call_len: u64,
     foreigns: @[SgForeignRecord],
-    slot_kind: u64,
-    slot_id: u64,
+    slot: |ii|::FrameStorageSlotId,
     output: u64,
     prov: SgProvenance
 ) -> bool8 {
     let ops: [u64; 1] = [output];
     let k_fa: u64 = st.cfg.keys.frame_address;
-    builder_emit(st, regs, insts, catalog, calls, call_len, foreigns, SgInstKind::FrameAddress, k_fa, @ops[..], slot_kind, slot_id, prov)
+    builder_emit(st, regs, insts, catalog, calls, call_len, foreigns, SgInstKind::FrameAddress { slot: slot }, k_fa, @ops[..], 0u64, 0u64, prov)
 }
 
 public machine builder_emit_address_offset(
@@ -2338,7 +2335,7 @@ public machine select_entry_parameters(
 ) -> bool8 {
     match hw_entry != HW_KIND_NONE {
         true ->
-            match st.cfg.arch != ARCH_X86_64 {
+            match st.cfg.target.architecture != |tp|::ARCH_X86_64 {
                 true -> {
                     fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
                     false
@@ -2486,8 +2483,7 @@ public machine select_entry_parameters(
                                                                 calls,
                                                                 call_len,
                                                                 foreigns,
-                                                                FRAME_SLOT_ACTIVATION_BASE,
-                                                                0u64,
+                                                                |ii|::FrameStorageSlotId { kind: |ii|::FRAME_SLOT_ACTIVATION_BASE, .. },
                                                                 o2,
                                                                 value_provenance(p2.value_id)
                                                             );
@@ -2725,7 +2721,7 @@ public machine plan_post_selection_passes(
             out_passes[8u64] = PASS_FUSE_MADD;
             out_passes[9u64] = PASS_FUSE_ROR;
             out_passes[10u64] = PASS_FUSE_SHIFTED_ALU;
-            match cfg.allow_vector128_copy && cfg.aarch64_neon_baseline {
+            match cfg.allow_vector128_copy && cfg.target.architecture == |tp|::ARCH_AARCH64 && cfg.aarch64_neon_baseline {
                 true -> {
                     out_passes[11u64] = PASS_SLP_VECTORIZE;
                     out_passes[12u64] = PASS_AUTO_VECTORIZE;

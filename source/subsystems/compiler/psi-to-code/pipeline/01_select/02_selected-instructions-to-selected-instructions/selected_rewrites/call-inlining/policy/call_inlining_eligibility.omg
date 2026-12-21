@@ -1,3 +1,4 @@
+use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
 /*
 1:1 structurally total Omega port of:
 - `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/call_inlining.rs`
@@ -47,19 +48,6 @@ public const JOIN_STRATEGY_FRAME_SLOT: u64 = 2;
 public const CALL_KIND_UNIT: u64 = 1;
 public const CALL_KIND_SCALAR: u64 = 2;
 public const CALL_KIND_AGGREGATE: u64 = 3;
-
-// Frame storage slot kinds for instruction inline safety.
-public const FRAME_SLOT_NONE: u64 = 0;
-public const FRAME_SLOT_LOCAL: u64 = 1;
-public const FRAME_SLOT_ACTIVATION_BASE: u64 = 2;
-public const FRAME_SLOT_INCOMING: u64 = 3;
-public const FRAME_SLOT_OUTGOING: u64 = 4;
-
-// Image address reference kinds.
-public const IMAGE_REF_NONE: u64 = 0;
-public const IMAGE_REF_BYTE_LITERAL: u64 = 1;
-public const IMAGE_REF_INLINED_BYTE_LITERAL: u64 = 2;
-public const IMAGE_REF_FUNCTION_SCOPED: u64 = 3;
 
 // Scalar type tags for `can_copy_value`.
 public const SCALAR_INTEGER: u64 = 1;
@@ -168,17 +156,6 @@ public data DemotedTailCallInput [copy] {
 public data DemotedTailCallResult [copy] {
     admitted: bool8;
     matched_constraint_key: u64;
-}
-
-public data InlineSafetyInstructionInput [copy] {
-    frame_slot_kind: u64;
-    incoming_abi_stack_byte_offset: u64;
-    incoming_byte_offset: u64;
-    image_ref_kind: u64;
-    slot_present_in_map: bool8;
-    allows_incoming: bool8;
-    is_dedicated_local: bool8;
-    is_normalized_foreign_call: bool8;
 }
 
 public data CopyEnvCaps [copy] {
@@ -639,38 +616,29 @@ public machine check_demoted_tail_call_match(
     )
 }
 
+// mapped_slot is the source key of the caller's slot mapping, or NONE on a miss.
 public machine check_instruction_inline_safety(
-    inst: @InlineSafetyInstructionInput,
-    outgoing_slots: @[OutgoingArgumentSlotRow],
-    outgoing_slot_count: u64
-) -> bool8
-    requires outgoing_slot_count <= outgoing_slots.length {
-    let image_ok: bool8 = inst.image_ref_kind == IMAGE_REF_NONE || inst.image_ref_kind == IMAGE_REF_BYTE_LITERAL || inst.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL;
-    transition inst.is_dedicated_local || inst.is_normalized_foreign_call || !image_ok {
-        true -> false,
+    inst: |ii|::SelectedInstructionKindDesc,
+    mapped_slot: |ii|::FrameStorageSlotId,
+    outgoing_slots: @[OutgoingArgumentSlotRow]
+) -> bool8 {
+    let reference: |ii|::InstructionSlotRef = |ii|::slot_ref(inst);
+    let frame: |ii|::FrameSlotAccess = reference.frame_access;
+    transition {
+        !|ii|::known_instruction_tag(inst.tag) || inst.tag == |ii|::SIK_NORMALIZED_FOREIGN_CALL -> false,
+        inst.tag == |ii|::SIK_IMAGE_ADDRESS ->
+            inst.image_ref_kind == |ii|::IMAGE_REF_BYTE_LITERAL || inst.image_ref_kind == |ii|::IMAGE_REF_INLINED_BYTE_LITERAL,
+        reference.kind == |ii|::SLOT_REF_NONE -> true,
+        reference.kind != |ii|::SLOT_REF_FRAME || !|ii|::valid_frame_access(frame) -> false,
+        frame.slot.kind == |ii|::FRAME_SLOT_LOCAL || frame.slot.kind == |ii|::FRAME_SLOT_OUTGOING -> |ii|::same_frame_slot(frame.slot, mapped_slot),
+        frame.slot.kind == |ii|::FRAME_SLOT_ACTIVATION_BASE -> true,
         _ ->
-            match inst.frame_slot_kind == FRAME_SLOT_NONE {
-                true -> true,
-                _ ->
-                    match inst.frame_slot_kind == FRAME_SLOT_LOCAL || inst.frame_slot_kind == FRAME_SLOT_OUTGOING {
-                        true -> inst.slot_present_in_map,
-                        _ ->
-                            match inst.frame_slot_kind == FRAME_SLOT_ACTIVATION_BASE {
-                                true -> true,
-                                _ ->
-                                    match inst.frame_slot_kind == FRAME_SLOT_INCOMING {
-                                        true ->
-                                            inst.allows_incoming && match_incoming_slot(
-                                                outgoing_slots,
-                                                outgoing_slot_count,
-                                                inst.incoming_abi_stack_byte_offset,
-                                                inst.incoming_byte_offset
-                                            ).matched,
-                                        _ -> false
-                                    }
-                            }
-                    }
-            }
+            frame.slot.kind == |ii|::FRAME_SLOT_INCOMING && match_incoming_slot(
+                outgoing_slots,
+                outgoing_slots.length,
+                frame.slot.abi_stack_byte_offset as u64,
+                frame.byte_offset as u64
+            ).matched
     }
 }
 

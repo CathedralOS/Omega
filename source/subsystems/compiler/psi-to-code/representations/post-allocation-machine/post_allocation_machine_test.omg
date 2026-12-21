@@ -583,6 +583,24 @@ public machine test_physical_address_geometry(
     let frame: |memory|::PhysicalAddressOperation = resolved(desc);
     require_true(frame.kind == |memory|::AddressKind::LoadFrame && frame.byte_size == 64 && frame.byte_offset == 19 && frame.slot.slot_index == 3
         && frame.slot.local_kind == |ii|::LOCAL_SLOT_SPILL);
+    desc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_LOAD64, byte_offset: 17, .. };
+    let load: |memory|::PhysicalAddressOperation = resolved(desc);
+    require_true(load.kind == |memory|::AddressKind::Load && load.byte_size == 8 && load.byte_offset == 17);
+    desc.tag = |ii|::SIK_LOAD8;
+    require_true(resolved(desc).byte_size == 1);
+    desc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_FRAME_ADDRESS, .. };
+    desc.slot.kind = |ii|::FRAME_SLOT_ACTIVATION_BASE;
+    require_true(resolved(desc).kind == |memory|::AddressKind::FrameAddress);
+    desc.byte_offset = 1;
+    require_true(invalid(desc));
+    desc.byte_offset = 0;
+    desc.tag = |ii|::SIK_STORE64;
+    require_true(invalid(desc));
+    desc.slot.kind = |ii|::FRAME_SLOT_OUTGOING;
+    let store: |memory|::PhysicalAddressOperation = resolved(desc);
+    require_true(store.kind == |memory|::AddressKind::StoreFrame && store.byte_size == 8);
+    desc.slot.kind = |ii|::FRAME_SLOT_INCOMING;
+    require_true(invalid(desc));
     desc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_ACCESSOR_SCALAR_ACCESS, .. };
     require_true(invalid(desc));
     desc.form.write = true;
