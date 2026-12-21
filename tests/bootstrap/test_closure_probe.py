@@ -69,6 +69,20 @@ class ClosureProbeTests(unittest.TestCase):
             [(start, end)] = [(a, b) for a, b, origin in locations if origin == path]
             self.assertEqual(arena[start:end], (probe.construct.ROOT / path).read_bytes())
 
+    def test_wire_packet_reads_operation_evidence_across_the_package_boundary(self):
+        case = next(case for case in probe.LADDER if case[0] == "psi_artifact_wire")
+        wire, _, locations = probe.packet(*case)
+        arena = wire[-struct.unpack_from("<I", wire, 32)[0]:]
+        start, end, _ = locations[0]
+        driver = arena[start:end]
+        self.assertIn(b"use {subject}/verification/operation_evidence.omg as subject;", driver)
+        self.assertIn(b"|subject|::observe_operation(@mutable sites, 64u64, 0u64)", driver)
+        self.assertIn(b"|subject|::OperationWord = sites.dense_operations[1u64]", driver)
+        for path in ("source/subsystems/compiler/psi/artifact/wire/verification/operation_evidence.omg",
+                     "source/library/core/cryptography/blake3.omg"):
+            [(start, end)] = [(a, b) for a, b, origin in locations if origin == path]
+            self.assertEqual(arena[start:end], (probe.construct.ROOT / path).read_bytes())
+
     def test_source_to_psi_packet_calls_the_alpha_page_parser_with_core(self):
         case = next(case for case in probe.LADDER if case[0] == "compiler_source_to_psi")
         wire, _, locations = probe.packet(*case)
