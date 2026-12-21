@@ -185,6 +185,102 @@ fn build_side_tables(
 }
 
 #[test]
+fn trait_issuer_candidates_preserve_specializations_and_missing_declarations() {
+    use super::context::{LoweredMachinePlan, MachineSource};
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let plain = syntax.push_root_item(Item::Machine(Machine::default()));
+    let clause = syntax
+        .items
+        .append_satisfies_clause(syntax_trees::item::SatisfiesClause {
+            trait_name: make_ident("Supply", 12),
+            ..Default::default()
+        });
+    let supplier = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("provide", 1),
+        satisfies: HandleSpan::from_parts(clause, 1),
+        ..Default::default()
+    }));
+    let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 0);
+    let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    for (slot, (source, state_index)) in [
+        (MachineSource::Item(plain), 0),
+        (MachineSource::Item(supplier), 0),
+        (MachineSource::Item(supplier), 1),
+        (MachineSource::Item(supplier), 0),
+        (
+            MachineSource::TraitDefault {
+                conformance_item: plain,
+                index: 0,
+            },
+            1,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        context.push_machine_plan(LoweredMachinePlan {
+            machine_id: semantic_vocabulary::MachineId::new(slot as u64 + 1).unwrap(),
+            spec_id: Some(SpecId::from_zero_based(slot)),
+            source,
+            state_index,
+            synthetic_spec: None,
+        });
+    }
+    assert_eq!(context.trait_issuer_plans, [1, 3, 4]);
+    assert!(
+        context
+            .machine_decl(context.machine_plans[4].source)
+            .is_none()
+    );
+}
+
+#[test]
+fn local_aliases_keep_source_order_and_prefer_resolved_expansions() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let first = make_named_type(&mut syntax, "First");
+    let second = make_named_type(&mut syntax, "Second");
+    let invalid = syntax_trees::types::TypeReferenceHandle::invalid();
+    let alias = make_ident("Alias", 7);
+    let other = Identifier::new(
+        "Alias".to_owned(),
+        SourceSpan::new(SourceId(2), dummy_span(7, 12).span),
+    );
+    for (name, expansion, authored_expansion) in [
+        (other.clone(), second, first),
+        (alias.clone(), invalid, invalid),
+        (alias.clone(), invalid, first),
+        (alias.clone(), second, first),
+    ] {
+        syntax.push_root_item(Item::TypeAlias(syntax_trees::item::TypeAliasDefinition {
+            name,
+            is_public: false,
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            conformance_bounds: Vec::new(),
+            authored_expansion,
+            expansion,
+            asserted_multiplicity: None,
+        }));
+    }
+    let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 0);
+    let context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    assert_eq!(
+        context.local_alias_targets(&alias).collect::<Vec<_>>(),
+        [first, second]
+    );
+    assert_eq!(
+        context.local_alias_targets(&other).collect::<Vec<_>>(),
+        [second]
+    );
+    assert_eq!(
+        context
+            .local_alias_targets(&make_ident("Unknown", 1))
+            .next(),
+        None
+    );
+}
+
+#[test]
 fn target_addresses_and_entry_extents_share_the_carrier_but_counts_stay_u64() {
     use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
     use terminal_psi::{StructuralFieldType, StructuralMultiplicity, StructuralTypeShape};

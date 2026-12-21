@@ -203,31 +203,6 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     )
 }
 
-/// Speculatively plan every machine in one parallel pass against the starting
-/// module, then apply in topological order and re-plan only machines whose
-/// read set actually mutated. Best for passes where mutations are rare (e.g.
-/// claim publication), avoiding dozens of wave barriers.
-pub(crate) fn plan_then_apply_speculative<Plan: Send, Error>(
-    pass: MachineOrderPass<'_>,
-    plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
-    reads: impl Fn(&Plan) -> Option<&[MachineId]>,
-    mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
-) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
-    plan_then_apply_speculative_outcomes(
-        pass,
-        |_| None,
-        plan,
-        reads,
-        |machine, planned| {
-            Ok(if apply(machine, planned)? {
-                ApplyOutcome::AffectsCallers
-            } else {
-                ApplyOutcome::Unchanged
-            })
-        },
-    )
-}
-
 fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
     pass: MachineOrderPass<'_>,
     mut advance: Vec<Option<Plan>>,

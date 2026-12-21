@@ -1240,33 +1240,6 @@ pub(super) fn register_specialized_generic_boundary_machines(
                             .type_reference_has_constrained_descendant(static_arg.type_reference)
                         {
                             type_arg_refs[idx] = static_arg.type_reference;
-                        } else if !static_arg.type_reference.is_valid()
-                            && let [name] = static_arg.path.as_ref()
-                            && static_arg.application.is_none()
-                            && let Some(alias_target) = root_items.iter().find_map(|&handle| {
-                                let Item::TypeAlias(alias) = context.syntax.items.item(handle)
-                                else {
-                                    return None;
-                                };
-                                if !alias.type_parameters.is_empty()
-                                    || alias.name.source_span().source_id
-                                        != name.source_span().source_id
-                                    || alias.name.as_str(context.syntax)
-                                        != name.as_str(context.syntax)
-                                {
-                                    return None;
-                                }
-                                let target = if alias.expansion.is_valid() {
-                                    alias.expansion
-                                } else {
-                                    alias.authored_expansion
-                                };
-                                (target.is_valid()
-                                    && context.type_reference_has_constrained_descendant(target))
-                                .then_some(target)
-                            })
-                        {
-                            type_arg_refs[idx] = alias_target;
                         } else if let Some(row) = context.typed.type_pool.row(raw_ty)
                             && row.kind == typed_trees::side_table::TypeKind::GenericParam
                             && let Some(&forwarded) =
@@ -1380,21 +1353,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         type_args[idx] = concrete.raw();
                         continue;
                     }
-                    let mut aliases = root_items.iter().filter_map(|&handle| {
-                        let Item::TypeAlias(alias) = context.syntax.items.item(handle) else {
-                            return None;
-                        };
-                        if alias.name.as_str(context.syntax) != name.as_str(context.syntax)
-                            || alias.name.source_span().source_id != name.source_span().source_id
-                            || !alias.type_parameters.is_empty()
-                        {
-                            return None;
-                        }
-                        let target = if alias.expansion.is_valid() {
-                            alias.expansion
-                        } else {
-                            alias.authored_expansion
-                        };
+                    let mut aliases = context.local_alias_targets(name).filter_map(|target| {
                         let ty = context.type_reference_type(target)?;
                         Some((ty, target))
                     });

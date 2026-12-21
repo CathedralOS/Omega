@@ -349,7 +349,8 @@ fn issuer(
                 .collect::<Vec<_>>();
             let result_type = context.type_reference_type(requirement.return_type);
             let qualified = format!("{owner}::{method}");
-            for plan in &context.machine_plans {
+            for &slot in &context.trait_issuer_plans {
+                let plan = &context.machine_plans[slot];
                 let machine = context.machine_decl(plan.source)?;
                 let same_source = machine.name.source_span().source_id == declared_source;
                 let implements = match plan.source {
@@ -1272,43 +1273,7 @@ pub(super) fn instance_with_argument_refs(
                 }
                 match context.syntax.type_references.type_reference(actual) {
                     TypeReferenceNode::Named(alias_ident) => {
-                        let expanded = context
-                            .resolved
-                            .type_symbol(context.dense_index, actual)
-                            .and_then(|sym| context.item_for_symbol(sym.raw()))
-                            .and_then(|handle| match context.syntax.items.item(handle) {
-                                Item::TypeAlias(alias) if alias.type_parameters.is_empty() => {
-                                    if alias.expansion.is_valid() {
-                                        Some(alias.expansion)
-                                    } else if alias.authored_expansion.is_valid() {
-                                        Some(alias.authored_expansion)
-                                    } else {
-                                        None
-                                    }
-                                }
-                                _ => None,
-                            })
-                            .or_else(|| {
-                                let alias_source = alias_ident.source_span().source_id;
-                                let alias_name = alias_ident.as_str(context.syntax);
-                                context.syntax.root_items().find_map(|item| match item {
-                                    Item::TypeAlias(alias)
-                                        if alias.type_parameters.is_empty()
-                                            && alias.name.source_span().source_id
-                                                == alias_source
-                                            && alias.name.as_str(context.syntax) == alias_name =>
-                                    {
-                                        if alias.expansion.is_valid() {
-                                            Some(alias.expansion)
-                                        } else if alias.authored_expansion.is_valid() {
-                                            Some(alias.authored_expansion)
-                                        } else {
-                                            None
-                                        }
-                                    }
-                                    _ => None,
-                                })
-                            });
+                        let expanded = context.alias_target(actual, alias_ident);
                         if let Some(next) = expanded
                             && next != actual
                         {

@@ -820,6 +820,9 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) target: super::SideTableTarget<'a>,
     pub(super) indexed: crate::read::IndexedDeclarations,
     pub syntax: &'a SyntaxTrees,
+    /// Valid, parameterless root aliases in source/name order. Equal keys keep
+    /// declaration order for the first-match and unique-match lookup rules.
+    local_aliases: Vec<((usize, &'a str), TypeReferenceHandle)>,
     pub dense_index: &'a DenseSyntaxIndex,
     pub resolved: &'a ResolvedSideTable,
     pub typed: &'a TypedSideTable,
@@ -949,6 +952,8 @@ pub(crate) struct SideTableContext<'a> {
     first_plan_by_source: FlatFnvMap<MachineSource, MachineId>,
     /// Entry states with an operator spelling, in the same precedence order as machine_plans.
     operator_plans: Vec<(language_core::OperatorSpelling, usize)>,
+    /// Plan slots that can implement a trait issuer, in publication order.
+    pub(super) trait_issuer_plans: Vec<usize>,
     pub erased_private_machines: Vec<u32>,
     /// Resolved generic slots for which Build selected a provider explicitly.
     pub(super) selected_generic_members: Vec<SymbolId>,
@@ -1023,6 +1028,39 @@ pub(crate) struct PendingRecordCleanup {
 }
 
 impl<'a> SideTableContext<'a> {
+    pub(super) fn local_alias_targets(
+        &self,
+        name: &syntax_trees::identifier::Identifier,
+    ) -> impl Iterator<Item = TypeReferenceHandle> + '_ {
+        let key = (name.source_span().source_id.0, name.as_str(self.syntax));
+        let start = self
+            .local_aliases
+            .partition_point(|&(candidate, _)| candidate < key);
+        let matches = &self.local_aliases[start..];
+        let count = matches.partition_point(|&(candidate, _)| candidate == key);
+        matches[..count].iter().map(|&(_, target)| target)
+    }
+
+    pub(super) fn alias_target(
+        &self,
+        reference: TypeReferenceHandle,
+        name: &syntax_trees::identifier::Identifier,
+    ) -> Option<TypeReferenceHandle> {
+        if let Some(symbol) = self.resolved.type_symbol(self.dense_index, reference)
+            && let Some(handle) = self.item_for_symbol(symbol.raw())
+            && let Item::TypeAlias(alias) = self.syntax.items.item(handle)
+            && alias.type_parameters.is_empty()
+        {
+            if alias.expansion.is_valid() {
+                return Some(alias.expansion);
+            }
+            if alias.authored_expansion.is_valid() {
+                return Some(alias.authored_expansion);
+            }
+        }
+        self.local_alias_targets(name).next()
+    }
+
     pub(crate) fn new(
         syntax: &'a SyntaxTrees,
         dense_index: &'a DenseSyntaxIndex,
@@ -1033,7 +1071,24 @@ impl<'a> SideTableContext<'a> {
         let initial_symbol_capacity = typed.symbol_types.len().max(64);
         let initial_type_capacity = typed.type_pool.rows.len().max(32);
         let mut member_parameters = Vec::new();
+        let mut local_aliases = Vec::new();
         for item in syntax.root_items() {
+            if let Item::TypeAlias(alias) = item
+                && alias.type_parameters.is_empty()
+            {
+                let target = if alias.expansion.is_valid() {
+                    alias.expansion
+                } else {
+                    alias.authored_expansion
+                };
+                if target.is_valid() {
+                    let key = (
+                        alias.name.source_span().source_id.0,
+                        alias.name.as_str(syntax),
+                    );
+                    local_aliases.push((key, target));
+                }
+            }
             let Item::Conformance(conformance) = item else {
                 continue;
             };
@@ -1051,10 +1106,12 @@ impl<'a> SideTableContext<'a> {
                 ));
             }
         }
+        local_aliases.sort_by_key(|&(key, _)| key);
         member_parameters.sort_by_key(|&(span, _)| span);
         member_parameters.dedup_by_key(|row| row.0);
         Self {
             member_parameters,
+            local_aliases,
             finite_contracts: Vec::new(),
             erased_structural_fields: FlatFnvMap::new(),
             layout_storage_records: Vec::new(),
@@ -1138,6 +1195,7 @@ impl<'a> SideTableContext<'a> {
             machine_plans: Vec::new(),
             first_plan_by_source: FlatFnvMap::new(),
             operator_plans: Vec::new(),
+            trait_issuer_plans: Vec::new(),
             erased_private_machines: Vec::new(),
             qualified_arguments: Vec::new(),
             item_to_machine: Vec::new(),
@@ -1217,13 +1275,25 @@ impl<'a> SideTableContext<'a> {
             self.first_plan_by_source
                 .insert(plan.source, plan.machine_id);
         }
-        if plan.state_index == 0
-            && let Some(spelling) = self
-                .machine_decl(plan.source)
-                .and_then(|decl| decl.spelling)
-        {
-            self.operator_plans
-                .push((spelling, self.machine_plans.len()));
+        let slot = self.machine_plans.len();
+        if let Some(declaration) = self.machine_decl(plan.source) {
+            if plan.state_index == 0 {
+                if let Some(spelling) = declaration.spelling {
+                    self.operator_plans.push((spelling, slot));
+                }
+                let candidate = match plan.source {
+                    MachineSource::Item(_) => !declaration.satisfies.is_empty(),
+                    MachineSource::TraitDefault { .. }
+                    | MachineSource::ConformanceMember { .. } => true,
+                };
+                if candidate {
+                    self.trait_issuer_plans.push(slot);
+                }
+            }
+        } else {
+            // Preserve issuer's refusal on a missing declaration, even for a
+            // non-entry state. No policy may silently skip a malformed plan.
+            self.trait_issuer_plans.push(slot);
         }
         self.machine_plans.push(plan);
     }

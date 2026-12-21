@@ -224,25 +224,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             } else if !arg.type_reference.is_valid()
                 && let [single] = arg.path.as_ref()
                 && arg.application.is_none()
-                && let Some((ty, target)) = self.context.syntax.root_items().find_map(|item| {
-                    let syntax_trees::item::Item::TypeAlias(alias) = item else {
-                        return None;
-                    };
-                    if !alias.type_parameters.is_empty()
-                        || alias.name.source_span().source_id != single.source_span().source_id
-                        || alias.name.as_str(self.context.syntax)
-                            != single.as_str(self.context.syntax)
-                    {
-                        return None;
-                    }
-                    let target = if alias.expansion.is_valid() {
-                        alias.expansion
-                    } else {
-                        alias.authored_expansion
-                    };
-                    let ty = self.context.type_reference_type(target)?;
-                    Some((ty, target))
-                })
+                && let Some((ty, target)) =
+                    self.context.local_alias_targets(single).find_map(|target| {
+                        let ty = self.context.type_reference_type(target)?;
+                        Some((ty, target))
+                    })
             {
                 resolved_args.push(ty.raw());
                 let forwarded = if self
