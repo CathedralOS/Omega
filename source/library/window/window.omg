@@ -34,6 +34,9 @@ public data WaylandSelection {
 public data Window {
     selection: WaylandSelection;
     input: |input|::State;
+    // Last positive client size, independent of the pixel buffer below.
+    client_width: u32;
+    client_height: u32;
     width: u32;
     height: u32;
     backend: u32;
@@ -73,13 +76,12 @@ public data Window {
     shell: u32;
     shared_memory: u32;
     configured: bool8;
+    pending_width: u32;
+    pending_height: u32;
     busy: [bool8; 2];
     // Only inspect the native message when this poll dispatched one.
     win32_dispatched: bool8;
     win32_message: |win32|::WindowsMessage;
-    // Win32 client size last reported to the caller. Independent of the pixel surface.
-    client_width: u32;
-    client_height: u32;
 }
 
 public const SELECTION_REQUEST: u32 = 11;
@@ -184,6 +186,35 @@ public boundary trait WindowHost {
     )
         reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
         terminates?;
+}
+
+public machine client_size_changed(
+    window: @Window,
+    width: u32,
+    height: u32
+) -> bool8 {
+    width > 0 && height > 0 && (width != window.client_width || height != window.client_height)
+}
+
+// A native resize changes layout and pointer coordinates. The client
+// keeps its previous frame until it can replace the backing surface.
+public machine report_resize(
+    window: @mutable Window,
+    event: @mutable Event,
+    width: u32,
+    height: u32
+) -> bool8 {
+    transition client_size_changed(window, width, height) {
+        false -> false,
+        true -> {
+            window.client_width = width;
+            window.client_height = height;
+            event.width = width;
+            event.height = height;
+            event.kind = RESIZED;
+            true
+        }
+    }
 }
 
 // Win32, X11 and AppKit borrow a fresh pixel span on every presentation.

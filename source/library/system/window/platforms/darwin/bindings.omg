@@ -25,6 +25,28 @@ machine configure(
             }
         }
     );
+    // The four CGFloat fields return in d0-d3 on ARM64. On x86-64
+    // the return storage precedes the receiver and selector.
+    Build::bind_native::<|macos_gui|::AppKitView::bounds>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::AppKitView::bounds>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend_stret"
+            }
+        }
+    );
     Build::bind_native::<|macos_gui|::WindowOrder::front>(
         builder,
         macos_arm64,

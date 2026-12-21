@@ -32,6 +32,15 @@ It is safe to call again. Submit the first frame after showing the window.
 On Wayland the first buffer maps the surface. A premature submission
 there returns false. Close the window even if setup fails after opening.
 
+Use `window.client_width` and `window.client_height` for layout after opening
+and after each `RESIZED` event. These values use the same coordinates as
+pointer events, including AppKit points and Wayland surface units. On Wayland
+a zero size hint keeps the current value for that axis. The client size
+changes when the surface configuration is acknowledged. Closing clears it.
+
+The dimensions of the last pixel buffer remain in `window.width` and
+`window.height`. Resizing that buffer does not resize the native client.
+
 `window.display_size` is independent of the client area and pixel buffer. On
 Windows and macOS it reports the primary display at open. On X11 it reports
 the default screen, which can span monitors. Wayland has no primary output:
@@ -42,7 +51,7 @@ before a mode arrives, after output removal and after close.
 - Start with zero-initialized `Window` storage. Open on the UI thread with dimensions from 1 to 8192 on each axis. Treat the fields as provider state: do not edit them, duplicate the handles or transfer them to another thread.
 - Use `poll` to process native messages without waiting. A true result supplies an event. False means no portable event was delivered; continue pumping on subsequent ticks. Handle `REDRAW`, `CLOSE_REQUESTED` and `DISCONNECTED`. A `RESIZED` notification reports a suggested size; the pixel surface retains its previous size. Keyboard and pointer input use this same event stream.
 - After draining work, call `blocks? WindowHost::wait(@window)` on the UI thread to sleep until there is activity. Waiting leaves the next event in the queue. It returns false for a closed window or a failed wait. Call `poll` again on wakeup. A wakeup can correspond to a native message with no portable event, a partial Wayland frame, or a disconnect.
-- On Windows, `poll` reports the latest positive client width and height after a resize. It skips zero-size clients and combines changes between polls into one notification.
+- On Windows and macOS, `poll` reports the latest positive client width and height after a resize. It skips zero-size clients and combines changes between polls into one notification.
 - Call `WindowHost::resize_surface(@mutable window, width, height)` to accept a new pixel size. Each dimension must be in 1..8192 inclusive. The call returns false on a closed window or invalid size. It leaves the native window size alone. Skip this call to keep presenting at the original size. A successful size change makes the new dimensions effective on the next submission. Repeating the current size leaves pending buffers alone.
 - On Wayland a changed size gets two fresh shared buffers. The compositor can finish reading previously submitted pixels. The client never writes to that storage again.
 - Pass exactly width × height top-down `u32` pixel words to `present`. Use opaque pixels (`0xFFRRGGBB`). The call borrows your pixels only until it returns. Success means submitted, not displayed. On Wayland, each submission writes into one of two shared buffers. If both are busy, `present` returns false; pump events to process compositor releases before retrying. On X11 the default visual must be depth 24.
