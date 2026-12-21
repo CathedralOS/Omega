@@ -267,21 +267,8 @@ impl TerminalExecution<'_> {
         }) {
             return Err(malformed().in_reference_formation("element view producer"));
         }
-        let element_scalar = match &self.program.structural_declaration(element)?.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar) => Some(*scalar),
-            StructuralTypeShape::Opaque
-            | StructuralTypeShape::BorrowingOpaque { .. }
-            | StructuralTypeShape::Reference { .. }
-            | StructuralTypeShape::ByteSequence(_)
-            | StructuralTypeShape::ElementView { .. }
-            | StructuralTypeShape::Record { .. }
-            | StructuralTypeShape::FixedArray { .. }
-            | StructuralTypeShape::Sum { .. }
-            | StructuralTypeShape::Mixed { .. }
-            | StructuralTypeShape::TargetSum { .. }
-            | StructuralTypeShape::AtomicCell(_)
-            | StructuralTypeShape::TypeParameter => None,
-        };
+        let element_is_unrestricted_u8 =
+            is_unrestricted_unsigned_byte(self.program.structural_declaration(element)?);
         let descriptor = &self
             .program
             .structural_declaration(result.structural_type)?
@@ -292,11 +279,7 @@ impl TerminalExecution<'_> {
                 ..
             } if *view_element == element => {}
             StructuralTypeShape::ByteSequence(_)
-                if descriptor.is_borrowed_byte_carrier()
-                    && element_scalar
-                        == Some(ScalarType::Integer(
-                            IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?,
-                        )) => {}
+                if descriptor.is_borrowed_byte_carrier() && element_is_unrestricted_u8 => {}
             StructuralTypeShape::Opaque
             | StructuralTypeShape::BorrowingOpaque { .. }
             | StructuralTypeShape::Reference { .. }
@@ -641,10 +624,7 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             };
             if source_element != element
-                || element_scalar
-                    != Some(ScalarType::Integer(
-                        IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?,
-                    ))
+                || !element_is_unrestricted_u8
                 || u64::try_from(window.end).map_err(|_| malformed())? > length
             {
                 return Err(malformed());
@@ -1431,6 +1411,9 @@ impl TerminalExecution<'_> {
                 self.element_view_argument(source, &source_value)?.clone()
             }
             shape if shape.is_borrowed_byte_view() => {
+                matches_view &= types
+                    .get(&element)
+                    .is_some_and(is_unrestricted_unsigned_byte);
                 let layout = terminal_semantics::representation_element_layout(types, element)
                     .ok_or(malformed())?;
                 let binding = self.byte_descriptor_binding(source, &source_value)?;
@@ -1627,6 +1610,19 @@ impl TerminalExecution<'_> {
     }
 }
 
+fn is_unrestricted_unsigned_byte(declaration: &StructuralTypeDeclaration) -> bool {
+    declaration.scalar_restriction.is_none()
+        && !declaration.owns_linear_claim
+        && declaration.requires.is_empty()
+        && matches!(
+            declaration.shape,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
+                if integer.sign() == IntegerSign::Unsigned
+                    && integer.bits() == Some(8)
+                    && !integer.is_address()
+        )
+}
+
 #[cfg(test)]
 mod element_view_hardening_tests {
     use super::*;
@@ -1804,5 +1800,52 @@ mod element_view_hardening_tests {
             execution.structural_host_atoms.get(&element_parent),
             Some(HostStructuralPayload::Modified)
         ));
+    }
+
+    #[test]
+    fn unrestricted_unsigned_byte_rejects_signed_bounded_linear_and_required_elements() {
+        let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let i8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).unwrap());
+        let plain = StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(1).unwrap(),
+            identity: Default::default(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(u8_scalar),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        assert!(is_unrestricted_unsigned_byte(&plain));
+
+        let mut signed = plain.clone();
+        signed.shape = StructuralTypeShape::PrimitiveScalar(i8_scalar);
+        assert!(!is_unrestricted_unsigned_byte(&signed));
+
+        let mut bounded = plain.clone();
+        bounded.scalar_restriction = Some(StructuralFieldType::BoundedInteger(Box::new(
+            semantic_vocabulary::BoundedIntegerType::new(
+                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                IntegerValue::Unsigned(0),
+                IntegerValue::Unsigned(127),
+            )
+            .unwrap(),
+        )));
+        assert!(!is_unrestricted_unsigned_byte(&bounded));
+
+        let mut linear = plain.clone();
+        linear.owns_linear_claim = true;
+        assert!(!is_unrestricted_unsigned_byte(&linear));
+
+        let mut required = plain;
+        required
+            .requires
+            .push(semantic_vocabulary::Proposition::Truth);
+        assert!(!is_unrestricted_unsigned_byte(&required));
     }
 }

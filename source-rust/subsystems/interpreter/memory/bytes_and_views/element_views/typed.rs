@@ -116,6 +116,10 @@ impl TerminalExecution<'_> {
         path: &[StructuralPathSegment],
         expected: ScalarType,
     ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        if !crate::storage::reference::access_covers(view.access(), StructuralAccess::SharedBorrow)
+        {
+            return Err(malformed());
+        }
         let ElementViewBacking::Typed(typed) = &view.backing else {
             return Err(malformed());
         };
