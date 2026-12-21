@@ -183,7 +183,8 @@ public const EXPRESSION_HANDLE_CAPACITY: u64 = 28672u64;
 public const EXPRESSION_CAPACITY: u64 = 53248u64;
 // A qualified call can use several path members per expression.
 // The binary and division proofs use 17,971 members on one page.
-public const PATH_MEMBER_CAPACITY: u64 = 24576u64;
+// Pool the former 24,576 path slots and 128 call evidence slots.
+public const PATH_MEMBER_CAPACITY: u64 = 24704u64;
 // The system provider manifest has over 500 static applications in one file.
 public const STATIC_ARGUMENT_CAPACITY: u64 = 1024u64;
 // Matches and transition dispatches share the file's subject captures.
@@ -210,8 +211,8 @@ public data ExpressionTable {
     count: u64;
     expression_handles: [|rel|::PageHandle; EXPRESSION_HANDLE_CAPACITY];
     handle_count: u32;
-    // Paths accumulate across declarations. Even a single-component
-    // name needs a member slot as well as its expression node.
+    // As in ExpressionTable::try_insert_evidence_arguments, paths and
+    // call evidence share one identifier page and rewind together.
     path_members: [|identifiers|::Identifier; PATH_MEMBER_CAPACITY];
     path_count: u32;
     path_text: |identifiers|::IdentifierTextArena;
@@ -219,13 +220,11 @@ public data ExpressionTable {
     field_count: u32;
     pending_fields: u64;
     match_field_count: u32;
-    evidence: [|identifiers|::Identifier; 128];
     static_arguments: [StaticMachineArgument; STATIC_ARGUMENT_CAPACITY];
     // The delimiter ends the complete argument, including any nested types
     // and selected members. Rewinding static_count drops both rows.
     static_argument_ends: [u32; STATIC_ARGUMENT_CAPACITY];
     lifetimes: [|identifiers|::Identifier; 128];
-    evidence_count: u32;
     static_count: u32;
     subject_count: u32;
     pattern_count: u32;
@@ -259,7 +258,6 @@ public data ExpressionCheckpoint [copy] {
     field_count: u32;
     pending_fields: u64;
     match_field_count: u32;
-    evidence_count: u32;
     static_count: u32;
     subject_count: u32;
     pattern_count: u32;
@@ -280,7 +278,6 @@ public machine checkpoint(
         field_count: table.field_count,
         pending_fields: table.pending_fields,
         match_field_count: table.match_field_count,
-        evidence_count: table.evidence_count,
         static_count: table.static_count,
         subject_count: table.subject_count,
         pattern_count: table.pattern_count,
@@ -302,7 +299,6 @@ public machine rewind(
     table.field_count = saved.field_count;
     table.pending_fields = saved.pending_fields;
     table.match_field_count = saved.match_field_count;
-    table.evidence_count = saved.evidence_count;
     table.static_count = saved.static_count;
     table.subject_count = saved.subject_count;
     table.pattern_count = saved.pattern_count;
