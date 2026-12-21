@@ -10,10 +10,11 @@ use expressions/pattern_checks.omg as patterns;
 use types/domain_bindings_and_casts.omg as domains;
 use types/type_compatibility.omg as compatibility;
 use types/type_declarations.omg;
+use types/closed_extents.omg as extents;
 use types/record_fields.omg as records;
 use types/input_indices.omg;
 use type_syntax.omg as typer;
-use type_syntax_entrypoints.omg as entry;
+use types/implementation_values.omg as implementations;
 use types/type_calls_and_items.omg as call_item;
 use types/type_domains_and_patterns.omg as dom_pat;
 use types/type_packages_and_borrows.omg as pkg_bor;
@@ -3525,19 +3526,19 @@ public machine test_record_destination_admits_bounded_type_parameter_data_case()
     require_ok(typed.expr_types[1] != choice_wrap_t_ty);
 }
 
-public machine test_type_syntax_entrypoints_provider_alias()
+public machine test_provider_alias_requires_a_declared_implementation()
     satisfies TypeSyntaxTests::run
     crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     // Fail-closed on empty/unset alias id 0 and non-deferred alias id 1.
-    require_ok(!|entry|::deferred_provider_alias(@resolved, 0u32));
-    require_ok(!|entry|::deferred_provider_alias(@resolved, 1u32));
-    require_ok(!|entry|::valid_provider_alias(@resolved, 0u32));
-    require_ok(!|entry|::valid_provider_alias(@resolved, 1u32));
+    require_ok(!|implementations|::deferred(@resolved, 0u32));
+    require_ok(!|implementations|::deferred(@resolved, 1u32));
+    require_ok(!|implementations|::valid_alias(@resolved, 0u32));
+    require_ok(!|implementations|::valid_alias(@resolved, 1u32));
     // Positive: alias with non-zero owner is reported deferred.
     resolved.provider_aliases[0].owner = 7u32;
-    require_ok(|entry|::deferred_provider_alias(@resolved, 1u32));
+    require_ok(|implementations|::deferred(@resolved, 1u32));
 }
 
 public machine test_builtin_function_call_return_types_code_layout_and_address_of()
@@ -4037,14 +4038,6 @@ machine build_right_deep_add_chain_step(
             build_right_deep_add_chain_step(nodes, 1u64, leaf_count)
         },
         false -> {
-            // Each step adds a literal at slot (2*idx - 1) and a Binary Add at slot (2*idx)
-            // whose left child is the previous root (2*idx - 2) and right child is the literal.
-            // Wait: to force stack depth == leaf_count, make left = literal and right = deeper subtree!
-            // `sum` pushes `left` at `count - 1` and `right` at `count`, popping `right` first;
-            // `visit` pushes `right` at `top - 1` and `left` at `top`, popping `left` first!
-            // So building a left-deep chain tests `sum` (which pops right=leaf? No, `sum` pops `pending[count-1]` = right!).
-            // If `left` is the deeper subtree and `right` is the leaf, `sum` pops `right` (leaf) immediately (depth stays 2),
-            // whereas if `right` is the deeper subtree and `left` is the leaf, `sum` pops `right` (binary) and keeps `left` on stack!
             let prev_root: u64 = idx + idx - 2u64;
             let lit_slot: u64 = idx + idx - 1u64;
             let bin_slot: u64 = idx + idx;
@@ -4122,32 +4115,72 @@ public machine test_extent_operands_must_belong_to_the_current_generation()
     require_ok(|type_declarations|::closed_extent(@tables.expressions, make_handle(2)) in |tside|::IndexValue::Unknown);
 }
 
-public machine test_closed_extent_into_exceeds_legacy_64_stack_and_fails_closed()
+machine shared_products(
+    nodes: @mutable [|exprs|::ExpressionNode],
+    slot: u64,
+    end: u64
+)
+    requires 0 < slot && slot <= end && end <= 100 && end <= nodes.length
+    terminates by end - slot {
+    transition slot < end {
+        true -> {
+            nodes[slot] = binary_extent(slot - 1, |exprs|::BinaryOperator::Multiply, slot - 1);
+            shared_products(nodes, slot + 1, end)
+        },
+        false -> {}
+    }
+}
+
+machine binary_extent(
+    left: u64,
+    operator: |exprs|::BinaryOperator,
+    right: u64
+) -> |exprs|::ExpressionNode
+    requires left < 100 && right < 100 {
+    |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(left),
+            right: make_handle(right),
+            operator: operator,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    }
+}
+
+public machine test_closed_extents_follow_page_dependencies()
     satisfies TypeSyntaxTests::run
     crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    let leaf_count: u64 = 70u64;
-    build_right_deep_add_chain_step(@mutable tables.expressions.nodes[..], 0u64, leaf_count);
-    tables.expressions.count = 139u64;
-    let root: |rel|::PageHandle = make_handle(138u64);
-
-    // Positive twin: caller-owned 96-slot workstack sums all 70 right-deep leaves (> legacy 64 cap).
-    mutable wide_pending: [|rel|::PageHandle; 96];
-    let ok_extent: |tside|::IndexValue = |entry|::closed_extent_into(@tables.expressions, root, @mutable wide_pending[..]);
+    build_right_deep_add_chain_step(@mutable tables.expressions.nodes[..], 0, 70);
+    tables.expressions.count = 139;
     require_ok(
-        match ok_extent {
-            |tside|::IndexValue::Literal { value } -> value == 70u64,
+        match |type_declarations|::closed_extent(@tables.expressions, make_handle(138)) {
+            |tside|::IndexValue::Literal { value } -> value == 70,
             _ -> false
         }
     );
 
-    // Negative twins: legacy 64-slot wrapper, undersized 32-slot scratch, and empty scratch fail closed.
-    require_ok(|type_declarations|::closed_extent(@tables.expressions, root) in |tside|::IndexValue::Unknown);
-    mutable tiny_pending: [|rel|::PageHandle; 32];
-    require_ok(|entry|::closed_extent_into(@tables.expressions, root, @mutable tiny_pending[..]) in |tside|::IndexValue::Unknown);
-    mutable empty_pending: [|rel|::PageHandle; 0];
-    require_ok(|entry|::closed_extent_into(@tables.expressions, root, @mutable empty_pending[..]) in |tside|::IndexValue::Unknown);
+    // Reusing the previous value twice at every step must stay linear.
+    shared_products(@mutable tables.expressions.nodes[..], 1, 72);
+    tables.expressions.count = 74;
+    tables.expressions.nodes[72] = binary_extent(71, |exprs|::BinaryOperator::Subtract, 0);
+    tables.expressions.nodes[73] = binary_extent(71, |exprs|::BinaryOperator::Divide, 72);
+    mutable types: [u32; 74];
+    require_ok(|extents|::evaluate(@tables.expressions, make_handle(73), @mutable types[..]) in |tside|::IndexValue::Unknown);
+    require_ok(types[1] == |tside|::TYPE_NONE && types[71] == |tside|::TYPE_NONE && types[73] == |tside|::TYPE_NONE);
+
+    // The failed division stays on the page but is outside this root.
+    require_ok(
+        match |extents|::evaluate(@tables.expressions, make_handle(71), @mutable types[..]) {
+            |tside|::IndexValue::Literal { value } -> value == 1,
+            _ -> false
+        }
+    );
+    require_ok(types[1] == |tside|::TYPE_U64 && types[71] == |tside|::TYPE_U64 && types[72] == |tside|::TYPE_NONE);
+    tables.expressions.nodes[73] = binary_extent(73, |exprs|::BinaryOperator::Add, 0);
+    require_ok(|type_declarations|::closed_extent(@tables.expressions, make_handle(73)) in |tside|::IndexValue::Unknown);
 }
 
 machine wrap_array_type_n(
@@ -4172,7 +4205,7 @@ public machine test_deep_fields_preserve_storage_and_wrapper_order()
     |tside|::init_typed_side_table(@mutable typed);
     let bytes: u32 = wrap_array_type_n(@mutable typed.pool, |tside|::TYPE_U8, 12);
     require_ok(bytes != |tside|::TYPE_NONE);
-    require_ok(|entry|::compute_type_storage_usage(@typed, bytes) == |pkg_fields|::STORAGE_INDEPENDENT);
+    require_ok(|pkg_bor|::compute_type_storage_usage(@typed, bytes) == |pkg_fields|::STORAGE_INDEPENDENT);
 
     typed.sym_storage_usage[0] = |pkg_fields|::STORAGE_INLINE;
     let data: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1, 0, 0);
@@ -4181,17 +4214,17 @@ public machine test_deep_fields_preserve_storage_and_wrapper_order()
     let view: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, arrays, 0, 0);
     let borrowed_view: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, view, |tside|::REF_ACCESS_SHARED, 0);
     let view_of_borrows: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, borrow, 0, 0);
-    require_ok(|entry|::compute_type_storage_usage(@typed, arrays) == |pkg_fields|::STORAGE_INLINE);
-    require_ok(|entry|::compute_type_storage_usage(@typed, borrow) == |pkg_fields|::STORAGE_UNIFORM);
-    require_ok(|entry|::compute_type_storage_usage(@typed, borrowed_view) == |pkg_fields|::STORAGE_INVALID);
-    require_ok(|entry|::compute_type_storage_usage(@typed, view_of_borrows) == |pkg_fields|::STORAGE_UNSIZED);
+    require_ok(|pkg_bor|::compute_type_storage_usage(@typed, arrays) == |pkg_fields|::STORAGE_INLINE);
+    require_ok(|pkg_bor|::compute_type_storage_usage(@typed, borrow) == |pkg_fields|::STORAGE_UNIFORM);
+    require_ok(|pkg_bor|::compute_type_storage_usage(@typed, borrowed_view) == |pkg_fields|::STORAGE_INVALID);
+    require_ok(|pkg_bor|::compute_type_storage_usage(@typed, view_of_borrows) == |pkg_fields|::STORAGE_UNSIZED);
 
     // Exhausting the pool is a broken chain, never a layout-independent field.
-    require_ok(|entry|::compute_type_storage_usage(@typed, |tside|::TYPE_NONE) == |pkg_fields|::STORAGE_INVALID);
+    require_ok(|pkg_bor|::compute_type_storage_usage(@typed, |tside|::TYPE_NONE) == |pkg_fields|::STORAGE_INVALID);
     let cycle: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, view_of_borrows, 0, 0);
     require_ok(cycle > 0 && (cycle as u64) <= typed.pool.data_a.length);
     typed.pool.data_a[(cycle as u64) - 1] = cycle;
-    require_ok(|entry|::compute_type_storage_usage(@typed, cycle) == |pkg_fields|::STORAGE_INVALID);
+    require_ok(|pkg_bor|::compute_type_storage_usage(@typed, cycle) == |pkg_fields|::STORAGE_INVALID);
 }
 
 machine init_witness_bindings_step(
@@ -4232,7 +4265,7 @@ public machine test_validate_witness_bindings_and_escapes_into_exceeds_64_and_fa
     mutable merged_96: [|pkg_esc|::WitnessBinding; 96];
 
     // Positive twin: 80 merged bindings (> legacy 64 cap) succeed when fresh and reject when invalidated.
-    require_ok(|entry|::validate_witness_bindings_and_escapes_into(
+    require_ok(|pkg_bor|::validate_witness_bindings_and_escapes_into(
         @left_b[..],
         @right_b[..],
         false,
@@ -4246,7 +4279,7 @@ public machine test_validate_witness_bindings_and_escapes_into_exceeds_64_and_fa
     ));
     require_ok(|tside|::is_ok(@typed));
 
-    require_ok(!|entry|::validate_witness_bindings_and_escapes_into(
+    require_ok(!|pkg_bor|::validate_witness_bindings_and_escapes_into(
         @left_b[..],
         @right_b[..],
         true,
@@ -4263,7 +4296,7 @@ public machine test_validate_witness_bindings_and_escapes_into_exceeds_64_and_fa
     // Negative twin: undersized 64-slot buffer (and legacy wrapper) fail closed with TYPE_REFUSAL_PACKAGE_ESCAPE.
     |tside|::init_typed_side_table(@mutable typed);
     mutable merged_64: [|pkg_esc|::WitnessBinding; 64];
-    require_ok(!|entry|::validate_witness_bindings_and_escapes_into(
+    require_ok(!|pkg_bor|::validate_witness_bindings_and_escapes_into(
         @left_b[..],
         @right_b[..],
         false,
@@ -4291,7 +4324,7 @@ public machine test_literals_into_and_contract_operands_into_exceed_512_and_fail
     let root: |rel|::PageHandle = make_handle(1038u64);
 
     mutable wide_pending: [u32; 540];
-    require_ok(|entry|::literals_into(@tables, root, @mutable wide_pending[..]));
+    require_ok(|embeddings|::literals_into(@tables, root, @mutable wide_pending[..]));
 
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
@@ -4303,14 +4336,14 @@ public machine test_literals_into_and_contract_operands_into_exceed_512_and_fail
         policy: |numeric|::ARITH_EXACT,
         ..
     };
-    require_ok(|entry|::contract_operands_into(@tables, @typed, bin, math_int, |tside|::TYPE_U64, @mutable wide_pending[..]) == math_int);
+    require_ok(|embeddings|::contract_operands_into(@tables, @typed, bin, math_int, |tside|::TYPE_U64, @mutable wide_pending[..]) == math_int);
 
     // Negative twins: undersized 512-slot scratch and empty scratch fail closed.
     mutable legacy_pending: [u32; 512];
-    require_ok(!|entry|::literals_into(@tables, root, @mutable legacy_pending[..]));
-    require_ok(|entry|::contract_operands_into(@tables, @typed, bin, math_int, |tside|::TYPE_U64, @mutable legacy_pending[..]) == 0u32);
+    require_ok(!|embeddings|::literals_into(@tables, root, @mutable legacy_pending[..]));
+    require_ok(|embeddings|::contract_operands_into(@tables, @typed, bin, math_int, |tside|::TYPE_U64, @mutable legacy_pending[..]) == 0u32);
     mutable empty_pending: [u32; 0];
-    require_ok(!|entry|::literals_into(@tables, root, @mutable empty_pending[..]));
+    require_ok(!|embeddings|::literals_into(@tables, root, @mutable empty_pending[..]));
 }
 
 public machine test_record_cast_set_is_checked_before_publishing_symbols()

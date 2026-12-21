@@ -742,7 +742,7 @@ machine open_const_application(
                 true ->
                     match tables.type_references.nodes[index - 1] {
                         |types|::TypeReferenceNode::ConstExpression { expression } if expression.generation == argument.generation ->
-                            |closed_extents|::width(@tables.expressions, expression, typed),
+                            |closed_extents|::evaluate(@tables.expressions, expression, @mutable typed.expr_types[..]),
                         _ -> |tside|::IndexValue::Unknown
                     },
                 false -> |tside|::IndexValue::Unknown
@@ -3386,20 +3386,8 @@ public machine closed_extent(
     page: @|exprs|::ExpressionTable,
     handle: |rel|::PageHandle
 ) -> |tside|::IndexValue {
-    mutable pending: [|rel|::PageHandle; 64];
-    closed_extent_into(page, handle, @mutable pending[..])
-}
-
-// Caller-owned workstack variant of `closed_extent`, lifting the 64-entry stack
-// cap while failing closed to `IndexValue::Unknown` when `pending` overflows or
-// is empty.
-public machine closed_extent_into(
-    page: @|exprs|::ExpressionTable,
-    handle: |rel|::PageHandle,
-    pending: @mutable [|rel|::PageHandle]
-) -> |tside|::IndexValue {
     mutable no_types: [u32; 0];
-    |closed_extents|::evaluate(page, handle, pending, @mutable no_types[..])
+    |closed_extents|::evaluate(page, handle, @mutable no_types[..])
 }
 
 machine bind_atomic_domain(

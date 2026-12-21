@@ -5,7 +5,8 @@ use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use type_syntax.omg as typer;
-use type_syntax_entrypoints.omg as tsep;
+use build_root_operands.omg as operands;
+use {domain_casts_and_queries}/domain_casts_and_queries.omg as casts;
 use types/type_declarations.omg as declarations;
 use types/input_indices.omg;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -534,20 +535,20 @@ public machine test_open_values_distinguish_operands_and_operators()
     check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
 }
 
-public machine test_type_syntax_entrypoints()
+public machine test_empty_requirement_and_stored_fields()
     satisfies DeclarationContextTests::run
     crashes? Trap {
     // build_root_operands: empty application with zero member succeeds; non-zero member without application fails closed
     mutable expr_table: |expressions|::ExpressionTable;
     mutable app: |expressions|::StaticSymbolApplication;
-    check(|tsep|::test_requirement(@expr_table, app, 1u32, 0u64));
+    check(|operands|::test_requirement(@expr_table, app, 1u32, 0u64));
     app.member.arena_index = 1u32;
-    check(!|tsep|::test_requirement(@expr_table, app, 1u32, 0u64));
+    check(!|operands|::test_requirement(@expr_table, app, 1u32, 0u64));
 
     // type_syntax: complete_stored_fields runs cleanly on empty resolved/typed tables
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
-    |tsep|::complete_stored_fields(@resolved, @mutable typed);
+    |typer|::complete_stored_fields(@resolved, @mutable typed);
     check(typed.field_application_count == 0u64);
 }
 
@@ -591,9 +592,18 @@ public machine test_check_predicate_above_64_depth_and_scratch_twins()
     // Caller-supplied scratch succeeds with sufficient fuel and fails closed on empty scratch or 64-step cap.
     mutable work: [u32; 4];
     |types|::init_typed_side_table(@mutable typed);
-    check(|tsep|::check_predicate_with_scratch(@tables, @resolved, 1u32, handle(1u32), |types|::TYPE_BOOL, @mutable typed, @mutable work[..], 100u64));
-    check(!|tsep|::check_predicate_with_scratch(@tables, @resolved, 1u32, handle(1u32), |types|::TYPE_BOOL, @mutable typed, @mutable work[0u64..0u64], 100u64));
-    check(!|tsep|::check_predicate_with_scratch(@tables, @resolved, 1u32, handle(1u32), |types|::TYPE_BOOL, @mutable typed, @mutable work[..], 64u64));
+    check(|predicates|::check_predicate_with_scratch(@tables, @resolved, 1u32, handle(1u32), |types|::TYPE_BOOL, @mutable typed, @mutable work[..], 100u64));
+    check(!|predicates|::check_predicate_with_scratch(
+        @tables,
+        @resolved,
+        1u32,
+        handle(1u32),
+        |types|::TYPE_BOOL,
+        @mutable typed,
+        @mutable work[0u64..0u64],
+        100u64
+    ));
+    check(!|predicates|::check_predicate_with_scratch(@tables, @resolved, 1u32, handle(1u32), |types|::TYPE_BOOL, @mutable typed, @mutable work[..], 64u64));
 }
 
 machine fill_20_finite_axes(
@@ -661,7 +671,7 @@ public machine test_check_matrix_exhaustiveness_with_scratch_above_caps()
 
     // Caller-supplied scratch passes with 20 axes and an 81-node pure guard expression.
     |types|::init_typed_side_table(@mutable typed);
-    check(|tsep|::check_matrix_exhaustiveness_with_scratch(
+    check(|dom_pat|::check_matrix_exhaustiveness_with_scratch(
         @axes[..],
         @arm_ranges[..],
         @constraints[..],
@@ -679,7 +689,7 @@ public machine test_check_matrix_exhaustiveness_with_scratch_above_caps()
 
     // Undersized assignment slice (16 < 20 axes) fails closed.
     |types|::init_typed_side_table(@mutable typed);
-    check(!|tsep|::check_matrix_exhaustiveness_with_scratch(
+    check(!|dom_pat|::check_matrix_exhaustiveness_with_scratch(
         @axes[..],
         @arm_ranges[..],
         @constraints[..],
@@ -697,7 +707,7 @@ public machine test_check_matrix_exhaustiveness_with_scratch_above_caps()
 
     // Empty guard worklist fails closed when guard nodes are non-empty.
     |types|::init_typed_side_table(@mutable typed);
-    check(!|tsep|::check_matrix_exhaustiveness_with_scratch(
+    check(!|dom_pat|::check_matrix_exhaustiveness_with_scratch(
         @axes[..],
         @arm_ranges[..],
         @constraints[..],
@@ -715,7 +725,7 @@ public machine test_check_matrix_exhaustiveness_with_scratch_above_caps()
 
     // Insufficient guard step budget (64 < 81 nodes) fails closed.
     |types|::init_typed_side_table(@mutable typed);
-    check(!|tsep|::check_matrix_exhaustiveness_with_scratch(
+    check(!|dom_pat|::check_matrix_exhaustiveness_with_scratch(
         @axes[..],
         @arm_ranges[..],
         @constraints[..],
@@ -732,19 +742,18 @@ public machine test_check_matrix_exhaustiveness_with_scratch_above_caps()
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_NON_EXHAUSTIVE);
 }
 
-// #24323, #24336, #24345, #24349: live Stage 03 driver facade wiring.
-public machine test_wired_domain_cast_and_element_policy_rules()
+public machine test_domain_cast_and_element_policy_rules()
     satisfies DeclarationContextTests::wiring
     crashes? Trap {
-    check(|tsep|::stage03_domain_target_matches_scalar(true, 0u64, 7u64));
-    check(!|tsep|::stage03_domain_target_matches_scalar(false, 7u64, 8u64));
-    check(|tsep|::stage03_should_forward_plain_scalar_expected_type(true, true));
-    check(!|tsep|::stage03_should_forward_plain_scalar_expected_type(true, false));
-    check(|tsep|::stage03_validate_slice_element_domain_cast(true, false, true) == 0u8);
-    check(|tsep|::stage03_validate_slice_element_domain_cast(true, true, true) == 2u8);
-    check(|tsep|::stage03_validate_slice_element_domain_cast(true, false, false) == 3u8);
-    check(|tsep|::stage03_should_preserve_reference_descriptor_in_coercion(true, true));
-    check(!|tsep|::stage03_should_preserve_reference_descriptor_in_coercion(true, false));
-    let split: |dcq_osa|::SplitElementQualification = |tsep|::stage03_split_and_merge_scalar_element_qualification(true, true);
+    check(|casts|::dcq_domain_target_matches_scalar(true, 0u64, 7u64));
+    check(!|casts|::dcq_domain_target_matches_scalar(false, 7u64, 8u64));
+    check(|casts|::dcq_should_forward_plain_scalar_expected_type(true, true));
+    check(!|casts|::dcq_should_forward_plain_scalar_expected_type(true, false));
+    check(|casts|::dcq_validate_slice_element_domain_cast(true, false, true) == 0u8);
+    check(|casts|::dcq_validate_slice_element_domain_cast(true, true, true) == 2u8);
+    check(|casts|::dcq_validate_slice_element_domain_cast(true, false, false) == 3u8);
+    check(|casts|::dcq_should_preserve_reference_descriptor_in_coercion(true, true));
+    check(!|casts|::dcq_should_preserve_reference_descriptor_in_coercion(true, false));
+    let split: |dcq_osa|::SplitElementQualification = |casts|::dcq_split_and_merge_scalar_element_qualification(true, true);
     check(split.keep_policy_on_primitive_scalar && split.move_domains_to_collection_view && split.merged_has_policy && split.merged_has_domains);
 }
