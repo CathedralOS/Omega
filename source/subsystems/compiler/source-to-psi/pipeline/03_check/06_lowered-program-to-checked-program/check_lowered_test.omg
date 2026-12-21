@@ -10402,6 +10402,8 @@ machine check_midpoint_bounds(
             require_ok(|lpir|::append_arg(@mutable program, load_records));
             require_ok(|lpir|::append_arg(@mutable program, load_lower_for_add));
             require_ok(|lpir|::append_arg(@mutable program, load_middle));
+            let one_val: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+            let mid_plus_one: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, load_middle, one_val, 0u64);
             let call: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 2, 0, 3);
             |lpir|::set_block_terminator(@mutable program, entry_block, |lpir|::TERM_RETURN, call, 0, 0, 0);
             let callee: u32 = |lpir|::append_block(@mutable program);
@@ -10433,6 +10435,22 @@ machine check_midpoint_bounds(
             |checker|::check_lowered_program(@program, @mutable verdict);
             require_ok(|checker|::is_admitted(@verdict));
             program.args[2] = load_lower_for_add;
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+            // Binary-search upper half: `middle < upper` implies exact `middle + 1 <= upper`.
+            program.comparisons[2].relation = |lpir|::ParameterRelation::LessOrEqual;
+            program.args[1] = mid_plus_one;
+            program.args[2] = load_upper;
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(|checker|::is_admitted(@verdict));
+            // Negative twin 1: `middle + 1 < upper` is false when `upper == lower + 1`.
+            program.comparisons[2].relation = |lpir|::ParameterRelation::Less;
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+            // Negative twin 2: wrapping `middle +% 1` cannot discharge `<= upper`.
+            program.comparisons[2].relation = |lpir|::ParameterRelation::LessOrEqual;
+            require_ok(mid_plus_one == 13u32);
+            program.insts[12].imm_u64 = 1u64;
             |checker|::check_lowered_program(@program, @mutable verdict);
             require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
         }
