@@ -16,11 +16,27 @@ not a checked expected result.
 
 From the repository root, run the Rust test which names the fixture, for example `mbx test -p compiler --test final_stage_validators`. This harness opens a saved Psi artifact and checks target-specific validation through the compiler API. A direct CLI invocation follows the [CLI package review workflow](../../../application/README.md).
 
-Run the provider selection checks in the package whose behavior changed.
+## Provider choice programs
 
-- `mbx test -p source-compiler --lib provider_choices::tests` checks which provider authored declarations select and which declarations produce a diagnostic.
-- `mbx test -p admitted-native-inputs-to-abstract-operations --test source_provider_choices` checks the native plans for those selections.
+The [source driver test](../source-to-psi/driver/provider_publication_tests.rs)
+publishes six small programs through the current source pipeline. The
+[native planner](../psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/tests/source_provider_choices.rs)
+and [synchronization checks](../source-to-psi/tests/saved_sync_coverage.rs)
+read the same [saved programs](../../../../tests/fixtures/providers/pass/source_provider_choices/).
 
-For each published program, the source tests check that its ID matches the one the native planner reads from the saved Psi file. [Shared provider programs](../../../../tests/fixtures/providers/pass/source_provider_choices/)
+```sh
+mbx test --release -p source-compiler --lib provider_publication_tests </dev/null
+mbx test --release -p source-compiler --test saved_sync_coverage </dev/null
+mbx test --release -p admitted-native-inputs-to-abstract-operations --test source_provider_choices </dev/null
+```
 
-To update the saved programs after an intentional change, set `OMEGA_PROVIDER_TEST_OUTPUT` to an existing temporary directory and run the source tests. They write fresh publications with a `.new.psi` suffix and check the committed `.psi` files. Copy each reviewed update over its corresponding fixture, then run both checks.
+After an intentional wire change, publish to a fresh directory first.
+
+```sh
+scratch=$(mktemp -d)
+OMEGA_PROVIDER_TEST_OUTPUT="$scratch" mbx test --release -p source-compiler --lib provider_publication_tests </dev/null
+```
+
+The test writes all six `.new.psi` files before checking the committed
+publications. A stale file will still fail the check. Review the new files,
+replace their `.psi` counterparts, then run all three checks again.

@@ -211,11 +211,20 @@ fn the_build_override_settles_its_reached_provider() {
         panic!("one published provider choice")
     };
     let published_provider = module.identities.text(choice.provider_identity).unwrap();
-    assert_eq!(published_provider, "toolchain::conformance(Other)");
+    assert_eq!(published_provider, "Other");
+    assert_eq!(
+        module.identities.text(choice.provider_declaration),
+        Some("side_table::provider::Other")
+    );
     assert_eq!(plan.provider_type, published_provider);
     let [candidate] = module.interfaces.provider_candidates.as_slice() else {
         panic!("one published implementation of the reached method")
     };
+    assert_eq!(choice.provider_identity, candidate.provider_identity);
+    assert_eq!(
+        choice.provider_declaration,
+        candidate.provider_declaration.identity()
+    );
     let [row] = plan.rows.as_slice() else {
         panic!("one binding for the reached method")
     };
