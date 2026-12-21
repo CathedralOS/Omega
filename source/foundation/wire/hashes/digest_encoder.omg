@@ -10,7 +10,7 @@ public data DomainDigestEncoder {
 }
 
 public data HexEncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
@@ -115,7 +115,7 @@ public machine dde_strings(
     pool: @[u8],
     starts: @[u64],
     lengths: @[u64]
-) -> bool {
+) -> bool8 {
     transition starts.length == lengths.length {
         false -> false,
         true ->
@@ -134,7 +134,7 @@ public machine dde_strings(
         starts: @[u64],
         lengths: @[u64],
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires starts.length == lengths.length && item_index <= starts.length
         terminates by starts.length - item_index {
         transition item_index < starts.length {
@@ -214,7 +214,7 @@ public machine dde_strings(
 
 public machine dde_optional_bytes(
     enc: @mutable DomainDigestEncoder,
-    is_some: bool,
+    is_some: bool8,
     bytes: @[u8]
 ) {
     match is_some {
@@ -228,7 +228,7 @@ public machine dde_optional_bytes(
 
 public machine dde_bool(
     enc: @mutable DomainDigestEncoder,
-    value: bool
+    value: bool8
 ) {
     let b: u8 = match value {
         true -> 1u8,

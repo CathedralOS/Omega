@@ -25,7 +25,7 @@ public const BUILD_CTX_RESUMING_BUILD: u8 = 2u8;
 public const BUILD_CTX_RUNNING_REGISTERED_TESTS: u8 = 3u8;
 
 public data ResolvedLocation [copy] {
-    has_package: bool;
+    has_package: bool8;
     package_span: |st|::Span;
     path_span: |st|::Span;
     line: u32;
@@ -38,11 +38,11 @@ public data Diagnostic [copy] {
     refusal_kind: |rk|::RefusalKind;
     stage: u8;
     build_context: u8;
-    has_provision: bool;
+    has_provision: bool8;
     provision: |prov|::ExceededProvision;
-    has_source_span: bool;
+    has_source_span: bool8;
     source_span: |st|::SourceSpan;
-    has_resolved_location: bool;
+    has_resolved_location: bool8;
     resolved_location: ResolvedLocation;
 }
 
@@ -175,6 +175,6 @@ public machine diagnostic_attribute_stage_batch(
 
 public machine diagnostic_is_error(
     diag: Diagnostic
-) -> bool {
+) -> bool8 {
     diag.severity == SEVERITY_ERROR
 }

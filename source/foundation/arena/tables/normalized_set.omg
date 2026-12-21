@@ -24,7 +24,7 @@ public machine norm_set_len(
 
 public machine norm_set_is_empty(
     set: @NormalizedIdentitySet
-) -> bool {
+) -> bool8 {
     set.len == 0u64
 }
 
@@ -32,7 +32,7 @@ public machine norm_set_is_empty(
 public machine norm_set_contains_id(
     set: @NormalizedIdentitySet,
     id: u64
-) -> bool {
+) -> bool8 {
     transition set.len <= NORMALIZED_SET_MAX {
         false -> false,
         true -> {
@@ -79,7 +79,7 @@ public machine norm_set_contains_id(
         id: u64,
         low: u64,
         high: u64
-    ) -> bool
+    ) -> bool8
         requires low <= high && high <= NORMALIZED_SET_MAX
         terminates by high - low {
         transition low < high {
@@ -116,7 +116,7 @@ public machine norm_set_contains_id(
 public machine norm_set_insert(
     set: @mutable NormalizedIdentitySet,
     id: u64
-) -> bool {
+) -> bool8 {
     transition set.len <= NORMALIZED_SET_MAX {
         false -> false,
         true -> {
@@ -226,7 +226,7 @@ public machine norm_set_insert(
 public machine norm_set_from_slice(
     out: @mutable NormalizedIdentitySet,
     ids: @[u64]
-) -> bool {
+) -> bool8 {
     mutable staged: NormalizedIdentitySet;
     norm_set_init(@mutable staged);
     match insert_all(@mutable staged, ids, 0u64) {
@@ -248,7 +248,7 @@ public machine norm_set_from_slice(
         output: @mutable NormalizedIdentitySet,
         ids: @[u64],
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= ids.length
         terminates by ids.length - entry_index {
         transition entry_index < ids.length {
@@ -286,7 +286,7 @@ public machine norm_set_union(
     a: @NormalizedIdentitySet,
     b: @NormalizedIdentitySet,
     out: @mutable NormalizedIdentitySet
-) -> bool {
+) -> bool8 {
     transition a.len <= NORMALIZED_SET_MAX && b.len <= NORMALIZED_SET_MAX {
         false -> false,
         true -> {
@@ -330,7 +330,7 @@ public machine norm_set_union(
         left_index: u64,
         right_index: u64,
         merged_count: u64
-    ) -> bool
+    ) -> bool8
         requires left_index <= left_count
             && left_count <= NORMALIZED_SET_MAX
             && right_index <= right_count
@@ -372,7 +372,7 @@ public machine norm_set_union(
         left_index: u64,
         right_index: u64,
         output_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_index <= left_count
             && left_count <= NORMALIZED_SET_MAX
             && right_index <= right_count
@@ -418,7 +418,7 @@ public machine norm_set_union(
         left_index: u64,
         right_index: u64,
         output_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_index <= left_count
             && left_count <= NORMALIZED_SET_MAX
             && right_index <= right_count
@@ -444,7 +444,7 @@ public machine norm_set_union(
         output: @mutable NormalizedIdentitySet,
         right_index: u64,
         output_index: u64
-    ) -> bool
+    ) -> bool8
         requires right_index <= right_count && right_count <= NORMALIZED_SET_MAX && output_index <= NORMALIZED_SET_MAX
         terminates by right_count - right_index {
         transition right_index < right_count {
@@ -468,7 +468,7 @@ public machine norm_set_union(
 public machine norm_set_contains_subset(
     superset: @NormalizedIdentitySet,
     required: @NormalizedIdentitySet
-) -> bool {
+) -> bool8 {
     transition superset.len <= NORMALIZED_SET_MAX && required.len <= NORMALIZED_SET_MAX {
         false -> false,
         true -> {
@@ -504,7 +504,7 @@ public machine norm_set_contains_subset(
         required_count: u64,
         superset_index: u64,
         required_index: u64
-    ) -> bool
+    ) -> bool8
         requires superset_index <= superset_count
             && superset_count <= NORMALIZED_SET_MAX
             && required_index <= required_count
@@ -535,7 +535,7 @@ public machine norm_set_contains_subset(
 public machine norm_set_eq(
     a: @NormalizedIdentitySet,
     b: @NormalizedIdentitySet
-) -> bool {
+) -> bool8 {
     match a.len == b.len && a.len <= NORMALIZED_SET_MAX {
         true -> cmp(a, b, a.len, 0u64),
         _ -> false
@@ -546,7 +546,7 @@ public machine norm_set_eq(
         right: @NormalizedIdentitySet,
         item_count: u64,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires item_index <= item_count && item_count <= NORMALIZED_SET_MAX
         terminates by item_count - item_index {
         transition item_index < item_count {
@@ -568,7 +568,7 @@ public data NormalizedIdentitySetView [copy] {
 }
 
 public data NormSetViewMergeResult [copy] {
-    ok: bool;
+    ok: bool8;
     view: NormalizedIdentitySetView;
 }
 
@@ -582,7 +582,7 @@ public machine norm_set_view_contains_id(
     view: @NormalizedIdentitySetView,
     items: @[u64],
     id: u64
-) -> bool {
+) -> bool8 {
     transition view.len > 0u64 && view.len <= view.cap && view.len <= items.length {
         false -> false,
         true -> bsearch(items, id, 0u64, view.len)
@@ -593,7 +593,7 @@ public machine norm_set_view_contains_id(
         id: u64,
         low: u64,
         high: u64
-    ) -> bool
+    ) -> bool8
         requires low <= high && high <= items.length
         terminates by high - low {
         transition low < high {
@@ -631,7 +631,7 @@ public machine norm_set_view_insert(
     view: @mutable NormalizedIdentitySetView,
     items: @mutable [u64],
     id: u64
-) -> bool {
+) -> bool8 {
     transition view.len <= view.cap && view.cap <= items.length {
         false -> false,
         true -> {
@@ -739,7 +739,7 @@ public machine norm_set_view_grow(
     view: @mutable NormalizedIdentitySetView,
     old_items: @[u64],
     new_items: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition view.len <= old_items.length && view.len <= new_items.length && new_items.length >= view.cap {
         false -> false,
         true -> {
@@ -798,7 +798,7 @@ public machine norm_set_view_union_into(
         right_index: u64,
         merged_count: u64,
         out_cap: u64
-    ) -> bool
+    ) -> bool8
         requires left_index <= left_count && left_count <= left_items.length
         requires right_index <= right_count && right_count <= right_items.length
         requires merged_count <= out_cap

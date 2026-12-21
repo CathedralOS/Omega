@@ -30,7 +30,7 @@ public data FieldViewDescriptor [copy] {
 }
 
 public data RecordViewSchema [copy] {
-    has_constructor: bool;
+    has_constructor: bool8;
     field_count: u64;
     total_byte_length: u64;
 }
@@ -41,24 +41,24 @@ public data SchemaValidationResult [copy] {
 }
 
 public data FieldLookupResult [copy] {
-    found: bool;
+    found: bool8;
     field_index: u64;
     descriptor: FieldViewDescriptor;
 }
 
 public data ReadBoolViewResult [copy] {
-    ok: bool;
-    value: bool;
+    ok: bool8;
+    value: bool8;
 }
 
 public data SliceCopyResult [copy] {
-    ok: bool;
+    ok: bool8;
     copied_length: u64;
 }
 
 public machine accessor_kind_is_valid(
     accessor_kind: u8
-) -> bool {
+) -> bool8 {
     accessor_kind <= ACCESSOR_SLICE
 }
 
@@ -71,21 +71,21 @@ public machine field_span_new(
 
 public machine field_span_is_empty(
     span: FieldSpan
-) -> bool {
+) -> bool8 {
     span.length == 0u64
 }
 
 public machine field_span_within(
     span: FieldSpan,
     total_length: u64
-) -> bool {
+) -> bool8 {
     span.offset <= total_length && span.length <= total_length - span.offset
 }
 
 public machine field_span_eq(
     left_span: FieldSpan,
     right_span: FieldSpan
-) -> bool {
+) -> bool8 {
     left_span.offset == right_span.offset && left_span.length == right_span.length
 }
 
@@ -192,7 +192,7 @@ machine span_matches_bytes(
     backing_bytes: @[u8],
     span: FieldSpan,
     expected_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match span.offset <= backing_bytes.length && span.length <= backing_bytes.length - span.offset && span.length == expected_bytes.length {
         true -> compare_loop(backing_bytes, span.offset, expected_bytes, 0u64),
         _ -> false
@@ -203,7 +203,7 @@ machine span_matches_bytes(
         base_offset: u64,
         target_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= target_bytes.length
         requires base_offset <= source_bytes.length && target_bytes.length <= source_bytes.length - base_offset
         terminates by target_bytes.length - byte_index {
@@ -390,6 +390,6 @@ public machine view_bytes_equal(
     record_bytes: @[u8],
     span: FieldSpan,
     expected_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     span_matches_bytes(record_bytes, span, expected_bytes)
 }

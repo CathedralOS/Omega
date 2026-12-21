@@ -8,7 +8,7 @@ public const ERROR_DISPLAY_FIXED: u8 = 0u8;
 public const ERROR_DISPLAY_INVALID: u8 = 1u8;
 
 public data DisplayResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_offset: u64;
     written_length: u64;
 }
@@ -115,7 +115,7 @@ public machine format_fixed_error(
 }
 
 data BoundedOffset [copy] {
-    ok: bool;
+    ok: bool8;
     offset: u64;
 }
 

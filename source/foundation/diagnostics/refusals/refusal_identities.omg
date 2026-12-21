@@ -767,14 +767,14 @@ const ID_LEN: [u8; 361] = [
 ];
 
 public data IdentityCopyResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
 }
 
 public machine is_valid_identity(
     family: u8,
     code: u16
-) -> bool {
+) -> bool8 {
     match family >= 1u8 && family <= 14u8 && code >= 1u16 {
         true -> (code as u64) <= (FAMILY_COUNT[family as u64] as u64),
         _ -> false

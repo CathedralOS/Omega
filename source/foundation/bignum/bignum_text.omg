@@ -8,30 +8,30 @@ use bignum.omg as bn;
 use bignum_ops.omg as bo;
 
 public data BignumWriteResult [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
 public data ExactFloatParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: |bn|::ExactFloat;
 }
 
 data DecimalParts [copy] {
-    ok: bool;
-    negative: bool;
+    ok: bool8;
+    negative: bool8;
     whole_start: u64;
     whole_len: u64;
     frac_start: u64;
     frac_len: u64;
-    fractional_scale: bool;
+    fractional_scale: bool8;
     places: u64;
 }
 
 machine bytes_eq_slice(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         true -> compare_bytes(left, right, 0),
         _ -> false
@@ -41,7 +41,7 @@ machine bytes_eq_slice(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length
         requires byte_index <= left.length
         terminates by left.length - byte_index {
@@ -79,13 +79,13 @@ machine digit_in_radix(
 }
 
 data DecimalChunkRes [copy] {
-    ok: bool;
+    ok: bool8;
     val: u64;
     scale: u64;
 }
 
 data HexLimbRes [copy] {
-    ok: bool;
+    ok: bool8;
     val: u64;
 }
 
@@ -199,7 +199,7 @@ public machine bi_from_decimal(
         text: @[u8]
     ) -> |bn|::BigInt
         requires text.length >= 1 {
-        let is_negative: bool = text[0] == 45u8;
+        let is_negative: bool8 = text[0] == 45u8;
         let start: u64 = match is_negative {
             true -> 1,
             _ -> 0
@@ -252,7 +252,7 @@ public machine bi_from_str_radix(
     ) -> |bn|::BigInt
         requires text.length >= 1
         requires base >= 2u32 && base <= 36u32 {
-        let is_negative: bool = text[0] == 45u8;
+        let is_negative: bool8 = text[0] == 45u8;
         let start: u64 = match is_negative {
             true -> 1,
             _ -> 0
@@ -346,7 +346,7 @@ public machine bi_from_str_radix(
         remaining: u64,
         limb_index: u64,
         result_int: @mutable |bn|::BigInt
-    ) -> bool
+    ) -> bool8
         requires first_nz <= text.length && remaining <= text.length - first_nz
         requires limb_index <= 16u64
         terminates by remaining {
@@ -551,7 +551,7 @@ machine write_u32_pad9(
 }
 
 data SplitChunksResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -733,7 +733,7 @@ public machine bi_write_decimal(
     machine all_lower_chunks_valid(
         chunks: @[u32; 40],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= 39u64
         terminates by remaining {
         transition remaining > 0u64 {
@@ -837,7 +837,7 @@ machine parse_decimal_parts(
     ) -> DecimalParts
         requires text.length >= 1 {
         let first_byte: u8 = text[0];
-        let is_negative: bool = first_byte == 45u8;
+        let is_negative: bool8 = first_byte == 45u8;
         let start: u64 = match first_byte == 45u8 || first_byte == 43u8 {
             true -> 1,
             _ -> 0
@@ -898,7 +898,7 @@ machine parse_decimal_parts(
         start: u64,
         range_len: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= text.length && range_len <= text.length - start
         requires byte_index <= range_len
         terminates by range_len - byte_index {
@@ -916,7 +916,7 @@ machine parse_decimal_parts(
 
     machine validate_digits(
         text: @[u8],
-        is_negative: bool,
+        is_negative: bool8,
         whole_start: u64,
         whole_len: u64,
         frac_start: u64,
@@ -927,7 +927,7 @@ machine parse_decimal_parts(
         requires whole_start <= text.length && whole_len <= text.length - whole_start
         requires frac_start <= text.length && frac_len <= text.length - frac_start
         requires exp_pos <= text.length {
-        let ok_digits: bool = all_ascii_digits(text, whole_start, whole_len, 0) && all_ascii_digits(text, frac_start, frac_len, 0);
+        let ok_digits: bool8 = all_ascii_digits(text, whole_start, whole_len, 0) && all_ascii_digits(text, frac_start, frac_len, 0);
         transition ok_digits {
             true -> parse_exp(text, is_negative, whole_start, whole_len, frac_start, frac_len, exp_pos, invalid),
             _ -> invalid
@@ -936,7 +936,7 @@ machine parse_decimal_parts(
 
     machine parse_exp(
         text: @[u8],
-        is_negative: bool,
+        is_negative: bool8,
         whole_start: u64,
         whole_len: u64,
         frac_start: u64,
@@ -953,7 +953,7 @@ machine parse_decimal_parts(
 
     machine parse_exp_signed(
         text: @[u8],
-        is_negative: bool,
+        is_negative: bool8,
         whole_start: u64,
         whole_len: u64,
         frac_start: u64,
@@ -966,7 +966,7 @@ machine parse_decimal_parts(
             true -> invalid,
             _ -> {
                 let byte: u8 = text[byte_pos];
-                let exp_neg: bool = byte == 45u8;
+                let exp_neg: bool8 = byte == 45u8;
                 let digits_start: u64 = match byte == 45u8 || byte == 43u8 {
                     true -> byte_pos + 1,
                     _ -> byte_pos
@@ -981,12 +981,12 @@ machine parse_decimal_parts(
 
     machine read_exp_mag(
         text: @[u8],
-        is_negative: bool,
+        is_negative: bool8,
         whole_start: u64,
         whole_len: u64,
         frac_start: u64,
         frac_len: u64,
-        exp_neg: bool,
+        exp_neg: bool8,
         byte_index: u64,
         exponent_acc: u64,
         invalid: DecimalParts
@@ -1003,7 +1003,7 @@ machine parse_decimal_parts(
                             true -> 8u64,
                             _ -> 7u64
                         };
-                        let within_limit: bool = exponent_acc < 922337203685477580u64 || (exponent_acc == 922337203685477580u64 && digit <= max_last_digit);
+                        let within_limit: bool8 = exponent_acc < 922337203685477580u64 || (exponent_acc == 922337203685477580u64 && digit <= max_last_digit);
                         match within_limit && exponent_acc <= 922337203685477580u64 && digit <= 9u64 {
                             true ->
                                 read_exp_mag(
@@ -1029,12 +1029,12 @@ machine parse_decimal_parts(
     }
 
     machine finish_scale(
-        is_negative: bool,
+        is_negative: bool8,
         whole_start: u64,
         whole_len: u64,
         frac_start: u64,
         frac_len: u64,
-        exp_neg: bool,
+        exp_neg: bool8,
         exp_mag: u64,
         invalid: DecimalParts
     ) -> DecimalParts {
@@ -1237,7 +1237,7 @@ public machine br_write_display(
     write_pos: u64
 ) -> BignumWriteResult
     requires write_pos <= out.length {
-    let shape_ok: bool = rational.valid != 0 && rational.num.overflow == 0 && rational.num.len <= 16 && rational.den.overflow == 0 && rational.den.len <= 16
+    let shape_ok: bool8 = rational.valid != 0 && rational.num.overflow == 0 && rational.num.len <= 16 && rational.den.overflow == 0 && rational.den.len <= 16
         && rational.den.neg == 0;
     transition !shape_ok {
         true -> BignumWriteResult { ok: false, out_len: write_pos },
@@ -1402,7 +1402,7 @@ machine special_float_spelling(
 
 public machine ef_accepts_decimal(
     text: @[u8]
-) -> bool {
+) -> bool8 {
     let special_result: ExactFloatParseResult = special_float_spelling(text);
     match special_result.ok {
         true -> true,

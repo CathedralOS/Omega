@@ -53,7 +53,7 @@ public machine with_arena_bufs<const Test: ArenaTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -330,7 +330,7 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
 
     // Single-pass `slot_arena_validate_storage`: zero generation takes precedence over fresh mismatch.
     let gens_zero: [u32; 2] = [1u32, 0u32];
-    let occ_all: [bool; 2] = [true, true];
+    let occ_all: [bool8; 2] = [true, true];
     let empty_free: [u32; 0] = [];
     require_true(|sa|::slot_arena_validate_storage(2u64, true, @gens_zero[..], @occ_all[..], @empty_free[..], 1u32, true) == |sa|::SLOT_STORAGE_ERR_ZERO_GEN);
     let gens_mixed: [u32; 2] = [1u32, 2u32];
@@ -375,10 +375,10 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
 
     // Storage recovery validation (`Arena::from_storage` 1:1 port).
     let gens_ok: [u32; 3] = [1u32, 2u32, 1u32];
-    let occ_1hole: [bool; 3] = [true, false, true];
+    let occ_1hole: [bool8; 3] = [true, false, true];
     let free_1: [u32; 1] = [2u32];
     let free_dup: [u32; 2] = [2u32, 2u32];
-    let occ_2hole: [bool; 3] = [false, true, false];
+    let occ_2hole: [bool8; 3] = [false, true, false];
     let free_2: [u32; 2] = [1u32, 3u32];
     require_true(|sa|::slot_arena_validate_storage(3u64, false, @gens_ok[..], @occ_1hole[..], @free_1[0u64..0u64], 1u32, true) == |sa|::SLOT_STORAGE_OK);
     require_true(|sa|::slot_arena_validate_storage(3u64, false, @gens_ok[..], @occ_1hole[..], @free_1[..], 1u32, true) == |sa|::SLOT_STORAGE_ERR_FRESH_DISAGREES);
@@ -788,12 +788,12 @@ public machine test_ordered_root_arena(
 
     // Retaining all roots does not bump revision.
     let rev_before: u64 = |ord|::ordered_roots_revision(@bufs.ordered);
-    let keep_all: [bool; 3] = [true, true, true];
+    let keep_all: [bool8; 3] = [true, true, true];
     require_true(|ord|::ordered_roots_retain_flags(@mutable bufs.ordered, @keep_all[..]) == 3u64);
     require_true(|ord|::ordered_roots_revision(@bufs.ordered) == rev_before);
 
     // Dropping r1 keeps order [r0, r2], retains backing storage (3), and bumps revision.
-    let keep_ends: [bool; 3] = [true, false, true];
+    let keep_ends: [bool8; 3] = [true, false, true];
     require_true(|ord|::ordered_roots_retain_flags(@mutable bufs.ordered, @keep_ends[..]) == 2u64);
     require_true(|ord|::ordered_roots_revision(@bufs.ordered) != rev_before);
     require_true(|ord|::ordered_roots_retained_count(@bufs.ordered) == 3u64);
@@ -833,7 +833,7 @@ public machine test_ordered_root_arena(
     require_true(first_h.some && |h|::handle_eq(first_h.handle, p0.handle));
     require_true(last_h.some && |h|::handle_eq(last_h.handle, p2.handle));
 
-    let keep_prefix: [bool; 3] = [true, false, false];
+    let keep_prefix: [bool8; 3] = [true, false, false];
     let stat_prefix: |ord|::RetainOutcome = |ord|::ordered_roots_retain_with_stats(@mutable bufs.ordered, @keep_prefix[..]);
     require_true(stat_prefix.kept_count == 1u64 && stat_prefix.moved_handles == 0u64 && stat_prefix.prefix_truncated);
     let last_after: |h|::OptHandle = |ord|::ordered_roots_last(@bufs.ordered);
@@ -1367,7 +1367,7 @@ public machine test_paged_arena_and_text_interner(
     let id_perm: [u32; 3] = [0u32, 1u32, 2u32];
     let dup_perm: [u32; 3] = [0u32, 1u32, 1u32];
     let oob_perm: [u32; 3] = [0u32, 1u32, 4u32];
-    mutable seen: [bool; 4];
+    mutable seen: [bool8; 4];
     require_true(|itxt|::validate_renumbering(@good_perm[..], 3u64, @mutable seen[..]));
     require_true(!|itxt|::validate_renumbering(@dup_perm[..], 3u64, @mutable seen[..]));
     require_true(!|itxt|::validate_renumbering(@oob_perm[..], 3u64, @mutable seen[..]));
@@ -1424,7 +1424,7 @@ public machine test_rooted_arena_and_rows(
 
     // Multi-slot span validation: fresh fast path and explicit retired-slot rejection.
     let gens: [u32; 4] = [1u32, 1u32, 2u32, 1u32];
-    let occ: [bool; 4] = [true, true, true, false];
+    let occ: [bool8; 4] = [true, true, true, false];
     let sp_ok: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(1u32, 1u32), 2u32);
     let sp_bad_gen: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(1u32, 1u32), 3u32);
     let sp_retired: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(4u32, 1u32), 1u32);
@@ -1842,10 +1842,10 @@ public machine test_unbounded_slice_views_and_index_hasher(
 
     // 4. SlotArenaView: free/reuse generation bump + grow past old 256-slot cap (270 slots).
     mutable s_small_gens: [u32; 8];
-    mutable s_small_occ: [bool; 8];
+    mutable s_small_occ: [bool8; 8];
     mutable s_small_free: [u32; 8];
     mutable s_big_gens: [u32; 280];
-    mutable s_big_occ: [bool; 280];
+    mutable s_big_occ: [bool8; 280];
     mutable s_big_free: [u32; 280];
     mutable sview: |sa|::SlotArenaView = |sa|::slot_arena_view_init(@mutable s_small_gens[..], @mutable s_small_occ[..], @mutable s_small_free[..]);
     let s1: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable sview, @mutable s_small_gens[..], @mutable s_small_occ[..], @mutable s_small_free[..]);
@@ -1877,7 +1877,7 @@ public machine test_unbounded_slice_views_and_index_hasher(
     require_true(!zero_res.valid && zero_res.is_zero);
     // SlotArenaView hardening: zero-gen handle, atomic free on corrupt free_len, fail-closed alloc on corrupt free_len or occupied free slot.
     mutable v_gens: [u32; 4];
-    mutable v_occ: [bool; 4];
+    mutable v_occ: [bool8; 4];
     mutable v_free: [u32; 4];
     mutable v_view: |sa|::SlotArenaView = |sa|::slot_arena_view_init(@mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
     let vh1: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable v_view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
@@ -1975,7 +1975,7 @@ public machine test_unbounded_slice_views_and_index_hasher(
     machine alloc_slot_count(
         view: @mutable |sa|::SlotArenaView,
         gens: @mutable [u32],
-        occ: @mutable [bool],
+        occ: @mutable [bool8],
         free_indices: @mutable [u32],
         remaining: u64
     )
@@ -2205,7 +2205,7 @@ public machine test_paged_frontier_and_slot_arena_invariants(
     // 4. `SlotArenaView` tracks `rewrite_revision` across free and free-list reuse,
     //    and rejects zero `fresh_generation` / corrupt `len > cap`.
     mutable v_gens: [u32; 8];
-    mutable v_occ: [bool; 8];
+    mutable v_occ: [bool8; 8];
     mutable v_free: [u32; 8];
     mutable view: |sa|::SlotArenaView = |sa|::slot_arena_view_init(@mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
     let vh1: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
@@ -2223,7 +2223,7 @@ public machine test_paged_frontier_and_slot_arena_invariants(
     view.len = 9u64;
     require_true(!|sa|::slot_arena_view_resolve(@view, @v_gens[..], @v_occ[..], vh2.handle).valid);
     mutable v_gens_big: [u32; 16];
-    mutable v_occ_big: [bool; 16];
+    mutable v_occ_big: [bool8; 16];
     mutable v_free_big: [u32; 16];
     require_true(!|sa|::slot_arena_view_grow(
         @mutable view,

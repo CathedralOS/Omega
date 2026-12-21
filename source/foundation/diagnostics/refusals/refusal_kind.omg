@@ -40,13 +40,13 @@ public machine refusal_kind_new(
 public machine refusal_kind_eq(
     a: RefusalKind,
     b: RefusalKind
-) -> bool {
+) -> bool8 {
     a.family == b.family && a.code == b.code
 }
 
 public machine refusal_kind_is_some(
     k: RefusalKind
-) -> bool {
+) -> bool8 {
     |rids|::is_valid_identity(k.family, k.code)
 }
 

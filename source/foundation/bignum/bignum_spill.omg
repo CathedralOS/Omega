@@ -29,7 +29,7 @@ public data BigIntSpillPool [copy] {
     used_limbs: u64;
     required_limbs: u64;
     spill_count: u64;
-    capacity_exceeded: bool;
+    capacity_exceeded: bool8;
 }
 
 data Mul64Pair [copy] {
@@ -38,7 +38,7 @@ data Mul64Pair [copy] {
 }
 
 data SpillReserve [copy] {
-    ok: bool;
+    ok: bool8;
     offset: u64;
 }
 
@@ -120,7 +120,7 @@ public machine spill_pool_reset(
 public machine spill_pool_needs_grow(
     pool: BigIntSpillPool,
     storage_capacity: u64
-) -> bool {
+) -> bool8 {
     pool.capacity_exceeded || pool.required_limbs > storage_capacity
 }
 
@@ -148,7 +148,7 @@ public machine spill_pool_migrate(
     old_storage: @[u64],
     new_storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
-) -> bool {
+) -> bool8 {
     let live_limbs: u64 = pool.used_limbs;
     transition live_limbs <= old_storage.length && live_limbs <= new_storage.length {
         true -> {
@@ -275,19 +275,19 @@ machine zero_slice_range(
 
 public machine bi_is_inline(
     value: |bn|::BigInt
-) -> bool {
+) -> bool8 {
     value.overflow == |bn|::BI_STORAGE_INLINE && value.len <= 16u16
 }
 
 public machine bi_is_spilled(
     value: |bn|::BigInt
-) -> bool {
+) -> bool8 {
     value.overflow == |bn|::BI_STORAGE_SPILLED && value.len == 0u16 && value.limbs[1u64] > 16u64
 }
 
 public machine bi_is_valid(
     value: |bn|::BigInt
-) -> bool {
+) -> bool8 {
     bi_is_inline(value) || bi_is_spilled(value)
 }
 
@@ -307,7 +307,7 @@ machine normalize_inline(
 machine bi_is_valid_in_storage(
     value: |bn|::BigInt,
     storage: @[u64]
-) -> bool {
+) -> bool8 {
     match bi_is_inline(value) {
         true -> true,
         _ ->
@@ -328,7 +328,7 @@ machine bi_is_valid_in_storage(
 machine bi_is_valid_in_storage_mut(
     value: |bn|::BigInt,
     storage: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match bi_is_inline(value) {
         true -> true,
         _ ->
@@ -376,20 +376,20 @@ public machine bi_spill_offset(
 
 public machine bi_spill_is_zero(
     value: |bn|::BigInt
-) -> bool {
+) -> bool8 {
     let norm: |bn|::BigInt = normalize_inline(value);
     norm.overflow == |bn|::BI_STORAGE_INLINE && norm.len == 0u16
 }
 
 public machine bi_spill_is_one(
     value: |bn|::BigInt
-) -> bool {
+) -> bool8 {
     |bn|::bi_is_one(normalize_inline(value))
 }
 
 public machine bi_spill_is_neg(
     value: |bn|::BigInt
-) -> bool {
+) -> bool8 {
     let norm: |bn|::BigInt = normalize_inline(value);
     bi_is_valid(norm) && bi_limb_count(norm) > 0u64 && norm.neg != 0u8
 }
@@ -491,7 +491,7 @@ machine bi_get_limb_mut(
 machine make_spilled_handle(
     offset: u64,
     limb_count: u64,
-    negative: bool
+    negative: bool8
 ) -> |bn|::BigInt {
     mutable result: |bn|::BigInt = |bn|::bi_zero();
     result.limbs[0u64] = offset;
@@ -513,7 +513,7 @@ machine finalize_window(
     pool: @mutable BigIntSpillPool,
     start_offset: u64,
     raw_len: u64,
-    negative: bool
+    negative: bool8
 ) -> |bn|::BigInt
     requires start_offset <= storage.length && raw_len <= storage.length - start_offset {
     let trimmed_len: u64 = trim_window(storage, start_offset, raw_len);
@@ -647,7 +647,7 @@ machine bi_spill_bit_length_mut(
 // Construct from canonical little-endian words with zero hard cap:
 // <= 16 words stay inline (0 spill writes), > 16 words spill into `storage`.
 public machine bi_spill_from_canonical_words(
-    negative: bool,
+    negative: bool8,
     words: @[u64],
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
@@ -658,7 +658,7 @@ public machine bi_spill_from_canonical_words(
     }
 
     machine spill_words(
-        negative: bool,
+        negative: bool8,
         words: @[u64],
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
@@ -828,8 +828,8 @@ public machine bi_spill_cmp(
             match bi_is_inline(norm_left) && bi_is_inline(norm_right) {
                 true -> |bn|::bi_cmp(norm_left, norm_right),
                 _ -> {
-                    let left_neg: bool = bi_spill_is_neg(norm_left);
-                    let right_neg: bool = bi_spill_is_neg(norm_right);
+                    let left_neg: bool8 = bi_spill_is_neg(norm_left);
+                    let right_neg: bool8 = bi_spill_is_neg(norm_right);
                     match left_neg && !right_neg {
                         true -> |bn|::CMP_LT,
                         _ ->
@@ -859,7 +859,7 @@ public machine bi_spill_eq(
     left: |bn|::BigInt,
     right: |bn|::BigInt,
     storage: @[u64]
-) -> bool {
+) -> bool8 {
     bi_spill_cmp(left, right, storage) == |bn|::CMP_EQ
 }
 
@@ -876,8 +876,8 @@ machine bi_spill_cmp_mut(
             match bi_is_inline(norm_left) && bi_is_inline(norm_right) {
                 true -> |bn|::bi_cmp(norm_left, norm_right),
                 _ -> {
-                    let left_neg: bool = bi_spill_is_neg(norm_left);
-                    let right_neg: bool = bi_spill_is_neg(norm_right);
+                    let left_neg: bool8 = bi_spill_is_neg(norm_left);
+                    let right_neg: bool8 = bi_spill_is_neg(norm_right);
                     match left_neg && !right_neg {
                         true -> |bn|::CMP_LT,
                         _ ->
@@ -908,7 +908,7 @@ machine bi_spill_cmp_mut(
 machine spill_add_mag(
     left: |bn|::BigInt,
     right: |bn|::BigInt,
-    negative: bool,
+    negative: bool8,
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> |bn|::BigInt {
@@ -972,7 +972,7 @@ machine spill_add_mag(
 machine spill_sub_mag(
     larger: |bn|::BigInt,
     smaller: |bn|::BigInt,
-    negative: bool,
+    negative: bool8,
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> |bn|::BigInt {
@@ -1058,8 +1058,8 @@ public machine bi_spill_add(
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigInt {
-        let left_neg: bool = bi_spill_is_neg(left);
-        let right_neg: bool = bi_spill_is_neg(right);
+        let left_neg: bool8 = bi_spill_is_neg(left);
+        let right_neg: bool8 = bi_spill_is_neg(right);
         match left_neg == right_neg {
             true -> spill_add_mag(left, right, left_neg, storage, pool),
             _ -> {
@@ -1121,7 +1121,7 @@ public machine bi_spill_mul(
     ) -> |bn|::BigInt {
         let left_len: u64 = bi_limb_count(left);
         let right_len: u64 = bi_limb_count(right);
-        let result_neg: bool = bi_spill_is_neg(left) != bi_spill_is_neg(right);
+        let result_neg: bool8 = bi_spill_is_neg(left) != bi_spill_is_neg(right);
         transition right_len <= 18446744073709551615u64 - left_len {
             true -> {
                 let prod_len: u64 = left_len + right_len;
@@ -1494,7 +1494,7 @@ public machine bi_spill_shl_bits(
         let word_shift: u64 = shift_bits / 64u64;
         let bit_shift: u64 = shift_bits % 64u64;
         let source_len: u64 = bi_limb_count(value);
-        let negative: bool = bi_spill_is_neg(value);
+        let negative: bool8 = bi_spill_is_neg(value);
         transition word_shift <= 18446744073709551614u64 && source_len <= 18446744073709551614u64 - word_shift {
             true -> {
                 let raw_len: u64 = word_shift + source_len + 1u64;
@@ -1651,7 +1651,7 @@ public machine bi_spill_shr_bits(
         let word_shift: u64 = shift_bits / 64u64;
         let bit_shift: u64 = shift_bits % 64u64;
         let source_len: u64 = bi_limb_count(value);
-        let negative: bool = bi_spill_is_neg(value);
+        let negative: bool8 = bi_spill_is_neg(value);
         transition word_shift >= source_len {
             true ->
                 match negative {
@@ -1660,7 +1660,7 @@ public machine bi_spill_shr_bits(
                 },
             _ -> {
                 let saved_used: u64 = pool.used_limbs;
-                let discarded: bool = negative && (has_low_words(value, storage, 0u64, word_shift) || has_low_bits(value, storage, word_shift, bit_shift));
+                let discarded: bool8 = negative && (has_low_words(value, storage, 0u64, word_shift) || has_low_bits(value, storage, word_shift, bit_shift));
                 let mag: |bn|::BigInt = bi_spill_shr_bits_mag(value, shift_bits, storage, pool);
                 transition !bi_is_valid(mag) {
                     true -> {
@@ -1696,7 +1696,7 @@ public machine bi_spill_shr_bits(
         storage: @mutable [u64],
         limb_index: u64,
         word_shift: u64
-    ) -> bool
+    ) -> bool8
         requires limb_index <= word_shift
         terminates by word_shift - limb_index {
         transition limb_index < word_shift {
@@ -1714,7 +1714,7 @@ public machine bi_spill_shr_bits(
         storage: @mutable [u64],
         word_shift: u64,
         bit_shift: u64
-    ) -> bool
+    ) -> bool8
         requires bit_shift < 64u64 {
         match bit_shift != 0u64 {
             true -> {
@@ -1910,7 +1910,7 @@ machine spill_trailing_bits(
 machine spill_is_power_of_two(
     value: |bn|::BigInt,
     storage: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let limb_count: u64 = bi_limb_count(value);
     transition limb_count == 0u64 || limb_count > MAX_BITLEN_LIMBS {
         true -> false,
@@ -1928,7 +1928,7 @@ machine spill_is_power_of_two(
         storage: @mutable [u64],
         limb_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires limb_index <= limit
         terminates by limit - limb_index {
         transition limb_index < limit {
@@ -2076,7 +2076,7 @@ public machine bi_spill_div_rem(
     machine mask_low_bits_spill(
         value: |bn|::BigInt,
         shift: u64,
-        negative: bool,
+        negative: bool8,
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigInt {
@@ -2272,7 +2272,7 @@ public machine bi_spill_div_rem(
         word_offset: u64,
         v_len: u64,
         q_hat: u64
-    ) -> bool
+    ) -> bool8
         requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 && q_hat <= 4294967295u64 {
         sub_loop(storage, u_offset, v_offset, word_offset, v_len, q_hat, 0u64, 0u64, 0u64)
 
@@ -2286,7 +2286,7 @@ public machine bi_spill_div_rem(
             index: u64,
             prod_carry: u64,
             sub_borrow: u64
-        ) -> bool
+        ) -> bool8
             requires v_len >= 2u64
                 && v_len <= MAX_BITLEN_LIMBS * 2u64
                 && word_offset <= MAX_BITLEN_LIMBS * 2u64
@@ -2404,7 +2404,7 @@ public machine bi_spill_div_rem(
                 };
                 refine_q_hat(@mutable q_hat, @mutable r_hat, v_hi, v_second, u_lo);
                 refine_q_hat(@mutable q_hat, @mutable r_hat, v_hi, v_second, u_lo);
-                let underflow: bool = mul_sub_window(storage, u_offset, v_offset, j, v_len, q_hat & 4294967295u64);
+                let underflow: bool8 = mul_sub_window(storage, u_offset, v_offset, j, v_len, q_hat & 4294967295u64);
                 match underflow && q_hat > 0u64 {
                     true -> {
                         q_hat = q_hat - 1u64;
@@ -2467,8 +2467,8 @@ public machine bi_spill_div_rem(
     ) -> |bn|::BigDivRem {
         let dividend_len: u64 = bi_limb_count(dividend);
         let divisor_len: u64 = bi_limb_count(divisor);
-        let quot_neg: bool = bi_spill_is_neg(dividend) != bi_spill_is_neg(divisor);
-        let rem_neg: bool = bi_spill_is_neg(dividend);
+        let quot_neg: bool8 = bi_spill_is_neg(dividend) != bi_spill_is_neg(divisor);
+        let rem_neg: bool8 = bi_spill_is_neg(dividend);
         transition dividend_len >= 1u64 && divisor_len >= 1u64 && divisor_len <= dividend_len && dividend_len <= MAX_BITLEN_LIMBS && divisor_len <= MAX_BITLEN_LIMBS {
             true -> {
                 let u_cap: u64 = dividend_len + 1u64;
@@ -2530,8 +2530,8 @@ public machine bi_spill_div_rem(
         divisor_len: u64,
         u_len: u64,
         v_len: u64,
-        quot_neg: bool,
-        rem_neg: bool
+        quot_neg: bool8,
+        rem_neg: bool8
     ) -> |bn|::BigDivRem
         requires u_offset <= storage.length && u_cap <= storage.length - u_offset
         requires u_offset <= v_offset && u_cap == v_offset - u_offset
@@ -2611,8 +2611,8 @@ public machine bi_spill_div_rem(
         quot_raw_len: u64,
         rem_offset: u64,
         rem_len: u64,
-        quot_neg: bool,
-        rem_neg: bool
+        quot_neg: bool8,
+        rem_neg: bool8
     ) -> |bn|::BigDivRem
         requires quot_offset <= storage.length && quot_raw_len <= storage.length - quot_offset
         requires quot_offset <= rem_offset && quot_raw_len == rem_offset - quot_offset {
@@ -2773,7 +2773,7 @@ public machine bi_spill_gcd(
 // --- Arbitrary-width decimal parsing (inline fast path + transparent spill) ---
 
 data DecimalChunkRes [copy] {
-    ok: bool;
+    ok: bool8;
     val: u64;
     scale: u64;
 }
@@ -2877,7 +2877,7 @@ public machine bi_spill_from_decimal(
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigInt
         requires text.length >= 1u64 {
-        let negative: bool = text[0u64] == 45u8;
+        let negative: bool8 = text[0u64] == 45u8;
         let start: u64 = match negative {
             true -> 1u64,
             _ -> 0u64
@@ -2944,26 +2944,26 @@ machine normalize_inline_rational(
 
 machine br_spill_is_well_formed(
     rational: |bn|::BigRational
-) -> bool {
+) -> bool8 {
     rational.valid != 0u8 && bi_is_valid(rational.num) && bi_is_valid(rational.den) && !bi_spill_is_zero(rational.den) && !bi_spill_is_neg(rational.den)
 }
 
 machine br_spill_is_well_formed_in_storage(
     rational: |bn|::BigRational,
     storage: @mutable [u64]
-) -> bool {
+) -> bool8 {
     br_spill_is_well_formed(rational) && bi_is_valid_in_storage_mut(rational.num, storage) && bi_is_valid_in_storage_mut(rational.den, storage)
 }
 
 public machine br_spill_is_zero(
     rational: |bn|::BigRational
-) -> bool {
+) -> bool8 {
     br_spill_is_well_formed(rational) && bi_spill_is_zero(rational.num)
 }
 
 public machine br_spill_is_neg(
     rational: |bn|::BigRational
-) -> bool {
+) -> bool8 {
     br_spill_is_well_formed(rational) && (bi_spill_is_neg(rational.num) || (bi_spill_is_zero(rational.num) && rational.neg_zero != 0u8))
 }
 
@@ -3115,8 +3115,8 @@ public machine br_spill_cmp(
                                 match bi_spill_is_zero(right.num) {
                                     true -> bi_spill_cmp_mut(left.num, |bn|::bi_zero(), storage),
                                     _ -> {
-                                        let left_negative: bool = bi_spill_is_neg(left.num);
-                                        let right_negative: bool = bi_spill_is_neg(right.num);
+                                        let left_negative: bool8 = bi_spill_is_neg(left.num);
+                                        let right_negative: bool8 = bi_spill_is_neg(right.num);
                                         match left_negative != right_negative {
                                             true ->
                                                 match left_negative {
@@ -3135,7 +3135,7 @@ public machine br_spill_cmp(
     machine cmp_same_sign(
         left: |bn|::BigRational,
         right: |bn|::BigRational,
-        both_negative: bool,
+        both_negative: bool8,
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> u8 {
@@ -3143,7 +3143,7 @@ public machine br_spill_cmp(
         let right_den_bits: u64 = bi_spill_bit_length_mut(right.den, storage);
         let right_num_bits: u64 = bi_spill_bit_length_mut(right.num, storage);
         let left_den_bits: u64 = bi_spill_bit_length_mut(left.den, storage);
-        let bits_safe: bool = left_num_bits <= 4611686018427387890u64 && right_den_bits <= 4611686018427387890u64 && right_num_bits <= 4611686018427387890u64
+        let bits_safe: bool8 = left_num_bits <= 4611686018427387890u64 && right_den_bits <= 4611686018427387890u64 && right_num_bits <= 4611686018427387890u64
             && left_den_bits <= 4611686018427387890u64;
         match bits_safe {
             true -> {
@@ -3190,7 +3190,7 @@ public machine br_spill_eq(
     right: |bn|::BigRational,
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
-) -> bool {
+) -> bool8 {
     br_spill_cmp(left, right, storage, pool) == |bn|::CMP_EQ
 }
 
@@ -3362,7 +3362,7 @@ public machine br_spill_mul(
         _ -> {
             let norm_left: |bn|::BigRational = normalize_inline_rational(left);
             let norm_right: |bn|::BigRational = normalize_inline_rational(right);
-            let neg_sign: bool = br_spill_is_neg(norm_left) != br_spill_is_neg(norm_right);
+            let neg_sign: bool8 = br_spill_is_neg(norm_left) != br_spill_is_neg(norm_right);
             match bi_spill_is_zero(norm_left.num) || bi_spill_is_zero(norm_right.num) {
                 true -> |bn|::br_signed_zero(neg_sign),
                 _ ->
@@ -3460,7 +3460,7 @@ public machine br_spill_div(
         _ -> {
             let norm_left: |bn|::BigRational = normalize_inline_rational(left);
             let norm_right: |bn|::BigRational = normalize_inline_rational(right);
-            let neg_sign: bool = br_spill_is_neg(norm_left) != br_spill_is_neg(norm_right);
+            let neg_sign: bool8 = br_spill_is_neg(norm_left) != br_spill_is_neg(norm_right);
             match bi_spill_is_zero(norm_left.num) {
                 true -> |bn|::br_signed_zero(neg_sign),
                 _ ->
@@ -3501,7 +3501,7 @@ public machine br_spill_div(
     machine div_spilled(
         left: |bn|::BigRational,
         right: |bn|::BigRational,
-        neg_sign: bool,
+        neg_sign: bool8,
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigRational {
@@ -3607,9 +3607,9 @@ public machine ef_spill_from_f64_bits(
 }
 
 machine spill_rounding_overflows_to_inf(
-    negative: bool,
+    negative: bool8,
     rounding: u8
-) -> bool {
+) -> bool8 {
     match rounding {
         0u8 -> true,
         1u8 -> false,
@@ -3620,19 +3620,19 @@ machine spill_rounding_overflows_to_inf(
 
 data SpillRoundedQuotient [copy] {
     value: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 data SpillFloorLog2 [copy] {
     exponent: i64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine spill_rounded_scaled_quotient(
     num: |bn|::BigInt,
     den: |bn|::BigInt,
     bin_shift: i64,
-    negative: bool,
+    negative: bool8,
     rounding: u8,
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
@@ -3657,14 +3657,14 @@ machine spill_rounded_scaled_quotient(
                 _ -> {
                     let div_res: |bn|::BigDivRem = bi_spill_div_rem(shifted_num, shifted_den, storage, pool);
                     mutable quot_u64: u64 = 0u64;
-                    let fits: bool = div_res.ok && bi_is_valid(div_res.q) && bi_is_valid(div_res.r) && |bn|::bi_to_u64(div_res.q, @mutable quot_u64);
+                    let fits: bool8 = div_res.ok && bi_is_valid(div_res.q) && bi_is_valid(div_res.r) && |bn|::bi_to_u64(div_res.q, @mutable quot_u64);
                     transition !fits {
                         true -> {
                             pool.used_limbs = saved_used;
                             SpillRoundedQuotient { value: 0u64, ok: false }
                         },
                         _ -> {
-                            let rem_nonzero: bool = !bi_spill_is_zero(div_res.r);
+                            let rem_nonzero: bool8 = !bi_spill_is_zero(div_res.r);
                             transition rounding == |bn|::IEEE_RNE && rem_nonzero {
                                 true -> {
                                     let twice_rem: |bn|::BigInt = bi_spill_add(div_res.r, div_res.r, storage, pool);
@@ -3673,7 +3673,7 @@ machine spill_rounded_scaled_quotient(
                                     match !bi_is_valid(twice_rem) || cmp_twice == |bn|::CMP_UNORDERED {
                                         true -> SpillRoundedQuotient { value: 0u64, ok: false },
                                         _ -> {
-                                            let increment: bool = cmp_twice == |bn|::CMP_GT || (cmp_twice == |bn|::CMP_EQ && (quot_u64 & 1u64) == 1u64);
+                                            let increment: bool8 = cmp_twice == |bn|::CMP_GT || (cmp_twice == |bn|::CMP_EQ && (quot_u64 & 1u64) == 1u64);
                                             match increment {
                                                 false -> SpillRoundedQuotient { value: quot_u64, ok: true },
                                                 true ->
@@ -3687,7 +3687,7 @@ machine spill_rounded_scaled_quotient(
                                 },
                                 _ -> {
                                     pool.used_limbs = saved_used;
-                                    let increment: bool = match rounding {
+                                    let increment: bool8 = match rounding {
                                         0u8 -> false,
                                         1u8 -> false,
                                         2u8 -> (!negative && rem_nonzero),
@@ -3750,7 +3750,7 @@ public machine br_spill_to_f64_bits(
         true -> 9221120237041090560u64, // canonical qNaN
         _ -> {
             let norm_rat: |bn|::BigRational = normalize_inline_rational(rational);
-            let neg: bool = br_spill_is_neg(norm_rat);
+            let neg: bool8 = br_spill_is_neg(norm_rat);
             let sign: u64 = match neg {
                 true -> 9223372036854775808u64,
                 _ -> 0u64
@@ -3767,7 +3767,7 @@ public machine br_spill_to_f64_bits(
     }
 
     machine overflow_bits(
-        neg: bool,
+        neg: bool8,
         rounding: u8,
         sign: u64
     ) -> u64 {
@@ -3778,7 +3778,7 @@ public machine br_spill_to_f64_bits(
     }
 
     machine strict_underflow_bits(
-        neg: bool,
+        neg: bool8,
         rounding: u8,
         sign: u64
     ) -> u64 {
@@ -3791,7 +3791,7 @@ public machine br_spill_to_f64_bits(
     machine convert(
         rational: |bn|::BigRational,
         rounding: u8,
-        neg: bool,
+        neg: bool8,
         sign: u64,
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
@@ -3827,7 +3827,7 @@ public machine br_spill_to_f64_bits(
         den: |bn|::BigInt,
         rough_exponent: i64,
         rounding: u8,
-        neg: bool,
+        neg: bool8,
         sign: u64,
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
@@ -3844,7 +3844,7 @@ public machine br_spill_to_f64_bits(
                         transition exp0 < -1075i64 {
                             true -> strict_underflow_bits(neg, rounding, sign),
                             _ -> {
-                                let subnormal: bool = exp0 < -1022i64;
+                                let subnormal: bool8 = exp0 < -1022i64;
                                 let shift: i64 = match subnormal {
                                     true -> 1074i64,
                                     _ -> 52i64 - exp0

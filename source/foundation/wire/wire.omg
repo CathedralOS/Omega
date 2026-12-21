@@ -63,7 +63,7 @@ public machine wire_fixed_error_formatted_length(
 // 5. record_views.omg
 public machine wire_accessor_kind_is_valid(
     accessor_kind: u8
-) -> bool {
+) -> bool8 {
     |rv|::accessor_kind_is_valid(accessor_kind)
 }
 

@@ -20,7 +20,7 @@ const K3: u32 = 3395469782u32; // 0xCA62_C1D6
 
 public data Sha1Result [copy] {
     digest: [u8; 20];
-    has_collision: bool;
+    has_collision: bool8;
 }
 
 public data Sha1 {
@@ -28,7 +28,7 @@ public data Sha1 {
     block_count: u64;
     buffer: [u8; 64];
     buffer_len: u64;
-    found_collision: bool;
+    found_collision: bool8;
 }
 
 data State5 [copy] {
@@ -507,7 +507,7 @@ machine recompress_matches(
     saved_state: State5,
     step_t: u64,
     target_h: @[u32; 5]
-) -> bool
+) -> bool8
     requires step_t == 58u64 || step_t == 65u64 {
     let ihvin: State5 = match step_t == 58u64 {
         true -> {
@@ -569,7 +569,7 @@ machine verify_dvs_cold(
                         let rem_mask: u32 = mask ^ bit;
                         xor_dm(m2, m1, dv * 80u64, 0u64);
                         let testt_u8: u8 = |ubc|::SHA1_DV_TESTT[dv];
-                        let is_t58: bool = testt_u8 == 58u8;
+                        let is_t58: bool8 = testt_u8 == 58u8;
                         let step_t: u64 = match is_t58 {
                             true -> 58u64,
                             _ -> 65u64

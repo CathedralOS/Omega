@@ -12,12 +12,12 @@ public data ParsedFloat [copy] {
     bits: u64;
     is_f64: u8; // 0 = f32, 1 = f64
     suf_kind: u8; // FLT_SUF_* constant
-    ok: bool;
+    ok: bool8;
 }
 
 machine is_digit(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     byte_value >= 48u8 && byte_value <= 57u8
 }
 
@@ -71,7 +71,7 @@ data Norm128 [copy] {
     hi: u64;
     lo: u64;
     exp2: i64;
-    sticky: bool;
+    sticky: bool8;
 }
 
 // Pure-integer decimal-to-IEEE-754 converter (binary32 & binary64, round-to-nearest-ties-to-even).
@@ -80,7 +80,7 @@ public machine parse_float_span(
     source: @[u8],
     start: u64,
     len: u64,
-    want_f64: bool
+    want_f64: bool8
 ) -> ParsedFloat {
     transition len > 0 && start <= source.length && len <= source.length - start {
         true -> scan_int(source, start, start + len, 0, 0, 0, false, false, want_f64),
@@ -99,9 +99,9 @@ public machine parse_float_span(
         significand: u64,
         digit_count: u64,
         exp10: i64,
-        trunc_nz: bool,
-        has_digits: bool,
-        want_f64: bool
+        trunc_nz: bool8,
+        has_digits: bool8,
+        want_f64: bool8
     ) -> ParsedFloat
         requires byte_index <= end, end <= source.length
         terminates by end - byte_index {
@@ -140,9 +140,9 @@ public machine parse_float_span(
         significand: u64,
         digit_count: u64,
         exp10: i64,
-        trunc_nz: bool,
-        has_frac_digits: bool,
-        want_f64: bool
+        trunc_nz: bool8,
+        has_frac_digits: bool8,
+        want_f64: bool8
     ) -> ParsedFloat
         requires byte_index <= end, end <= source.length
         terminates by end - byte_index {
@@ -176,8 +176,8 @@ public machine parse_float_span(
         end: u64,
         significand: u64,
         exp10: i64,
-        trunc_nz: bool,
-        want_f64: bool
+        trunc_nz: bool8,
+        want_f64: bool8
     ) -> ParsedFloat
         requires byte_index <= end, end <= source.length {
         transition byte_index < end {
@@ -192,8 +192,8 @@ public machine parse_float_span(
         end: u64,
         significand: u64,
         exp10: i64,
-        trunc_nz: bool,
-        want_f64: bool
+        trunc_nz: bool8,
+        want_f64: bool8
     ) -> ParsedFloat
         requires byte_index < end, end <= source.length {
         let byte: u8 = source[byte_index];
@@ -210,11 +210,11 @@ public machine parse_float_span(
         end: u64,
         significand: u64,
         exp10: i64,
-        trunc_nz: bool,
-        exp_negative: bool,
+        trunc_nz: bool8,
+        exp_negative: bool8,
         exp_value: i64,
-        has_exp_digits: bool,
-        want_f64: bool
+        has_exp_digits: bool8,
+        want_f64: bool8
     ) -> ParsedFloat
         requires byte_index <= end, end <= source.length
         terminates by end - byte_index {
@@ -245,10 +245,10 @@ public machine parse_float_span(
         end: u64,
         significand: u64,
         exp10: i64,
-        trunc_nz: bool,
-        exp_negative: bool,
+        trunc_nz: bool8,
+        exp_negative: bool8,
         exp_value: i64,
-        want_f64: bool
+        want_f64: bool8
     ) -> ParsedFloat
         requires byte_index < end, end <= source.length {
         let suffix_kind: u8 = parse_float_suffix_kind(source, byte_index, end - byte_index);
@@ -261,12 +261,12 @@ public machine parse_float_span(
     machine apply_exp(
         significand: u64,
         exp10: i64,
-        trunc_nz: bool,
-        exp_negative: bool,
+        trunc_nz: bool8,
+        exp_negative: bool8,
         exp_value: i64,
-        has_exp_digits: bool,
+        has_exp_digits: bool8,
         suffix_kind: u8,
-        want_f64: bool
+        want_f64: bool8
     ) -> ParsedFloat {
         let clamped_exp: i64 = match exp_value >= 0 && exp_value <= 1000000 {
             true -> exp_value,
@@ -289,8 +289,8 @@ public machine parse_float_span(
         end: u64,
         significand: u64,
         exp10: i64,
-        trunc_nz: bool,
-        want_f64: bool
+        trunc_nz: bool8,
+        want_f64: bool8
     ) -> ParsedFloat
         requires byte_index < end, end <= source.length {
         let suffix_kind: u8 = parse_float_suffix_kind(source, byte_index, end - byte_index);
@@ -303,12 +303,12 @@ public machine parse_float_span(
     machine finish_dec(
         significand: u64,
         exp10: i64,
-        trunc_nz: bool,
-        ok_in: bool,
+        trunc_nz: bool8,
+        ok_in: bool8,
         suffix_kind: u8,
-        want_f64: bool
+        want_f64: bool8
     ) -> ParsedFloat {
-        let use_f64: bool = match suffix_kind {
+        let use_f64: bool8 = match suffix_kind {
             1 -> false,
             2 -> true,
             _ -> want_f64
@@ -338,8 +338,8 @@ public machine parse_float_span(
     machine convert_dec(
         significand: u64,
         exp10: i64,
-        trunc_nz: bool,
-        use_f64: bool,
+        trunc_nz: bool8,
+        use_f64: bool8,
         suffix_kind: u8
     ) -> ParsedFloat
         requires significand > 0, exp10 >= -350, exp10 <= 350 {
@@ -365,7 +365,7 @@ public machine parse_float_span(
         hi: u64,
         lo: u64,
         exp2: i64,
-        sticky: bool
+        sticky: bool8
     ) -> Norm128 {
         shift_until_msb_set(hi, lo, exp2, sticky, 0)
 
@@ -373,7 +373,7 @@ public machine parse_float_span(
             hi: u64,
             lo: u64,
             exp2: i64,
-            sticky: bool,
+            sticky: bool8,
             steps: u64
         ) -> Norm128
             requires steps <= 128
@@ -422,7 +422,7 @@ public machine parse_float_span(
             true -> 7,
             _ -> 3
         };
-        let out_sticky: bool = norm.sticky || ((lo_new & lost_mask) != 0);
+        let out_sticky: bool8 = norm.sticky || ((lo_new & lost_mask) != 0);
         let next_exp2: i64 = match norm.exp2 < 100000 && norm.exp2 > - 100000 {
             true -> norm.exp2 + (shift_bits as i64) + 1,
             _ -> norm.exp2
@@ -443,7 +443,7 @@ public machine parse_float_span(
         let quot_low: u64 = low_word / 5;
         let rem_low: u64 = low_word % 5;
         let quot_full_low: u64 = wrapping_shl_u64(quot_mid, 32) | quot_low;
-        let out_sticky: bool = norm.sticky || (rem_low != 0);
+        let out_sticky: bool8 = norm.sticky || (rem_low != 0);
         let next_exp2: i64 = match norm.exp2 > - 100000 {
             true -> norm.exp2 - 1,
             _ -> norm.exp2
@@ -508,12 +508,12 @@ public machine parse_float_span(
             requires exponent >= -1022, exponent <= 1023 {
             let raw_mantissa: u64 = norm.hi >> 11; // 53 bits, bit 52 == 1
             let guard: u64 = (norm.hi >> 10) & 1;
-            let round_sticky: bool = ((norm.hi & 1023) != 0) || (norm.lo != 0) || norm.sticky;
+            let round_sticky: bool8 = ((norm.hi & 1023) != 0) || (norm.lo != 0) || norm.sticky;
             let rounded_mantissa: u64 = match guard == 1 && (round_sticky || (raw_mantissa & 1) == 1) && raw_mantissa <= 9007199254740991u64 {
                 true -> raw_mantissa + 1,
                 _ -> raw_mantissa
             };
-            let mantissa_overflow: bool = rounded_mantissa >= 9007199254740992u64; // 1 << 53
+            let mantissa_overflow: bool8 = rounded_mantissa >= 9007199254740992u64; // 1 << 53
             let final_mantissa: u64 = match mantissa_overflow {
                 true -> (rounded_mantissa >> 1),
                 _ -> rounded_mantissa
@@ -554,7 +554,7 @@ public machine parse_float_span(
             let guard_shift: u64 = shift_bits - 1;
             let guard: u64 = (norm.hi >> guard_shift) & 1;
             let low_mask: u64 = ((wrapping_shl_u64(1u64, guard_shift) as + |numeric_policy|::Wrapping) - (1u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-            let round_sticky: bool = ((norm.hi & low_mask) != 0) || (norm.lo != 0) || norm.sticky;
+            let round_sticky: bool8 = ((norm.hi & low_mask) != 0) || (norm.lo != 0) || norm.sticky;
             let round_increment: u64 = match guard == 1 && (round_sticky || (raw_mantissa & 1) == 1) {
                 true -> 1,
                 _ -> 0
@@ -585,12 +585,12 @@ public machine parse_float_span(
             requires exponent >= -126, exponent <= 127 {
             let raw_mantissa: u64 = norm.hi >> 40; // 24 bits, bit 23 == 1
             let guard: u64 = (norm.hi >> 39) & 1;
-            let round_sticky: bool = ((norm.hi & 549755813887u64) != 0) || (norm.lo != 0) || norm.sticky;
+            let round_sticky: bool8 = ((norm.hi & 549755813887u64) != 0) || (norm.lo != 0) || norm.sticky;
             let rounded_mantissa: u64 = match guard == 1 && (round_sticky || (raw_mantissa & 1) == 1) && raw_mantissa <= 16777215u64 {
                 true -> raw_mantissa + 1,
                 _ -> raw_mantissa
             };
-            let mantissa_overflow: bool = rounded_mantissa >= 16777216u64; // 1 << 24
+            let mantissa_overflow: bool8 = rounded_mantissa >= 16777216u64; // 1 << 24
             let final_mantissa: u64 = match mantissa_overflow {
                 true -> (rounded_mantissa >> 1),
                 _ -> rounded_mantissa
@@ -631,7 +631,7 @@ public machine parse_float_span(
             let guard_shift: u64 = shift_bits - 1;
             let guard: u64 = (norm.hi >> guard_shift) & 1;
             let low_mask: u64 = ((wrapping_shl_u64(1u64, guard_shift) as + |numeric_policy|::Wrapping) - (1u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-            let round_sticky: bool = ((norm.hi & low_mask) != 0) || (norm.lo != 0) || norm.sticky;
+            let round_sticky: bool8 = ((norm.hi & low_mask) != 0) || (norm.lo != 0) || norm.sticky;
             let round_increment: u64 = match guard == 1 && (round_sticky || (raw_mantissa & 1) == 1) {
                 true -> 1,
                 _ -> 0

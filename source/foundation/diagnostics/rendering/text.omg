@@ -9,12 +9,12 @@ use diagnostic.omg as diag;
 public const MAXIMUM_MESSAGE_BYTES: u64 = 4096u64;
 
 public data FormatOut [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
 }
 
 data MeasureResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte_len: u64;
 }
 
@@ -55,7 +55,7 @@ machine measure_fits(
     measured: MeasureResult,
     output_len: u64,
     write_offset: u64
-) -> bool {
+) -> bool8 {
     measured.ok && write_offset <= output_len && measured.byte_len <= output_len - write_offset
 }
 
@@ -475,7 +475,7 @@ public machine located_message_len(
 machine measure_display_diagnostic_path(
     pool: @[u8],
     path_span: |st|::Span,
-    escape_controls: bool
+    escape_controls: bool8
 ) -> MeasureResult {
     match path_span.start <= path_span.end && path_span.end <= pool.length {
         true -> {
@@ -499,7 +499,7 @@ machine measure_path_position(
     path_span: |st|::Span,
     line: u64,
     column: u64,
-    escape_controls: bool
+    escape_controls: bool8
 ) -> MeasureResult {
     let path_len: MeasureResult = measure_display_diagnostic_path(pool, path_span, escape_controls);
     measure_add(path_len, u64_decimal_digits(line) + u64_decimal_digits(column) + 2u64)
@@ -551,7 +551,7 @@ machine write_path_position_with_escaping(
     path_span: |st|::Span,
     line: u64,
     column: u64,
-    escape_controls: bool,
+    escape_controls: bool8,
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
@@ -587,7 +587,7 @@ machine write_path_position_with_escaping(
 machine write_display_diagnostic_path_with_escaping(
     pool: @[u8],
     path_span: |st|::Span,
-    escape_controls: bool,
+    escape_controls: bool8,
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
@@ -684,7 +684,7 @@ public machine write_escaped_literal_bytes(
 machine measure_location(
     pool: @[u8],
     diagnostic: @|diag|::Diagnostic,
-    escape_controls: bool
+    escape_controls: bool8
 ) -> MeasureResult {
     let context_len: MeasureResult = match diagnostic.build_context != |diag|::BUILD_CTX_NONE {
         true -> {
@@ -754,7 +754,7 @@ public machine write_location(
 machine write_location_with_escaping(
     pool: @[u8],
     diagnostic: @|diag|::Diagnostic,
-    escape_controls: bool,
+    escape_controls: bool8,
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
@@ -819,7 +819,7 @@ machine write_location_with_escaping(
     machine write_location_body(
         pool: @[u8],
         diagnostic: @|diag|::Diagnostic,
-        escape_controls: bool,
+        escape_controls: bool8,
         output: @mutable [u8],
         write_offset: u64
     ) -> FormatOut {
@@ -836,7 +836,7 @@ machine write_location_with_escaping(
     machine write_resolved(
         pool: @[u8],
         diagnostic: @|diag|::Diagnostic,
-        escape_controls: bool,
+        escape_controls: bool8,
         output: @mutable [u8],
         write_offset: u64
     ) -> FormatOut {

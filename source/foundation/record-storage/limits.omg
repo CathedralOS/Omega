@@ -40,7 +40,7 @@ public data RecordStatus [copy] {
 }
 
 public data OptSize [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
@@ -122,6 +122,6 @@ public machine is_valid_utf8(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     |st|::is_valid_utf8_range(bytes, start, end)
 }

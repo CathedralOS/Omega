@@ -60,7 +60,7 @@ public data ReadI64Res [copy] {
 
 public data ReadBoolRes [copy] {
     status: |lim|::RecordStatus;
-    value: bool;
+    value: bool8;
 }
 
 public data ReadDurationRes [copy] {
@@ -76,7 +76,7 @@ public data RecordReaderHeader [copy] {
     remaining_elements: u64;
     remaining_depth: u64;
     shared_count: u64;
-    has_external: bool;
+    has_external: bool8;
     external_type_tag: u64;
     gen_domain_count: u64;
     gen_count: u64;
@@ -89,7 +89,7 @@ public data RecordReader {
     remaining_elements: u64;
     remaining_depth: u64;
     shared_count: u64;
-    has_external: bool;
+    has_external: bool8;
     external_type_tag: u64;
     shared_slots: [SharedSlot; 64];
     gen_domain_count: u64;
@@ -896,7 +896,7 @@ machine rr_has_domain_slice_loop(
     domain_tag: u64,
     domain_index: u64,
     domain_count: u64
-) -> bool
+) -> bool8
     requires domain_index <= domain_count && domain_count <= gen_domains.length
     reaches none
     terminates by domain_count - domain_index {
@@ -954,7 +954,7 @@ machine rr_gen_less(
     entry: GenRemapEntry,
     domain_tag: u64,
     original: u32
-) -> bool
+) -> bool8
     reaches none {
     entry.domain_tag < domain_tag || (entry.domain_tag == domain_tag && entry.original < original)
 }
@@ -1072,7 +1072,7 @@ public machine rr_define_generation_slice(
             },
         true -> {
             let insert_position: u64 = rr_gen_lookup_slot_slice(@gen_entries[..], count, domain_tag, original);
-            let exists: bool = match insert_position < count {
+            let exists: bool8 = match insert_position < count {
                 true -> {
                     let existing: GenRemapEntry = gen_entries[insert_position];
                     existing.domain_tag == domain_tag && existing.original == original

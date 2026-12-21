@@ -18,7 +18,7 @@ public machine span_new(
 public machine span_eq(
     left: Span,
     right: Span
-) -> bool {
+) -> bool8 {
     left.start == right.start && left.end == right.end
 }
 
@@ -33,7 +33,7 @@ public machine span_len(
 
 public machine span_is_empty(
     span: Span
-) -> bool {
+) -> bool8 {
     span.end <= span.start
 }
 
@@ -50,7 +50,7 @@ public machine source_id_new(
 public machine source_id_eq(
     left: SourceId,
     right: SourceId
-) -> bool {
+) -> bool8 {
     left.index == right.index
 }
 
@@ -69,7 +69,7 @@ public machine source_span_new(
 public machine source_span_eq(
     left: SourceSpan,
     right: SourceSpan
-) -> bool {
+) -> bool8 {
     source_id_eq(left.source_id, right.source_id) && span_eq(left.span, right.span)
 }
 
@@ -165,7 +165,7 @@ public data SourceByteRange [copy] {
 }
 
 public data SourceByteRangeResult [copy] {
-    ok: bool;
+    ok: bool8;
     range: SourceByteRange;
 }
 
@@ -191,7 +191,7 @@ public machine source_byte_range_len(
 
 public machine source_byte_range_is_empty(
     range: SourceByteRange
-) -> bool {
+) -> bool8 {
     range.end <= range.start
 }
 
@@ -201,7 +201,7 @@ public machine source_bytes_eq(
     left: SourceByteRange,
     right_storage: @[u8],
     right: SourceByteRange
-) -> bool {
+) -> bool8 {
     transition left.start <= left.end && left.end <= left_storage.length && right.start <= right.end && right.end <= right_storage.length {
         false -> false,
         true -> {
@@ -225,7 +225,7 @@ public machine source_bytes_eq(
         right_base: u64,
         compare_len: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= compare_len
         requires left_base <= left_storage.length && compare_len <= left_storage.length - left_base
         requires right_base <= right_storage.length && compare_len <= right_storage.length - right_base
@@ -252,7 +252,7 @@ public machine source_position_of(
 }
 
 public data DisplayLiteralResult [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
@@ -268,7 +268,7 @@ machine hex_lower_digit(
 
 machine plain_literal_byte(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte >= 32u8 && byte <= 126u8 && byte != 92u8 && byte != 34u8
 }
 
@@ -329,7 +329,7 @@ machine escaped_bytes_fit(
     source_bytes: @[u8],
     byte_index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires byte_index <= source_bytes.length
     terminates by source_bytes.length - byte_index {
     transition byte_index < source_bytes.length {
@@ -480,7 +480,7 @@ public machine display_literal_bytes(
 // byte that begins a new sequence, and including every trailing byte of an
 // incomplete sequence at EOF.
 public data Utf8ValidationOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     valid_up_to: u64;
     span_end: u64;
 }
@@ -540,14 +540,14 @@ public machine validate_utf8_at(
 
     machine is_continuation_byte(
         byte_value: u8
-    ) -> bool {
+    ) -> bool8 {
         byte_value >= 128u8 && byte_value <= 191u8
     }
 
     machine is_valid_second_byte(
         lead_byte: u8,
         second_byte: u8
-    ) -> bool {
+    ) -> bool8 {
         // Exclude overlong encodings, UTF-16 surrogates, and scalars above U+10FFFF.
         match lead_byte {
             224u8 -> second_byte >= 160u8 && second_byte <= 191u8,
@@ -563,7 +563,7 @@ public machine is_valid_utf8_range(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     match start <= end && end <= bytes.length {
         true -> validate_utf8_at(@bytes[start..end], 0u64).ok,
         _ -> false

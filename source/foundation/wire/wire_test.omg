@@ -41,7 +41,7 @@ public machine with_wire_bufs<const Test: WireTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -62,7 +62,7 @@ machine bytes_eq(
     left: @[u8],
     left_length: u64,
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left_length <= left.length && left_length == right.length {
         true -> loop_cmp(left, right, left_length, 0u64),
         _ -> false
@@ -73,7 +73,7 @@ machine bytes_eq(
         right: @[u8],
         length: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires length <= left.length && length <= right.length && byte_index <= length
         terminates by length - byte_index {
         transition byte_index < length {
