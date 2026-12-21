@@ -150,6 +150,8 @@ fn counted_integer_maps_follow_x86_deployment() {
                 ]
             };
             for &mnemonic in expected {
+                // AVX releases the destructive SSE tie on the uniform shift,
+                // while the narrowed result still occupies an XMM register.
                 let register = if wide && mnemonic != "vpsllw" {
                     "ymm"
                 } else {
