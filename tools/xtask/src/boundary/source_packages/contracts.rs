@@ -142,7 +142,10 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         (WASM, "psi-to-code/representations/machine-forms") => reads_from("/emit.omg", "entry.omg"),
         // Alpha encodes bound arithmetic directly from its typed form.
         ("psi-to-code/targets/isa-alpha", "psi-to-code/representations/machine-forms") => {
+            // Bound instructions carry spans into their program's literal pool.
             reads(&["arithmetic.omg", "opcodes.omg"])
+                || reads_from("/encoding.omg", "literals.omg")
+                || reads_from("/lowering/frame_test.omg", "literals.omg")
         }
         ("psi-to-code/targets/isa-aarch64", "psi-to-code/representations/machine-forms") => {
             reads_from(
@@ -754,12 +757,21 @@ mod tests {
     }
 
     #[test]
-    fn alpha_reads_only_machine_opcodes_and_arithmetic() {
+    fn alpha_reads_bound_literals_only_at_encoding_and_in_its_frame_fixture() {
         let owner = format!("{COMPILER}psi-to-code/targets/isa-alpha");
         let provider = format!("{COMPILER}psi-to-code/representations/machine-forms");
         let file = format!("{owner}/operations.omg");
         assert!(permits(&owner, &provider, "build.omg", None));
         assert!(permits(&owner, &provider, &file, Some("arithmetic.omg")));
+        for source in ["encoding.omg", "lowering/frame_test.omg"] {
+            let consumer = format!("{owner}/{source}");
+            assert!(permits(&owner, &provider, &consumer, Some("literals.omg")));
+            assert!(!permits(&owner, &provider, &consumer, Some("memory.omg")));
+        }
+        for source in ["selection/operations.omg", "nested/encoding.omg"] {
+            let consumer = format!("{owner}/{source}");
+            assert!(!permits(&owner, &provider, &consumer, Some("literals.omg")));
+        }
         assert!(!permits(&owner, &provider, &file, Some("memory.omg")));
         assert!(!permits(
             &format!("{owner}/nested"),
