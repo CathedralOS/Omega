@@ -192,7 +192,9 @@ impl<'source> Packages<'source> {
                         continue;
                     }
                     let provider = self.0[target].directory;
-                    if target == start || forbidden_path(package.directory, provider) {
+                    if target == start
+                        || forbidden_path(package.directory, self.0[current].directory, provider)
+                    {
                         let mut path = vec![provider];
                         let mut cursor = current;
                         while cursor != start {
@@ -239,7 +241,7 @@ fn catalog_name(directory: &str) -> Option<&'static str> {
         .map(|&(_, name)| name)
 }
 
-fn forbidden_path(consumer: &str, provider: &str) -> bool {
+fn forbidden_path(consumer: &str, current: &str, provider: &str) -> bool {
     const SOURCE: &str = "source/subsystems/source";
     const FRONTEND: &str = "source/subsystems/compiler/source-to-psi";
     const NATIVE: &str = "source/subsystems/compiler/psi-to-code";
@@ -258,6 +260,7 @@ fn forbidden_path(consumer: &str, provider: &str) -> bool {
         under(provider, &[SOURCE, FRONTEND, NATIVE, INTERPRETER, PACKAGES])
     } else if under(consumer, &[NATIVE]) {
         under(provider, &[SOURCE, FRONTEND, INTERPRETER, PACKAGES])
+            && !contracts::provider_handoff(current, provider)
     } else if under(consumer, &[FRONTEND]) {
         under(provider, &[NATIVE, INTERPRETER, PACKAGES])
     } else if under(consumer, &[SOURCE]) {

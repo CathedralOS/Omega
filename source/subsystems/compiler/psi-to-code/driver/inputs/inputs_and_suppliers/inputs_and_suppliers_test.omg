@@ -1,3 +1,5 @@
+use {backend_provider_demand}/provider_demand.omg as pd;
+
 use inputs_and_suppliers.omg as inputs_mod;
 
 public trait NativeDriverInputsAndSuppliersTests {
@@ -25,7 +27,7 @@ machine require_true(
     }
 }
 
-public machine test_installation_assumptions_and_supplier_dag()
+public machine test_installation_assumptions()
     satisfies NativeDriverInputsAndSuppliersTests::run
     crashes? Trap {
     let callbacks: [u64; 1] = [20u64];
@@ -48,7 +50,18 @@ public machine test_installation_assumptions_and_supplier_dag()
             assumption_kind: |inputs_mod|::ASSUMPTION_KIND_INTERRUPT_DELIVERY
         }
     ];
-    require_true(|inputs_mod|::validate_installation_assumptions(7u64, 3u64, 10u64, callbacks[0u64..1u64], installations[0u64..2u64], valid_rows[0u64..2u64]) == |inputs_mod|::ASSUMPTION_OK);
+    mutable bootstrap: [|inputs_mod|::AssumptionKey; 2];
+    mutable delivery: [|inputs_mod|::AssumptionKey; 2];
+    require_true(|inputs_mod|::validate_installation_assumptions(
+        7u64,
+        3u64,
+        10u64,
+        callbacks[0u64..1u64],
+        installations[0u64..2u64],
+        valid_rows[0u64..2u64],
+        @mutable bootstrap[..],
+        @mutable delivery[..]
+    ) == |inputs_mod|::ASSUMPTION_OK);
 
     let duplicate_rows: [|inputs_mod|::InstallationAssumptionRow; 2] = [
         |inputs_mod|::InstallationAssumptionRow {
@@ -74,60 +87,10 @@ public machine test_installation_assumptions_and_supplier_dag()
         10u64,
         callbacks[0u64..1u64],
         installations[0u64..2u64],
-        duplicate_rows[0u64..2u64]
+        duplicate_rows[0u64..2u64],
+        @mutable bootstrap[..],
+        @mutable delivery[..]
     ) == |inputs_mod|::ASSUMPTION_ERR_DUPLICATE);
-
-    // Diamond DAG: 1 -> {2, 3}, 2 -> {4}, 3 -> {4}
-    let diamond_nodes: [|inputs_mod|::SupplierNodeSpec; 4] = [
-        |inputs_mod|::SupplierNodeSpec {
-            package_id: 1u64,
-            published_owner_id: 1u64,
-            dependency_count: 2u64,
-            dependency_ids: [2u64, 3u64, 0u64, 0u64]
-        },
-        |inputs_mod|::SupplierNodeSpec {
-            package_id: 2u64,
-            published_owner_id: 2u64,
-            dependency_count: 1u64,
-            dependency_ids: [4u64, 0u64, 0u64, 0u64]
-        },
-        |inputs_mod|::SupplierNodeSpec {
-            package_id: 3u64,
-            published_owner_id: 3u64,
-            dependency_count: 1u64,
-            dependency_ids: [4u64, 0u64, 0u64, 0u64]
-        },
-        |inputs_mod|::SupplierNodeSpec {
-            package_id: 4u64,
-            published_owner_id: 4u64,
-            dependency_count: 0u64,
-            dependency_ids: [0u64, 0u64, 0u64, 0u64]
-        }
-    ];
-    let roots: [u64; 1] = [1u64];
-    mutable dag_result: |inputs_mod|::SupplierVerificationResult;
-    |inputs_mod|::verify_supplier_dag_closure(roots[0u64..1u64], diamond_nodes[0u64..4u64], @mutable dag_result);
-    require_true(dag_result.status == |inputs_mod|::SUPPLIER_VERIFY_OK && dag_result.verified_count == 4u64);
-    // Dependency 4 must finish before dependents, and root 1 finishes last
-    require_true(dag_result.verified_packages[0u64] == 4u64 && dag_result.verified_packages[3u64] == 1u64);
-
-    // Cyclic supplier graph: 1 -> 2 -> 1
-    let cyclic_nodes: [|inputs_mod|::SupplierNodeSpec; 2] = [
-        |inputs_mod|::SupplierNodeSpec {
-            package_id: 1u64,
-            published_owner_id: 1u64,
-            dependency_count: 1u64,
-            dependency_ids: [2u64, 0u64, 0u64, 0u64]
-        },
-        |inputs_mod|::SupplierNodeSpec {
-            package_id: 2u64,
-            published_owner_id: 2u64,
-            dependency_count: 1u64,
-            dependency_ids: [1u64, 0u64, 0u64, 0u64]
-        }
-    ];
-    |inputs_mod|::verify_supplier_dag_closure(roots[0u64..1u64], cyclic_nodes[0u64..2u64], @mutable dag_result);
-    require_true(dag_result.status == |inputs_mod|::SUPPLIER_VERIFY_ERR_CYCLE);
 
     // Unknown assumption kind must fail closed rather than aliasing onto interrupt-delivery.
     let unknown_kind_rows: [|inputs_mod|::InstallationAssumptionRow; 1] = [|inputs_mod|::InstallationAssumptionRow { description_valid: true, psi_id: 7u64, profile_id: 3u64, entry_machine_id: 10u64, installation_operation_id: 100u64, assumption_kind: 99u64 }];
@@ -137,101 +100,83 @@ public machine test_installation_assumptions_and_supplier_dag()
         10u64,
         callbacks[0u64..1u64],
         installations[0u64..2u64],
-        unknown_kind_rows[0u64..1u64]
+        unknown_kind_rows[0u64..1u64],
+        @mutable bootstrap[..],
+        @mutable delivery[..]
     ) == |inputs_mod|::ASSUMPTION_ERR_UNKNOWN_KIND);
+}
 
-    // More than MAX_ASSUMPTIONS (16) unique assumptions must report ASSUMPTION_ERR_CAPACITY.
-    let seventeen_installations: [u64; 17] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64
+public machine test_supplier_graph_ownership_and_completion()
+    satisfies NativeDriverInputsAndSuppliersTests::run
+    crashes? Trap {
+    let roots: [u32; 2] = [1, 1];
+    // 2 and 3 share 4. The root has five direct dependencies.
+    mutable nodes: [|inputs_mod|::SupplierNode; 6] = [
+        node(1, 0, 5),
+        node(2, 5, 1),
+        node(3, 6, 1),
+        node(4, 7, 0),
+        node(5, 7, 0),
+        node(6, 7, 0)
     ];
-    mutable seventeen_rows: [|inputs_mod|::InstallationAssumptionRow; 17];
-    fill_assumptions(@mutable seventeen_rows[..], 0u64);
-    require_true(|inputs_mod|::validate_installation_assumptions(
-        7u64,
-        3u64,
-        10u64,
-        callbacks[0u64..1u64],
-        seventeen_installations[0u64..17u64],
-        seventeen_rows[0u64..17u64]
-    ) == |inputs_mod|::ASSUMPTION_ERR_CAPACITY);
+    mutable edges: [u32; 7] = [2, 3, 4, 5, 6, 4, 4];
+    mutable order: [u32; 6];
+    let ok: |inputs_mod|::SupplierVerification = verify(@roots[..], @nodes[..], @edges[..], @mutable order[..]);
+    require_true(ok.status == |inputs_mod|::SUPPLIER_VERIFY_OK && ok.verified_count == 6);
+    require_true(order[0] == 4 && order[5] == 1);
+    // Source discovery order does not determine which publication is used.
+    nodes[1] = node(3, 6, 1);
+    nodes[2] = node(2, 5, 1);
+    let shuffled: |inputs_mod|::SupplierVerification = verify(@roots[..], @nodes[..], @edges[..], @mutable order[..]);
+    require_true(shuffled.status == |inputs_mod|::SUPPLIER_VERIFY_OK && shuffled.verified_count == 6);
+    nodes[5].published_owner_id = 8;
+    reject(@roots[..], @nodes[..], @edges[..], |inputs_mod|::SUPPLIER_VERIFY_ERR_OWNER_MISMATCH);
+    nodes[5] = node(5, 7, 0);
+    edges[4] = 5;
+    reject(@roots[..], @nodes[..], @edges[..], |inputs_mod|::SUPPLIER_VERIFY_ERR_MISSING_NODE);
+    nodes[5] = node(6, 7, 0);
+    edges[4] = 7;
+    reject(@roots[..], @nodes[..], @edges[..], |inputs_mod|::SUPPLIER_VERIFY_ERR_MISSING_NODE);
+    edges[4] = 1;
+    reject(@roots[..], @nodes[..], @edges[..], |inputs_mod|::SUPPLIER_VERIFY_ERR_CYCLE);
+    nodes[0].dep_count = 8;
+    reject(@roots[..], @nodes[..], @edges[..], |inputs_mod|::SUPPLIER_VERIFY_ERR_CAPACITY);
 
-    // Supplier node with dependency_count > 4 must report SUPPLIER_VERIFY_ERR_CAPACITY.
-    let over_deps_nodes: [|inputs_mod|::SupplierNodeSpec; 1] = [|inputs_mod|::SupplierNodeSpec { package_id: 1u64, published_owner_id: 1u64, dependency_count: 5u64, dependency_ids: [2u64, 3u64, 4u64, 5u64] }];
-    |inputs_mod|::verify_supplier_dag_closure(roots[0u64..1u64], over_deps_nodes[0u64..1u64], @mutable dag_result);
-    require_true(dag_result.status == |inputs_mod|::SUPPLIER_VERIFY_ERR_CAPACITY);
-
-    // More than MAX_SUPPLIERS (16) distinct reachable suppliers must report SUPPLIER_VERIFY_ERR_CAPACITY.
-    mutable chain_nodes: [|inputs_mod|::SupplierNodeSpec; 17];
-    fill_supplier_chain(@mutable chain_nodes[..], 0u64);
-    |inputs_mod|::verify_supplier_dag_closure(roots[0u64..1u64], chain_nodes[0u64..17u64], @mutable dag_result);
-    require_true(dag_result.status == |inputs_mod|::SUPPLIER_VERIFY_ERR_CAPACITY);
-
-    machine fill_assumptions(
-        rows: @mutable [|inputs_mod|::InstallationAssumptionRow],
-        idx: u64
-    )
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        match idx < rows.length {
-            false -> {},
-            true -> {
-                rows[idx] = |inputs_mod|::InstallationAssumptionRow {
-                    description_valid: true,
-                    psi_id: 7u64,
-                    profile_id: 3u64,
-                    entry_machine_id: 10u64,
-                    installation_operation_id: idx + 1u64,
-                    assumption_kind: |inputs_mod|::ASSUMPTION_KIND_BOOTSTRAP
-                };
-                fill_assumptions(rows, idx + 1u64)
-            }
+    machine node(
+        id: u32,
+        start: u64,
+        count: u64
+    ) -> |inputs_mod|::SupplierNode {
+        |inputs_mod|::SupplierNode {
+            package_id: id,
+            published_owner_id: id,
+            dep_start: start,
+            dep_count: count
         }
     }
 
-    machine fill_supplier_chain(
-        nodes: @mutable [|inputs_mod|::SupplierNodeSpec],
-        idx: u64
+    machine verify(
+        roots: @[u32],
+        nodes: @[|inputs_mod|::SupplierNode],
+        edges: @[u32],
+        order: @mutable [u32]
+    ) -> |inputs_mod|::SupplierVerification {
+        mutable colors: [u8; 6];
+        mutable frames: [u64; 6];
+        mutable cursors: [u64; 6];
+        |inputs_mod|::verify_supplier_dag_closure(roots, nodes, edges, @mutable colors[..], @mutable frames[..], @mutable cursors[..], order)
+    }
+
+    machine reject(
+        roots: @[u32],
+        nodes: @[|inputs_mod|::SupplierNode],
+        edges: @[u32],
+        status: u64
     )
-        requires idx <= nodes.length
-        terminates by nodes.length - idx {
-        match idx < nodes.length {
-            false -> {},
-            true -> {
-                let id: u64 = idx + 1u64;
-                let has_next: bool8 = idx + 1u64 < nodes.length;
-                let dep_count: u64 = match has_next {
-                    true -> 1u64,
-                    false -> 0u64
-                };
-                let next_id: u64 = match has_next {
-                    true -> id + 1u64,
-                    false -> 0u64
-                };
-                nodes[idx] = |inputs_mod|::SupplierNodeSpec {
-                    package_id: id,
-                    published_owner_id: id,
-                    dependency_count: dep_count,
-                    dependency_ids: [next_id, 0u64, 0u64, 0u64]
-                };
-                fill_supplier_chain(nodes, idx + 1u64)
-            }
-        }
+        crashes? Trap {
+        mutable order: [u32; 6];
+        let result: |inputs_mod|::SupplierVerification = verify(roots, nodes, edges, @mutable order[..]);
+        require_true(result.status == status && result.verified_count == 0);
     }
 }
 
@@ -281,88 +226,212 @@ public machine test_scalars_description_mode_and_shared_library_anchors()
     require_true(has_anchor && anchor_id == 10u64);
 }
 
-public machine test_side_table_provider_demand_and_review_twins()
+public machine test_source_provider_demand_and_review_twins()
     satisfies NativeDriverInputsAndSuppliersTests::run
     crashes? Trap {
     // 1. Entry root preference: target contract overrides module entry; fallback to module entry; else none.
-    let target_root: |inputs_mod|::SideTableEntryRootSummary = |inputs_mod|::select_side_table_entry_root(true, 42u64, true, 7u64);
+    let target_root: |inputs_mod|::SourceEntryRootSummary = |inputs_mod|::select_source_entry_root(true, 42u64, true, 7u64);
     require_true(target_root.has_root && target_root.entry_machine_id == 42u64);
-    let module_root: |inputs_mod|::SideTableEntryRootSummary = |inputs_mod|::select_side_table_entry_root(false, 42u64, true, 7u64);
+    let module_root: |inputs_mod|::SourceEntryRootSummary = |inputs_mod|::select_source_entry_root(false, 42u64, true, 7u64);
     require_true(module_root.has_root && module_root.entry_machine_id == 7u64);
-    let empty_root: |inputs_mod|::SideTableEntryRootSummary = |inputs_mod|::select_side_table_entry_root(false, 0u64, false, 0u64);
+    let empty_root: |inputs_mod|::SourceEntryRootSummary = |inputs_mod|::select_source_entry_root(false, 0u64, false, 0u64);
     require_true(!empty_root.has_root);
 
     // 2. Provider demand filters independent choices, sorts ascending, and deduplicates.
-    let provider_rows: [|inputs_mod|::SideTableProviderChoiceRow; 4] = [
-        |inputs_mod|::SideTableProviderChoiceRow {
-            is_independent_composition: true,
+    let provider_rows: [|pd|::SelectedProviderChoice; 4] = [
+        |pd|::SelectedProviderChoice {
+            composition_mode: |pd|::COMPOSITION_INDEPENDENT,
             has_provider_package: true,
-            provider_package_id: 30u64
+            provider_package_id: 30u32
         },
-        |inputs_mod|::SideTableProviderChoiceRow {
-            is_independent_composition: false,
+        |pd|::SelectedProviderChoice {
+            composition_mode: |pd|::COMPOSITION_MERGED,
             has_provider_package: false,
-            provider_package_id: 0u64
+            provider_package_id: 0u32
         },
-        |inputs_mod|::SideTableProviderChoiceRow {
-            is_independent_composition: true,
+        |pd|::SelectedProviderChoice {
+            composition_mode: |pd|::COMPOSITION_INDEPENDENT,
             has_provider_package: true,
-            provider_package_id: 10u64
+            provider_package_id: 10u32
         },
-        |inputs_mod|::SideTableProviderChoiceRow {
-            is_independent_composition: true,
+        |pd|::SelectedProviderChoice {
+            composition_mode: |pd|::COMPOSITION_INDEPENDENT,
             has_provider_package: true,
-            provider_package_id: 30u64
+            provider_package_id: 30u32
         }
     ];
-    mutable demand: |inputs_mod|::SideTableDemandResult;
-    |inputs_mod|::evaluate_side_table_provider_demand(true, true, 42u64, true, 7u64, true, @provider_rows[..], @mutable demand);
-    require_true(demand.ok && demand.status == |inputs_mod|::SIDE_TABLE_DEMAND_OK);
-    require_true(demand.entry_root.has_root && demand.entry_root.entry_machine_id == 42u64);
-    require_true(demand.has_bound_applications);
-    require_true(demand.independent_package_count == 2u64);
-    require_true(demand.independent_packages[0u64] == 10u64 && demand.independent_packages[1u64] == 30u64);
 
-    // Negative twin: independent provider without package owner fails closed.
-    let unowned_rows: [|inputs_mod|::SideTableProviderChoiceRow; 1] = [|inputs_mod|::SideTableProviderChoiceRow { is_independent_composition: true, has_provider_package: false, provider_package_id: 0u64 }];
-    |inputs_mod|::evaluate_side_table_provider_demand(true, true, 42u64, false, 0u64, false, @unowned_rows[..], @mutable demand);
-    require_true(!demand.ok && demand.status == |inputs_mod|::SIDE_TABLE_DEMAND_ERR_MISSING_PACKAGE_OWNER);
-
-    // Negative twin: failed logical reach fails closed.
-    |inputs_mod|::evaluate_side_table_provider_demand(false, true, 42u64, false, 0u64, false, @provider_rows[..], @mutable demand);
-    require_true(!demand.ok && demand.status == |inputs_mod|::SIDE_TABLE_DEMAND_ERR_REACH_FAILED);
-
-    // 3. review_side_table_providers_plan: positive with portable description vs negative twins.
-    let valid_spec: |inputs_mod|::SideTableProviderReviewSpec = |inputs_mod|::SideTableProviderReviewSpec {
-        reach_succeeded: true,
-        has_target_entry_contract: true,
-        target_entry_machine_id: 42u64,
-        has_module_entry_machine: false,
-        module_entry_machine_id: 0u64,
-        has_bound_applications: false,
-        binding_succeeded: true,
-        provider_export_count: 1u64,
-        has_package_candidate: false,
-        portable_description_succeeded: true
+    // The output needs only two slots for the three independent choices.
+    mutable packages: [u32; 2];
+    mutable spec: |inputs_mod|::SourceProviderReviewSpec = review_spec();
+    let demand: |pd|::SourceProviderDemand = |pd|::SourceProviderDemand {
+        kind: |pd|::DEMAND_TARGET,
+        closed_digest: 21,
+        providers_len: 4,
+        bodies_start: 7,
+        bodies_len: 2,
+        bindings_start: 11,
+        bindings_len: 3,
+        ..
     };
-    mutable review_result: |inputs_mod|::SideTableProviderReviewResult;
-    |inputs_mod|::review_side_table_providers_plan(valid_spec, @provider_rows[..], @mutable review_result);
-    require_true(review_result.ok && review_result.status == |inputs_mod|::SIDE_TABLE_REVIEW_OK);
-    require_true(review_result.emits_portable_description && review_result.portable_description_mode == |inputs_mod|::DESCRIPTION_MODE_REQUIRED);
-    require_true(review_result.independent_package_count == 2u64);
+    let program: |pd|::SourceProviderInput = |pd|::SourceProviderInput::Program { demand: demand };
+    let reviewed: |inputs_mod|::SourceProviderReview = |inputs_mod|::review_source_providers(spec, program, @provider_rows[..], @mutable packages[..]);
+    match reviewed {
+        |inputs_mod|::SourceProviderReview::Reviewed { issued, package_count, emits_description } -> {
+            require_true(package_count == 2 && packages[0] == 10 && packages[1] == 30 && emits_description);
+            require_true(issued.inputs.has_bound_applications && issued.inputs.logical_digest == 21 && issued.inputs.bodies_start == 7 && issued.inputs.bodies_len == 2);
+            require_true(issued.publisher.publisher_id == 6 && issued.inputs.installation.bindings_start == 11 && issued.inputs.installation.bindings_len == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    // Feed the reviewed owner IDs directly to verification. Both roots
+    // depend on the same separately compiled supplier.
+    let catalog: [|inputs_mod|::SupplierNode; 3] = [
+        |inputs_mod|::SupplierNode { package_id: 10, published_owner_id: 10, dep_count: 1, .. },
+        |inputs_mod|::SupplierNode { package_id: 20, published_owner_id: 20, .. },
+        |inputs_mod|::SupplierNode {
+            package_id: 30,
+            published_owner_id: 30,
+            dep_start: 1,
+            dep_count: 1
+        }
+    ];
+    let deps: [u32; 2] = [20, 20];
+    mutable colors: [u8; 3];
+    mutable nodes: [u64; 3];
+    mutable cursors: [u64; 3];
+    mutable order: [u32; 3];
+    let verified: |inputs_mod|::SupplierVerification = |inputs_mod|::verify_supplier_dag_closure(
+        @packages[..],
+        @catalog[..],
+        @deps[..],
+        @mutable colors[..],
+        @mutable nodes[..],
+        @mutable cursors[..],
+        @mutable order[..]
+    );
+    require_true(verified.status == |inputs_mod|::SUPPLIER_VERIFY_OK && verified.verified_count == 3 && order[0] == 20);
+    let unowned: [|pd|::SelectedProviderChoice; 1] = [|pd|::SelectedProviderChoice { composition_mode: |pd|::COMPOSITION_INDEPENDENT,.. }];
+    let bad: |pd|::SourceProviderInput = |pd|::SourceProviderInput::Program {
+        demand: |pd|::SourceProviderDemand { kind: |pd|::DEMAND_TARGET, providers_len: 1, .. }
+    };
+    require_publication_error(|inputs_mod|::review_source_providers(spec, bad, @unowned[..], @mutable packages[..]), |pd|::PUB_ERR_INDEPENDENT_NEEDS_PACKAGE);
+    match |inputs_mod|::review_source_providers(spec, |pd|::SourceProviderInput::ReachFailed, @provider_rows[..], @mutable packages[..]) {
+        |inputs_mod|::SourceProviderReview::ReachFailed -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    spec.portable_description_succeeded = false;
+    match |inputs_mod|::review_source_providers(spec, program, @provider_rows[..], @mutable packages[..]) {
+        |inputs_mod|::SourceProviderReview::DescriptionFailed -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    spec.provider_export_count = 0;
+    match |inputs_mod|::review_source_providers(spec, program, @provider_rows[..], @mutable packages[..]) {
+        |inputs_mod|::SourceProviderReview::Reviewed { issued, package_count, emits_description } -> require_true(!emits_description && package_count == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
+    spec.binding_succeeded = false;
+    match |inputs_mod|::review_source_providers(spec, program, @provider_rows[..], @mutable packages[..]) {
+        |inputs_mod|::SourceProviderReview::BindingFailed -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+}
 
-    // Negative twin: portable description failure fails closed when exports require a description.
-    mutable failing_description_spec: |inputs_mod|::SideTableProviderReviewSpec = valid_spec;
-    failing_description_spec.portable_description_succeeded = false;
-    |inputs_mod|::review_side_table_providers_plan(failing_description_spec, @provider_rows[..], @mutable review_result);
-    require_true(!review_result.ok && review_result.status == |inputs_mod|::SIDE_TABLE_REVIEW_ERR_PORTABLE_DESCRIPTION);
+machine review_spec(
+) -> |inputs_mod|::SourceProviderReviewSpec {
+    |inputs_mod|::SourceProviderReviewSpec {
+        publisher_id: 6,
+        profile: 1,
+        artifact: |pd|::ArtifactPublicationHeader {
+            manifest_identity: |pd|::ArtifactIdentity { w0: 7, .. },
+            has_publication_metadata: true,
+            has_bound_applications: true,
+            ..
+        },
+        binding_succeeded: true,
+        provider_export_count: 1,
+        portable_description_succeeded: true,
+        ..
+    }
+}
 
-    // Positive twin: when no exports and no package candidate exist, portable description is skipped cleanly.
-    mutable no_description_spec: |inputs_mod|::SideTableProviderReviewSpec = failing_description_spec;
-    no_description_spec.provider_export_count = 0u64;
-    no_description_spec.has_package_candidate = false;
-    |inputs_mod|::review_side_table_providers_plan(no_description_spec, @provider_rows[..], @mutable review_result);
-    require_true(review_result.ok && !review_result.emits_portable_description);
+machine require_publication_error(
+    review: |inputs_mod|::SourceProviderReview,
+    expected: u32
+)
+    crashes? Trap {
+    match review {
+        |inputs_mod|::SourceProviderReview::PublicationRejected { status } -> require_true(status == expected),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_deployment_binds_the_received_choice_range_before_review()
+    satisfies NativeDriverInputsAndSuppliersTests::run
+    crashes? Trap {
+    mutable spec: |inputs_mod|::SourceProviderReviewSpec = review_spec();
+    let demand: |pd|::SourceProviderDemand = |pd|::SourceProviderDemand {
+        kind: |pd|::DEMAND_TARGET,
+        providers_start: 1,
+        providers_len: 1,
+        has_review: true,
+        review_digest: 99,
+        ..
+    };
+    let deployment: |pd|::SourceProviderInput = |pd|::SourceProviderInput::Deployment {
+        publication: |pd|::PublishedTargetProviders {
+            manifest: spec.artifact.manifest_identity,
+            target_id: spec.profile,
+            demand: demand
+        }
+    };
+    let choices: [|pd|::SelectedProviderChoice; 2] = [
+        |pd|::SelectedProviderChoice { composition_mode: |pd|::COMPOSITION_INDEPENDENT, .. },
+        |pd|::SelectedProviderChoice {
+            composition_mode: |pd|::COMPOSITION_INDEPENDENT,
+            has_provider_package: true,
+            provider_package_id: 20
+        }
+    ];
+    mutable packages: [u32; 1];
+    match |inputs_mod|::review_source_providers(spec, deployment, @choices[..], @mutable packages[..]) {
+        |inputs_mod|::SourceProviderReview::Reviewed { issued, package_count, emits_description } ->
+            require_true(package_count == 1 && packages[0] == 20 && issued.inputs.has_review && issued.inputs.review_digest == 99),
+        _ -> {
+            crash Trap;
+        }
+    };
+    spec.profile = 2;
+    require_publication_error(
+        |inputs_mod|::review_source_providers(spec, deployment, @choices[..], @mutable packages[..]),
+        |pd|::PUB_ERR_FOREIGN_PROVIDER_DEMAND
+    );
+    spec.profile = 1;
+    spec.artifact.manifest_identity = |pd|::ArtifactIdentity { w0: 7, w3: 5, .. };
+    require_publication_error(
+        |inputs_mod|::review_source_providers(spec, deployment, @choices[..], @mutable packages[..]),
+        |pd|::PUB_ERR_FOREIGN_PROVIDER_DEMAND
+    );
+    spec.artifact.manifest_identity = |pd|::ArtifactIdentity { w0: 7, .. };
+    spec.artifact.has_publication_metadata = false;
+    match |inputs_mod|::review_source_providers(spec, deployment, @choices[..], @mutable packages[..]) {
+        |inputs_mod|::SourceProviderReview::IssuanceRejected { status } -> require_true(status == |pd|::DEMAND_ERR_LOST_PUBLICATION_METADATA),
+        _ -> {
+            crash Trap;
+        }
+    };
 }
 
 machine fill_unbounded_assumptions(
@@ -394,18 +463,18 @@ machine fill_unbounded_assumptions(
 machine fill_csr_supplier_chain(
     idx: u64,
     count: u64,
-    catalog: @mutable [|inputs_mod|::SupplierCsrNode],
-    dep_targets: @mutable [u64]
+    catalog: @mutable [|inputs_mod|::SupplierNode],
+    dep_targets: @mutable [u32]
 )
     requires idx <= count && count <= catalog.length && count <= dep_targets.length && count >= 1u64 && count <= 1000u64
     terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
-            let pkg_id: u64 = 1000u64 + idx;
+            let pkg_id: u32 = (1000u64 + idx) as u32;
             match idx == 0u64 {
                 true -> {
-                    catalog[0u64] = |inputs_mod|::SupplierCsrNode {
+                    catalog[0u64] = |inputs_mod|::SupplierNode {
                         package_id: pkg_id,
                         published_owner_id: pkg_id,
                         dep_start: 0u64,
@@ -413,8 +482,8 @@ machine fill_csr_supplier_chain(
                     };
                 },
                 false -> {
-                    dep_targets[idx - 1u64] = 1000u64 + (idx - 1u64);
-                    catalog[idx] = |inputs_mod|::SupplierCsrNode {
+                    dep_targets[idx - 1u64] = (1000u64 + (idx - 1u64)) as u32;
+                    catalog[idx] = |inputs_mod|::SupplierNode {
                         package_id: pkg_id,
                         published_owner_id: pkg_id,
                         dep_start: idx - 1u64,
@@ -427,32 +496,32 @@ machine fill_csr_supplier_chain(
     }
 }
 
-machine fill_side_table_providers(
+machine fill_source_providers(
     idx: u64,
     count: u64,
-    rows: @mutable [|inputs_mod|::SideTableProviderChoiceRow]
+    rows: @mutable [|pd|::SelectedProviderChoice]
 )
-    requires idx <= count && count <= rows.length
+    requires idx <= count && count <= rows.length && count <= 48u64
     terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
             // Descending package IDs with duplicates to exercise heapsort + dedup above 16 entries.
-            let pkg_id: u64 = 200u64 + ((count - 1u64 - idx) / 2u64);
-            rows[idx] = |inputs_mod|::SideTableProviderChoiceRow {
-                is_independent_composition: true,
+            let pkg_id: u32 = (200u64 + ((count - 1u64 - idx) / 2u64)) as u32;
+            rows[idx] = |pd|::SelectedProviderChoice {
+                composition_mode: |pd|::COMPOSITION_INDEPENDENT,
                 has_provider_package: true,
                 provider_package_id: pkg_id
             };
-            fill_side_table_providers(idx + 1u64, count, rows)
+            fill_source_providers(idx + 1u64, count, rows)
         }
     }
 }
 
-public machine test_unbounded_assumptions_csr_supplier_dag_and_side_table_demand()
+public machine test_assumptions_deep_suppliers_and_source_demand()
     satisfies NativeDriverInputsAndSuppliersTests::run
     crashes? Trap {
-    // 1. 24 distinct bootstrap assumptions (> legacy 16-entry cap).
+    // 1. 24 distinct bootstrap assumptions.
     let callbacks: [u64; 1] = [20u64];
     mutable installations: [u64; 24];
     mutable rows: [|inputs_mod|::InstallationAssumptionRow; 24];
@@ -460,7 +529,7 @@ public machine test_unbounded_assumptions_csr_supplier_dag_and_side_table_demand
     mutable deliv_scratch: [|inputs_mod|::AssumptionKey; 24];
     fill_unbounded_assumptions(0u64, 24u64, @mutable installations[..], @mutable rows[..]);
 
-    require_true(|inputs_mod|::validate_installation_assumptions_with_scratch(
+    require_true(|inputs_mod|::validate_installation_assumptions(
         11u64,
         5u64,
         10u64,
@@ -471,7 +540,7 @@ public machine test_unbounded_assumptions_csr_supplier_dag_and_side_table_demand
         @mutable deliv_scratch[..]
     ) == |inputs_mod|::ASSUMPTION_OK);
     // Negative twin: undersized bootstrap scratch fails closed.
-    require_true(|inputs_mod|::validate_installation_assumptions_with_scratch(
+    require_true(|inputs_mod|::validate_installation_assumptions(
         11u64,
         5u64,
         10u64,
@@ -482,17 +551,17 @@ public machine test_unbounded_assumptions_csr_supplier_dag_and_side_table_demand
         @mutable deliv_scratch[..]
     ) == |inputs_mod|::ASSUMPTION_ERR_CAPACITY);
 
-    // 2. 72-node CSR supplier dependency chain (> legacy 16-supplier / 64-stack / 128-step caps).
-    mutable catalog: [|inputs_mod|::SupplierCsrNode; 72];
-    mutable dep_targets: [u64; 72];
+    // 2. 72-node CSR supplier dependency chain.
+    mutable catalog: [|inputs_mod|::SupplierNode; 72];
+    mutable dep_targets: [u32; 72];
     mutable colors: [u8; 72];
     mutable frame_nodes: [u64; 72];
     mutable frame_cursors: [u64; 72];
-    mutable verified_out: [u64; 72];
+    mutable verified_out: [u32; 72];
     fill_csr_supplier_chain(0u64, 72u64, @mutable catalog[..], @mutable dep_targets[..]);
-    let roots: [u64; 1] = [1071u64];
+    let roots: [u32; 1] = [1071u32];
 
-    let ok_dag: |inputs_mod|::SupplierCsrVerificationOutcome = |inputs_mod|::verify_supplier_dag_closure_csr(
+    let ok_dag: |inputs_mod|::SupplierVerification = |inputs_mod|::verify_supplier_dag_closure(
         @roots[..],
         @catalog[..],
         @dep_targets[..],
@@ -502,13 +571,13 @@ public machine test_unbounded_assumptions_csr_supplier_dag_and_side_table_demand
         @mutable verified_out[..]
     );
     require_true(ok_dag.status == |inputs_mod|::SUPPLIER_VERIFY_OK && ok_dag.verified_count == 72u64);
-    require_true(verified_out[0u64] == 1000u64 && verified_out[71u64] == 1071u64);
+    require_true(verified_out[0u64] == 1000u32 && verified_out[71u64] == 1071u32);
 
     // Negative twin: closing a cycle from node 0 back to root 71 fails closed with CYCLE.
-    dep_targets[71u64] = 1071u64;
+    dep_targets[71u64] = 1071u32;
     catalog[0u64].dep_start = 71u64;
     catalog[0u64].dep_count = 1u64;
-    let cyc_dag: |inputs_mod|::SupplierCsrVerificationOutcome = |inputs_mod|::verify_supplier_dag_closure_csr(
+    let cyc_dag: |inputs_mod|::SupplierVerification = |inputs_mod|::verify_supplier_dag_closure(
         @roots[..],
         @catalog[..],
         @dep_targets[..],
@@ -522,7 +591,7 @@ public machine test_unbounded_assumptions_csr_supplier_dag_and_side_table_demand
     catalog[0u64].dep_count = 0u64;
 
     // Negative twin: undersized verified_out fails closed with CAPACITY.
-    let small_dag: |inputs_mod|::SupplierCsrVerificationOutcome = |inputs_mod|::verify_supplier_dag_closure_csr(
+    let small_dag: |inputs_mod|::SupplierVerification = |inputs_mod|::verify_supplier_dag_closure(
         @roots[..],
         @catalog[..],
         @dep_targets[..],
@@ -533,35 +602,20 @@ public machine test_unbounded_assumptions_csr_supplier_dag_and_side_table_demand
     );
     require_true(small_dag.status == |inputs_mod|::SUPPLIER_VERIFY_ERR_CAPACITY);
 
-    // 3. 48 provider rows (24 distinct package IDs > legacy 16-supplier cap) sorted & deduplicated.
-    mutable prov_rows: [|inputs_mod|::SideTableProviderChoiceRow; 48];
-    mutable pkg_out: [u64; 48];
-    fill_side_table_providers(0u64, 48u64, @mutable prov_rows[..]);
-    let spec: |inputs_mod|::SideTableProviderReviewSpec = |inputs_mod|::SideTableProviderReviewSpec {
-        reach_succeeded: true,
-        has_target_entry_contract: true,
-        target_entry_machine_id: 900u64,
-        has_module_entry_machine: false,
-        module_entry_machine_id: 0u64,
-        has_bound_applications: true,
-        binding_succeeded: true,
-        provider_export_count: 1u64,
-        has_package_candidate: false,
-        portable_description_succeeded: true
+    // 3. 48 provider rows (24 distinct package IDs) sorted & deduplicated.
+    mutable prov_rows: [|pd|::SelectedProviderChoice; 48];
+    mutable pkg_out: [u32; 24];
+    fill_source_providers(0u64, 48u64, @mutable prov_rows[..]);
+    let spec: |inputs_mod|::SourceProviderReviewSpec = review_spec();
+    let program: |pd|::SourceProviderInput = |pd|::SourceProviderInput::Program {
+        demand: |pd|::SourceProviderDemand { kind: |pd|::DEMAND_TARGET, providers_len: 48, .. }
     };
-    let rev_ok: |inputs_mod|::SideTableProviderReviewSummary = |inputs_mod|::review_side_table_providers_plan_with_scratch(
-        spec,
-        @prov_rows[..],
-        @mutable pkg_out[..]
-    );
-    require_true(rev_ok.ok && rev_ok.independent_package_count == 24u64);
-    require_true(pkg_out[0u64] == 200u64 && pkg_out[23u64] == 223u64);
-
-    // Negative twin: undersized independent_packages_out fails closed with CAPACITY.
-    let rev_small: |inputs_mod|::SideTableProviderReviewSummary = |inputs_mod|::review_side_table_providers_plan_with_scratch(
-        spec,
-        @prov_rows[..],
-        @mutable pkg_out[0u64..16u64]
-    );
-    require_true(!rev_small.ok && rev_small.status == |inputs_mod|::SIDE_TABLE_REVIEW_ERR_DEMAND && rev_small.detail_code == |inputs_mod|::SIDE_TABLE_DEMAND_ERR_CAPACITY);
+    match |inputs_mod|::review_source_providers(spec, program, @prov_rows[..], @mutable pkg_out[..]) {
+        |inputs_mod|::SourceProviderReview::Reviewed { issued, package_count, emits_description } ->
+            require_true(package_count == 24 && pkg_out[0] == 200 && pkg_out[23] == 223),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_publication_error(|inputs_mod|::review_source_providers(spec, program, @prov_rows[..], @mutable pkg_out[0u64..23u64]), |pd|::PUB_ERR_CAPACITY);
 }

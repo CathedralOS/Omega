@@ -1,3 +1,4 @@
+use {source_provider_publication}/publication.omg as pubp;
 use provider_demand.omg as pd;
 
 public data Trap [copy] {}
@@ -44,7 +45,7 @@ machine sample_artifact(
     has_pub: bool8,
     has_bound_apps: bool8
 ) -> |pd|::ArtifactPublicationHeader {
-    let id: |pd|::ArtifactIdentity = |pd|::ArtifactIdentity { w0: 7u64, w1: 8u64, w2: 9u64, w3: 10u64 };
+    let id: |pubp|::ArtifactIdentity = |pubp|::ArtifactIdentity { w0: 7u64, w1: 8u64, w2: 9u64, w3: 10u64 };
     |pd|::ArtifactPublicationHeader {
         manifest_identity: id,
         semantic_identity: id,
@@ -62,11 +63,13 @@ public machine test_from_publication_scopes_and_metadata(
     let art_ok: |pd|::ArtifactPublicationHeader = sample_artifact(true, true);
     let art_no_pub: |pd|::ArtifactPublicationHeader = sample_artifact(false, false);
 
-    let unscoped_src: |pd|::SourceProviderDemand = |pd|::SourceProviderDemand {
-        kind: |pd|::DEMAND_KIND_UNSCOPED,
+    let unscoped_src: |pubp|::SourceProviderDemand = |pubp|::SourceProviderDemand {
+        kind: |pubp|::DEMAND_UNSCOPED,
         roots_start: 0u64,
         roots_len: 2u64,
-        logical_digest: 0u64,
+        providers_start: 0,
+        providers_len: 0,
+        closed_digest: 0u64,
         bodies_start: 0u64,
         bodies_len: 0u64,
         labels_start: 0u64,
@@ -76,11 +79,13 @@ public machine test_from_publication_scopes_and_metadata(
         has_review: false,
         review_digest: 0u64
     };
-    let target_src: |pd|::SourceProviderDemand = |pd|::SourceProviderDemand {
-        kind: |pd|::DEMAND_KIND_TARGET,
+    let target_src: |pubp|::SourceProviderDemand = |pubp|::SourceProviderDemand {
+        kind: |pubp|::DEMAND_TARGET,
         roots_start: 0u64,
         roots_len: 0u64,
-        logical_digest: 42u64,
+        providers_start: 0,
+        providers_len: 0,
+        closed_digest: 42u64,
         bodies_start: 1u64,
         bodies_len: 3u64,
         labels_start: 0u64,
@@ -94,14 +99,14 @@ public machine test_from_publication_scopes_and_metadata(
     // Unscoped succeeds even without publication metadata.
     let r1: |pd|::IssuedDemandOutcome = |pd|::from_publication(5u32, art_no_pub, false, 0u32, unscoped_src, false, 0u64, 0u64);
     require_true(r1.status == |pd|::DEMAND_OK);
-    require_true(r1.demand.inputs.kind == |pd|::DEMAND_KIND_UNSCOPED);
+    require_true(r1.demand.inputs.kind == |pubp|::DEMAND_UNSCOPED);
     require_true(r1.demand.inputs.roots_len == 2u64);
     require_true(r1.demand.publisher.publisher_id == 5u32);
 
     // Target succeeds when publication metadata is present.
     let r2: |pd|::IssuedDemandOutcome = |pd|::from_publication(6u32, art_ok, true, 1u32, target_src, true, 0u64, 4u64);
     require_true(r2.status == |pd|::DEMAND_OK);
-    require_true(r2.demand.inputs.kind == |pd|::DEMAND_KIND_TARGET);
+    require_true(r2.demand.inputs.kind == |pubp|::DEMAND_TARGET);
     require_true(r2.demand.inputs.has_bound_applications);
     require_true(r2.demand.inputs.installation.has_package_permissions);
     require_true(r2.demand.inputs.has_review);

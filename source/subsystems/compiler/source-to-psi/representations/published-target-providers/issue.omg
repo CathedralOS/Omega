@@ -1,0 +1,10 @@
+use publication.omg as pubp;
+
+// Only the source publisher issues the completed deployment.
+public machine issue_target_provider_demand(
+    manifest: |pubp|::ArtifactIdentity,
+    target_id: u32,
+    demand: |pubp|::SourceProviderDemand
+) -> |pubp|::PublishedTargetProviders {
+    |pubp|::PublishedTargetProviders { manifest: manifest, target_id: target_id, demand: demand }
+}

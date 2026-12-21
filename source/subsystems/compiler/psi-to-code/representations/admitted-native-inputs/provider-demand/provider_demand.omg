@@ -1,8 +1,6 @@
+use {source_provider_publication}/publication.omg as pubp;
 // Closed logical choices a publisher issues for one portable program.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/admitted-native-inputs/provider-demand/src/lib.rs` 1:1.
-
-public const DEMAND_KIND_UNSCOPED: u8 = 0u8;
-public const DEMAND_KIND_TARGET: u8 = 1u8;
 
 public const ENTRY_SCHEMA_ORDINARY: u8 = 0u8;
 public const ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE: u8 = 1u8;
@@ -19,50 +17,79 @@ public const DEMAND_ERR_MISSING_CHOICE_SCHEMA: u32 = 8u32;
 public const DEMAND_ERR_EMPTY_SHARED_LIBRARY_ROOTS: u32 = 9u32;
 public const DEMAND_ERR_CAPACITY: u32 = 10u32;
 
-public data ArtifactIdentity [copy] {
-    w0: u64;
-    w1: u64;
-    w2: u64;
-    w3: u64;
+// Native callers name the published records through admission. They cannot import the source issuer.
+public data ArtifactIdentity = |pubp|::ArtifactIdentity;
+public data SourceProviderDemand = |pubp|::SourceProviderDemand;
+public data PublishedTargetProviders = |pubp|::PublishedTargetProviders;
+public data SelectedProviderChoice = |pubp|::SelectedProviderChoice;
+public const DEMAND_TARGET: u8 = |pubp|::DEMAND_TARGET;
+public const COMPOSITION_MERGED: u8 = |pubp|::COMPOSITION_MERGED;
+public const COMPOSITION_INDEPENDENT: u8 = |pubp|::COMPOSITION_INDEPENDENT;
+public const PUB_ERR_CAPACITY: u32 = |pubp|::PUB_ERR_CAPACITY;
+public const PUB_ERR_FOREIGN_PROVIDER_DEMAND: u32 = |pubp|::PUB_ERR_FOREIGN_PROVIDER_DEMAND;
+public const PUB_ERR_INDEPENDENT_NEEDS_PACKAGE: u32 = |pubp|::PUB_ERR_INDEPENDENT_NEEDS_PACKAGE;
+
+// A program supplies its closed logical reach. A Build deployment also
+// binds that reach to the exact manifest and target that selected it.
+public data SourceProviderInput [copy] {
+    case Program(demand: SourceProviderDemand);
+    case Deployment(publication: PublishedTargetProviders);
+    case ReachFailed;
 }
 
-public machine artifact_identity_eq(
-    left: ArtifactIdentity,
-    right: ArtifactIdentity
-) -> bool8 {
-    left.w0 == right.w0 && left.w1 == right.w1 && left.w2 == right.w2 && left.w3 == right.w3
+public data ReceivedSourceDemand [copy] {
+    case ReachFailed;
+    case Rejected(status: u32);
+    case Received(demand: SourceProviderDemand, package_count: u64);
+}
+
+public machine receive_source_demand(
+    source: SourceProviderInput,
+    manifest: ArtifactIdentity,
+    profile: u32,
+    providers: @[SelectedProviderChoice],
+    packages: @mutable [u32]
+) -> ReceivedSourceDemand {
+    match source {
+        SourceProviderInput::ReachFailed -> ReceivedSourceDemand::ReachFailed,
+        SourceProviderInput::Program { demand } -> project(demand, providers, packages),
+        SourceProviderInput::Deployment { publication } -> {
+            let received: |pubp|::ReceiveDemandOutcome = |pubp|::receive_target_provider_demand(publication, manifest, profile);
+            match received.status == |pubp|::PUB_OK {
+                false -> ReceivedSourceDemand::Rejected { status: received.status },
+                true -> project(received.demand, providers, packages)
+            }
+        }
+    }
+
+    machine project(
+        demand: SourceProviderDemand,
+        providers: @[SelectedProviderChoice],
+        packages: @mutable [u32]
+    ) -> ReceivedSourceDemand {
+        let owners: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(demand, providers, packages);
+        match owners.status == |pubp|::PUB_OK {
+            false -> ReceivedSourceDemand::Rejected { status: owners.status },
+            true -> ReceivedSourceDemand::Received { demand: demand, package_count: owners.count }
+        }
+    }
 }
 
 public data ArtifactPublicationHeader [copy] {
-    manifest_identity: ArtifactIdentity;
-    semantic_identity: ArtifactIdentity;
+    manifest_identity: |pubp|::ArtifactIdentity;
+    semantic_identity: |pubp|::ArtifactIdentity;
     has_publication_metadata: bool8;
     has_bound_applications: bool8;
 }
 
 public data ProviderInstallationHandle [copy] {
-    artifact: ArtifactIdentity;
+    artifact: |pubp|::ArtifactIdentity;
     profile: u32;
     bindings_start: u64;
     bindings_len: u64;
     has_package_permissions: bool8;
     semantic_bindings_start: u64;
     semantic_bindings_len: u64;
-}
-
-public data SourceProviderDemand [copy] {
-    kind: u8;
-    roots_start: u64;
-    roots_len: u64;
-    logical_digest: u64;
-    bodies_start: u64;
-    bodies_len: u64;
-    labels_start: u64;
-    labels_len: u64;
-    bindings_start: u64;
-    bindings_len: u64;
-    has_review: bool8;
-    review_digest: u64;
 }
 
 /// An issuer hands over a complete request. Taking its facts consumes the
@@ -153,13 +180,13 @@ public data BoundaryLabel [copy] {
 }
 
 public machine zero_artifact_identity(
-) -> ArtifactIdentity {
-    ArtifactIdentity { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64 }
+) -> |pubp|::ArtifactIdentity {
+    |pubp|::ArtifactIdentity { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64 }
 }
 
 public machine empty_artifact_header(
 ) -> ArtifactPublicationHeader {
-    let z: ArtifactIdentity = zero_artifact_identity();
+    let z: |pubp|::ArtifactIdentity = zero_artifact_identity();
     ArtifactPublicationHeader {
         manifest_identity: z,
         semantic_identity: z,
@@ -184,7 +211,7 @@ public machine empty_installation(
 public machine empty_demand_inputs(
 ) -> ProviderDemandInputs {
     ProviderDemandInputs {
-        kind: DEMAND_KIND_UNSCOPED,
+        kind: |pubp|::DEMAND_UNSCOPED,
         artifact: empty_artifact_header(),
         profile: 0u32,
         roots_start: 0u64,
@@ -228,15 +255,15 @@ public machine from_publication(
     artifact: ArtifactPublicationHeader,
     has_profile: bool8,
     profile: u32,
-    demand: SourceProviderDemand,
+    demand: |pubp|::SourceProviderDemand,
     has_package_permissions: bool8,
     semantic_bindings_start: u64,
     semantic_bindings_len: u64
 ) -> IssuedDemandOutcome {
-    transition (!has_profile && demand.kind == DEMAND_KIND_UNSCOPED) {
+    transition (!has_profile && demand.kind == |pubp|::DEMAND_UNSCOPED) {
         true -> {
             let inputs: ProviderDemandInputs = ProviderDemandInputs {
-                kind: DEMAND_KIND_UNSCOPED,
+                kind: |pubp|::DEMAND_UNSCOPED,
                 artifact: artifact,
                 profile: 0u32,
                 roots_start: demand.roots_start,
@@ -259,7 +286,7 @@ public machine from_publication(
             }
         },
         false -> {
-            transition (has_profile && demand.kind == DEMAND_KIND_TARGET) {
+            transition (has_profile && demand.kind == |pubp|::DEMAND_TARGET) {
                 false -> fail_outcome(DEMAND_ERR_DIFFERENT_DEPLOYMENT_SCOPE),
                 true -> {
                     transition (!artifact.has_publication_metadata) {
@@ -275,12 +302,12 @@ public machine from_publication(
                                 semantic_bindings_len: semantic_bindings_len
                             };
                             let inputs: ProviderDemandInputs = ProviderDemandInputs {
-                                kind: DEMAND_KIND_TARGET,
+                                kind: |pubp|::DEMAND_TARGET,
                                 artifact: artifact,
                                 profile: profile,
                                 roots_start: 0u64,
                                 roots_len: 0u64,
-                                logical_digest: demand.logical_digest,
+                                logical_digest: demand.closed_digest,
                                 has_bound_applications: artifact.has_bound_applications,
                                 bodies_start: demand.bodies_start,
                                 bodies_len: demand.bodies_len,
@@ -311,7 +338,7 @@ machine check_installation_attach(
     artifact: ArtifactPublicationHeader,
     profile: u32
 ) -> u32 {
-    let same_artifact: bool8 = artifact_identity_eq(installation.artifact, artifact.manifest_identity);
+    let same_artifact: bool8 = |pubp|::artifact_identity_eq(installation.artifact, artifact.manifest_identity);
     transition (!same_artifact) {
         true -> DEMAND_ERR_DIFFERENT_ARTIFACT,
         false -> {
@@ -779,7 +806,7 @@ machine finish_saved_roots(
                 true -> fail_outcome(collected.status),
                 false -> {
                     let inputs: ProviderDemandInputs = ProviderDemandInputs {
-                        kind: DEMAND_KIND_TARGET,
+                        kind: |pubp|::DEMAND_TARGET,
                         artifact: artifact,
                         profile: profile,
                         roots_start: roots_start,
