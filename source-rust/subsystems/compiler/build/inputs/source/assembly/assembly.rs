@@ -50,6 +50,8 @@ use toolchain::{append_build_prelude, seed_core_vocabulary};
 /// captured library here. A package supplied by the caller can never seed it.
 #[derive(Default)]
 pub struct ProjectCore {
+    /// One installed frontend per walk. Never retains a script or its evaluation.
+    pub build_frontend: source_compiler::SourceFrontends,
     /// Only files in a successfully judged implicit catalog, never a Build result.
     pub build_catalog: Arc<std::sync::OnceLock<Vec<source_admission::SourceFile>>>,
     /// Only the project walk holds a strong reference. Products may outlive

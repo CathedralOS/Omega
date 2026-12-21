@@ -14,12 +14,12 @@ public data ElfInterpreterSelection<'storage> {
 // reference, never an executed call. `disabled` defaults to false, so a
 // zero-initialized Build never silently disables its registered groups.
 public data BuildTests {
-    disabled: bool;
+    disabled: bool8;
 }
 // Each registration lends its own configuration until its Build returns.
 public data TestGroup = @mutable TestGroupSettings;
 public data TestGroupSettings {
-    disabled: bool;
+    disabled: bool8;
     inputs: TestInvocationInputs;
 }
 public data TestEngine [copy] {
@@ -37,7 +37,7 @@ public data TestOutput {
 }
 public data TestInvocationInputs {
     // Each engine and each test starts with its own empty filesystem.
-    private_filesystem: bool;
+    private_filesystem: bool8;
 }
 // What makes `BuildPlan` a value only the toolchain issues. The seal holds no
 // settings; it is here for its type. `BuildSeal` is not `[copy]`, and

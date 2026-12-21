@@ -7,7 +7,7 @@ use source_admission::SourceFile;
 use source_text::SourceId;
 use syntax_trees::SyntaxTrees;
 
-fn needs_float_operations(syntax: &SyntaxTrees) -> bool {
+pub(super) fn needs_float_operations(syntax: &SyntaxTrees) -> bool {
     syntax
         .type_references
         .iter_type_references()

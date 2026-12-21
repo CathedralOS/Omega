@@ -208,7 +208,9 @@ impl SourcePreparation {
 }
 
 #[derive(Clone, Default)]
-pub struct SourceFrontends;
+pub struct SourceFrontends {
+    pub(super) build: Arc<std::sync::OnceLock<Option<super::compile_build::BuildPrelude>>>,
+}
 
 impl SourceFrontends {
     pub fn clear(&self) {}

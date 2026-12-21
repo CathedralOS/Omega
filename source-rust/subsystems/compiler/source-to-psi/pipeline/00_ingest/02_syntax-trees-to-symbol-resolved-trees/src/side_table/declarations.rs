@@ -42,11 +42,22 @@ pub(crate) fn index_file_aliases(
     sources: Option<&SourceMap>,
     top_level_bindings: &[SourceScopedTopLevelBinding],
 ) {
+    index_scoped_aliases(ast, sink, symbols, sources, top_level_bindings, |_| true);
+}
+
+pub(super) fn index_scoped_aliases(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    sources: Option<&SourceMap>,
+    top_level_bindings: &[SourceScopedTopLevelBinding],
+    include: impl Fn(SourceId) -> bool,
+) {
     // Ensure every source present in `SourceMap` or root items has a module scope.
     let mut all_source_ids: Vec<SourceId> =
         Vec::with_capacity(sources.map_or(0, |map| map.len()) + 4);
     if let Some(source_map) = sources {
-        for file in source_map.files() {
+        for file in source_map.files().filter(|file| include(file.source_id)) {
             all_source_ids.push(file.source_id);
         }
     }
@@ -72,7 +83,7 @@ pub(crate) fn index_file_aliases(
         const PROOF_FOUNDATION_DECLARATIONS: &[&str] =
             &["Level", "Type", "Strict", "Squash", "Box", "Identity"];
         let prelude_root = source_admission::source_identity::BUILD_PRELUDE_ROOT;
-        for file in source_map.files() {
+        for file in source_map.files().filter(|file| include(file.source_id)) {
             if file.dependency_scope == source_provenance::DependencyScope::Build {
                 symbols.mark_build_scope_source(file.source_id);
                 sink.side_table.build_sources.push(file.source_id);
@@ -322,7 +333,7 @@ pub(crate) fn index_file_aliases(
         // Record same-package product module scopes visible to user `DependencyScope::Build`
         // sources (e.g. `build.omg` referencing `InitSlot` / `plugin_init` declared in sibling
         // `main.omg` under the same `package_root` and `package_identity`).
-        for build_file in source_map.files() {
+        for build_file in source_map.files().filter(|file| include(file.source_id)) {
             if build_file.dependency_scope != source_provenance::DependencyScope::Build
                 || build_file.origin == source_admission::SourceOrigin::Toolchain
             {

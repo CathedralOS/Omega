@@ -52,6 +52,8 @@ use syntax_trees::visit::{visit_expression_tree, visit_machine_expressions};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
+mod build_prelude;
+pub use build_prelude::prepare_appended_build_entry;
 mod const_eval;
 mod const_ops;
 mod declaration_index;

@@ -820,6 +820,111 @@ fn implicit_catalog_reuse_preserves_build_judgment_and_requires_identical_source
 }
 
 #[test]
+fn build_prelude_keeps_entry_identity_and_refuses_bad_suffixes() {
+    let directory =
+        platform_custody::temporary_directory::TemporaryDirectory::create("build-prelude", false)
+            .unwrap();
+    let mut catalogue = source_compiler::CompilationSources::default();
+    let mut project = super::ProjectCore::default();
+    let frontend = project.build_frontend.clone();
+    let mut stages = Vec::new();
+    for (package, value) in [
+        ("first", "\"first\""),
+        ("second", "\"second\""),
+        ("bad", "false"),
+    ] {
+        let path = directory.path().join(package);
+        std::fs::create_dir(&path).unwrap();
+        let entry = path.join("build.omg");
+        let (import, call) = if package == "second" {
+            (
+                "use {omega}/build/dependency.omg;",
+                r#"_ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "first" }));"#,
+            )
+        } else {
+            ("", "")
+        };
+        std::fs::write(&entry, format!("{import}\nmachine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: {value} }}; {call} }}")).unwrap();
+        let mut timings = CompileTimings::default();
+        let checkpoint = ImmutableSourceParseCheckpoint::prepare_in_project(
+            super::CapturedBuildEntry::Initial(&entry),
+            None,
+            None,
+            &mut project,
+            &mut timings,
+            &mut catalogue,
+        )
+        .unwrap();
+        let (_, assembled) = checkpoint
+            .assemble(None, &Default::default(), &mut timings, &mut catalogue)
+            .unwrap();
+        stages.push(assembled.build_stage_source().unwrap());
+    }
+    let mut timings = CompileTimings::default();
+    let providers = Default::default();
+    let publish = |interval: source_compiler::SideTableBuildInterval| {
+        interval
+            .judge_and_publish(
+                source_compiler::BuildEntry::Selected,
+                terminal_codec::TerminalPublication::Invocation,
+                &mut CompileTimings::default(),
+            )
+            .unwrap()
+    };
+    let catalog = stages[0].implicit_build_catalog().unwrap();
+    publish(
+        stages[0]
+            .clone()
+            .prepare_side_table(&providers, &mut timings)
+            .unwrap(),
+    );
+    for stage in &mut stages {
+        stage.reuse_build_catalog(&catalog);
+    }
+    assert_ne!(stages[0].entry.source_id, stages[1].entry.source_id);
+    for (index, stage) in stages[..2].iter().enumerate() {
+        let reference = publish(
+            stage
+                .clone()
+                .prepare_side_table(&providers, &mut timings)
+                .unwrap(),
+        );
+        let mut measured = CompileTimings::enabled();
+        let interval = stage
+            .clone()
+            .prepare_in_project(&frontend, &providers, &mut measured)
+            .unwrap();
+        assert!(Arc::ptr_eq(interval.source_map(), &stage.parsed.files));
+        let actual = publish(interval);
+        assert_eq!(actual.invocation.entry_span, stage.entry);
+        assert_eq!(actual.stats.lowered_psi, reference.stats.lowered_psi);
+        assert_eq!(actual.stats.typed, reference.stats.typed);
+        if index == 1 {
+            let resolution = measured
+                .phases()
+                .iter()
+                .find(|phase| phase.input_kind == Some("syntax_nodes"))
+                .unwrap();
+            assert!(
+                resolution.input_units.unwrap() < reference.stats.syntax.total_node_count,
+                "{measured:?}"
+            );
+        }
+    }
+    let bad = stages.pop().unwrap();
+    let reference = bad
+        .clone()
+        .prepare_side_table(&providers, &mut timings)
+        .err()
+        .unwrap();
+    let actual = bad
+        .prepare_in_project(&frontend, &providers, &mut timings)
+        .err()
+        .unwrap();
+    assert_eq!(actual, reference);
+}
+
+#[test]
 fn explicit_float_types_literals_and_imports_keep_the_full_catalog() {
     let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "build-float-demand",

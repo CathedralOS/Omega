@@ -80,13 +80,13 @@ public machine build_exclusion_physical_code(authority: PhysicalAuthorityClass) 
 }
 // This conversion is ordinary checked source, preserving the exact enum's
 // meaning without teaching a host adapter to infer a case from storage bits.
-public machine build_selection_independent(mode: CompositionMode) -> bool {
+public machine build_selection_independent(mode: CompositionMode) -> bool8 {
     transition mode {
         CompositionMode::Fused -> fused(),
         CompositionMode::Independent -> independent(),
     }
-    machine fused() -> bool { false }
-    machine independent() -> bool { true }
+    machine fused() -> bool8 { false }
+    machine independent() -> bool8 { true }
 }
 // A restricted, non-callable product-provider description (the
 // `ProductProviderRef` of wiki/spec/build/scoped_execution.md). Authored
