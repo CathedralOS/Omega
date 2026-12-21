@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, ScalarType};
 use target::NormalizedForeignLocator;
 use terminal_interpreter::{
     TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectRejection, TerminalEffectResult,
@@ -87,6 +87,7 @@ pub(super) fn word_loan_valid(
 pub(super) fn write_word(
     effect: &TerminalEffect,
     buffers: &mut [TerminalBoundaryStorageBuffer],
+    boundary: BoundaryMachineId,
     signature: &TerminalImportSignature,
     clock: &Arc<Mutex<TerminalClockEnvironment>>,
     word: WindowsWord,
@@ -105,7 +106,9 @@ pub(super) fn write_word(
             if buffer.value().scalar_type() == carrier => {}
         _ => return Err(invalid()),
     }
-    if !call.arguments.is_empty()
+    if *call.boundary != boundary
+        || *call.result != signature.result
+        || !call.arguments.is_empty()
         || call.structural_arguments.len() != 1
         || call.structural_arguments[0].structural_type != formal.structural_type
         || !matches!(call.byte_sequence_arguments, [None])

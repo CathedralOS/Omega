@@ -185,6 +185,7 @@ enum ClockOperation {
 
 pub(super) struct ClockImport {
     signature: TerminalImportSignature,
+    boundary: semantic_vocabulary::BoundaryMachineId,
     namespace: ClockNamespace,
     operation: ClockOperation,
     clock: Arc<Mutex<TerminalClockEnvironment>>,
@@ -256,6 +257,7 @@ impl ClockImport {
         }
         Ok(Some(Self {
             signature,
+            boundary: declaration.id,
             namespace,
             operation,
             clock,
@@ -378,6 +380,7 @@ impl TerminalEffectHandler for ClockImport {
             ClockOperation::ReadTimespec(layout) => timespec::read(
                 effect,
                 storage_buffers,
+                self.boundary,
                 &self.signature,
                 layout,
                 &self.clock,
@@ -386,14 +389,20 @@ impl TerminalEffectHandler for ClockImport {
             ClockOperation::Nanosleep(layout) => timespec::sleep(
                 effect,
                 storage_buffers,
+                self.boundary,
                 &self.signature,
                 layout,
                 &self.clock,
                 self.namespace,
             ),
-            ClockOperation::WindowsWord(word) => {
-                windows::write_word(effect, storage_buffers, &self.signature, &self.clock, *word)
-            }
+            ClockOperation::WindowsWord(word) => windows::write_word(
+                effect,
+                storage_buffers,
+                self.boundary,
+                &self.signature,
+                &self.clock,
+                *word,
+            ),
             _ if storage_buffers.is_empty() => self.handle_effect_result(effect),
             ClockOperation::Read | ClockOperation::Poll | ClockOperation::WindowsSleep => Err(
                 TerminalEffectRejection::new("scalar clock imports do not accept borrowed storage"),
@@ -409,7 +418,10 @@ impl TerminalEffectHandler for ClockImport {
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid = super::refusal("clock operands differ from the installed contract");
         let call = super::call_operands(effect, invalid)?;
-        if !call.structural_arguments.is_empty()
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
+            || !call.structural_arguments.is_empty()
+            || !call.byte_sequence_arguments.is_empty()
             || call.arguments.len() != self.signature.scalar_parameters.len()
             || !call.arguments.iter().zip(&self.signature.scalar_parameters).all(|(value, expected)| {
                 value.scalar_type() == *expected && matches!(value,
@@ -458,7 +470,7 @@ impl TerminalEffectHandler for ClockImport {
             ClockOperation::Poll => {
                 let [
                     TerminalScalarValue::Integer {
-                        value: IntegerValue::Unsigned(_),
+                        value: IntegerValue::Unsigned(descriptors),
                         ..
                     },
                     TerminalScalarValue::Integer {
@@ -473,6 +485,11 @@ impl TerminalEffectHandler for ClockImport {
                 else {
                     return Err(invalid());
                 };
+                if *descriptors != 0 {
+                    return Err(TerminalEffectRejection::new(
+                        "poll does not admit a non-null descriptor array pointer",
+                    ));
+                }
                 wait_timer(
                     &self.clock,
                     &self.signature,
@@ -608,6 +625,7 @@ mod tests {
         let unsigned = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         let make = |namespace, operation| ClockImport {
             signature: signature(unsigned),
+            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
             namespace,
             operation,
             clock: Arc::new(Mutex::new(TerminalClockEnvironment::Snapshot(
@@ -701,5 +719,95 @@ mod tests {
             let busy = wait_timer(&clock, &sig, windows::sleep_nanoseconds(1).unwrap());
             assert!(busy.is_err());
         }
+    }
+
+    #[test]
+    fn poll_rejects_non_null_descriptor_pointer_and_mismatched_boundary() {
+        use semantic_vocabulary::{BlockId, BoundaryMachineId, OperationId};
+        use terminal_interpreter::TerminalEffectWait;
+        use terminal_psi::{SemanticFingerprint, TerminalModule, TerminalPsiIdentity};
+
+        let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let i32_t = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let boundary = BoundaryMachineId::new(1).unwrap();
+        let other_boundary = BoundaryMachineId::new(2).unwrap();
+        let result = BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into());
+        let mut adapter = ClockImport {
+            signature: TerminalImportSignature {
+                completion: BoundaryCompletion::NormalReturn,
+                scalar_parameters: vec![
+                    ScalarType::Integer(u64_t),
+                    ScalarType::Integer(u64_t),
+                    ScalarType::Integer(i32_t),
+                ],
+                structural_parameters: Vec::new(),
+                result: result.clone(),
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+                normal_qualifications: Vec::new(),
+            },
+            boundary,
+            namespace: ClockNamespace::Linux,
+            operation: ClockOperation::Poll,
+            clock: Arc::new(Mutex::new(TerminalClockEnvironment::Snapshot(
+                TerminalClockSnapshot {
+                    monotonic_nanoseconds: 0,
+                    unix_nanoseconds: 0,
+                },
+            ))),
+        };
+        let make_effect =
+            |target_boundary: BoundaryMachineId, descriptors: u128| TerminalEffect::BoundaryCall {
+                float_evaluation:
+                    terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+                site: TerminalEffectWait {
+                    program: terminal_codec::TerminalExecutionIdentity::portable(
+                        TerminalPsiIdentity {
+                            vocabulary_marker: TerminalModule::for_entry(
+                                MachineId::new(1).unwrap(),
+                            )
+                            .vocabulary_marker,
+                            program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
+                        },
+                    ),
+                    machine: MachineId::new(1).unwrap(),
+                    block: BlockId::new(1).unwrap(),
+                    operation: OperationId::new(1).unwrap(),
+                    boundary: target_boundary,
+                },
+                arguments: vec![
+                    TerminalScalarValue::Integer {
+                        scalar_type: u64_t,
+                        value: IntegerValue::Unsigned(descriptors),
+                    },
+                    TerminalScalarValue::Integer {
+                        scalar_type: u64_t,
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    TerminalScalarValue::Integer {
+                        scalar_type: i32_t,
+                        value: IntegerValue::Signed(5),
+                    },
+                ],
+                structural_arguments: Vec::new(),
+                byte_sequence_arguments: Vec::new(),
+                completion_receipts: Vec::new(),
+                result: result.clone(),
+            };
+        assert!(
+            adapter
+                .handle_effect_result(&make_effect(boundary, 0))
+                .is_ok()
+        );
+        assert!(
+            adapter
+                .handle_effect_result(&make_effect(boundary, 16))
+                .is_err()
+        );
+        assert!(
+            adapter
+                .handle_effect_result(&make_effect(other_boundary, 0))
+                .is_err()
+        );
     }
 }

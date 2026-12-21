@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use runtime_abi::NativeBorrowedStorageLayout;
-use semantic_vocabulary::IntegerValue;
+use semantic_vocabulary::{BoundaryMachineId, IntegerValue};
 use terminal_interpreter::{
     TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectRejection, TerminalEffectResult,
     TerminalImportSignature, TerminalScalarValue,
@@ -55,6 +55,7 @@ pub(super) fn admit(
 pub(super) fn read(
     effect: &TerminalEffect,
     buffers: &mut [TerminalBoundaryStorageBuffer],
+    boundary: BoundaryMachineId,
     signature: &TerminalImportSignature,
     layout: &NativeBorrowedStorageLayout,
     clock: &Arc<Mutex<TerminalClockEnvironment>>,
@@ -64,7 +65,9 @@ pub(super) fn read(
         super::super::refusal("clock timespec operands differ from the installed contract");
     let call = super::super::call_operands(effect, invalid)?;
     let selector = super::selector(call.arguments, signature)?;
-    if call.structural_arguments.len() != 1
+    if *call.boundary != boundary
+        || *call.result != signature.result
+        || call.structural_arguments.len() != 1
         || call.structural_arguments[0].structural_type != layout.structural_type
         || !matches!(call.byte_sequence_arguments, [None])
     {
@@ -102,6 +105,7 @@ pub(super) fn read(
 pub(super) fn sleep(
     effect: &TerminalEffect,
     buffers: &[TerminalBoundaryStorageBuffer],
+    boundary: BoundaryMachineId,
     signature: &TerminalImportSignature,
     layout: &NativeBorrowedStorageLayout,
     clock: &Arc<Mutex<TerminalClockEnvironment>>,
@@ -118,14 +122,21 @@ pub(super) fn sleep(
     else {
         return Err(invalid());
     };
-    if signature.scalar_parameters.as_slice()
-        != [semantic_vocabulary::ScalarType::Integer(*scalar_type)]
+    if *call.boundary != boundary
+        || *call.result != signature.result
+        || signature.scalar_parameters.as_slice()
+            != [semantic_vocabulary::ScalarType::Integer(*scalar_type)]
         || !scalar_type.admits(IntegerValue::Unsigned(*remainder))
         || call.structural_arguments.len() != 1
         || call.structural_arguments[0].structural_type != layout.structural_type
         || !matches!(call.byte_sequence_arguments, [None])
     {
         return Err(invalid());
+    }
+    if *remainder != 0 {
+        return Err(TerminalEffectRejection::new(
+            "nanosleep does not admit a non-null remainder pointer",
+        ));
     }
     let parameter = signature
         .structural_parameters
@@ -177,4 +188,87 @@ pub(super) fn sleep(
             TerminalEffectRejection::new("nanosleep duration exceeds modeled nanoseconds")
         })?;
     super::wait(clock, signature, duration)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TerminalClockSnapshot;
+    use semantic_vocabulary::{
+        BlockId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType, StructuralTypeId,
+    };
+    use terminal_interpreter::{
+        TerminalEffectWait, TerminalImportStructuralParameter, TerminalStructuralValue,
+    };
+    use terminal_psi::{
+        BoundaryCompletion, BoundaryMachineResult, SemanticFingerprint, TerminalModule,
+        TerminalPsiIdentity,
+    };
+
+    #[test]
+    fn nanosleep_rejects_non_null_remainder_pointer() {
+        let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let i32_t = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let boundary = BoundaryMachineId::new(1).unwrap();
+        let req_ty = StructuralTypeId::new(1).unwrap();
+        let result = BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into());
+        let signature = TerminalImportSignature {
+            completion: BoundaryCompletion::NormalReturn,
+            scalar_parameters: vec![ScalarType::Integer(u64_t)],
+            structural_parameters: vec![TerminalImportStructuralParameter {
+                structural_type: req_ty,
+                access: StructuralAccess::SharedBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+            }],
+            result: result.clone(),
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            normal_qualifications: Vec::new(),
+        };
+        let layout = NativeBorrowedStorageLayout::new(req_ty, 16, 8, [], [], []);
+        let clock = Arc::new(Mutex::new(TerminalClockEnvironment::Snapshot(
+            TerminalClockSnapshot {
+                monotonic_nanoseconds: 0,
+                unix_nanoseconds: 0,
+            },
+        )));
+        let effect = TerminalEffect::BoundaryCall {
+            float_evaluation: terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+            site: TerminalEffectWait {
+                program: terminal_codec::TerminalExecutionIdentity::portable(TerminalPsiIdentity {
+                    vocabulary_marker: TerminalModule::for_entry(MachineId::new(1).unwrap())
+                        .vocabulary_marker,
+                    program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
+                }),
+                machine: MachineId::new(1).unwrap(),
+                block: BlockId::new(1).unwrap(),
+                operation: OperationId::new(1).unwrap(),
+                boundary,
+            },
+            arguments: vec![TerminalScalarValue::Integer {
+                scalar_type: u64_t,
+                value: IntegerValue::Unsigned(0x1000),
+            }],
+            structural_arguments: vec![TerminalStructuralValue::minted(1, req_ty, Vec::new())],
+            byte_sequence_arguments: vec![None],
+            completion_receipts: Vec::new(),
+            result,
+        };
+        let error = sleep(
+            &effect,
+            &[],
+            boundary,
+            &signature,
+            &layout,
+            &clock,
+            ClockNamespace::Linux,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:?}").contains("non-null remainder pointer"),
+            "unexpected rejection: {error:?}"
+        );
+    }
 }
