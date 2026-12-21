@@ -1,3 +1,4 @@
+use {compiler_foundation}/numerics/arithmetic.omg as domain;
 use context.omg as ctx;
 use expressions.omg as ep;
 use operators/operators.omg;
@@ -763,9 +764,47 @@ machine test_operator_lookahead_keeps_delimiters_and_only_joins_adjacent_angles(
     check(comparison.infix.operator in |values|::BinaryOperator::Greater && comparison.rest.pos == 4);
     let shift: |operators|::Operator = |operators|::next_operator(@stream, comparison.rest);
     check(shift.infix.operator in |values|::BinaryOperator::ShiftRight && shift.rest.pos == 8);
+    check(shift.infix.policy == |domain|::ARITH_WRAPPING);
     check(shift.span.source_id == 7 && shift.span.span.start == 4 && shift.span.span.end == 6 && shift.spelling_end == 7);
     mutable bounded: |input|::ParserCursor = comparison.rest;
+    // End this cursor just before the suffix in the backing stream.
+    bounded.end = 6;
+    let exact: |operators|::Operator = |operators|::next_operator(@stream, bounded);
+    check(exact.infix.operator in |values|::BinaryOperator::ShiftRight && exact.infix.policy == |domain|::ARITH_EXACT);
+    check(exact.span.span.end == 6 && exact.spelling_end == 6 && exact.rest.pos == 6);
     bounded.end = 5;
     let closing: |operators|::Operator = |operators|::next_operator(@stream, bounded);
     check(closing.infix.operator in |values|::BinaryOperator::Greater && closing.rest.pos == 5);
+}
+
+machine test_right_shift_policy_requires_touching_tokens()
+    satisfies ExpressionListTests::run
+    crashes? Trap {
+    mutable stream: |tokens|::CompactTokenStream;
+    let greater: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
+    let exclamation: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION;
+    // >>/**/! >>! >>|
+    |tokens|::stream_init(@mutable stream, 15);
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 0));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 1));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_COMMENT_BLOCK, 2));
+    check(|tokens|::stream_push_raw(@mutable stream, exclamation, 6));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 7));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 8));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 9));
+    check(|tokens|::stream_push_raw(@mutable stream, exclamation, 10));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 11));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 12));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 13));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE, 14));
+    |tokens|::stream_finish(@mutable stream);
+
+    let exact: |operators|::Operator = |operators|::next_operator(@stream, |input|::cursor_new(@stream, 7));
+    check(exact.infix.policy == |domain|::ARITH_EXACT && exact.spelling_end == 2);
+    check(|input|::cursor_code(@stream, exact.rest) == exclamation);
+    let trapping: |operators|::Operator = |operators|::next_operator(@stream, |input|::cursor_advance(@stream, exact.rest));
+    check(trapping.infix.policy == |domain|::ARITH_TRAPPING && trapping.span.span.end == 10 && trapping.spelling_end == 11);
+    let saturating: |operators|::Operator = |operators|::next_operator(@stream, trapping.rest);
+    check(saturating.infix.policy == |domain|::ARITH_SATURATING && saturating.span.span.end == 14 && saturating.spelling_end == 15);
+    check(saturating.rest.pos == stream.token_len);
 }

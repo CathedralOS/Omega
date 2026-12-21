@@ -151,75 +151,70 @@ public machine ends_static_argument(
     (infix.precedence > 0 && infix.precedence < BITWISE_OR) || infix.operator in |values|::BinaryOperator::ShiftRight
 }
 
-// The lexer leaves adjacent closing angle brackets separate. Only two
-// touching greater-than tokens form a right shift. Its policy suffix is
-// consumed separately and lies outside the operator's diagnostic span.
+// Delimiters stop the chain. A right shift consumes two adjacent angles
+// and possibly a policy suffix. Skip trivia once, after the whole spelling.
 public machine next_operator(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> Operator {
-    // Delimiters end the chain. Leave their spans and trailing trivia to
-    // the parser that consumes them.
-    let code: u8 = |input|::cursor_code(stream, cursor);
+    let kinds: @[u8] = |input|::compact_kinds(stream, cursor);
+    let code: u8 = match kinds.length > 0 {
+        true -> kinds[0],
+        false -> |tokens|::TAG_INVALID
+    };
     let candidate: Infix = infix_for_code(code);
     transition candidate.precedence == 0 {
         true -> Operator { rest: cursor, .. },
         false -> {
             let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                 source_id: cursor.source_id as u64,
                 span: |rel|::SyntaxSpan { start: first.start as u64, end: first.end as u64 }
             };
-            let single: Operator = Operator {
-                infix: candidate,
-                span: span,
-                spelling_end: first.end as u64,
-                rest: after
-            };
             let greater: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
-            transition code == greater && |input|::cursor_code(stream, after) == greater {
-                false -> single,
-                true -> {
-                    let second: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
-                    transition first.end == second.start {
-                        false -> single,
-                        true -> right_shift(stream, span, second.end, |input|::cursor_advance(stream, after))
+            transition code == greater && kinds.length >= 2 && kinds[1] == greater && cursor.pos < |tokens|::COMPACT_MAX_TOKENS {
+                true -> take_right_shift(stream, cursor, span, kinds),
+                false -> Operator {
+                        infix: candidate,
+                        span: span,
+                        spelling_end: first.end as u64,
+                        rest: |input|::cursor_advance(stream, cursor)
                     }
-                }
             }
         }
     }
 }
 
-machine right_shift(
+// The policy suffix belongs to the spelling. Only the two angles
+// contribute to the diagnostic span.
+machine take_right_shift(
     stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
     first: |rel|::SyntaxSourceSpan,
-    end: u32,
-    tail: |input|::ParserCursor
-) -> Operator {
-    let suffix: |tokens|::TokenSpan = |tokens|::stream_span(stream, tail.pos);
-    let code: u8 = |input|::cursor_code(stream, tail);
+    kinds: @[u8]
+) -> Operator
+    requires cursor.pos < |tokens|::COMPACT_MAX_TOKENS {
     let policy: u8 = match {
-        suffix.start != end -> |domain|::ARITH_EXACT,
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> |domain|::ARITH_WRAPPING,
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE -> |domain|::ARITH_SATURATING,
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION -> |domain|::ARITH_TRAPPING,
+        kinds.length < 3 -> |domain|::ARITH_EXACT,
+        kinds[2] == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> |domain|::ARITH_WRAPPING,
+        kinds[2] == |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE -> |domain|::ARITH_SATURATING,
+        kinds[2] == |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION -> |domain|::ARITH_TRAPPING,
         _ -> |domain|::ARITH_EXACT
     };
-    let rest: |input|::ParserCursor = match policy == |domain|::ARITH_EXACT {
-        true -> tail,
-        false -> |input|::cursor_advance(stream, tail)
+    mutable span: |rel|::SyntaxSourceSpan = first;
+    span.span.end = |tokens|::stream_span(stream, cursor.pos + 1).end as u64;
+    mutable last: |input|::ParserCursor = cursor;
+    last.pos = match policy == |domain|::ARITH_EXACT {
+        true -> cursor.pos + 1,
+        false -> cursor.pos + 2
     };
-    mutable location: |rel|::SyntaxSourceSpan = first;
-    location.span.end = end as u64;
     Operator {
         infix: infix(|values|::BinaryOperator::ShiftRight, SHIFT, policy),
-        span: location,
+        span: span,
         spelling_end: match policy == |domain|::ARITH_EXACT {
-            true -> end as u64,
-            false -> suffix.end as u64
+            true -> span.span.end,
+            false -> |tokens|::stream_span(stream, last.pos).end as u64
         },
-        rest: rest
+        rest: |input|::cursor_advance(stream, last)
     }
 }

@@ -26,7 +26,7 @@ use crate::expressions::membership::extend_membership;
 use crate::expressions::operators::{
     EQUALITY_PRECEDENCE, SHIFT_PRECEDENCE, UnaryPrefix, apply_unary_prefix,
     insert_binary_expression, lookup_arithmetic_operator, lookup_logical_operator,
-    punctuation_label, take_right_shift_policy, take_unary_prefix,
+    punctuation_label, take_right_shift, take_unary_prefix,
 };
 use crate::expressions::postfix::{
     StaticCallArguments, build_call_expression_handle, finish_argument_lanes, parse_cast_suffix,
@@ -759,11 +759,10 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         // The lexer has no `>>` token. Two `>` that touch are a right shift
         // wherever an arithmetic operator may follow an operand.
         let right_shift = match kind {
-            ChainKind::Arithmetic => input.take_right_shift(),
+            ChainKind::Arithmetic => take_right_shift(input),
             ChainKind::Logical | ChainKind::StaticArgument => None,
         };
-        let next_operator = if let Some((right_shift_span, rest)) = right_shift {
-            let (policy, rest) = take_right_shift_policy(right_shift_span, rest)?;
+        let next_operator = if let Some((right_shift_span, policy, rest)) = right_shift {
             Some((
                 BinaryOperator::ShiftRight,
                 SHIFT_PRECEDENCE,

@@ -132,7 +132,7 @@
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/member_identities/member_types.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/package_selections.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/contracts/effects.rs
-2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/operators.rs
+1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/operators.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/postfix.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table/expressions.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/body/outcome.rs
