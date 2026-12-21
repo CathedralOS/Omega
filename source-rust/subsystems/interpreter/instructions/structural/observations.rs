@@ -222,10 +222,13 @@ impl TerminalExecution<'_> {
         let ScalarType::Integer(result_int_type) = result.scalar_type else {
             return Err(malformed());
         };
-        if result_int_type.sign() != IntegerSign::Unsigned || result_int_type.is_address() {
+        if result.qualifications != Default::default()
+            || result_int_type.sign() != IntegerSign::Unsigned
+            || result_int_type.is_address()
+        {
             return Err(malformed());
         }
-        let width: u64 = match result_int_type.bits() {
+        let width = match result_int_type.bits() {
             Some(8) => 1,
             Some(32) => 4,
             Some(64) => 8,
@@ -248,22 +251,12 @@ impl TerminalExecution<'_> {
         };
         let byte_index = count(index)?;
         let byte_length = count(length)?;
-        if byte_index
-            .checked_add(width)
-            .is_none_or(|end| end > byte_length)
-        {
-            return Err(malformed());
-        }
-        let mut assembled = 0u128;
-        for offset in 0..width {
-            let byte = self.byte_sequence_read(source, byte_index + offset, byte_length)?;
-            assembled |= u128::from(byte) << (offset * 8);
-        }
+        let assembled = self.byte_sequence_read(source, byte_index, byte_length, width)?;
         self.values.insert(
             result.id,
             TerminalScalarValue::Integer {
                 scalar_type: result_int_type,
-                value: IntegerValue::Unsigned(assembled),
+                value: IntegerValue::Unsigned(u128::from(assembled)),
             },
         )?;
         Ok(OperationFlow::Advance)

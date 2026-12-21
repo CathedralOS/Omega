@@ -1,7 +1,10 @@
 // Read-only byte views over contiguous buffers, implicit zero spans, scalar cells, or representation element views.
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::engine::execution::TerminalExecution;
+use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::scalar_storage::ScalarCell;
+use terminal_psi::StructuralArgument;
 
 #[derive(Clone, Copy)]
 enum ByteStorage<'storage> {
@@ -168,12 +171,101 @@ impl<'storage> TerminalByteRead<'storage> {
     }
 }
 
+impl TerminalExecution<'_> {
+    /// Resolve the source and validate its observed extent once for the entire word.
+    pub(crate) fn byte_sequence_read(
+        &self,
+        source: &StructuralArgument,
+        index: u64,
+        observed_length: u64,
+        width: usize,
+    ) -> Result<u64, TerminalInterpretError> {
+        let (selected, binding) = self.readable_byte_descriptor(source)?;
+        if self.byte_descriptor_length(&binding, &selected)? != observed_length {
+            return Err(malformed());
+        }
+        let start = usize::try_from(index).map_err(|_| malformed())?;
+        let length = usize::try_from(observed_length).map_err(|_| malformed())?;
+        match &binding {
+            ByteSequenceBinding::MutableArray { array, offset, .. } => {
+                let base = usize::try_from(*offset).map_err(|_| malformed())?;
+                read_little_endian(start, length, width, |position| {
+                    let absolute = base.checked_add(position).ok_or_else(malformed)?;
+                    self.stored_byte_array_read(array, absolute)
+                })
+            }
+            ByteSequenceBinding::MutableField { .. } | ByteSequenceBinding::MutableOwner { .. } => {
+                let bytes = self.exclusive_owner_bytes(&binding)?.0.bytes();
+                read_little_endian(start, length, width, |position| {
+                    bytes.get(position).copied().ok_or_else(malformed)
+                })
+            }
+            ByteSequenceBinding::Immutable(_) | ByteSequenceBinding::Representation(_) => {
+                let view = binding.read_view(self)?;
+                read_little_endian(start, length, width, |position| view.read(position))
+            }
+        }
+    }
+}
+
+// Validate the complete access before consulting even the first scalar cell.
+fn read_little_endian(
+    start: usize,
+    length: usize,
+    width: usize,
+    mut read_byte: impl FnMut(usize) -> Result<u8, TerminalInterpretError>,
+) -> Result<u64, TerminalInterpretError> {
+    if !matches!(width, 1 | 4 | 8) || start > length || width > length - start {
+        return Err(malformed());
+    }
+    let mut word = [0u8; size_of::<u64>()];
+    for (offset, byte) in word[..width].iter_mut().enumerate() {
+        *byte = read_byte(start + offset)?;
+    }
+    Ok(u64::from_le_bytes(word))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ByteStorage, TerminalByteRead};
     use crate::boundary::values::TerminalScalarValue;
     use crate::storage::scalar_storage::ScalarCell;
     use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    #[test]
+    fn word_reads_check_the_whole_window_and_only_visit_its_bytes() {
+        let bytes = [0, 255, 0, 0, 128, 1, 2, 3, 4];
+        for (width, expected) in [(1, 255), (4, 0x8000_00ff), (8, 0x0403_0201_8000_00ff)] {
+            let mut next = 1;
+            let word = super::read_little_endian(1, width + 1, width, |index| {
+                assert_eq!(index, next);
+                next += 1;
+                Ok(bytes[index])
+            })
+            .unwrap();
+            assert_eq!(word, expected);
+            assert_eq!(next, 1 + width);
+        }
+        for (start, length, width) in [(0, 0, 1), (1, 4, 4), (usize::MAX, usize::MAX, 8), (0, 8, 2)]
+        {
+            assert!(
+                super::read_little_endian(start, length, width, |_| {
+                    panic!("invalid byte window reached storage")
+                })
+                .is_err()
+            );
+        }
+        assert!(
+            super::read_little_endian(1, 5, 4, |index| {
+                if index == 4 {
+                    Err(super::malformed())
+                } else {
+                    Ok(bytes[index])
+                }
+            })
+            .is_err()
+        );
+    }
 
     fn scalar(byte: u128) -> TerminalScalarValue {
         TerminalScalarValue::Integer {

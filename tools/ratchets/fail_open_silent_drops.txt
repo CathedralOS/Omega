@@ -189,7 +189,6 @@
 1 source-rust/subsystems/interpreter/instructions/execution/scalar_operations/integer.rs
 1 source-rust/subsystems/interpreter/instructions/execution/startup.rs
 1 source-rust/subsystems/interpreter/instructions/structural/establishment.rs
-1 source-rust/subsystems/interpreter/instructions/structural/observations.rs
 1 source-rust/subsystems/interpreter/instructions/terminators/block_bindings/block_bindings.rs
 2 source-rust/subsystems/interpreter/instructions/vm.rs
 1 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences.rs
