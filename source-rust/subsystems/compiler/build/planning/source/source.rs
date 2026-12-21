@@ -3,12 +3,10 @@
 // We own the source-side lifecycle of a Build stage:
 //   1. `assemble_in_project` freezes a deterministic `ImmutableSourceParseCheckpoint`
 //      against the shared project `SourcePreparation` catalogue and assembles the
-//      Build's syntax (`AssembledPlanningStage`). Splitting assembly from checking
-//      lets callers assign `SourceId`s deterministically before fanning out
-//      `finish_assembled_in_project` across worker threads.
-//   2. `finish_assembled_in_project` lowers and judges the Build entry through the
-//      side-table pipeline (`Stages 02 -> 07`, `TerminalPublication::Invocation`),
-//      optionally running a provisional whole-subject check first, and produces a
+//      Build's syntax in source order. Each frozen entry can start its own
+//      side-table checks while the caller assembles the next dependency.
+//   2. `finish_assembled_in_project` joins the entry judgment before admitting
+//      the host. Synchronous callers run both steps inline. Each path produces a
 //      `PreparedPlanningStage` carrying both the runnable evaluation and a
 //      `PlanningSource` holding `DeferredProductSources`.
 //   3. After `project_build::interpret` completes, `open_product` / `open_pending`
@@ -29,6 +27,7 @@ use source_compiler::SourcePreparation;
 
 mod build_recheck;
 mod handoff_cache;
+mod pending_check;
 mod product_queries;
 mod successor_providers;
 use crate::build_execution::{
@@ -525,7 +524,11 @@ pub fn prepare(
     prepare_in_project(request, preparation, &mut Default::default(), timings)
 }
 
-pub struct AssembledPlanningStage {
+/// A frozen source selection whose entry can be checked while later siblings
+/// are still being assembled. Only finishing the stage admits a host.
+pub struct AssembledPlanningStage(pending_check::PendingCheck<Result<JudgedStage, CompileFailure>>);
+
+struct BuildCompilation {
     build_frontend: source_compiler::SourceFrontends,
     build_catalog: Arc<std::sync::OnceLock<Vec<source_admission::SourceFile>>>,
     handoff_writes: HandoffWrites,
@@ -547,19 +550,30 @@ pub fn prepare_in_project(
     project_core: &mut package_compilation::source_assembly::ProjectCore,
     timings: CompileTimings,
 ) -> Result<PreparedPlanningStage, CompileFailure> {
-    let assembled = assemble_in_project(request, preparation, project_core, timings)?;
-    finish_assembled_in_project(assembled)
+    let compilation = assemble_sources(request, preparation, project_core, timings)?;
+    prepare_judged_stage(judge_stage(compilation)?)
 }
 
-/// Assemble a Build stage against the shared project source catalogue and
-/// bundled core so callers can assign `SourceId`s in deterministic order before
-/// running resolution, lowering, and checking on worker threads.
+/// Assign source IDs in walk order, then offer the frozen entry to the worker
+/// budget immediately. The caller still owns the decision to admit and run it.
 pub fn assemble_in_project(
     request: PlanningRequest<'_>,
     preparation: SourcePreparation,
     project_core: &mut package_compilation::source_assembly::ProjectCore,
-    mut timings: CompileTimings,
+    timings: CompileTimings,
 ) -> Result<AssembledPlanningStage, CompileFailure> {
+    let compilation = assemble_sources(request, preparation, project_core, timings)?;
+    Ok(AssembledPlanningStage(pending_check::PendingCheck::start(
+        move || judge_stage(compilation),
+    )))
+}
+
+fn assemble_sources(
+    request: PlanningRequest<'_>,
+    preparation: SourcePreparation,
+    project_core: &mut package_compilation::source_assembly::ProjectCore,
+    mut timings: CompileTimings,
+) -> Result<BuildCompilation, CompileFailure> {
     use package_compilation::source_assembly::CapturedBuildEntry;
     let requested_profile = request
         .execution
@@ -674,7 +688,7 @@ pub fn assemble_in_project(
             started.elapsed().as_micros(),
         );
     }
-    Ok(AssembledPlanningStage {
+    Ok(BuildCompilation {
         build_frontend: project_core.build_frontend.clone(),
         build_catalog: Arc::clone(&project_core.build_catalog),
         handoff_writes: Arc::downgrade(&project_core.handoff_writes),
@@ -691,28 +705,37 @@ pub fn assemble_in_project(
     })
 }
 
-/// Complete resolution, lowering, checking, and evaluation preparation for an
-/// already assembled Build stage.
+/// Claim an unstarted check or receive its result before admitting this Build.
 pub fn finish_assembled_in_project(
     stage: AssembledPlanningStage,
 ) -> Result<PreparedPlanningStage, CompileFailure> {
-    let AssembledPlanningStage {
+    let judged = stage
+        .0
+        .join()
+        .ok_or_else(|| refusal("Build lost its entry judgment".into()))??;
+    prepare_judged_stage(judged)
+}
+
+struct JudgedStage {
+    compilation: BuildCompilation,
+    judgment: source_compiler::SideTableBuildJudgment,
+    needs_provisional_check: bool,
+    default_source: bool,
+}
+
+fn judge_stage(mut compilation: BuildCompilation) -> Result<JudgedStage, CompileFailure> {
+    let BuildCompilation {
         build_frontend,
         build_catalog,
-        handoff_writes,
-        root,
-        mut preparations,
+        preparations,
         execution,
-        profile,
-        supplied_libraries,
         assembled,
         preparation,
-        mut timings,
+        timings,
         original,
-        artifact_only,
-    } = stage;
+        ..
+    } = &mut compilation;
     let inputs = original.as_ref();
-    let root = root.as_path();
     let build_source = assembled
         .build_source
         .ok_or_else(|| refusal("Build stage requires a selected declaration".into()))?;
@@ -729,11 +752,7 @@ pub fn finish_assembled_in_project(
             stage.implicit_build_catalog()
         };
     let interval = stage
-        .prepare_in_project(
-            &build_frontend,
-            &execution.interpreter_providers,
-            &mut timings,
-        )
+        .prepare_in_project(build_frontend, &execution.interpreter_providers, timings)
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     preparations
         .file_imports
@@ -751,7 +770,7 @@ pub fn finish_assembled_in_project(
         };
         if let Some(check_stage) = check_only_stage {
             let check_files = Arc::clone(&check_stage.parsed.files);
-            check_provisional_subject_via_side_tables_result(check_stage, &mut timings)
+            check_provisional_subject_via_side_tables_result(check_stage, timings)
                 .map_err(|rows| locate_failure(rows.into(), &check_files, inputs))?
         } else {
             source_compiler::DeclarationUsageAdvisories::default()
@@ -763,12 +782,44 @@ pub fn finish_assembled_in_project(
         .judge_and_publish(
             source_compiler::BuildEntry::Selected,
             terminal_codec::TerminalPublication::Invocation,
-            &mut timings,
+            timings,
         )
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     if let Some(catalog) = new_catalog {
         let _ = build_catalog.set(catalog);
     }
+    preparations.declaration_usage.extend(&provisional_usage);
+    Ok(JudgedStage {
+        default_source: build_source.is_default(),
+        compilation,
+        judgment,
+        needs_provisional_check,
+    })
+}
+
+fn prepare_judged_stage(stage: JudgedStage) -> Result<PreparedPlanningStage, CompileFailure> {
+    let JudgedStage {
+        compilation,
+        judgment,
+        needs_provisional_check,
+        default_source,
+    } = stage;
+    let BuildCompilation {
+        handoff_writes,
+        root,
+        mut preparations,
+        execution,
+        profile,
+        supplied_libraries,
+        assembled,
+        preparation,
+        timings,
+        original,
+        artifact_only,
+        ..
+    } = compilation;
+    let inputs = original.as_ref();
+    let root = root.as_path();
     let query_authors = judgment
         .invocation
         .accepted
@@ -798,13 +849,12 @@ pub fn finish_assembled_in_project(
             needs_owner_check: needs_provisional_check,
             execution,
             artifact_only,
-            default_source: build_source.is_default(),
+            default_source,
         },
     )
     .map_err(|failure| locate_failure(failure, &assembled.parsed.files, inputs))?;
     let file_imports = std::mem::take(&mut preparations.file_imports);
     let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
-    declaration_usage.extend(&provisional_usage);
     declaration_usage.extend(evaluation.declaration_usage());
     Ok(PreparedPlanningStage {
         preparations,

@@ -12,7 +12,7 @@ use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use package_compilation::PackageCompilationInputs;
 use source_compiler::compile_time_invocations::SourceCompletionAccounting;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::Arc;
 
 /// Self-contained recheck of a Build entry on its Product's sources so constants
 /// are verified in the compiled context while downstream work runs in parallel.
@@ -161,120 +161,7 @@ impl BuildRecheck {
     }
 }
 
-type RecheckJob = Box<dyn FnOnce() -> CheckedBuildRecheck + Send>;
-
-enum RecheckState {
-    /// No thread has claimed the check yet.
-    Waiting(RecheckJob),
-    Running,
-    Finished(std::thread::Result<CheckedBuildRecheck>),
-    /// The result was taken, or the check was dropped before it started.
-    Spent,
-}
-
-/// Shared slot between a background worker and the waiting thread. Whichever
-/// claims it first runs it, avoiding deadlock and skipping dropped rechecks.
-struct RecheckSlot {
-    state: Mutex<RecheckState>,
-    finished: Condvar,
-}
-
-impl RecheckSlot {
-    fn state(&self) -> MutexGuard<'_, RecheckState> {
-        // The check runs outside the lock, so a poisoned lock holds a
-        // complete state.
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn claim(&self) -> Option<RecheckJob> {
-        let mut state = self.state();
-        if !matches!(*state, RecheckState::Waiting(_)) {
-            return None;
-        }
-        match std::mem::replace(&mut *state, RecheckState::Running) {
-            RecheckState::Waiting(job) => Some(job),
-            RecheckState::Running | RecheckState::Finished(_) | RecheckState::Spent => None,
-        }
-    }
-
-    fn run(&self, job: RecheckJob) {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-        *self.state() = RecheckState::Finished(result);
-        self.finished.notify_all();
-    }
-
-    fn run_if_waiting(&self) {
-        if let Some(job) = self.claim() {
-            self.run(job);
-        }
-    }
-}
-
-/// A Build recheck that may still be running. [`Self::join`] waits for it,
-/// running it on the calling thread if no worker has started it.
-pub(super) struct PendingRecheck(Option<Arc<RecheckSlot>>);
-
-impl PendingRecheck {
-    fn start(job: impl FnOnce() -> CheckedBuildRecheck + Send + 'static) -> Self {
-        let slot = Arc::new(RecheckSlot {
-            state: Mutex::new(RecheckState::Waiting(Box::new(job))),
-            finished: Condvar::new(),
-        });
-        // Off a budget worker no long-lived pool exists to run the check, so
-        // it runs when its result is needed.
-        if worker_budget::on_budget_worker() {
-            let shared = Arc::clone(&slot);
-            worker_budget::spawn(move || shared.run_if_waiting());
-        }
-        Self(Some(slot))
-    }
-
-    /// The recheck's result. A panic inside the check resumes here.
-    fn join(mut self) -> Option<CheckedBuildRecheck> {
-        let slot = self.0.take()?;
-        let mut state = slot.state();
-        if matches!(*state, RecheckState::Waiting(_)) {
-            let job = match std::mem::replace(&mut *state, RecheckState::Spent) {
-                RecheckState::Waiting(job) => job,
-                RecheckState::Running | RecheckState::Finished(_) | RecheckState::Spent => {
-                    unreachable!("matched Waiting state")
-                }
-            };
-            drop(state);
-            return Some(job());
-        }
-        while matches!(*state, RecheckState::Running) {
-            state = slot
-                .finished
-                .wait(state)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-        }
-        match std::mem::replace(&mut *state, RecheckState::Spent) {
-            RecheckState::Finished(Ok(checked)) => Some(checked),
-            RecheckState::Finished(Err(panic)) => {
-                drop(state);
-                std::panic::resume_unwind(panic)
-            }
-            RecheckState::Waiting(_) | RecheckState::Running | RecheckState::Spent => None,
-        }
-    }
-}
-
-impl Drop for PendingRecheck {
-    /// A recheck whose Product was abandoned is not started; one already
-    /// running finishes on its worker and its result is discarded.
-    fn drop(&mut self) {
-        let Some(slot) = self.0.take() else {
-            return;
-        };
-        let mut state = slot.state();
-        if matches!(*state, RecheckState::Waiting(_)) {
-            *state = RecheckState::Spent;
-        }
-    }
-}
+pub(super) type PendingRecheck = super::pending_check::PendingCheck<CheckedBuildRecheck>;
 
 impl PlannedProduct {
     /// Applies a completed recheck to this Product, refusing missing or mismatched results.

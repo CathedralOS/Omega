@@ -623,30 +623,14 @@ fn cold_dependency_fixture(
     std::fs::write(root.join("root.omg"), "machine root() {}\n").unwrap();
     directory
 }
-
 #[test]
-fn cold_open_preserves_products_across_worker_counts() {
-    use package_manager::project::{ProjectInput, open_products};
-    let directory = cold_dependency_fixture(16);
+fn cold_dependency_open() {
+    let directory = cold_dependency_fixture(100);
     let root = directory.path().canonicalize().unwrap();
-    let profile = TargetProfile::WindowsX64;
     let open = |workers| {
         worker_budget::ExecutionBudget::with_workers(workers)
             .unwrap()
-            .run(|| {
-                open_products(
-                    ProjectInput::File(&root.join("build.omg")),
-                    &[profile],
-                    true,
-                    true,
-                    &root.join("out"),
-                    Default::default(),
-                )
-                .unwrap()
-                .into_single()
-                .unwrap()
-                .0
-            })
+            .run(|| measure_cold_dependency_open(&root, workers))
     };
     let first = open(1);
     let second = open(16);
@@ -655,13 +639,7 @@ fn cold_open_preserves_products_across_worker_counts() {
             .evaluated()
             .same_product_and_observations(second.evaluated())
     );
-    let inputs = first.package_inputs().unwrap();
-    assert_eq!(inputs.dependency_build_handoffs().count(), 16);
-    assert!(
-        inputs
-            .dependency_build_handoffs()
-            .eq(second.package_inputs().unwrap().dependency_build_handoffs())
-    );
+    assert_eq!(first.package_inputs(), second.package_inputs());
     assert_eq!(first.source().parsed.roots, second.source().parsed.roots);
     assert_eq!(
         first.source().parsed.imports,
@@ -676,11 +654,11 @@ fn cold_open_preserves_products_across_worker_counts() {
     );
 }
 
-#[test]
-fn cold_dependency_open() {
+fn measure_cold_dependency_open(
+    root: &std::path::Path,
+    workers: usize,
+) -> project_build::PlannedProduct {
     use package_manager::project::{ProjectInput, open_products};
-    let directory = cold_dependency_fixture(100);
-    let root = directory.path().canonicalize().unwrap();
     let entry = root.join("build.omg");
     let profile = TargetProfile::WindowsX64;
     let started = std::time::Instant::now();
@@ -729,7 +707,7 @@ fn cold_dependency_open() {
         .unwrap();
     assert_eq!(checked.measurements, 100);
     assert!(checked.output_units.unwrap() >= 100);
-    eprintln!("Open {elapsed:?}");
+    eprintln!("{workers} workers, Open {elapsed:?}");
     for phase in products
         .open_timings()
         .phases()
@@ -747,6 +725,7 @@ fn cold_dependency_open() {
         .find(|phase| phase.input_kind == Some("syntax_nodes"))
         .unwrap();
     assert!(resolution.input_units.unwrap() < 100_000, "{resolution:?}");
+    products.into_single().unwrap().0
 }
 
 #[test]
