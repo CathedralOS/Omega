@@ -45,6 +45,8 @@ public data TypeReferenceNode [copy] {
 public const TYPE_NODE_CAPACITY: u64 = 7168u64;
 public const TYPE_PATH_MEMBER_CAPACITY: u64 = TYPE_NODE_CAPACITY;
 
+public const DOMAIN_CONSTRAINT_CAPACITY: u64 = 512u64;
+
 public data TypeReferenceTable {
     generated_names: |ids|::IdentifierTextArena;
     nodes: [TypeReferenceNode; TYPE_NODE_CAPACITY];
@@ -53,7 +55,7 @@ public data TypeReferenceTable {
     used: u64;
     // Completed chains occupy the prefix. The parser suspends open
     // chains at the other end, outside every published handle span.
-    constraints: [DomainConstraint; 512];
+    constraints: [DomainConstraint; DOMAIN_CONSTRAINT_CAPACITY];
     constraint_count: u64;
     pending_constraint_count: u64;
     // Arguments point to child nodes already allocated on this page.
