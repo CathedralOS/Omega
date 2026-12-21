@@ -1,14 +1,14 @@
 data State [copy] {
     row_count: u64;
-    flag: bool;
+    flag: bool8;
 }
 
 data Out [copy] {
-    ok: bool;
+    ok: bool8;
     state: State;
 }
 
-machine rebuild_aux(rows: @[u64], aux: @mutable [u64], next_count: u64) -> bool
+machine rebuild_aux(rows: @[u64], aux: @mutable [u64], next_count: u64) -> bool8
     requires next_count <= rows.length {
     match aux.length > 0u64 {
         true -> {

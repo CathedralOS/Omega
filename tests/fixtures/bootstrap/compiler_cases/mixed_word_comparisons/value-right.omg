@@ -1,5 +1,5 @@
 machine main() -> u8 {
-    let flag: bool = top() == negative();
+    let flag: bool8 = top() == negative();
     transition flag { true -> 7, _ -> 42 }
 }
 machine negative() -> i32 { -1 }

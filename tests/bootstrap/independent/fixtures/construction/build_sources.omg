@@ -35,7 +35,7 @@ machine byte_slice(
 machine same_path(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         true -> scan(left, right, 0),
         _ -> false
@@ -45,7 +45,7 @@ machine same_path(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= left.length, left.length == right.length
         terminates by left.length - index
     {
@@ -66,7 +66,7 @@ machine same_path(
 // ('//'), '.', and '..'.
 public machine relative_path_valid(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         _ -> scan(path, 0, 0)
     }
@@ -75,7 +75,7 @@ public machine relative_path_valid(
         path: @[u8],
         start: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= index && index <= path.length
         terminates by path.length - index
     {
@@ -99,7 +99,7 @@ public machine relative_path_valid(
 
     machine component(
         part: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         part.length > 0 && !same_path(part, ".") && !same_path(part, "..")
     }
 }
@@ -154,7 +154,7 @@ machine has_product_unit(
     limit: u32,
     owner: u32,
     path: @[u8]
-) -> bool
+) -> bool8
     reaches |process_exit|::ProcessExit
 {
     transition {
@@ -167,7 +167,7 @@ machine has_product_unit(
         owner: u32,
         path: @[u8],
         unit: u32
-    ) -> bool
+    ) -> bool8
         requires unit <= limit
         terminates by limit - unit
     {
@@ -185,7 +185,7 @@ machine has_product_unit(
 
 public machine product_tables_valid(
     input: @|input_packet|::ConstructionInput
-) -> bool
+) -> bool8
     reaches |process_exit|::ProcessExit
 {
     packages(input, 0) && edges(input, 0) && units(input, 0)
@@ -193,7 +193,7 @@ public machine product_tables_valid(
     machine packages(
         input: @|input_packet|::ConstructionInput,
         pkg: u32
-    ) -> bool
+    ) -> bool8
         requires pkg <= input.package_count
         terminates by input.package_count - pkg
     {
@@ -214,7 +214,7 @@ public machine product_tables_valid(
     machine edges(
         input: @|input_packet|::ConstructionInput,
         edge: u32
-    ) -> bool
+    ) -> bool8
         requires edge <= input.edge_count
         terminates by input.edge_count - edge
     {
@@ -236,7 +236,7 @@ public machine product_tables_valid(
     machine units(
         input: @|input_packet|::ConstructionInput,
         unit: u32
-    ) -> bool
+    ) -> bool8
         requires unit <= input.unit_count
         terminates by input.unit_count - unit
     {
@@ -300,7 +300,7 @@ machine has_build_file(
     limit: u32,
     supplier: u32,
     path: @[u8]
-) -> bool
+) -> bool8
     reaches |process_exit|::ProcessExit
 {
     transition {
@@ -313,7 +313,7 @@ machine has_build_file(
         supplier: u32,
         path: @[u8],
         unit: u32
-    ) -> bool
+    ) -> bool8
         requires unit <= limit
         terminates by limit - unit
     {
@@ -332,7 +332,7 @@ machine has_build_file(
 machine unique_core(
     input: @|input_packet|::ConstructionInput,
     supplier: u32
-) -> bool
+) -> bool8
     reaches |process_exit|::ProcessExit
 {
     transition package_word(input, supplier, 2) == 1 {
@@ -344,7 +344,7 @@ machine unique_core(
         input: @|input_packet|::ConstructionInput,
         supplier: u32,
         pkg: u32
-    ) -> bool
+    ) -> bool8
         requires pkg <= input.package_count
         terminates by input.package_count - pkg
     {
@@ -362,7 +362,7 @@ machine unique_core(
 
 public machine build_evidence_valid(
     input: @|input_packet|::ConstructionInput
-) -> bool
+) -> bool8
     reaches |process_exit|::ProcessExit
 {
     sources(input, 0) && entries(input, 0)
@@ -370,7 +370,7 @@ public machine build_evidence_valid(
     machine sources(
         input: @|input_packet|::ConstructionInput,
         unit: u32
-    ) -> bool
+    ) -> bool8
         requires unit <= input.build_unit_count
         terminates by input.build_unit_count - unit
     {
@@ -397,7 +397,7 @@ public machine build_evidence_valid(
     machine entries(
         input: @|input_packet|::ConstructionInput,
         requester: u32
-    ) -> bool
+    ) -> bool8
         requires requester <= input.package_count
         terminates by input.package_count - requester
     {
@@ -418,11 +418,11 @@ public machine build_evidence_valid(
         input: @|input_packet|::ConstructionInput,
         requester: u32,
         unit: u32
-    ) -> bool {
+    ) -> bool8 {
         let supplier: u32 = build_source_word(input, unit, 0);
         let path: @[u8] = build_source_path(input, unit);
-        let local: bool = supplier == requester && same_path(path, "build.omg");
-        let fallback: bool = same_path(path, "defaults/build.omg") && unique_core(input, supplier) && !has_build_file(
+        let local: bool8 = supplier == requester && same_path(path, "build.omg");
+        let fallback: bool8 = same_path(path, "defaults/build.omg") && unique_core(input, supplier) && !has_build_file(
             input,
             input.build_unit_count,
             requester,

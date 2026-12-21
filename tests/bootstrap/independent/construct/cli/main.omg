@@ -23,14 +23,14 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Epsilon compiler invocation, JSON manifest inspection, and diagnostic lookup
 // (`construct.py` replacement).
 data ConstructOptions [linear] {
-    valid: bool;
-    show_help: bool;
+    valid: bool8;
+    show_help: bool8;
     purpose: u32;
-    include_build: bool;
-    verify_after: bool;
-    emit_manifest: bool;
-    is_ocreq: bool;
-    has_prepared_revision: bool;
+    include_build: bool8;
+    verify_after: bool8;
+    emit_manifest: bool8;
+    is_ocreq: bool8;
+    has_prepared_revision: bool8;
     target_package: |buffer_lib|::ByteBuffer;
     revision: |buffer_lib|::ByteBuffer;
     repo_root: |buffer_lib|::ByteBuffer;
@@ -41,7 +41,7 @@ data ConstructOptions [linear] {
     packet_input_path: |buffer_lib|::ByteBuffer;
     epsilon_compiler_path: |buffer_lib|::ByteBuffer;
     reported_offset: u32;
-    has_reported_offset: bool;
+    has_reported_offset: bool8;
     error_message: |buffer_lib|::ByteBuffer;
 }
 
@@ -278,19 +278,19 @@ machine main()
             },
             true -> {
                 let flag: @[u8] = @flag_storage[0..flag_len];
-                let is_help: bool = |buffer_lib|::bytes_equal(flag, "--help") || |buffer_lib|::bytes_equal(flag, "-h");
-                let is_verify: bool = |buffer_lib|::bytes_equal(flag, "--verify");
-                let is_manifest: bool = |buffer_lib|::bytes_equal(flag, "--manifest");
-                let is_include_build: bool = |buffer_lib|::bytes_equal(flag, "--include-build") || |buffer_lib|::bytes_equal(flag, "--with-build-sources");
-                let is_no_build: bool = |buffer_lib|::bytes_equal(flag, "--no-build");
-                let is_ocreq: bool = |buffer_lib|::bytes_equal(flag, "--ocreq");
+                let is_help: bool8 = |buffer_lib|::bytes_equal(flag, "--help") || |buffer_lib|::bytes_equal(flag, "-h");
+                let is_verify: bool8 = |buffer_lib|::bytes_equal(flag, "--verify");
+                let is_manifest: bool8 = |buffer_lib|::bytes_equal(flag, "--manifest");
+                let is_include_build: bool8 = |buffer_lib|::bytes_equal(flag, "--include-build") || |buffer_lib|::bytes_equal(flag, "--with-build-sources");
+                let is_no_build: bool8 = |buffer_lib|::bytes_equal(flag, "--no-build");
+                let is_ocreq: bool8 = |buffer_lib|::bytes_equal(flag, "--ocreq");
                 transition is_help {
                     true -> {
                         |buffer_lib|::buffer_close(move owned_flag_buffer);
                         set_help(move options)
                     },
                     false -> {
-                        let is_bool_flag: bool = is_verify || is_manifest || is_include_build || is_no_build || is_ocreq;
+                        let is_bool_flag: bool8 = is_verify || is_manifest || is_include_build || is_no_build || is_ocreq;
                         transition is_bool_flag {
                             true -> {
                                 let updated: ConstructOptions = apply_boolean_flag(
@@ -305,7 +305,7 @@ machine main()
                                 parse_args(table, arg_count, index + 1u64, move updated)
                             },
                             false -> {
-                                let has_value: bool = index + 1u64 < arg_count;
+                                let has_value: bool8 = index + 1u64 < arg_count;
                                 transition has_value {
                                     false -> {
                                         |buffer_lib|::buffer_close(move owned_flag_buffer);
@@ -459,11 +459,11 @@ machine main()
 
     machine apply_boolean_flag(
         options: ConstructOptions,
-        is_verify: bool,
-        is_manifest: bool,
-        is_include_build: bool,
-        is_no_build: bool,
-        flag_ocreq: bool
+        is_verify: bool8,
+        is_manifest: bool8,
+        is_include_build: bool8,
+        is_no_build: bool8,
+        flag_ocreq: bool8
     ) -> ConstructOptions
         reaches none {
         let ConstructOptions {
@@ -488,10 +488,10 @@ machine main()
             has_reported_offset,
             error_message
         } = move options;
-        let next_verify: bool = verify_after || is_verify;
-        let next_manifest: bool = emit_manifest || is_manifest;
-        let next_ocreq: bool = is_ocreq || flag_ocreq;
-        let next_build: bool = match is_no_build {
+        let next_verify: bool8 = verify_after || is_verify;
+        let next_manifest: bool8 = emit_manifest || is_manifest;
+        let next_ocreq: bool8 = is_ocreq || flag_ocreq;
+        let next_build: bool8 = match is_no_build {
             true -> false,
             false -> include_build || is_include_build || next_ocreq
         };
@@ -844,14 +844,14 @@ machine main()
     machine apply_special_value_flag(
         flag: @[u8],
         argument_value: @[u8],
-        valid: bool,
-        show_help: bool,
+        valid: bool8,
+        show_help: bool8,
         purpose: u32,
-        include_build: bool,
-        verify_after: bool,
-        emit_manifest: bool,
-        is_ocreq: bool,
-        has_prepared_revision: bool,
+        include_build: bool8,
+        verify_after: bool8,
+        emit_manifest: bool8,
+        is_ocreq: bool8,
+        has_prepared_revision: bool8,
         target_package: |buffer_lib|::ByteBuffer,
         revision: |buffer_lib|::ByteBuffer,
         repo_root: |buffer_lib|::ByteBuffer,
@@ -862,18 +862,18 @@ machine main()
         packet_input_path: |buffer_lib|::ByteBuffer,
         epsilon_compiler_path: |buffer_lib|::ByteBuffer,
         reported_offset: u32,
-        has_reported_offset: bool,
+        has_reported_offset: bool8,
         error_message: |buffer_lib|::ByteBuffer
     ) -> ConstructOptions
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let is_purpose: bool = |buffer_lib|::bytes_equal(flag, "--purpose");
-        let is_reported: bool = |buffer_lib|::bytes_equal(flag, "--reported-location");
+        let is_purpose: bool8 = |buffer_lib|::bytes_equal(flag, "--purpose");
+        let is_reported: bool8 = |buffer_lib|::bytes_equal(flag, "--reported-location");
         transition is_purpose {
             true -> {
                 let parsed_purpose: u32 = parse_purpose(argument_value);
-                let ok_purpose: bool = parsed_purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS;
+                let ok_purpose: bool8 = parsed_purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS;
                 ConstructOptions {
                     valid: valid && ok_purpose,
                     show_help: show_help,
@@ -931,7 +931,7 @@ machine main()
                     true ->
                         match |buffer_lib|::parse_u64(argument_value) {
                             |buffer_lib|::ParseU64Outcome::Ok { value } -> {
-                                let in_range: bool = value <= |wire_v2|::MAX_WIRE_WORD;
+                                let in_range: bool8 = value <= |wire_v2|::MAX_WIRE_WORD;
                                 ConstructOptions {
                                     valid: valid && in_range,
                                     show_help: show_help,
@@ -1251,7 +1251,7 @@ machine main()
         let in_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.input_path.run);
         let out_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.output_path.run);
         let compiler_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.epsilon_compiler_path.run);
-        let bounds_ok: bool = imports_buffer.length <= imports_storage.length && options.target_package.length <= target_storage.length && options.entry_path.length <= entry_path_storage.length
+        let bounds_ok: bool8 = imports_buffer.length <= imports_storage.length && options.target_package.length <= target_storage.length && options.entry_path.length <= entry_path_storage.length
             && options.entry_symbol.length <= entry_sym_storage.length && options.input_path.length <= in_path_storage.length && options.output_path.length <= out_path_storage.length
             && options.epsilon_compiler_path.length <= compiler_storage.length;
         transition bounds_ok {
@@ -1281,7 +1281,7 @@ machine main()
                     },
                     |capture_lib|::CapturePacketOutcome::Ok { packet, detail as unused_detail } -> {
                         |buffer_lib|::buffer_close(move unused_detail);
-                        let verify_ok: bool = match options.verify_after {
+                        let verify_ok: bool8 = match options.verify_after {
                             false -> true,
                             true -> blocks? run_packet_verify(@packet, root_slice, rev_slice, imports_slice, active_graph)
                         };
@@ -1352,7 +1352,7 @@ machine main()
                     false -> 1i32,
                     true -> {
                         let fr_slice: @[u8] = @framing_backing[0..framed_buffer.length];
-                        let ok_write: bool = match in_path_slice.length > 0u64 {
+                        let ok_write: bool8 = match in_path_slice.length > 0u64 {
                             true -> blocks? |git_ops|::write_host_file_exact(in_path_slice, fr_slice),
                             false ->
                                 match out_path_slice.length > 0u64 {
@@ -1412,7 +1412,7 @@ machine main()
         manifest_slice: @[u8],
         in_path: @[u8],
         json_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1426,7 +1426,7 @@ machine main()
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as existing_pkt } -> {
                 let pr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@existing_pkt.run);
-                let pkt_eq: bool = existing_pkt.length <= pr.length && |buffer_lib|::bytes_equal(@pr[0..existing_pkt.length], pkt_slice);
+                let pkt_eq: bool8 = existing_pkt.length <= pr.length && |buffer_lib|::bytes_equal(@pr[0..existing_pkt.length], pkt_slice);
                 |buffer_lib|::buffer_close(move existing_pkt);
                 transition pkt_eq {
                     false -> false,
@@ -1439,7 +1439,7 @@ machine main()
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as existing_json } -> {
                                 let mr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@existing_json.run);
-                                let json_eq: bool = existing_json.length <= mr.length && |buffer_lib|::bytes_equal(@mr[0..existing_json.length], manifest_slice);
+                                let json_eq: bool8 = existing_json.length <= mr.length && |buffer_lib|::bytes_equal(@mr[0..existing_json.length], manifest_slice);
                                 |buffer_lib|::buffer_close(move existing_json);
                                 json_eq
                             }
@@ -1493,7 +1493,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let effective_in: @[u8] = in_path_slice;
-        let prep_ok: bool = match options.has_prepared_revision {
+        let prep_ok: bool8 = match options.has_prepared_revision {
             false -> true,
             true ->
                 match effective_in.length > 0u64 {
@@ -1507,11 +1507,11 @@ machine main()
                 2i32
             },
             true -> {
-                let wrote_in: bool = match options.has_prepared_revision || effective_in.length == 0u64 {
+                let wrote_in: bool8 = match options.has_prepared_revision || effective_in.length == 0u64 {
                     true -> true,
                     false -> blocks? write_input_and_manifest(effective_in, pkt_slice, manifest_slice)
                 };
-                let wrote_out: bool = match wrote_in && out_path_slice.length > 0u64 {
+                let wrote_out: bool8 = match wrote_in && out_path_slice.length > 0u64 {
                     false -> wrote_in,
                     true -> blocks? |git_ops|::write_host_file_exact(out_path_slice, pkt_slice)
                 };
@@ -1521,7 +1521,7 @@ machine main()
                         1i32
                     },
                     true -> {
-                        let should_manifest: bool = options.emit_manifest || (effective_in.length == 0u64 && out_path_slice.length == 0u64);
+                        let should_manifest: bool8 = options.emit_manifest || (effective_in.length == 0u64 && out_path_slice.length == 0u64);
                         match should_manifest {
                             false -> 0i32,
                             true -> {
@@ -1539,7 +1539,7 @@ machine main()
         pkt_slice: @[u8],
         manifest_slice: @[u8],
         check_target: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1553,7 +1553,7 @@ machine main()
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as json_p } -> {
                 let jpr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@json_p.run);
-                let matched: bool = match json_p.length <= jpr.length {
+                let matched: bool8 = match json_p.length <= jpr.length {
                     false -> false,
                     true -> blocks? check_prepared_matches(pkt_slice, manifest_slice, check_target, @jpr[0..json_p.length])
                 };
@@ -1567,13 +1567,13 @@ machine main()
         in_path: @[u8],
         pkt_slice: @[u8],
         manifest_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let wrote_pkt: bool = blocks? |git_ops|::write_host_file_exact(in_path, pkt_slice);
+        let wrote_pkt: bool8 = blocks? |git_ops|::write_host_file_exact(in_path, pkt_slice);
         transition wrote_pkt {
             false -> false,
             true -> {
@@ -1585,7 +1585,7 @@ machine main()
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as jp } -> {
                         let jpr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@jp.run);
-                        let wrote_man: bool = match jp.length <= jpr.length {
+                        let wrote_man: bool8 = match jp.length <= jpr.length {
                             true -> blocks? |git_ops|::write_host_file_exact(@jpr[0..jp.length], manifest_slice),
                             false -> false
                         };
@@ -1704,7 +1704,7 @@ machine main()
             true -> {
                 let json_p: @[u8] = @jpr[0..json_path_buffer.length];
                 let res_p: @[u8] = @rpr[0..result_path_buffer.length];
-                let distinct_paths: bool = !|buffer_lib|::bytes_equal(eff_in, eff_out) && !|buffer_lib|::bytes_equal(eff_in, compiler_slice) && !|buffer_lib|::bytes_equal(
+                let distinct_paths: bool8 = !|buffer_lib|::bytes_equal(eff_in, eff_out) && !|buffer_lib|::bytes_equal(eff_in, compiler_slice) && !|buffer_lib|::bytes_equal(
                     eff_out,
                     compiler_slice
                 ) && !|buffer_lib|::bytes_equal(eff_in, json_p) && !|buffer_lib|::bytes_equal(eff_in, res_p) && !|buffer_lib|::bytes_equal(eff_out, json_p)
@@ -1743,7 +1743,7 @@ machine main()
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as manifest_buffer } -> {
                 let mr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@manifest_buffer.run);
-                let ready_input: bool = match manifest_buffer.length <= mr.length {
+                let ready_input: bool8 = match manifest_buffer.length <= mr.length {
                     false -> false,
                     true ->
                         match options.has_prepared_revision {
@@ -1768,7 +1768,7 @@ machine main()
                             |source_lib|::ReadFileOutcome::Ok { buffer as compiler_buffer } -> {
                                 let cr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_buffer.run);
                                 mutable compiler_hex: [u8; 64];
-                                let c_ok: bool = compiler_buffer.length <= cr.length;
+                                let c_ok: bool8 = compiler_buffer.length <= cr.length;
                                 match c_ok {
                                     true -> {
                                         |sha256_stream|::sha256_hex_slice(@cr[0..compiler_buffer.length], @mutable compiler_hex);
@@ -1813,9 +1813,9 @@ machine main()
         let dec: |wire_v2|::EpsilonOutcome = decode_run_observation(@run_res);
         let stdout_len: u64 = run_res.stdout_buffer.length;
         let stderr_len: u64 = run_res.stderr_buffer.length;
-        let has_tape: bool = dec.has_header && dec.frame_ok && dec.exit_code == 0i32 && dec.tape_start <= dec.tape_end && dec.tape_end <= stdout_len && dec.tape_end > dec.tape_start;
-        let accepted: bool = run_res.ok && run_res.exited && exit_code_value == 0u32 && stderr_len == 0u64 && has_tape;
-        let tape_written: bool = match accepted {
+        let has_tape: bool8 = dec.has_header && dec.frame_ok && dec.exit_code == 0i32 && dec.tape_start <= dec.tape_end && dec.tape_end <= stdout_len && dec.tape_end > dec.tape_start;
+        let accepted: bool8 = run_res.ok && run_res.exited && exit_code_value == 0u32 && stderr_len == 0u64 && has_tape;
+        let tape_written: bool8 = match accepted {
             false -> true,
             true -> blocks? write_tape_slice(@run_res, eff_out, dec.tape_start, dec.tape_end)
         };
@@ -1866,7 +1866,7 @@ machine main()
         eff_out: @[u8],
         tape_start: u64,
         tape_end: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1882,7 +1882,7 @@ machine main()
     machine write_receipt_file(
         res_p: @[u8],
         receipt_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1901,7 +1901,7 @@ machine main()
         input_hex: @[u8],
         exit_code: u32,
         stdout_len: u64,
-        published: bool,
+        published: bool8,
         dec: |wire_v2|::EpsilonOutcome
     ) -> |buffer_lib|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
@@ -1965,7 +1965,7 @@ machine main()
         rev_slice: @[u8],
         imports_slice: @[u8],
         active_graph: @|hosted_graph|::HostedGraph
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError

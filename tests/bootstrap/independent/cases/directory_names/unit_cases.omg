@@ -175,7 +175,7 @@ public machine populate_invokes_and_quoted(
         case_name: @[u8],
         head: @[u8],
         tail: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32,
         marker: @[u8]
     ) -> |run|::StoreAndEncoderOutcome
@@ -208,7 +208,7 @@ public machine populate_invokes_and_quoted(
             store: |run|::CaseStore,
             encoder: |wire|::PacketEncoder,
             case_name: @[u8],
-            is_exit: bool,
+            is_exit: bool8,
             code: i32,
             marker: @[u8]
         ) -> |run|::StoreAndEncoderOutcome
@@ -667,7 +667,7 @@ public machine populate_invokes_and_quoted(
             hlp: @[u8],
             case_name: @[u8],
             path_lit: @[u8],
-            yes: bool
+            yes: bool8
         ) -> |run|::StoreAndEncoderOutcome
             reaches |vm|::OsPageMemory
             crashes? Trap

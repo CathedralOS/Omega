@@ -7,7 +7,7 @@ machine include_row(counts: OutputCounts, cap: u64) -> OutputCounts
 machine take(out: @mutable [u64], counts: OutputCounts) -> u64
     requires counts.written_count <= out.length
 { counts.written_count }
-machine bad(out: @mutable [u64], other: @[u64], counts: OutputCounts, flag: bool) -> u64
+machine bad(out: @mutable [u64], other: @[u64], counts: OutputCounts, flag: bool8) -> u64
     requires counts.written_count <= out.length && counts.written_count <= other.length
 {
     let next: OutputCounts = match flag {

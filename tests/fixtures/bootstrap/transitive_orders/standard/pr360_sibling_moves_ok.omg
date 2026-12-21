@@ -6,7 +6,7 @@ data Box {
     item: Item;
 }
 
-machine choose(first: bool, second: bool) -> Box {
+machine choose(first: bool8, second: bool8) -> Box {
     let item: Item = Item { value: 42u8 };
     match first {
         true -> Box { item: item },

@@ -19,7 +19,7 @@ public trait ConformanceVectorsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {
@@ -33,7 +33,7 @@ machine require_true(
 
 machine verify_ocreq_framing(
     list: @|case_table|::OcreqCaseList
-) -> bool
+) -> bool8
     reaches none {
     let total: u64 = |case_table|::ocreq_case_list_count(list);
     walk(list, 0u64, total)
@@ -42,7 +42,7 @@ machine verify_ocreq_framing(
         list: @|case_table|::OcreqCaseList,
         case_index: u64,
         total: u64
-    ) -> bool
+    ) -> bool8
         requires case_index <= total
         terminates by total - case_index
         reaches none {
@@ -51,12 +51,12 @@ machine verify_ocreq_framing(
             false -> {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
                 let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@list.data_buffer.run);
-                let bounds_ok: bool = meta.ok && meta.request_start <= raw.length && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
+                let bounds_ok: bool8 = meta.ok && meta.request_start <= raw.length && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
                 transition bounds_ok {
                     false -> false,
                     true -> {
                         let payload: @[u8] = @raw[meta.request_start..meta.request_start + meta.request_length];
-                        let magic_ok: bool = |byte_arena|::bytes_starts_with(payload, "OCREQ\x01\x00\x00");
+                        let magic_ok: bool8 = |byte_arena|::bytes_starts_with(payload, "OCREQ\x01\x00\x00");
                         let subject_len: u64 = |byte_arena|::read_u32_le(payload, 8u64) as u64;
                         let inv_len: u64 = |byte_arena|::read_u32_le(payload, 12u64) as u64;
                         transition magic_ok && (16u64 +| subject_len +| inv_len == payload.length) {
@@ -210,7 +210,7 @@ machine verify_ocreq_suites()
                     require_true(false);
                 },
                 |case_table|::OcreqCaseListStepOutcome::Ok { list as prov_done } -> {
-                    let prov_ok: bool = |case_table|::ocreq_case_list_count(@prov_done) == 29u64 && verify_ocreq_framing(@prov_done);
+                    let prov_ok: bool8 = |case_table|::ocreq_case_list_count(@prov_done) == 29u64 && verify_ocreq_framing(@prov_done);
                     |case_table|::ocreq_case_list_close(move prov_done);
                     transition prov_ok {
                         false -> require_true(false),
@@ -247,7 +247,7 @@ machine verify_ocreq_suites()
                                                 require_true(false);
                                             },
                                             |case_table|::OcreqCaseListStepOutcome::Ok { list as lin_done } -> {
-                                                let lin_ok: bool = |case_table|::ocreq_case_list_count(@lin_done) == 20u64 && verify_ocreq_framing(@lin_done);
+                                                let lin_ok: bool8 = |case_table|::ocreq_case_list_count(@lin_done) == 20u64 && verify_ocreq_framing(@lin_done);
                                                 |case_table|::ocreq_case_list_close(move lin_done);
                                                 transition lin_ok {
                                                     false -> require_true(false),
@@ -275,7 +275,7 @@ machine verify_ocreq_suites()
                         require_true(false);
                     },
                     |case_table|::OcreqCaseListStepOutcome::Ok { list as p3_done } -> {
-                        let p3_ok: bool = |case_table|::ocreq_case_list_count(@p3_done) == 28u64 && verify_ocreq_framing(@p3_done);
+                        let p3_ok: bool8 = |case_table|::ocreq_case_list_count(@p3_done) == 28u64 && verify_ocreq_framing(@p3_done);
                         |case_table|::ocreq_case_list_close(move p3_done);
                         transition p3_ok {
                             false -> require_true(false),
@@ -291,7 +291,7 @@ machine verify_ocreq_suites()
                                                 require_true(false);
                                             },
                                             |case_table|::OcreqCaseListStepOutcome::Ok { list as svc_done } -> {
-                                                let svc_ok: bool = |case_table|::ocreq_case_list_count(@svc_done) == 8u64 && verify_ocreq_framing(@svc_done);
+                                                let svc_ok: bool8 = |case_table|::ocreq_case_list_count(@svc_done) == 8u64 && verify_ocreq_framing(@svc_done);
                                                 |case_table|::ocreq_case_list_close(move svc_done);
                                                 transition svc_ok {
                                                     false -> require_true(false),
@@ -320,7 +320,7 @@ machine verify_ocreq_suites()
                         require_true(false);
                     },
                     |case_table|::OcreqCaseListStepOutcome::Ok { list as mf_done } -> {
-                        let mf_ok: bool = |case_table|::ocreq_case_list_count(@mf_done) == 11u64 && verify_ocreq_framing(@mf_done);
+                        let mf_ok: bool8 = |case_table|::ocreq_case_list_count(@mf_done) == 11u64 && verify_ocreq_framing(@mf_done);
                         |case_table|::ocreq_case_list_close(move mf_done);
                         transition mf_ok {
                             false -> require_true(false),

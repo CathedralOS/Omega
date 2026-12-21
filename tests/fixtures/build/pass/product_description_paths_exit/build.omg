@@ -23,7 +23,7 @@ machine build(builder: @mutable BuildPlan) {
     choose(builder, schema_path == "payload::Packet" && provider_path == "payload::Provider" && ordinary_path == 7 && visits.value == 2);
 }
 
-machine choose(builder: @mutable BuildPlan, correct: bool) {
+machine choose(builder: @mutable BuildPlan, correct: bool8) {
     transition correct { true -> good(builder), _ -> bad(builder) }
     machine good(builder: @mutable BuildPlan) {
         Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);

@@ -1,5 +1,5 @@
 machine read(values: @[u8], first: u64, second: u64, base: u64) -> u8 {
-    let valid: bool = match first >= second {
+    let valid: bool8 = match first >= second {
         true -> {
             let distance: u64 = first - second;
             base <= 18446744073709551615u64 - distance && base + distance < values.length

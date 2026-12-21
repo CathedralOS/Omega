@@ -15,7 +15,7 @@ machine append_place(out: @mutable Out) -> u8
         _ -> 1u8
     }
 }
-machine step(out: @mutable Out, i: u64, n: u64, flag: bool) -> u8
+machine step(out: @mutable Out, i: u64, n: u64, flag: bool8) -> u8
     requires out.place_count <= 64u64
     requires i <= n
     ensures out.place_count <= 64u64

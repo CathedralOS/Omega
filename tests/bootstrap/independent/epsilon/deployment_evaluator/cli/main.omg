@@ -56,9 +56,9 @@ public machine main()
                                     let s_span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, stages_index);
                                     let o_span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, output_index);
                                     let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@args.arena.run);
-                                    let valid_pos: bool = s_span.valid && s_span.start <= arena_raw.length && s_span.length <= arena_raw.length - s_span.start
+                                    let valid_pos: bool8 = s_span.valid && s_span.start <= arena_raw.length && s_span.length <= arena_raw.length - s_span.start
                                         && o_span.valid && o_span.start <= arena_raw.length && o_span.length <= arena_raw.length - o_span.start;
-                                    let ok: bool = match valid_pos {
+                                    let ok: bool8 = match valid_pos {
                                         false -> false,
                                         true -> {
                                             let stages_path: @[u8] = @arena_raw[s_span.start..s_span.start + s_span.length];
@@ -76,7 +76,7 @@ public machine main()
                                                             let r_length: u64 = |bytes_mod|::min_u64(root_buf.length, r_raw.length);
                                                             let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@controls_buf.run);
                                                             let c_length: u64 = |bytes_mod|::min_u64(controls_buf.length, c_raw.length);
-                                                            let ran: bool = blocks? |dep_eval|::run_deployment_evaluator_with_controls(
+                                                            let ran: bool8 = blocks? |dep_eval|::run_deployment_evaluator_with_controls(
                                                                 @r_raw[0..r_length],
                                                                 stages_path,
                                                                 out_path,

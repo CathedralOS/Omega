@@ -1,6 +1,6 @@
 data State { a: u8; }
-machine bad(flag: bool, s: @mutable State) -> u8 {
-    let ok: bool = match flag { true -> { s.a = 1; 5 }, _ -> { s.a = 2; false } };
+machine bad(flag: bool8, s: @mutable State) -> u8 {
+    let ok: bool8 = match flag { true -> { s.a = 1; 5 }, _ -> { s.a = 2; false } };
     match ok { true -> 1, _ -> 0 }
 }
 machine main() -> u8 { mutable s: State; bad(true, @mutable s) }

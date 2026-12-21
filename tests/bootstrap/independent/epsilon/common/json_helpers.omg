@@ -117,7 +117,7 @@ public machine append_json_key_prefix(
 
 public machine append_json_field_end(
     buffer: |byte_buffer|::ByteBuffer,
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -133,7 +133,7 @@ public machine append_json_string_field(
     depth: u64,
     key: @[u8],
     value: @[u8],
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -153,7 +153,7 @@ public machine append_json_u64_field(
     depth: u64,
     key: @[u8],
     value: u64,
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -172,8 +172,8 @@ public machine append_json_bool_field(
     buffer: |byte_buffer|::ByteBuffer,
     depth: u64,
     key: @[u8],
-    value: bool,
-    trailing_comma: bool
+    value: bool8,
+    trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -197,13 +197,13 @@ public machine append_json_identity_field(
     depth: u64,
     key: @[u8],
     data_bytes: @[u8],
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     mutable hex_buf: [u8; 64];
-    let ok: bool = |byte_buffer|::compute_sha256_hex(data_bytes, @mutable hex_buf);
+    let ok: bool8 = |byte_buffer|::compute_sha256_hex(data_bytes, @mutable hex_buf);
     transition ok {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
         true ->
@@ -242,7 +242,7 @@ public machine append_json_sha256_field(
     depth: u64,
     key: @[u8],
     data_bytes: @[u8],
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap

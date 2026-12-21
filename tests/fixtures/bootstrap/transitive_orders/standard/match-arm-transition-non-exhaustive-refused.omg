@@ -1,4 +1,4 @@
-machine bad(flag: bool, x: u64) -> u64 {
+machine bad(flag: bool8, x: u64) -> u64 {
     match flag {
         true -> {
             transition x < 10u64 { true -> 1u64 }

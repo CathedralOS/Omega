@@ -1,13 +1,13 @@
 const MAX_VREGS: u64 = 100u64;
 
-machine callee(zero: u64) -> bool
+machine callee(zero: u64) -> bool8
     requires zero <= MAX_VREGS - 3u64
 {
     let sign: u64 = zero + 1u64;
     sign > 0u64
 }
 
-machine status(ok: bool) -> u8 {
+machine status(ok: bool8) -> u8 {
     match ok { true -> 42u8, false -> 3u8 }
 }
 

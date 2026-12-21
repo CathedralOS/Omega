@@ -33,13 +33,13 @@ public data SlotIndexOutcome [copy] {
 }
 
 data IdlePick {
-    found: bool;
+    found: bool8;
     list_index: u64;
     slot_lock: |filesystem|::File;
 }
 
 data NewSlotPick {
-    found: bool;
+    found: bool8;
     slot_index: u64;
     slot_lock: |filesystem|::File;
 }
@@ -125,20 +125,20 @@ machine allocate_slot_scan_lists(
 }
 
 machine is_cloud_session(
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory {
-    let claude_ok: bool = match |bytes|::buffer_allocate(64u64) {
+    let claude_ok: bool8 = match |bytes|::buffer_allocate(64u64) {
         |bytes|::BufferCreateOutcome::Failed -> false,
         |bytes|::BufferCreateOutcome::Ok { buffer as claude_buffer } ->
             match blocks? |fs_helpers|::read_env_to_buffer("CLAUDE_CODE_REMOTE", move claude_buffer) {
                 |fs_helpers|::EnvReadOutcome::Ok { buffer as claude_value } -> {
                     let claude_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@claude_value.run);
                     let claude_slice: @[u8] = @claude_backing_bytes[0..|bytes|::min_u64(claude_value.length, claude_backing_bytes.length)];
-                    let outcome_value: bool = |bytes|::slice_equal(claude_slice, "true");
+                    let outcome_value: bool8 = |bytes|::slice_equal(claude_slice, "true");
                     |bytes|::buffer_release(move claude_value);
                     outcome_value
                 },
@@ -160,7 +160,7 @@ machine is_cloud_session(
                 |bytes|::BufferCreateOutcome::Ok { buffer as codex_buffer } ->
                     match blocks? |fs_helpers|::read_env_to_buffer("CODEX_ENVIRONMENT_ID", move codex_buffer) {
                         |fs_helpers|::EnvReadOutcome::Ok { buffer as codex_value } -> {
-                            let outcome_value: bool = codex_value.length > 0u64;
+                            let outcome_value: bool8 = codex_value.length > 0u64;
                             |bytes|::buffer_release(move codex_value);
                             outcome_value
                         },
@@ -180,12 +180,12 @@ machine is_cloud_session(
 public machine same_directory_path_lexical(
     left: @[u8],
     right: @[u8],
-    is_win: bool
-) -> bool
+    is_win: bool8
+) -> bool8
     reaches none {
-    let left_unc: bool = is_win && left.length >= 8u64 && |bytes|::starts_with(left, "\\\\?\\UNC\\");
+    let left_unc: bool8 = is_win && left.length >= 8u64 && |bytes|::starts_with(left, "\\\\?\\UNC\\");
     let left_tail: @[u8] = stripped_tail(left, is_win, left_unc);
-    let right_unc: bool = is_win && right.length >= 8u64 && |bytes|::starts_with(right, "\\\\?\\UNC\\");
+    let right_unc: bool8 = is_win && right.length >= 8u64 && |bytes|::starts_with(right, "\\\\?\\UNC\\");
     let right_tail: @[u8] = stripped_tail(right, is_win, right_unc);
     let left_trimmed: u64 = stripped_trimmed_length(left_tail, is_win, left_unc);
     let right_trimmed: u64 = stripped_trimmed_length(right_tail, is_win, right_unc);
@@ -196,8 +196,8 @@ public machine same_directory_path_lexical(
 
     machine stripped_tail<'a>(
         path: @'a [u8],
-        is_win: bool,
-        is_unc: bool
+        is_win: bool8,
+        is_unc: bool8
     ) -> @'a [u8]
         reaches none {
         transition is_unc && path.length >= 8u64 {
@@ -212,7 +212,7 @@ public machine same_directory_path_lexical(
 
     machine stripped_byte_at(
         tail: @[u8],
-        is_unc: bool,
+        is_unc: bool8,
         index: u64
     ) -> u8
         requires index < tail.length
@@ -225,8 +225,8 @@ public machine same_directory_path_lexical(
 
     machine stripped_trimmed_length(
         tail: @[u8],
-        is_win: bool,
-        is_unc: bool
+        is_win: bool8,
+        is_unc: bool8
     ) -> u64
         ensures result <= tail.length
         reaches none {
@@ -234,8 +234,8 @@ public machine same_directory_path_lexical(
 
         machine step_trim(
             tail: @[u8],
-            is_win: bool,
-            is_unc: bool,
+            is_win: bool8,
+            is_unc: bool8,
             length: u64
         ) -> u64
             requires length <= tail.length
@@ -261,7 +261,7 @@ public machine same_directory_path_lexical(
 
     machine normalize_dir_byte(
         raw_byte: u8,
-        is_win: bool
+        is_win: bool8
     ) -> u8
         reaches none {
         transition is_win {
@@ -280,13 +280,13 @@ public machine same_directory_path_lexical(
 
     machine compare_stripped_dirs(
         left_tail: @[u8],
-        left_unc: bool,
+        left_unc: bool8,
         right_tail: @[u8],
-        right_unc: bool,
-        is_win: bool,
+        right_unc: bool8,
+        is_win: bool8,
         index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires index <= limit && limit <= left_tail.length && limit <= right_tail.length
         reaches none
         terminates by limit - index {
@@ -307,14 +307,14 @@ public machine same_directory_path_lexical(
 public machine same_directory_path(
     left: @[u8],
     right: @[u8],
-    is_win: bool
-) -> bool
+    is_win: bool8
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    let lex_match: bool = same_directory_path_lexical(left, right, is_win);
+    let lex_match: bool8 = same_directory_path_lexical(left, right, is_win);
     transition lex_match {
         true -> true,
         false ->
@@ -344,7 +344,7 @@ public machine same_directory_path(
                                             let lc_slice: @[u8] = @left_canon_backing_bytes[0..|bytes|::min_u64(lcanon.length, left_canon_backing_bytes.length)];
                                             let right_canon_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rcanon.run);
                                             let rc_slice: @[u8] = @right_canon_backing_bytes[0..|bytes|::min_u64(rcanon.length, right_canon_backing_bytes.length)];
-                                            let eq: bool = |bytes|::slice_equal(lc_slice, rc_slice);
+                                            let eq: bool8 = |bytes|::slice_equal(lc_slice, rc_slice);
                                             |bytes|::buffer_release(move rcanon);
                                             |bytes|::buffer_release(move lcanon);
                                             eq
@@ -376,16 +376,16 @@ public machine worker_slot_index(
 
 public machine is_valid_topic_name(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
-    let valid_chars: bool = check_chars(name, 0u64, name.length);
+    let valid_chars: bool8 = check_chars(name, 0u64, name.length);
     name.length > 0u64 && name.length <= 48u64 && valid_chars && name[0] != 45u8 && name[name.length - 1u64] != 45u8
 
     machine check_chars(
         text: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= text.length && index == text.length - remaining
         reaches none
         terminates by remaining {
@@ -393,7 +393,7 @@ public machine is_valid_topic_name(
             false -> true,
             true -> {
                 let byte: u8 = text[index];
-                let ok: bool = (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8) || byte == 45u8;
+                let ok: bool8 = (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8) || byte == 45u8;
                 match ok {
                     true -> check_chars(text, index + 1u64, remaining - 1u64),
                     false -> false
@@ -405,13 +405,13 @@ public machine is_valid_topic_name(
 
 public machine cloud_session(
     claude_code_remote: @[u8],
-    has_claude_remote: bool,
+    has_claude_remote: bool8,
     codex_env_id: @[u8],
-    has_codex_env: bool
-) -> bool
+    has_codex_env: bool8
+) -> bool8
     reaches none {
-    let is_claude_remote: bool = has_claude_remote && claude_code_remote.length > 0u64;
-    let is_codex_cloud: bool = has_codex_env && codex_env_id.length > 0u64;
+    let is_claude_remote: bool8 = has_claude_remote && claude_code_remote.length > 0u64;
+    let is_codex_cloud: bool8 = has_codex_env && codex_env_id.length > 0u64;
     is_claude_remote || is_codex_cloud
 }
 
@@ -496,7 +496,7 @@ public machine primary_root(
         let span_bounds_3: |bytes|::ByteSpan = |bytes|::path_parent_span(span_src_3);
         let span_slice_3: @[u8] = @span_src_3[span_bounds_3.start..span_bounds_3.end];
         let parent2: @[u8] = span_slice_3;
-        let is_pool_slot: bool = match worker_slot_index(folder) {
+        let is_pool_slot: bool8 = match worker_slot_index(folder) {
             SlotIndexOutcome::Ok { index as _ } -> {
                 let span_src_4: @[u8] = parent1;
                 let span_bounds_4: |bytes|::ByteSpan = |bytes|::path_file_name_span(span_src_4);
@@ -508,7 +508,7 @@ public machine primary_root(
             },
             SlotIndexOutcome::Invalid -> false
         };
-        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         match is_pool_slot {
             true -> {
                 let span_src_6: @[u8] = parent2;
@@ -522,7 +522,7 @@ public machine primary_root(
 
     machine canonicalize_selected_root(
         selected_root: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_buffer: |bytes|::DynamicBytes
     ) -> |bytes|::BufferAppendOutcome
         blocks?
@@ -585,7 +585,7 @@ machine run_git_text(
                 move out_buffer,
                 move effort_env_buffer
             );
-            let ok: bool = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
+            let ok: bool8 = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
             let |execution|::CommandOutput {
                 succeeded as _,
                 spawn_failed as _,
@@ -699,7 +699,7 @@ machine run_git_trimmed(
 machine run_git_status_ok(
     working_dir: @[u8],
     arguments: @[@[u8]]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -729,7 +729,7 @@ machine join_path_buffer<'base, 'child>(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     mutable target: |bytes|::DynamicBytes = move out_buffer;
     |bytes|::buffer_clear(@mutable target);
     |bytes|::path_join_to_buffer(move target, base, child, is_win)
@@ -884,7 +884,7 @@ machine read_topic_for_git_dir(
                     let slice_raw_bytes_5: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
                     let slice_bytes_5: @[u8] = @slice_raw_bytes_5[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_5.length)];
                     let read_res: |fs_helpers|::BytesReadOutcome = blocks? |fs_helpers|::read_entire_file_exact(slice_bytes_5, move out_buffer);
-                    let missing: bool = match blocks? |fs_helpers|::query_metadata_path(slice_bytes_5) {
+                    let missing: bool8 = match blocks? |fs_helpers|::query_metadata_path(slice_bytes_5) {
                         |fs_helpers|::MetadataQueryResult::NotFound -> true,
                         |fs_helpers|::MetadataQueryResult::Ok { metadata as _ } -> false,
                         |fs_helpers|::MetadataQueryResult::Failed -> false
@@ -909,9 +909,9 @@ machine read_topic_for_git_dir(
 
 machine write_topic_for_git_dir(
     git_dir: @[u8],
-    has_topic: bool,
+    has_topic: bool8,
     topic: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -928,7 +928,7 @@ machine write_topic_for_git_dir(
                 |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
                     let slice_raw_bytes_6: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
                     let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_6.length)];
-                    let outcome_value: bool = blocks? perform_topic_op(slice_bytes_6, has_topic, topic);
+                    let outcome_value: bool8 = blocks? perform_topic_op(slice_bytes_6, has_topic, topic);
                     |bytes|::buffer_release(move ready_path);
                     outcome_value
                 }
@@ -937,9 +937,9 @@ machine write_topic_for_git_dir(
 
     machine perform_topic_op(
         path_slice: @[u8],
-        has_topic: bool,
+        has_topic: bool8,
         topic: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -952,9 +952,9 @@ machine write_topic_for_git_dir(
 
         machine perform_topic_op_checked(
             path_slice: @[u8],
-            has_topic: bool,
+            has_topic: bool8,
             topic: @[u8]
-        ) -> bool
+        ) -> bool8
             requires |byte_obs|::no_nul(path_slice)
             blocks?
             terminates?
@@ -996,7 +996,7 @@ machine write_topic_for_git_dir(
 
         machine remove_topic_file(
             path_slice: @[u8]
-        ) -> bool
+        ) -> bool8
             requires |byte_obs|::no_nul(path_slice)
             blocks?
             terminates?
@@ -1014,7 +1014,7 @@ machine write_topic_for_git_dir(
         machine write_topic_checked(
             path_slice: @[u8],
             ready_content: |bytes|::DynamicBytes
-        ) -> bool
+        ) -> bool8
             requires |byte_obs|::no_nul(path_slice)
             blocks?
             terminates?
@@ -1088,7 +1088,7 @@ machine fetch_open_pr_commits(
                         move out_storage,
                         move err_buffer
                     );
-                    let ok: bool = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
+                    let ok: bool8 = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
                     let |execution|::CommandOutput {
                         succeeded as _,
                         spawn_failed as _,
@@ -1187,7 +1187,7 @@ machine fetch_open_pr_commits(
 
 machine worktree_is_dirty(
     checkout_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -1208,7 +1208,7 @@ machine worktree_is_dirty(
                     let span_src_10: @[u8] = slice_bytes_10;
                     let span_bounds_10: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_10);
                     let span_slice_10: @[u8] = @span_src_10[span_bounds_10.start..span_bounds_10.end];
-                    let dirty: bool = span_slice_10.length > 0u64;
+                    let dirty: bool8 = span_slice_10.length > 0u64;
                     |bytes|::buffer_release(move ready);
                     dirty
                 }
@@ -1220,7 +1220,7 @@ machine worktree_is_dirty(
 machine checkout_has_unsaved_commits(
     main_root: @[u8],
     head_oid: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -1240,7 +1240,7 @@ machine checkout_has_unsaved_commits(
     machine is_squash_merged_into_main(
         main_root: @[u8],
         head_oid: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -1259,7 +1259,7 @@ machine checkout_has_unsaved_commits(
                         let slice_raw_bytes_11: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_mb.run);
                         let slice_bytes_11: @[u8] = @slice_raw_bytes_11[0..|bytes|::min_u64(ready_mb.length, slice_raw_bytes_11.length)];
                         let base_oid: @[u8] = slice_bytes_11;
-                        let matched: bool = match base_oid.length == 0u64 || |bytes|::slice_equal(base_oid, head_oid) {
+                        let matched: bool8 = match base_oid.length == 0u64 || |bytes|::slice_equal(base_oid, head_oid) {
                             true -> true,
                             false -> blocks? compare_patch_id(main_root, base_oid, head_oid)
                         };
@@ -1275,7 +1275,7 @@ machine checkout_has_unsaved_commits(
         main_root: @[u8],
         base_oid: @[u8],
         head_oid: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -1298,7 +1298,7 @@ machine checkout_has_unsaved_commits(
                         let slice_raw_bytes_13: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@pid.run);
                         let slice_bytes_13: @[u8] = @slice_raw_bytes_13[0..|bytes|::min_u64(pid.length, slice_raw_bytes_13.length)];
                         let pid_slice: @[u8] = slice_bytes_13;
-                        let found: bool = match pid_slice.length == 0u64 {
+                        let found: bool8 = match pid_slice.length == 0u64 {
                             true -> false,
                             false -> blocks? any_main_commit_matches_patch_id(main_root, base_oid, pid_slice)
                         };
@@ -1347,7 +1347,7 @@ machine checkout_has_unsaved_commits(
                             move ob,
                             move effort_env_buffer
                         );
-                        let ok: bool = out.succeeded;
+                        let ok: bool8 = out.succeeded;
                         let |execution|::CommandOutput {
                             succeeded as _,
                             spawn_failed as _,
@@ -1366,7 +1366,7 @@ machine checkout_has_unsaved_commits(
         }
 
         machine slice_first_word_or_clear(
-            ok: bool,
+            ok: bool8,
             work_buffer: |bytes|::DynamicBytes
         ) -> |bytes|::DynamicBytes
             reaches none {
@@ -1395,7 +1395,7 @@ machine checkout_has_unsaved_commits(
         main_root: @[u8],
         base_oid: @[u8],
         target_patch_id: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -1438,7 +1438,7 @@ machine checkout_has_unsaved_commits(
                                     |fs_helpers|::CanonicalPathOutcome::Ok { buffer as loaded_commits } -> {
                                         let slice_raw_bytes_16: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_commits.run);
                                         let slice_bytes_16: @[u8] = @slice_raw_bytes_16[0..|bytes|::min_u64(loaded_commits.length, slice_raw_bytes_16.length)];
-                                        let found: bool = blocks? scan_commit_list(main_root, slice_bytes_16, 0u64, target_patch_id);
+                                        let found: bool8 = blocks? scan_commit_list(main_root, slice_bytes_16, 0u64, target_patch_id);
                                         |bytes|::buffer_release(move loaded_commits);
                                         found
                                     }
@@ -1453,7 +1453,7 @@ machine checkout_has_unsaved_commits(
             commits_text: @[u8],
             start: u64,
             target_patch_id: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             requires start <= commits_text.length
             terminates?
@@ -1475,7 +1475,7 @@ machine checkout_has_unsaved_commits(
                     let span_bounds_12: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_12);
                     let span_slice_12: @[u8] = @span_src_12[span_bounds_12.start..span_bounds_12.end];
                     let sha: @[u8] = span_slice_12;
-                    let matched: bool = match sha.length > 0u64 {
+                    let matched: bool8 = match sha.length > 0u64 {
                         false -> false,
                         true -> {
                             let show_args: [@[u8]; 4] = ["show", "--binary", "--format=", sha];
@@ -1494,7 +1494,7 @@ machine checkout_has_unsaved_commits(
                                             |bytes|::buffer_release(move show_ready);
                                             let slice_raw_bytes_18: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@pid.run);
                                             let slice_bytes_18: @[u8] = @slice_raw_bytes_18[0..|bytes|::min_u64(pid.length, slice_raw_bytes_18.length)];
-                                            let eq: bool = |bytes|::slice_equal(slice_bytes_18, target_patch_id);
+                                            let eq: bool8 = |bytes|::slice_equal(slice_bytes_18, target_patch_id);
                                             |bytes|::buffer_release(move pid);
                                             eq
                                         }
@@ -1560,7 +1560,7 @@ public machine acquire_for_topic(
                                             |bytes|::buffer_release(move current_root);
                                             let slice_raw_bytes_20: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@main_root_buffer.run);
                                             let slice_bytes_20: @[u8] = @slice_raw_bytes_20[0..|bytes|::min_u64(main_root_buffer.length, slice_raw_bytes_20.length)];
-                                            let is_cloud: bool = blocks? is_cloud_session();
+                                            let is_cloud: bool8 = blocks? is_cloud_session();
                                             let outcome_value: |fs_helpers|::CanonicalPathOutcome = blocks? acquire_slot(
                                                 slice_bytes_20,
                                                 true,
@@ -1584,7 +1584,7 @@ public machine acquire_for_topic(
 machine reset_slot_to_target(
     slot_path: @[u8],
     target_ref: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -1607,7 +1607,7 @@ machine reset_slot_to_target(
                     match blocks? run_git_status_ok(slot_path, @clean_args[..]) {
                         false -> false,
                         true -> {
-                            let ignored_ok: bool = blocks? clean_ignored_dir(slot_path, "samples") && blocks? clean_ignored_dir(slot_path, "tests")
+                            let ignored_ok: bool8 = blocks? clean_ignored_dir(slot_path, "samples") && blocks? clean_ignored_dir(slot_path, "tests")
                                 && blocks? clean_ignored_dir(slot_path, "source");
                             match ignored_ok {
                                 false -> false,
@@ -1623,7 +1623,7 @@ machine reset_slot_to_target(
     machine clean_ignored_dir(
         slot_path: @[u8],
         subdir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -1641,7 +1641,7 @@ machine reset_slot_to_target(
     machine dir_exists_join_top(
         base: @[u8],
         child: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         crashes? Abort
@@ -1657,7 +1657,7 @@ machine reset_slot_to_target(
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
                         let target_path_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
                         let path_slice: @[u8] = @target_path_backing_bytes[0..|bytes|::min_u64(ready.length, target_path_backing_bytes.length)];
-                        let is_dir: bool = match blocks? |fs_helpers|::query_metadata_path(path_slice) {
+                        let is_dir: bool8 = match blocks? |fs_helpers|::query_metadata_path(path_slice) {
                             |fs_helpers|::MetadataQueryResult::Ok { metadata as meta } ->
                                 match meta.kind {
                                     |filesystem|::FileKind::Directory -> true,
@@ -1675,7 +1675,7 @@ machine reset_slot_to_target(
 
     machine remove_dangling_target_for_slot(
         slot_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         crashes? Abort
@@ -1691,7 +1691,7 @@ machine reset_slot_to_target(
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
                         let target_dir_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
                         let target_slice: @[u8] = @target_dir_backing_bytes[0..|bytes|::min_u64(ready.length, target_dir_backing_bytes.length)];
-                        let is_symlink: bool = match blocks? |fs_helpers|::query_symlink_metadata(target_slice) {
+                        let is_symlink: bool8 = match blocks? |fs_helpers|::query_symlink_metadata(target_slice) {
                             |fs_helpers|::MetadataQueryResult::Ok { metadata as link_meta } ->
                                 match link_meta.kind {
                                     |filesystem|::FileKind::Symlink -> true,
@@ -1700,7 +1700,7 @@ machine reset_slot_to_target(
                             |fs_helpers|::MetadataQueryResult::NotFound -> false,
                             |fs_helpers|::MetadataQueryResult::Failed -> false
                         };
-                        let ok_res: bool = match is_symlink {
+                        let ok_res: bool8 = match is_symlink {
                             false -> true,
                             true ->
                                 match blocks? |fs_helpers|::query_metadata_path(target_slice) {
@@ -1723,7 +1723,7 @@ machine reset_slot_to_target(
         machine remove_dangling_checked(
             slot_path: @[u8],
             target_path: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             reaches |proc_auth|::StandardError + |fs_auth|::FilesystemNamespaceMutation {
             transition |byte_obs|::no_nul(target_path) {
@@ -1760,8 +1760,8 @@ machine slot_refusal_code(
     main_root: @[u8],
     slot_path: @[u8],
     head_oid: @[u8],
-    locked: bool,
-    open_pr: bool
+    locked: bool8,
+    open_pr: bool8
 ) -> u8
     blocks?
     terminates?
@@ -1822,8 +1822,8 @@ machine write_stderr_slot_refusal(
 
 machine is_absolute_path_bytes(
     path: @[u8],
-    is_win: bool
-) -> bool
+    is_win: bool8
+) -> bool8
     reaches none {
     transition path.length == 0u64 {
         true -> false,
@@ -1956,7 +1956,7 @@ machine scan_slots_into_lists(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     transition |bytes|::buffer_allocate(512u64) {
         |bytes|::BufferCreateOutcome::Failed -> blocks? walk_admin_entries(main_root, common_git_dir, "", "", open_prs, main_oid, is_win, "", 0u64, move lists),
         |bytes|::BufferCreateOutcome::Ok { buffer as wt_init } ->
@@ -2044,7 +2044,7 @@ machine scan_slots_into_lists(
         pool_dir: @'pool [u8],
         open_prs: @'prs |slist|::DynamicStringList,
         main_oid: @'oid [u8],
-        is_win: bool,
+        is_win: bool8,
         nul_names: @'names [u8],
         start: u64,
         lists: SlotScanLists
@@ -2108,7 +2108,7 @@ machine scan_slots_into_lists(
         pool_dir: @'pool [u8],
         open_prs: @'prs |slist|::DynamicStringList,
         main_oid: @'oid [u8],
-        is_win: bool,
+        is_win: bool8,
         nul_names: @'names [u8],
         start: u64,
         end_pos: u64,
@@ -2140,7 +2140,7 @@ machine scan_slots_into_lists(
         pool_dir: @'pool [u8],
         open_prs: @'prs |slist|::DynamicStringList,
         main_oid: @'oid [u8],
-        is_win: bool,
+        is_win: bool8,
         nul_names: @'names [u8],
         start: u64,
         end_pos: u64,
@@ -2178,7 +2178,7 @@ machine scan_slots_into_lists(
                         let slice_raw_bytes_25: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@git_dir_buffer.run);
                         let slice_bytes_25: @[u8] = @slice_raw_bytes_25[0..|bytes|::min_u64(git_dir_buffer.length, slice_raw_bytes_25.length)];
                         let git_dir: @[u8] = slice_bytes_25;
-                        let is_git_dir: bool = match blocks? |fs_helpers|::query_metadata_path(git_dir) {
+                        let is_git_dir: bool8 = match blocks? |fs_helpers|::query_metadata_path(git_dir) {
                             |fs_helpers|::MetadataQueryResult::Ok { metadata as meta } ->
                                 match meta.kind {
                                     |filesystem|::FileKind::Directory -> true,
@@ -2231,7 +2231,7 @@ machine scan_slots_into_lists(
             pool_dir: @'pool [u8],
             open_prs: @'prs |slist|::DynamicStringList,
             main_oid: @'oid [u8],
-            is_win: bool,
+            is_win: bool8,
             nul_names: @'names [u8],
             start: u64,
             end_pos: u64,
@@ -2478,7 +2478,7 @@ machine scan_slots_into_lists(
             pool_dir: @'pool [u8],
             open_prs: @'prs |slist|::DynamicStringList,
             main_oid: @'oid [u8],
-            is_win: bool,
+            is_win: bool8,
             nul_names: @'names [u8],
             start: u64,
             end_pos: u64,
@@ -2502,7 +2502,7 @@ machine scan_slots_into_lists(
             let checkout_parent: @[u8] = @checkout_dir[parent_span.start..parent_span.end];
             let name_span: |bytes|::ByteSpan = |bytes|::path_file_name_span(checkout_dir);
             let slot_name: @[u8] = @checkout_dir[name_span.start..name_span.end];
-            let in_pool: bool = checkout_parent.length > 0u64 && blocks? same_directory_path(checkout_parent, pool_dir, is_win);
+            let in_pool: bool8 = checkout_parent.length > 0u64 && blocks? same_directory_path(checkout_parent, pool_dir, is_win);
             let slot_pick: SlotIndexOutcome = match in_pool {
                 true -> worker_slot_index(slot_name),
                 false -> SlotIndexOutcome::Invalid
@@ -2567,8 +2567,8 @@ machine scan_slots_into_lists(
                                 |bytes|::BufferAppendOutcome::Ok { buffer as slot_path_buffer } -> {
                                     let slot_path_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@slot_path_buffer.run);
                                     let slot_path: @[u8] = @slot_path_backing_bytes[0..|bytes|::min_u64(slot_path_buffer.length, slot_path_backing_bytes.length)];
-                                    let locked: bool = blocks? path_exists_join(git_dir, "locked");
-                                    let dot_git_ok: bool = blocks? path_exists_join(slot_path, ".git");
+                                    let locked: bool8 = blocks? path_exists_join(git_dir, "locked");
+                                    let dot_git_ok: bool8 = blocks? path_exists_join(slot_path, ".git");
                                     match !locked && !dot_git_ok {
                                         true -> {
                                             |stderr|::ErrorConsole::write("worktree: ignoring `");
@@ -2653,9 +2653,9 @@ machine scan_slots_into_lists(
                                                             let slice_raw_bytes_27: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@head_buffer.run);
                                                             let slice_bytes_27: @[u8] = @slice_raw_bytes_27[0..|bytes|::min_u64(head_buffer.length, slice_raw_bytes_27.length)];
                                                             let head_slice: @[u8] = slice_bytes_27;
-                                                            let at_main: bool = head_slice.length > 0u64 && |bytes|::slice_equal(head_slice, main_oid);
-                                                            let open_pr: bool = head_slice.length > 0u64 && |slist|::list_contains(open_prs, head_slice);
-                                                            let warm: bool = blocks? dir_exists_join(slot_path, "target/debug");
+                                                            let at_main: bool8 = head_slice.length > 0u64 && |bytes|::slice_equal(head_slice, main_oid);
+                                                            let open_pr: bool8 = head_slice.length > 0u64 && |slist|::list_contains(open_prs, head_slice);
+                                                            let warm: bool8 = blocks? dir_exists_join(slot_path, "target/debug");
                                                             mutable flag_buffer: [u8; 64];
                                                             let flen: u64 = encode_slot_flags(
                                                                 slot_index,
@@ -2752,7 +2752,7 @@ machine scan_slots_into_lists(
     machine path_exists_join(
         base: @[u8],
         child: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         crashes? Abort
@@ -2768,7 +2768,7 @@ machine scan_slots_into_lists(
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
                         let slice_raw_bytes_29: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
                         let slice_bytes_29: @[u8] = @slice_raw_bytes_29[0..|bytes|::min_u64(ready.length, slice_raw_bytes_29.length)];
-                        let ex: bool = blocks? |repo|::path_exists_any(slice_bytes_29);
+                        let ex: bool8 = blocks? |repo|::path_exists_any(slice_bytes_29);
                         |bytes|::buffer_release(move ready);
                         ex
                     }
@@ -2779,7 +2779,7 @@ machine scan_slots_into_lists(
     machine dir_exists_join(
         base: @[u8],
         child: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         crashes? Abort
@@ -2795,7 +2795,7 @@ machine scan_slots_into_lists(
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
                         let slice_raw_bytes_30: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
                         let slice_bytes_30: @[u8] = @slice_raw_bytes_30[0..|bytes|::min_u64(ready.length, slice_raw_bytes_30.length)];
-                        let ex: bool = match blocks? |fs_helpers|::query_metadata_path(slice_bytes_30) {
+                        let ex: bool8 = match blocks? |fs_helpers|::query_metadata_path(slice_bytes_30) {
                             |fs_helpers|::MetadataQueryResult::Ok { metadata as meta } ->
                                 match meta.kind {
                                     |filesystem|::FileKind::Directory -> true,
@@ -2813,10 +2813,10 @@ machine scan_slots_into_lists(
 
     machine encode_slot_flags(
         slot_index: u64,
-        locked: bool,
-        at_main: bool,
-        open_pr: bool,
-        warm: bool,
+        locked: bool8,
+        at_main: bool8,
+        open_pr: bool8,
+        warm: bool8,
         out_storage: @mutable [u8]
     ) -> u64
         requires out_storage.length >= 64u64
@@ -2835,7 +2835,7 @@ machine scan_slots_into_lists(
         flag_byte_offset + 8u64
 
         machine flag_byte(
-            field_value: bool
+            field_value: bool8
         ) -> u8
             reaches none {
             match field_value {
@@ -2867,7 +2867,7 @@ machine parse_flag_slot_index(
 machine flag_at(
     encoded: @[u8],
     offset_from_end: u64
-) -> bool
+) -> bool8
     reaches none {
     transition offset_from_end > 0u64 && offset_from_end <= encoded.length {
         true -> encoded[encoded.length - offset_from_end] == 49u8,
@@ -2921,7 +2921,7 @@ machine published_build_commit_span(
 
     machine is_hex_40(
         text: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition text.length == 40u64 {
             false -> false,
@@ -2932,7 +2932,7 @@ machine published_build_commit_span(
             text: @[u8],
             index: u64,
             remaining: u64
-        ) -> bool
+        ) -> bool8
             requires remaining <= text.length && index == text.length - remaining
             reaches none
             terminates by remaining {
@@ -3008,7 +3008,7 @@ machine acquire_base(
     main_root: @[u8],
     slot_path: @[u8],
     head: @[u8],
-    cloud_session: bool,
+    cloud_session: bool8,
     out_buffer: |bytes|::DynamicBytes
 ) -> |bytes|::BufferAppendOutcome
     blocks?
@@ -3070,7 +3070,7 @@ machine acquire_base(
         crashes? Abort
         reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         mutable commit_copy: [u8; 40];
-        let has_matching_commit: bool = extract_matching_manifest_commit(@manifest_buffer, head, @mutable commit_copy);
+        let has_matching_commit: bool8 = extract_matching_manifest_commit(@manifest_buffer, head, @mutable commit_copy);
         transition has_matching_commit {
             false -> finish_with_literal(move manifest_buffer, "origin/main"),
             true -> {
@@ -3086,7 +3086,7 @@ machine acquire_base(
                 };
                 let main_oid_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@main_oid_buffer.run);
                 let main_oid: @[u8] = @main_oid_backing_bytes[0..|bytes|::min_u64(main_oid_buffer.length, main_oid_backing_bytes.length)];
-                let matches_main: bool = |bytes|::slice_equal(commit, main_oid);
+                let matches_main: bool8 = |bytes|::slice_equal(commit, main_oid);
                 match matches_main {
                     true -> {
                         |bytes|::buffer_release(move main_oid_buffer);
@@ -3096,7 +3096,7 @@ machine acquire_base(
                         let slot_span: |bytes|::ByteSpan = |bytes|::path_file_name_span(slot_path);
                         let slot_name: @[u8] = @slot_path[slot_span.start..slot_span.end];
                         let anc_args: [@[u8]; 4] = ["merge-base", "--is-ancestor", commit, "origin/main"];
-                        let is_anc: bool = blocks? run_git_status_ok(main_root, @anc_args[..]);
+                        let is_anc: bool8 = blocks? run_git_status_ok(main_root, @anc_args[..]);
                         match is_anc {
                             false -> {
                                 |stderr|::ErrorConsole::write("worktree acquire: `");
@@ -3169,7 +3169,7 @@ machine acquire_base(
             manifest_buffer: @|bytes|::DynamicBytes,
             head: @[u8],
             out_commit: @mutable [u8; 40]
-        ) -> bool
+        ) -> bool8
             reaches none {
             let member_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@manifest_buffer.run);
             let m_slice: @[u8] = @member_backing_bytes[0..|bytes|::min_u64(manifest_buffer.length, member_backing_bytes.length)];
@@ -3201,7 +3201,7 @@ machine acquire_base(
 machine fetch_published_head(
     main_root: @[u8],
     head: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -3223,7 +3223,7 @@ machine fetch_published_head(
                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as refs_buffer } -> {
                     let ref_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@refs_buffer.run);
                     let r_slice: @[u8] = @ref_backing_bytes[0..|bytes|::min_u64(refs_buffer.length, ref_backing_bytes.length)];
-                    let ok_res: bool = blocks? scan_advertised_heads(main_root, head, r_slice, 0u64);
+                    let ok_res: bool8 = blocks? scan_advertised_heads(main_root, head, r_slice, 0u64);
                     |bytes|::buffer_release(move refs_buffer);
                     ok_res
                 }
@@ -3235,7 +3235,7 @@ machine fetch_published_head(
         head: @[u8],
         refs_text: @[u8],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         requires cursor <= refs_text.length
         terminates?
@@ -3260,7 +3260,7 @@ machine fetch_published_head(
                 let oid: @[u8] = @trimmed[0..sep_pos];
                 let after_ws: u64 = skip_ws(trimmed, sep_pos);
                 let ref_full: @[u8] = @trimmed[after_ws..trimmed.length];
-                let matched_branch: bool = |bytes|::slice_equal(oid, head) && |bytes|::starts_with(ref_full, "refs/heads/") && ref_full.length >= 11u64;
+                let matched_branch: bool8 = |bytes|::slice_equal(oid, head) && |bytes|::starts_with(ref_full, "refs/heads/") && ref_full.length >= 11u64;
                 match matched_branch {
                     true -> {
                         let branch: @[u8] = @ref_full[11..ref_full.length];
@@ -3314,7 +3314,7 @@ machine fetch_published_head(
         machine retain_origin_branch(
             main_root: @[u8],
             branch: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             crashes? Trap
@@ -3350,7 +3350,7 @@ machine fetch_published_head(
                                                     let remote_sha_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@refspec_buffer.run);
                                                     let rs_slice: @[u8] = @remote_sha_backing_bytes[0..|bytes|::min_u64(refspec_buffer.length, remote_sha_backing_bytes.length)];
                                                     let fetch_args: [@[u8]; 3] = ["--no-tags", "origin", rs_slice];
-                                                    let fetch_ok: bool = match |bytes|::buffer_allocate(256u64) {
+                                                    let fetch_ok: bool8 = match |bytes|::buffer_allocate(256u64) {
                                                         |bytes|::BufferCreateOutcome::Failed -> false,
                                                         |bytes|::BufferCreateOutcome::Ok { buffer as ob } ->
                                                             match |bytes|::buffer_allocate(256u64) {
@@ -3365,7 +3365,7 @@ machine fetch_published_head(
                                                                         move ob,
                                                                         move effort_env_buffer
                                                                     );
-                                                                    let outcome_value: bool = fout.succeeded && !fout.spawn_failed;
+                                                                    let outcome_value: bool8 = fout.succeeded && !fout.spawn_failed;
                                                                     |execution|::release_command_output(move fout);
                                                                     outcome_value
                                                                 }
@@ -3385,7 +3385,7 @@ machine fetch_published_head(
 
             machine report_retain_failure(
                 branch: @[u8]
-            ) -> bool
+            ) -> bool8
                 crashes? Trap
                 crashes? Abort
                 reaches |proc_auth|::StandardError {
@@ -3400,11 +3400,11 @@ machine fetch_published_head(
 
 machine acquire_slot(
     main_root: @[u8],
-    fetch_origin: bool,
-    has_topic: bool,
+    fetch_origin: bool8,
+    has_topic: bool8,
     topic: @[u8],
-    cloud: bool,
-    check_open_prs: bool,
+    cloud: bool8,
+    check_open_prs: bool8,
     out_path: |bytes|::DynamicBytes
 ) -> |fs_helpers|::CanonicalPathOutcome
     blocks?
@@ -3412,7 +3412,7 @@ machine acquire_slot(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     let wt_base: |bytes|::DynamicBytes = build_wt_base(main_root);
     let slice_raw_bytes_31: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@wt_base.run);
     let slice_bytes_31: @[u8] = @slice_raw_bytes_31[0..|bytes|::min_u64(wt_base.length, slice_raw_bytes_31.length)];
@@ -3496,11 +3496,11 @@ machine acquire_slot(
         common_git_dir_buffer: |bytes|::DynamicBytes,
         wt_base_buffer: |bytes|::DynamicBytes,
         main_oid_buffer: |bytes|::DynamicBytes,
-        has_topic: bool,
+        has_topic: bool8,
         topic: @[u8],
-        cloud: bool,
-        is_win: bool,
-        check_open_prs: bool,
+        cloud: bool8,
+        is_win: bool8,
+        check_open_prs: bool8,
         out_path: |bytes|::DynamicBytes
     ) -> |fs_helpers|::CanonicalPathOutcome
         blocks?
@@ -3587,10 +3587,10 @@ machine acquire_slot(
         wt_base: @[u8],
         open_prs: @|slist|::DynamicStringList,
         main_oid: @[u8],
-        has_topic: bool,
+        has_topic: bool8,
         topic: @[u8],
-        cloud: bool,
-        is_win: bool,
+        cloud: bool8,
+        is_win: bool8,
         skipped_slots: |slist|::DynamicStringList,
         out_path: |bytes|::DynamicBytes
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -3759,7 +3759,7 @@ machine acquire_slot(
                 flags: @|slist|::DynamicStringList,
                 skipped: @|slist|::DynamicStringList,
                 common_git_dir: @[u8],
-                want_warm: bool,
+                want_warm: bool8,
                 index: u64
             ) -> IdlePick
                 blocks?
@@ -3779,9 +3779,9 @@ machine acquire_slot(
                         let list_item_span_37: |slist|::StringSpanRange = |slist|::list_span(flags, index, list_full_text_37.length);
                         let list_item_view_37: @[u8] = @list_full_text_37[list_item_span_37.start..list_item_span_37.end];
                         let enc: @[u8] = list_item_view_37;
-                        let is_locked: bool = flag_at(enc, 7u64);
-                        let is_open_pr: bool = flag_at(enc, 3u64);
-                        let is_warm: bool = flag_at(enc, 1u64);
+                        let is_locked: bool8 = flag_at(enc, 7u64);
+                        let is_open_pr: bool8 = flag_at(enc, 3u64);
+                        let is_warm: bool8 = flag_at(enc, 1u64);
                         let list_raw_text_38: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@names.text.run);
                         let list_full_text_38: @[u8] = @list_raw_text_38[0..|bytes|::min_u64(names.text.length, list_raw_text_38.length)];
                         let list_item_span_38: |slist|::StringSpanRange = |slist|::list_span(names, index, list_full_text_38.length);
@@ -3791,9 +3791,9 @@ machine acquire_slot(
                         let list_full_text_39: @[u8] = @list_raw_text_39[0..|bytes|::min_u64(topics.text.length, list_raw_text_39.length)];
                         let list_item_span_39: |slist|::StringSpanRange = |slist|::list_span(topics, index, list_full_text_39.length);
                         let list_item_view_39: @[u8] = @list_full_text_39[list_item_span_39.start..list_item_span_39.end];
-                        let unassigned: bool = list_item_view_39.length == 0u64;
-                        let skipped_here: bool = |slist|::list_contains(skipped, slot_name);
-                        let eligible: bool = unassigned && !is_open_pr && !is_locked && !skipped_here && (!want_warm || is_warm);
+                        let unassigned: bool8 = list_item_view_39.length == 0u64;
+                        let skipped_here: bool8 = |slist|::list_contains(skipped, slot_name);
+                        let eligible: bool8 = unassigned && !is_open_pr && !is_locked && !skipped_here && (!want_warm || is_warm);
                         match eligible {
                             false -> blocks? scan_pass(names, topics, flags, skipped, common_git_dir, want_warm, index + 1u64),
                             true -> {
@@ -3884,8 +3884,8 @@ machine acquire_slot(
                                 |bytes|::BufferAppendOutcome::Ok { buffer as name_buffer } -> {
                                     let branch_name_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@name_buffer.run);
                                     let slot_name: @[u8] = @branch_name_backing_bytes[0..|bytes|::min_u64(name_buffer.length, branch_name_backing_bytes.length)];
-                                    let used: bool = |slist|::list_contains(names, slot_name) || |slist|::list_contains(skipped, slot_name);
-                                    let dir_exists: bool = match used {
+                                    let used: bool8 = |slist|::list_contains(names, slot_name) || |slist|::list_contains(skipped, slot_name);
+                                    let dir_exists: bool8 = match used {
                                         true -> true,
                                         false ->
                                             match |bytes|::buffer_allocate(512u64) {
@@ -3899,7 +3899,7 @@ machine acquire_slot(
                                                         |bytes|::BufferAppendOutcome::Ok { buffer as rp } -> {
                                                             let slice_raw_bytes_41: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rp.run);
                                                             let slice_bytes_41: @[u8] = @slice_raw_bytes_41[0..|bytes|::min_u64(rp.length, slice_raw_bytes_41.length)];
-                                                            let ex: bool = blocks? |repo|::path_exists_any(slice_bytes_41);
+                                                            let ex: bool8 = blocks? |repo|::path_exists_any(slice_bytes_41);
                                                             |bytes|::buffer_release(move rp);
                                                             ex
                                                         }
@@ -3939,10 +3939,10 @@ machine acquire_slot(
             wt_base: @[u8],
             open_prs: @|slist|::DynamicStringList,
             main_oid: @[u8],
-            has_topic: bool,
+            has_topic: bool8,
             topic: @[u8],
-            cloud: bool,
-            is_win: bool,
+            cloud: bool8,
+            is_win: bool8,
             pool_lock: |filesystem|::File,
             s_names: |slist|::DynamicStringList,
             s_paths: |slist|::DynamicStringList,
@@ -4017,7 +4017,7 @@ machine acquire_slot(
                                     };
                                     let branch_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@base_buffer.run);
                                     let base_slice: @[u8] = @branch_backing_bytes[0..|bytes|::min_u64(base_buffer.length, branch_backing_bytes.length)];
-                                    let reset_ok: bool = blocks? reset_slot_to_target(e_path, base_slice);
+                                    let reset_ok: bool8 = blocks? reset_slot_to_target(e_path, base_slice);
                                     |bytes|::buffer_release(move base_buffer);
                                     match reset_ok {
                                         false -> {
@@ -4027,7 +4027,7 @@ machine acquire_slot(
                                             |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path }
                                         },
                                         true -> {
-                                            let iv_ok: bool = match blocks? |work_interval|::begin(e_path) {
+                                            let iv_ok: bool8 = match blocks? |work_interval|::begin(e_path) {
                                                 |work_interval|::IntervalBoolOutcome::Ok -> true,
                                                 |work_interval|::IntervalBoolOutcome::Failed -> false
                                             };
@@ -4127,7 +4127,7 @@ machine acquire_slot(
                             let list_item_span_51: |slist|::StringSpanRange = |slist|::list_span(@s_flags, idle_slot_index, list_full_text_51.length);
                             let list_item_view_51: @[u8] = @list_full_text_51[list_item_span_51.start..list_item_span_51.end];
                             let i_flags: @[u8] = list_item_view_51;
-                            let topic_ok: bool = match has_topic {
+                            let topic_ok: bool8 = match has_topic {
                                 true -> blocks? write_topic_for_git_dir(i_git_dir, true, topic),
                                 false -> true
                             };
@@ -4153,14 +4153,14 @@ machine acquire_slot(
                                     };
                                     let branch_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@base_buffer.run);
                                     let base_slice: @[u8] = @branch_backing_bytes[0..|bytes|::min_u64(base_buffer.length, branch_backing_bytes.length)];
-                                    let reset_ok: bool = match reason_code == 0u8 {
+                                    let reset_ok: bool8 = match reason_code == 0u8 {
                                         false -> false,
                                         true -> blocks? reset_slot_to_target(i_path, base_slice)
                                     };
                                     |bytes|::buffer_release(move base_buffer);
                                     match reset_ok {
                                         true -> {
-                                            let iv_ok: bool = match blocks? |work_interval|::begin(i_path) {
+                                            let iv_ok: bool8 = match blocks? |work_interval|::begin(i_path) {
                                                 |work_interval|::IntervalBoolOutcome::Ok -> true,
                                                 |work_interval|::IntervalBoolOutcome::Failed -> false
                                             };
@@ -4254,7 +4254,7 @@ machine acquire_slot(
                                     let slice_bytes_52: @[u8] = @slice_raw_bytes_52[0..|bytes|::min_u64(slot_path_buffer.length, slice_raw_bytes_52.length)];
                                     let slot_path_s: @[u8] = slice_bytes_52;
                                     let add_args: [@[u8]; 5] = ["worktree", "add", "--detach", slot_path_s, "origin/main"];
-                                    let add_ok: bool = blocks? run_git_status_ok(main_root, @add_args[..]);
+                                    let add_ok: bool8 = blocks? run_git_status_ok(main_root, @add_args[..]);
                                     match add_ok {
                                         false -> {
                                             |stderr|::ErrorConsole::write("`git worktree add` failed for `");
@@ -4287,9 +4287,9 @@ machine acquire_slot(
                                                             let slice_raw_bytes_53: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@gd_ready.run);
                                                             let slice_bytes_53: @[u8] = @slice_raw_bytes_53[0..|bytes|::min_u64(gd_ready.length, slice_raw_bytes_53.length)];
                                                             let gd_s: @[u8] = slice_bytes_53;
-                                                            let wrote_topic: bool = blocks? write_topic_for_git_dir(gd_s, has_topic, topic);
+                                                            let wrote_topic: bool8 = blocks? write_topic_for_git_dir(gd_s, has_topic, topic);
                                                             |bytes|::buffer_release(move gd_ready);
-                                                            let iv_ok: bool = match wrote_topic {
+                                                            let iv_ok: bool8 = match wrote_topic {
                                                                 false -> false,
                                                                 true ->
                                                                     match blocks? |work_interval|::begin(slot_path_s) {
@@ -4381,15 +4381,15 @@ machine acquire_slot(
 }
 
 data CleanArgsOutcome {
-    ok: bool;
-    dry_run: bool;
+    ok: bool8;
+    dry_run: bool8;
     keep: |slist|::DynamicStringList;
 }
 
 data PruneArgsOutcome {
-    ok: bool;
+    ok: bool8;
     keep_warm: u64;
-    dry_run: bool;
+    dry_run: bool8;
     keep: |slist|::DynamicStringList;
 }
 
@@ -4402,7 +4402,7 @@ public machine run_cli(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let is_help: bool = match arg_start < arguments.count {
+    let is_help: bool8 = match arg_start < arguments.count {
         false -> false,
         true -> {
             let list_raw_text_54: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
@@ -4662,10 +4662,10 @@ public machine run_cli(
                     let list_item_view_63: @[u8] = @list_full_text_63[list_item_span_63.start..list_item_span_63.end];
                     let head_ref_backing_bytes: @[u8] = list_item_view_63;
                     let head_short: @[u8] = @head_ref_backing_bytes[0..|bytes|::min_u64(head_ref_backing_bytes.length, 11u64)];
-                    let at_main: bool = flag_at(enc, 5u64);
-                    let open_pr: bool = flag_at(enc, 3u64);
-                    let warm: bool = flag_at(enc, 1u64);
-                    let is_current_slot: bool = |bytes|::slice_equal(name, current_name);
+                    let at_main: bool8 = flag_at(enc, 5u64);
+                    let open_pr: bool8 = flag_at(enc, 3u64);
+                    let warm: bool8 = flag_at(enc, 1u64);
+                    let is_current_slot: bool8 = |bytes|::slice_equal(name, current_name);
                     print_padded_col(name, 16u64);
                     |console|::Console::write(" ");
                     match topic_backing_bytes.length > 0u64 {
@@ -4769,7 +4769,7 @@ public machine run_cli(
 
         machine run_acquire_with_opt(
             main_root: @[u8],
-            has_topic: bool,
+            has_topic: bool8,
             topic: @[u8]
         ) -> i32
             blocks?
@@ -4777,7 +4777,7 @@ public machine run_cli(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            let bad_topic: bool = match has_topic {
+            let bad_topic: bool8 = match has_topic {
                 false -> false,
                 true -> !is_valid_topic_name(topic)
             };
@@ -4792,7 +4792,7 @@ public machine run_cli(
                     match |bytes|::buffer_allocate(512u64) {
                         |bytes|::BufferCreateOutcome::Failed -> 1i32,
                         |bytes|::BufferCreateOutcome::Ok { buffer as ob } -> {
-                            let is_cloud: bool = blocks? is_cloud_session();
+                            let is_cloud: bool8 = blocks? is_cloud_session();
                             match blocks? acquire_slot(main_root, true, has_topic, topic, is_cloud, true, move ob) {
                                 |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_bytes_buffer } -> {
                                     |bytes|::buffer_release(move failed_bytes_buffer);
@@ -4906,9 +4906,9 @@ public machine run_cli(
                                                     }
                                                 };
                                                 let sym_args: [@[u8]; 3] = ["symbolic-ref", "--quiet", "HEAD"];
-                                                let is_detached: bool = !blocks? run_git_status_ok(current, @sym_args[..]);
-                                                let dirty: bool = blocks? worktree_is_dirty(current);
-                                                let ok_to_begin: bool = topic_buffer.length > 0u64 && !dirty && is_detached;
+                                                let is_detached: bool8 = !blocks? run_git_status_ok(current, @sym_args[..]);
+                                                let dirty: bool8 = blocks? worktree_is_dirty(current);
+                                                let ok_to_begin: bool8 = topic_buffer.length > 0u64 && !dirty && is_detached;
                                                 |bytes|::buffer_release(move topic_buffer);
                                                 |bytes|::buffer_release(move gd_buffer);
                                                 let outcome_value: i32 = match ok_to_begin {
@@ -5011,7 +5011,7 @@ public machine run_cli(
                             let slice_raw_bytes_72: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@common_buffer.run);
                             let slice_bytes_72: @[u8] = @slice_raw_bytes_72[0..|bytes|::min_u64(common_buffer.length, slice_raw_bytes_72.length)];
                             let common_git_dir: @[u8] = slice_bytes_72;
-                            let pre_fetch_ok: bool = blocks? retain_published_head_before_lock(main_root, common_git_dir, target_name);
+                            let pre_fetch_ok: bool8 = blocks? retain_published_head_before_lock(main_root, common_git_dir, target_name);
                             let code: i32 = match pre_fetch_ok {
                                 false -> 1i32,
                                 true -> {
@@ -5055,7 +5055,7 @@ public machine run_cli(
                 main_root: @[u8],
                 common_git_dir: @[u8],
                 target_name: @[u8]
-            ) -> bool
+            ) -> bool8
                 blocks?
                 terminates?
                 crashes? Trap
@@ -5064,7 +5064,7 @@ public machine run_cli(
                 transition |slist|::list_allocate() {
                     |slist|::StringListCreateOutcome::Failed -> true,
                     |slist|::StringListCreateOutcome::Ok { list as empty_prs } -> {
-                        let ok: bool = match allocate_slot_scan_lists() {
+                        let ok: bool8 = match allocate_slot_scan_lists() {
                             SlotScanListsOutcome::Failed -> true,
                             SlotScanListsOutcome::Ok { lists as scan_lists } -> {
                                 let ready_lists: SlotScanLists = blocks? scan_slots_into_lists(main_root, common_git_dir, @empty_prs, "", move scan_lists);
@@ -5078,7 +5078,7 @@ public machine run_cli(
                                 } = move ready_lists;
                                 mutable matched_slot_index: i64 = -1i64;
                                 find_slot_name(@s_names, target_name, 0u64, s_names.count, @mutable matched_slot_index);
-                                let outcome_value: bool = match matched_slot_index < 0i64 {
+                                let outcome_value: bool8 = match matched_slot_index < 0i64 {
                                     true -> true,
                                     false -> {
                                         let row: u64 = matched_slot_index as u64;
@@ -5094,7 +5094,7 @@ public machine run_cli(
                                         let f_full: @[u8] = @flag_backing_bytes[0..|bytes|::min_u64(s_flags.text.length, flag_backing_bytes.length)];
                                         let f_span: |slist|::StringSpanRange = |slist|::list_span(@s_flags, row, f_full.length);
                                         let w_flags: @[u8] = @f_full[f_span.start..f_span.end];
-                                        let should_fetch: bool = !flag_at(w_flags, 7u64) && !blocks? worktree_is_dirty(w_path) && blocks? checkout_has_unsaved_commits(
+                                        let should_fetch: bool8 = !flag_at(w_flags, 7u64) && !blocks? worktree_is_dirty(w_path) && blocks? checkout_has_unsaved_commits(
                                             main_root,
                                             w_head
                                         );
@@ -5221,11 +5221,11 @@ public machine run_cli(
                                             match blocks? reset_slot_to_target(w_path, "origin/main") {
                                                 false -> 1i32,
                                                 true -> {
-                                                    let cleared_iv: bool = match blocks? |work_interval|::clear(w_path) {
+                                                    let cleared_iv: bool8 = match blocks? |work_interval|::clear(w_path) {
                                                         |work_interval|::IntervalBoolOutcome::Ok -> true,
                                                         |work_interval|::IntervalBoolOutcome::Failed -> false
                                                     };
-                                                    let cleared_topic: bool = match cleared_iv {
+                                                    let cleared_topic: bool8 = match cleared_iv {
                                                         false -> false,
                                                         true -> blocks? write_topic_for_git_dir(w_git_dir, false, "")
                                                     };
@@ -5343,7 +5343,7 @@ public machine run_cli(
 
         machine execute_clean(
             main_root: @[u8],
-            dry_run: bool,
+            dry_run: bool8,
             keep: |slist|::DynamicStringList
         ) -> i32
             blocks?
@@ -5397,7 +5397,7 @@ public machine run_cli(
                                                 flags as s_flags
                                             } = move ready_lists;
                                             mutable reset_count: u64 = 0u64;
-                                            let ok: bool = blocks? clean_loop(
+                                            let ok: bool8 = blocks? clean_loop(
                                                 main_root,
                                                 @s_names,
                                                 @s_paths,
@@ -5449,7 +5449,7 @@ public machine run_cli(
         machine parse_clean_args(
             arguments: @|slist|::DynamicStringList,
             index: u64,
-            dry_run: bool,
+            dry_run: bool8,
             keep: |slist|::DynamicStringList
         ) -> CleanArgsOutcome
             requires index <= arguments.count
@@ -5525,10 +5525,10 @@ public machine run_cli(
             heads: @|slist|::DynamicStringList,
             flags: @|slist|::DynamicStringList,
             keep: @|slist|::DynamicStringList,
-            dry_run: bool,
+            dry_run: bool8,
             index: u64,
             reset_count: @mutable u64
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             crashes? Trap
@@ -5562,8 +5562,8 @@ public machine run_cli(
                     let list_item_span_89: |slist|::StringSpanRange = |slist|::list_span(flags, index, list_full_text_89.length);
                     let list_item_view_89: @[u8] = @list_full_text_89[list_item_span_89.start..list_item_span_89.end];
                     let s_flags: @[u8] = list_item_view_89;
-                    let skip: bool = |slist|::list_contains(keep, s_name) || flag_at(s_flags, 3u64);
-                    let continue_ok: bool = match skip {
+                    let skip: bool8 = |slist|::list_contains(keep, s_name) || flag_at(s_flags, 3u64);
+                    let continue_ok: bool8 = match skip {
                         true -> true,
                         false ->
                             match s_topic.length > 0u64 {
@@ -5680,7 +5680,7 @@ public machine run_cli(
         machine execute_prune(
             main_root: @[u8],
             keep_warm: u64,
-            dry_run: bool,
+            dry_run: bool8,
             keep: |slist|::DynamicStringList
         ) -> i32
             blocks?
@@ -5726,7 +5726,7 @@ public machine run_cli(
                                                 heads as s_heads,
                                                 flags as s_flags
                                             } = move ready_lists;
-                                            let prune_ok: bool = blocks? execute_prune_selection(
+                                            let prune_ok: bool8 = blocks? execute_prune_selection(
                                                 main_root,
                                                 common_git_dir,
                                                 @s_names,
@@ -5778,7 +5778,7 @@ public machine run_cli(
             arguments: @|slist|::DynamicStringList,
             index: u64,
             keep_warm: u64,
-            dry_run: bool,
+            dry_run: bool8,
             keep: |slist|::DynamicStringList
         ) -> PruneArgsOutcome
             requires index <= arguments.count
@@ -5927,8 +5927,8 @@ public machine run_cli(
             flags: @|slist|::DynamicStringList,
             keep: @|slist|::DynamicStringList,
             keep_warm: u64,
-            dry_run: bool
-        ) -> bool
+            dry_run: bool8
+        ) -> bool8
             blocks?
             terminates?
             crashes? Trap
@@ -5957,7 +5957,7 @@ public machine run_cli(
                     let warm_kept_cnt: u64 = |bytes|::min_u64(eligible_sorted.count, keep_warm);
                     let removed_cnt: u64 = eligible_sorted.count - warm_kept_cnt;
                     blocks? release_warm_locks_and_print(names, @eligible_sorted, 0u64, warm_kept_cnt, dry_run);
-                    let remove_ok: bool = blocks? apply_prune_removals(names, paths, git_dirs, @eligible_sorted, warm_kept_cnt, dry_run);
+                    let remove_ok: bool8 = blocks? apply_prune_removals(names, paths, git_dirs, @eligible_sorted, warm_kept_cnt, dry_run);
                     match !dry_run && removed_cnt > 0u64 && remove_ok {
                         true -> {
                             let prune_git_args: [@[u8]; 2] = ["worktree", "prune"];
@@ -6029,7 +6029,7 @@ public machine run_cli(
             }
 
             machine encode_eligible_key(
-                warm: bool,
+                warm: bool8,
                 slot_index: u64,
                 row_index: u64,
                 lock_handle: u64
@@ -6127,7 +6127,7 @@ public machine run_cli(
                 heads: @|slist|::DynamicStringList,
                 flags: @|slist|::DynamicStringList,
                 keep: @|slist|::DynamicStringList,
-                dry_run: bool,
+                dry_run: bool8,
                 index: u64,
                 prot_cnt: @mutable u64,
                 eligible: |slist|::DynamicStringList
@@ -6165,9 +6165,9 @@ public machine run_cli(
                         let list_item_span_103: |slist|::StringSpanRange = |slist|::list_span(flags, index, list_full_text_103.length);
                         let s_flags: @[u8] = @list_full_text_103[list_item_span_103.start..list_item_span_103.end];
                         let scanned_slot_index: u64 = parse_flag_slot_index(s_flags);
-                        let is_locked: bool = flag_at(s_flags, 7u64);
-                        let is_open_pr: bool = flag_at(s_flags, 3u64);
-                        let is_warm: bool = flag_at(s_flags, 1u64);
+                        let is_locked: bool8 = flag_at(s_flags, 7u64);
+                        let is_open_pr: bool8 = flag_at(s_flags, 3u64);
+                        let is_warm: bool8 = flag_at(s_flags, 1u64);
                         let static_reason: @[u8] = match |slist|::list_contains(keep, s_name) {
                             true -> "it is protected",
                             false ->
@@ -6316,7 +6316,7 @@ public machine run_cli(
                                                         5u8
                                                     },
                                                     |fs_helpers|::CanonicalPathOutcome::Ok { buffer as rt_buffer } -> {
-                                                        let has_topic_now: bool = rt_buffer.length > 0u64;
+                                                        let has_topic_now: bool8 = rt_buffer.length > 0u64;
                                                         |bytes|::buffer_release(move rt_buffer);
                                                         match has_topic_now {
                                                             true -> 6u8,
@@ -6397,7 +6397,7 @@ public machine run_cli(
                     heads: @|slist|::DynamicStringList,
                     flags: @|slist|::DynamicStringList,
                     keep: @|slist|::DynamicStringList,
-                    dry_run: bool,
+                    dry_run: bool8,
                     index: u64,
                     prot_cnt: @mutable u64,
                     next_eligible: |slist|::DynamicStringList
@@ -6431,7 +6431,7 @@ public machine run_cli(
                 eligible: @|slist|::DynamicStringList,
                 index: u64,
                 warm_limit: u64,
-                dry_run: bool
+                dry_run: bool8
             )
                 blocks?
                 requires warm_limit <= eligible.count && index <= warm_limit
@@ -6498,8 +6498,8 @@ public machine run_cli(
                 git_dirs: @|slist|::DynamicStringList,
                 eligible: @|slist|::DynamicStringList,
                 index: u64,
-                dry_run: bool
-            ) -> bool
+                dry_run: bool8
+            ) -> bool8
                 blocks?
                 requires index <= eligible.count
                 terminates?
@@ -6571,7 +6571,7 @@ public machine run_cli(
         machine remove_pruned_slot(
             s_gd: @[u8],
             s_path: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -6583,7 +6583,7 @@ public machine run_cli(
             machine remove_pruned_slot_with_gd(
                 gd: @[u8],
                 worktree_dir: @[u8]
-            ) -> bool
+            ) -> bool8
                 requires |byte_obs|::no_nul(gd)
                 blocks?
                 terminates?

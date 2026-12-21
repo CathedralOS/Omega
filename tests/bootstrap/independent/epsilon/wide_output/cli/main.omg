@@ -24,14 +24,14 @@ public machine main()
             |proc_exit|::ProcessExit::exit_process(1i32);
         },
         |bytes_mod|::ArgListOutcome::Ok { list as args } -> {
-            mutable traverse: bool = false;
-            mutable calibrate: bool = false;
-            mutable has_frame: bool = false;
+            mutable traverse: bool8 = false;
+            mutable calibrate: bool8 = false;
+            mutable has_frame: bool8 = false;
             mutable frame_arg_index: u64 = 0u64;
             mutable repo_arg_index: u64 = 0u64;
             mutable output_arg_index: u64 = 0u64;
             mutable positional_count: u64 = 0u64;
-            let parse_ok: bool = parse_cli_args(
+            let parse_ok: bool8 = parse_cli_args(
                 @args,
                 0u64,
                 @mutable traverse,
@@ -52,9 +52,9 @@ public machine main()
                     let span_repo: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, repo_arg_index);
                     let span_out: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, output_arg_index);
                     let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@args.arena.run);
-                    let valid_pos: bool = span_repo.valid && span_repo.start <= arena_raw.length && span_repo.length <= arena_raw.length - span_repo.start
+                    let valid_pos: bool8 = span_repo.valid && span_repo.start <= arena_raw.length && span_repo.length <= arena_raw.length - span_repo.start
                         && span_out.valid && span_out.start <= arena_raw.length && span_out.length <= arena_raw.length - span_out.start;
-                    let ok: bool = match valid_pos {
+                    let ok: bool8 = match valid_pos {
                         false -> false,
                         true -> {
                             let repo_path: @[u8] = @arena_raw[span_repo.start..span_repo.start + span_repo.length];
@@ -73,7 +73,7 @@ public machine main()
                                     }
                                 },
                                 false -> {
-                                    let constructed: bool = blocks? |wide_mod|::run_construct(repo_path, out_path, traverse);
+                                    let constructed: bool8 = blocks? |wide_mod|::run_construct(repo_path, out_path, traverse);
                                     match constructed && calibrate {
                                         true -> blocks? |calibrate_mod|::run_calibrate(repo_path, out_path),
                                         false -> constructed
@@ -95,14 +95,14 @@ public machine main()
     machine parse_cli_args(
         args: @|bytes_mod|::ArgList,
         arg_index: u64,
-        traverse: @mutable bool,
-        calibrate: @mutable bool,
-        has_frame: @mutable bool,
+        traverse: @mutable bool8,
+        calibrate: @mutable bool8,
+        has_frame: @mutable bool8,
         frame_arg_index: @mutable u64,
         repo_arg_index: @mutable u64,
         output_arg_index: @mutable u64,
         positional_count: @mutable u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition arg_index >= args.count {

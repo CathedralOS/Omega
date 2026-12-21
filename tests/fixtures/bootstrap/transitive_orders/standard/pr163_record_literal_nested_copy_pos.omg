@@ -1,5 +1,5 @@
 public data Inner [copy] { len: u64; }
-public data Outer [copy] { inner: Inner; flag: bool; }
+public data Outer [copy] { inner: Inner; flag: bool8; }
 public data Scan [copy] { count: u64; tag: u32; }
 
 machine check_scan(acc: Scan) -> u64

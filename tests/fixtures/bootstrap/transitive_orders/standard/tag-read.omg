@@ -17,15 +17,15 @@ data Pool {
     second: Worker;
 }
 
-machine active(pool: @Pool) -> bool {
+machine active(pool: @Pool) -> bool8 {
     pool.second.state in State::Active
 }
 
 machine exercise(pool: @mutable Pool) -> u8 {
-    let idle: bool = pool.second.state in State::Idle;
+    let idle: bool8 = pool.second.state in State::Idle;
     pool.second.state = State::Active { graph: Graph { count: 7u64 } };
-    let live: bool = active(pool);
-    let other: bool = pool.first.state in State::Idle;
+    let live: bool8 = active(pool);
+    let other: bool8 = pool.first.state in State::Idle;
     pool.second.state = State::Idle;
     match idle && live && other && !active(pool) {
         true -> 42u8,

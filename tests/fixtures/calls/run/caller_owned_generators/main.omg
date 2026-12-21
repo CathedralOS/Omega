@@ -55,7 +55,7 @@ data Crossed<'back, 'work, 'permit> {
 }
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap ensures ok {
+machine expect(ok: bool8) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }

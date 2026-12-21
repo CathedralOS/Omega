@@ -1,7 +1,7 @@
 
 data Upsert [copy] {
     new_len: u64;
-    inserted: bool;
+    inserted: bool8;
 }
 
 machine bad_upsert_ovf(pairs: @[u64], len: u64) -> Upsert

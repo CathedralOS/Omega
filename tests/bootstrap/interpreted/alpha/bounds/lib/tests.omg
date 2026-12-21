@@ -16,7 +16,7 @@ data TestWorkspace {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {
@@ -32,7 +32,7 @@ machine bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
     terminates by left.length - index {
@@ -50,7 +50,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -61,7 +61,7 @@ machine bytes_eq(
 machine run_case_against_vm(
     workspace: @mutable TestWorkspace,
     index: u64
-) -> bool
+) -> bool8
     terminates?
     reaches none {
     transition |bounds_cases|::build_base_case(index, @mutable workspace.case_buf) {

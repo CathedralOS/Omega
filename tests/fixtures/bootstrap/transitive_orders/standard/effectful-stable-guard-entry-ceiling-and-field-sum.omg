@@ -1,6 +1,6 @@
 
 data OptWord [copy] {
-    some: bool;
+    some: bool8;
     val: u64;
 }
 

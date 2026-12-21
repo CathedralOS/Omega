@@ -20,10 +20,10 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 // Omega replacement for `tests/bootstrap/interpreted/epsilon/portable.py`.
 
 data CliConfig {
-    ok: bool;
+    ok: bool8;
     profile_code: u8;
-    run_omega: bool;
-    emit_requests: bool;
+    run_omega: bool8;
+    emit_requests: bool8;
     timeout_seconds: u64;
     directory_path: |byte_buffer|::ByteBuffer;
     receipt_path: |byte_buffer|::ByteBuffer;
@@ -46,7 +46,7 @@ machine open_zero(
 
 machine normalize_for_shell(
     path: @[u8],
-    is_windows: bool,
+    is_windows: bool8,
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
@@ -138,7 +138,7 @@ machine parse_cli(
         state: CliConfig
     ) -> CliConfig
         reaches none {
-        let valid: bool = state.emit_requests || state.directory_path.length > 0u64;
+        let valid: bool8 = state.emit_requests || state.directory_path.length > 0u64;
         transition valid {
             true -> move state,
             false -> mark_failed(move state)
@@ -570,7 +570,7 @@ machine write_emitted_observations(
     emit_dir: @[u8],
     list: @|eps_vec|::ObservationList,
     index: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -606,7 +606,7 @@ machine write_emitted_observations(
         list: @|eps_vec|::ObservationList,
         index: u64,
         name_buffer: |byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -619,7 +619,7 @@ machine write_emitted_observations(
                 false
             },
             true -> {
-                let written: bool = blocks? emit_case_files(emit_dir, list, index, @name_raw[0..name_buffer.length]);
+                let written: bool8 = blocks? emit_case_files(emit_dir, list, index, @name_raw[0..name_buffer.length]);
                 |byte_buffer|::buffer_close(move name_buffer);
                 match written {
                     false -> false,
@@ -634,7 +634,7 @@ machine write_emitted_observations(
         list: @|eps_vec|::ObservationList,
         index: u64,
         stem: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -645,7 +645,7 @@ machine write_emitted_observations(
         let label_end: u64 = item_meta.label_start +| item_meta.label_len;
         let request_end: u64 = item_meta.request_start +| item_meta.request_len;
         let expected_end: u64 = item_meta.expected_start +| item_meta.expected_len;
-        let bounds_ok: bool = item_meta.ok && item_meta.expected_status <= 4294967295u64 && item_meta.label_start <= label_end && label_end <= data_raw.length
+        let bounds_ok: bool8 = item_meta.ok && item_meta.expected_status <= 4294967295u64 && item_meta.label_start <= label_end && label_end <= data_raw.length
             && item_meta.request_start <= request_end && request_end <= data_raw.length && item_meta.expected_start <= expected_end && expected_end <= data_raw.length;
         transition bounds_ok {
             false -> false,
@@ -668,15 +668,15 @@ machine write_emitted_observations(
         payload: @[u8],
         expected_status: u32,
         expected_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let pay_ok: bool = blocks? write_with_ext(emit_dir, stem, ".payload", payload);
-        let exp_ok: bool = blocks? write_with_ext(emit_dir, stem, ".expected", expected_bytes);
-        let meta_ok: bool = blocks? write_meta_line(emit_dir, stem, label, expected_status);
+        let pay_ok: bool8 = blocks? write_with_ext(emit_dir, stem, ".payload", payload);
+        let exp_ok: bool8 = blocks? write_with_ext(emit_dir, stem, ".expected", expected_bytes);
+        let meta_ok: bool8 = blocks? write_meta_line(emit_dir, stem, label, expected_status);
         pay_ok && exp_ok && meta_ok
     }
 
@@ -685,7 +685,7 @@ machine write_emitted_observations(
         stem: @[u8],
         ext: @[u8],
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -732,7 +732,7 @@ machine write_emitted_observations(
                                                         false
                                                     },
                                                     true -> {
-                                                        let wrote: bool = blocks? |source_lib|::write_host_file(@raw[0..full_path.length], bytes);
+                                                        let wrote: bool8 = blocks? |source_lib|::write_host_file(@raw[0..full_path.length], bytes);
                                                         |byte_buffer|::buffer_close(move full_path);
                                                         wrote
                                                     }
@@ -752,7 +752,7 @@ machine write_emitted_observations(
         stem: @[u8],
         label: @[u8],
         expected_status: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -780,7 +780,7 @@ machine write_emitted_observations(
                                         false
                                     },
                                     true -> {
-                                        let ok: bool = blocks? write_with_ext(emit_dir, stem, ".meta", @raw[0..line_buffer.length]);
+                                        let ok: bool8 = blocks? write_with_ext(emit_dir, stem, ".meta", @raw[0..line_buffer.length]);
                                         |byte_buffer|::buffer_close(move line_buffer);
                                         ok
                                     }
@@ -795,7 +795,7 @@ machine write_emitted_observations(
 machine run_emit_mode(
     repo_root: @[u8],
     config: @CliConfig
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -850,7 +850,7 @@ machine run_emit_mode(
         emit_dir: @[u8],
         profile_code: u8,
         closure_buffer: |byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -875,7 +875,7 @@ machine run_emit_mode(
                         false
                     },
                     |eps_vec|::ObservationListStepOutcome::Ok { list as ready_list } -> {
-                        let ok: bool = blocks? write_emitted_observations(emit_dir, @ready_list, 0u64);
+                        let ok: bool8 = blocks? write_emitted_observations(emit_dir, @ready_list, 0u64);
                         |eps_vec|::observation_list_close(move ready_list);
                         ok
                     }
@@ -888,7 +888,7 @@ machine run_emit_mode(
 machine run_portable_gate(
     repo_root: @[u8],
     config: @CliConfig
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -903,8 +903,8 @@ machine run_portable_gate(
             let work_dir: @[u8] = @dir_raw[0..config.directory_path.length];
             let receipt_arg: @[u8] = @rec_raw[0..config.receipt_path.length];
             let closure_arg: @[u8] = @clo_raw[0..config.closure_path.length];
-            let receipt_ok: bool = receipt_arg.length == 0u64 || blocks? |source_lib|::host_path_exists(receipt_arg);
-            let closure_ok: bool = closure_arg.length == 0u64 || blocks? |source_lib|::host_path_exists(closure_arg);
+            let receipt_ok: bool8 = receipt_arg.length == 0u64 || blocks? |source_lib|::host_path_exists(receipt_arg);
+            let closure_ok: bool8 = closure_arg.length == 0u64 || blocks? |source_lib|::host_path_exists(closure_arg);
             match !receipt_ok || !closure_ok || blocks? |source_lib|::host_path_exists(work_dir) {
                 true -> false,
                 false ->
@@ -933,15 +933,15 @@ machine run_portable_gate(
         work_dir: @[u8],
         receipt_arg: @[u8],
         profile_code: u8,
-        run_omega: bool,
+        run_omega: bool8,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(work_dir.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as work_posix_init } ->
@@ -960,7 +960,7 @@ machine run_portable_gate(
                             true -> {
                                 let env_script: @[u8] = ". \"$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/delta/compiler_env.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/epsilon/evaluator_env.sh\"; materialize_epsilon_evaluator \"$1/epsilon.delta\"; require_epsilon_evaluator_entry_identity";
                                 let shell_args: [@[u8]; 1] = [@wp_raw[0..work_posix.length]];
-                                let sh_ok: bool = blocks? |proc_lib|::run_shell_script(repo_root, env_script, @shell_args[..], timeout_seconds);
+                                let sh_ok: bool8 = blocks? |proc_lib|::run_shell_script(repo_root, env_script, @shell_args[..], timeout_seconds);
                                 match sh_ok {
                                     false -> {
                                         |byte_buffer|::buffer_close(move work_posix);
@@ -989,10 +989,10 @@ machine run_portable_gate(
         work_dir: @[u8],
         receipt_arg: @[u8],
         profile_code: u8,
-        run_omega: bool,
+        run_omega: bool8,
         timeout_seconds: u64,
         work_posix_owner: |byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1015,7 +1015,7 @@ machine run_portable_gate(
                         false
                     },
                     true -> {
-                        let ok: bool = blocks? obtain_receipt_and_evaluate(
+                        let ok: bool8 = blocks? obtain_receipt_and_evaluate(
                             repo_root,
                             work_dir,
                             @wp_raw[0..work_posix_owner.length],
@@ -1099,9 +1099,9 @@ machine run_portable_gate(
         receipt_arg: @[u8],
         closure_bytes: @[u8],
         profile_code: u8,
-        run_omega: bool,
+        run_omega: bool8,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1139,10 +1139,10 @@ machine run_portable_gate(
         work_posix: @[u8],
         closure_bytes: @[u8],
         profile_code: u8,
-        run_omega: bool,
+        run_omega: bool8,
         timeout_seconds: u64,
         receipt_res: |byte_buffer|::BufferGrowOutcome
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1161,7 +1161,7 @@ machine run_portable_gate(
                         false
                     },
                     true -> {
-                        let ok: bool = blocks? check_receipt_and_run_cases(
+                        let ok: bool8 = blocks? check_receipt_and_run_cases(
                             repo_root,
                             work_dir,
                             work_posix,
@@ -1397,7 +1397,7 @@ machine run_portable_gate(
                                                                     timeout_seconds
                                                                 );
                                                                 |byte_buffer|::buffer_close(move greq_buffer);
-                                                                let stderr_empty: bool = proc_out.stderr_buffer.length == 0u64;
+                                                                let stderr_empty: bool8 = proc_out.stderr_buffer.length == 0u64;
                                                                 |byte_buffer|::buffer_close(move proc_out.stderr_buffer);
                                                                 match proc_out.ok && !proc_out.timed_out && proc_out.exited && proc_out.exit_code == 0u32
                                                                         && stderr_empty {
@@ -1424,15 +1424,15 @@ machine run_portable_gate(
         closure_bytes: @[u8],
         receipt_bytes: @[u8],
         profile_code: u8,
-        run_omega: bool,
+        run_omega: bool8,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(work_dir.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as pend_init } ->
@@ -1449,7 +1449,7 @@ machine run_portable_gate(
                                 false
                             },
                             true -> {
-                                let wrote: bool = blocks? |source_lib|::write_host_file(@pending_raw[0..pend_path.length], receipt_bytes);
+                                let wrote: bool8 = blocks? |source_lib|::write_host_file(@pending_raw[0..pend_path.length], receipt_bytes);
                                 |byte_buffer|::buffer_close(move pend_path);
                                 match wrote {
                                     false -> false,
@@ -1472,7 +1472,7 @@ machine run_portable_gate(
                                                             true -> {
                                                                 let args: [@[u8]; 1] = [@pending_posix_raw[0..pending_posix.length]];
                                                                 let verify_script: @[u8] = ". \"$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/delta/compiler_env.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/epsilon/evaluator_env.sh\"; require_epsilon_evaluator_entry_receipt_identity \"$1\"";
-                                                                let verified: bool = blocks? |proc_lib|::run_shell_script(
+                                                                let verified: bool8 = blocks? |proc_lib|::run_shell_script(
                                                                     repo_root,
                                                                     verify_script,
                                                                     @args[..],
@@ -1512,10 +1512,10 @@ machine run_portable_gate(
         closure_bytes: @[u8],
         receipt_bytes: @[u8],
         profile_code: u8,
-        run_omega: bool,
+        run_omega: bool8,
         timeout_seconds: u64,
-        _is_windows: bool
-    ) -> bool
+        _is_windows: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1528,7 +1528,7 @@ machine run_portable_gate(
                 false
             },
             |eps_vec|::ObservationListStepOutcome::Ok { list as ready_list } -> {
-                let ran: bool = blocks? run_all_observations(work_dir, receipt_bytes, @ready_list, 0u64, timeout_seconds);
+                let ran: bool8 = blocks? run_all_observations(work_dir, receipt_bytes, @ready_list, 0u64, timeout_seconds);
                 |eps_vec|::observation_list_close(move ready_list);
                 match ran && run_omega {
                     false -> ran,
@@ -1544,7 +1544,7 @@ machine run_portable_gate(
         list: @|eps_vec|::ObservationList,
         index: u64,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1567,7 +1567,7 @@ machine run_portable_gate(
         list: @|eps_vec|::ObservationList,
         index: u64,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1578,7 +1578,7 @@ machine run_portable_gate(
         let label_end: u64 = item_meta.label_start +| item_meta.label_len;
         let request_end: u64 = item_meta.request_start +| item_meta.request_len;
         let expected_end: u64 = item_meta.expected_start +| item_meta.expected_len;
-        let bounds_ok: bool = item_meta.ok && item_meta.expected_status <= 4294967295u64 && item_meta.label_start <= label_end && label_end <= data_raw.length
+        let bounds_ok: bool8 = item_meta.ok && item_meta.expected_status <= 4294967295u64 && item_meta.label_start <= label_end && label_end <= data_raw.length
             && item_meta.request_start <= request_end && request_end <= data_raw.length && item_meta.expected_start <= expected_end && expected_end <= data_raw.length;
         transition bounds_ok {
             false -> false,
@@ -1603,7 +1603,7 @@ machine run_portable_gate(
         expected_buffer: @|byte_buffer|::ByteBuffer,
         expected_status: u32,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1635,7 +1635,7 @@ machine run_portable_gate(
         expected_status: u32,
         expected_bytes: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1684,7 +1684,7 @@ machine run_portable_gate(
                                                 );
                                                 |byte_buffer|::buffer_close(move greq_buffer);
                                                 |byte_buffer|::buffer_close(move ref_path);
-                                                let stderr_empty: bool = out_res.stderr_buffer.length == 0u64;
+                                                let stderr_empty: bool8 = out_res.stderr_buffer.length == 0u64;
                                                 |byte_buffer|::buffer_close(move out_res.stderr_buffer);
                                                 let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_res.stdout_buffer.run);
                                                 match out_res.ok && !out_res.timed_out && out_res.exited && out_res.exit_code == expected_status
@@ -1694,7 +1694,7 @@ machine run_portable_gate(
                                                         false
                                                     },
                                                     true -> {
-                                                        let matched: bool = |byte_buffer|::bytes_equal(
+                                                        let matched: bool8 = |byte_buffer|::bytes_equal(
                                                             @out_raw[0..out_res.stdout_buffer.length],
                                                             expected_bytes
                                                         );
@@ -1723,7 +1723,7 @@ machine run_portable_gate(
         work_dir: @[u8],
         receipt_bytes: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1740,7 +1740,7 @@ machine run_portable_gate(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as eps_buffer } -> {
-                        let ok: bool = blocks? build_and_run_omega_eereq(repo_root, work_dir, @eps_buffer, receipt_bytes, timeout_seconds);
+                        let ok: bool8 = blocks? build_and_run_omega_eereq(repo_root, work_dir, @eps_buffer, receipt_bytes, timeout_seconds);
                         |byte_buffer|::buffer_close(move eps_buffer);
                         ok
                     }
@@ -1754,7 +1754,7 @@ machine run_portable_gate(
         eps_buffer: @|byte_buffer|::ByteBuffer,
         receipt_bytes: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1782,7 +1782,7 @@ machine run_portable_gate(
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as guest_buffer } -> {
-                                let ok: bool = blocks? build_stdin_and_run_omega(repo_root, work_dir, eps_buffer, @guest_buffer, receipt_bytes, timeout_seconds);
+                                let ok: bool8 = blocks? build_stdin_and_run_omega(repo_root, work_dir, eps_buffer, @guest_buffer, receipt_bytes, timeout_seconds);
                                 |byte_buffer|::buffer_close(move guest_buffer);
                                 ok
                             }
@@ -1798,7 +1798,7 @@ machine run_portable_gate(
         guest_buffer: @|byte_buffer|::ByteBuffer,
         receipt_bytes: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1838,7 +1838,7 @@ machine run_portable_gate(
                                                 false
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as ocreq_buffer } -> {
-                                                let ok: bool = blocks? send_omega_to_reference(
+                                                let ok: bool8 = blocks? send_omega_to_reference(
                                                     repo_root,
                                                     work_dir,
                                                     eps_buffer,
@@ -1867,7 +1867,7 @@ machine run_portable_gate(
         ocreq_buffer: @|byte_buffer|::ByteBuffer,
         receipt_bytes: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1893,7 +1893,7 @@ machine run_portable_gate(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as eereq_buffer } -> {
-                                let ok: bool = blocks? run_omega_gamma_and_alpha(repo_root, work_dir, @eereq_buffer, receipt_bytes, timeout_seconds);
+                                let ok: bool8 = blocks? run_omega_gamma_and_alpha(repo_root, work_dir, @eereq_buffer, receipt_bytes, timeout_seconds);
                                 |byte_buffer|::buffer_close(move eereq_buffer);
                                 ok
                             }
@@ -1908,7 +1908,7 @@ machine run_portable_gate(
         eereq_buffer: @|byte_buffer|::ByteBuffer,
         receipt_bytes: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1927,7 +1927,7 @@ machine run_portable_gate(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as greq_buffer } -> {
-                                let ok: bool = blocks? execute_and_stamp_omega(repo_root, work_dir, @greq_buffer, timeout_seconds);
+                                let ok: bool8 = blocks? execute_and_stamp_omega(repo_root, work_dir, @greq_buffer, timeout_seconds);
                                 |byte_buffer|::buffer_close(move greq_buffer);
                                 ok
                             }
@@ -1941,7 +1941,7 @@ machine run_portable_gate(
         work_dir: @[u8],
         greq_buffer: @|byte_buffer|::ByteBuffer,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1975,7 +1975,7 @@ machine run_portable_gate(
                                     timeout_seconds
                                 );
                                 |byte_buffer|::buffer_close(move ref_path);
-                                let stderr_empty: bool = out_res.stderr_buffer.length == 0u64;
+                                let stderr_empty: bool8 = out_res.stderr_buffer.length == 0u64;
                                 |byte_buffer|::buffer_close(move out_res.stderr_buffer);
                                 let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_res.stdout_buffer.run);
                                 match out_res.ok && !out_res.timed_out && out_res.exited && out_res.exit_code == 0u32 && stderr_empty && out_res.stdout_buffer.length > 5u64
@@ -1991,7 +1991,7 @@ machine run_portable_gate(
                                                 false
                                             },
                                             true -> {
-                                                let ran: bool = blocks? stamp_omega_result(
+                                                let ran: bool8 = blocks? stamp_omega_result(
                                                     repo_root,
                                                     work_dir,
                                                     @out_raw[5..out_res.stdout_buffer.length],
@@ -2014,13 +2014,13 @@ machine run_portable_gate(
         work_dir: @[u8],
         tape_bytes: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } -> {
@@ -2041,7 +2041,7 @@ machine run_portable_gate(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? |ocreq|::run_alpha_tape(
+                                let ok: bool8 = blocks? |ocreq|::run_alpha_tape(
                                     repo_root,
                                     tape_bytes,
                                     @executable_raw[0..exe_path.length],
@@ -2066,8 +2066,8 @@ public machine main()
     crashes? Trap
     crashes? Abort {
     let config: CliConfig = parse_cli();
-    let is_invalid_cli: bool = !config.ok;
-    let passed: bool = blocks? run_validated_config(move config);
+    let is_invalid_cli: bool8 = !config.ok;
+    let passed: bool8 = blocks? run_validated_config(move config);
     let exit_code: i32 = match is_invalid_cli {
         true -> 2i32,
         false ->
@@ -2080,8 +2080,8 @@ public machine main()
 
     machine close_config_blocking(
         config: CliConfig,
-        value: bool
-    ) -> bool
+        value: bool8
+    ) -> bool8
         blocks?
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -2095,7 +2095,7 @@ public machine main()
 
     machine run_validated_config(
         config: CliConfig
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2125,12 +2125,12 @@ public machine main()
                                     true ->
                                         match config.emit_requests {
                                             true -> {
-                                                let ok: bool = blocks? run_emit_mode(@root_raw[0..root_buffer.length], @config);
+                                                let ok: bool8 = blocks? run_emit_mode(@root_raw[0..root_buffer.length], @config);
                                                 |byte_buffer|::buffer_close(move root_buffer);
                                                 blocks? close_config_blocking(move config, ok)
                                             },
                                             false -> {
-                                                let ok: bool = blocks? run_portable_gate(@root_raw[0..root_buffer.length], @config);
+                                                let ok: bool8 = blocks? run_portable_gate(@root_raw[0..root_buffer.length], @config);
                                                 |byte_buffer|::buffer_close(move root_buffer);
                                                 blocks? close_config_blocking(move config, ok)
                                             }

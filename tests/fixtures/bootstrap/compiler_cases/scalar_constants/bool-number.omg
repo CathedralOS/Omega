@@ -1,3 +1,3 @@
-const ANSWER: bool = 1;
+const ANSWER: bool8 = 1;
 
 machine main() -> u8 { 42 }

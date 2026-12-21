@@ -4,7 +4,7 @@ data Inner [copy] {
 
 data Outer [copy] {
     reach: Inner;
-    ok: bool;
+    ok: bool8;
 }
 
 data Index [copy] {
@@ -25,7 +25,7 @@ machine finish_inner(items: @mutable [u64]) -> Inner
     Inner { count: items.length }
 }
 
-machine nested_loop(out: @mutable [u64], len: u64, flag: bool, rem: u64) -> Outer
+machine nested_loop(out: @mutable [u64], len: u64, flag: bool8, rem: u64) -> Outer
     requires len <= out.length
     ensures result.reach.count <= out.length
     terminates by rem {

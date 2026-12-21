@@ -1,7 +1,7 @@
 
 data OpenOut {
-    ok: bool;
-    needs_opening: bool;
+    ok: bool8;
+    needs_opening: bool8;
 }
 
 machine helper(x: u64) -> OpenOut {

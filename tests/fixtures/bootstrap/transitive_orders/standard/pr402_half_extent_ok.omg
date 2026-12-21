@@ -1,4 +1,4 @@
-machine reserve(items: @[u8], enabled: bool, slots: @mutable [u8]) -> u8
+machine reserve(items: @[u8], enabled: bool8, slots: @mutable [u8]) -> u8
     requires !enabled || (slots.length > 0u64 && items.length <= slots.length / 2u64) {
     match enabled {
         true -> {

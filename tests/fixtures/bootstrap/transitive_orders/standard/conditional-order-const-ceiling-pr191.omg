@@ -1,5 +1,5 @@
 
-machine scan_bits(ac: u64, i: u64, use_mask: bool, acc: u64) -> u64
+machine scan_bits(ac: u64, i: u64, use_mask: bool8, acc: u64) -> u64
     requires i <= ac
     requires !use_mask || ac <= 64u64
     requires acc <= 1000u64
@@ -24,7 +24,7 @@ machine scan_bits(ac: u64, i: u64, use_mask: bool, acc: u64) -> u64
 }
 
 machine drive(ac: u64) -> u64 {
-    let use_mask: bool = ac <= 64u64;
+    let use_mask: bool8 = ac <= 64u64;
     scan_bits(ac, 0u64, use_mask, 0u64)
 }
 

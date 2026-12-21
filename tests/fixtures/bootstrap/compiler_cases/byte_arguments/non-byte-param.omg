@@ -1,6 +1,6 @@
 machine main() -> u8 { consume(wide(), true) }
 
-machine consume(value: u64, flag: bool) -> u8 {
+machine consume(value: u64, flag: bool8) -> u8 {
     transition flag && value == 256 {
         true -> 42,
         _ -> 0

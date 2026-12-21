@@ -1,4 +1,4 @@
-machine bad(s: @[u8]) -> bool {
+machine bad(s: @[u8]) -> bool8 {
     transition s.length >= 6u64 {
         false -> false,
         true -> {

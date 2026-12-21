@@ -25,8 +25,8 @@ data BranchRow [copy] {
     category: u64;
     note_index: u64;
     result_index: u64;
-    delete: bool;
-    over_cap: bool;
+    delete: bool8;
+    over_cap: bool8;
 }
 
 data DoomedIdx [copy] {
@@ -68,7 +68,7 @@ public machine usage_text(
 public machine is_protected_branch_base(
     name: @[u8],
     default_branch: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |bytes|::slice_equal(name, "main") || |bytes|::slice_equal(name, "work/claims") || |bytes|::slice_equal(name, "gh-pages") || |bytes|::slice_equal(
         name,
@@ -80,14 +80,14 @@ public machine is_protected_branch_name(
     name: @[u8],
     default_branch: @[u8],
     linked: @|slist|::DynamicStringList
-) -> bool
+) -> bool8
     reaches none {
     is_protected_branch_base(name, default_branch) || |slist|::list_contains(linked, name)
 }
 
 public machine is_explicit_probe_branch(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |bytes|::slice_equal(name, "work/claude-probe-delete-me") || |bytes|::slice_equal(name, "claude/eager-ritchie-j2dts3")
 }
@@ -212,23 +212,23 @@ public machine parse_nonnegative_hours_seconds(
 
 public data BranchClassification [copy] {
     category: u64;
-    delete: bool;
-    has_pr_note: bool;
+    delete: bool8;
+    has_pr_note: bool8;
     pr_num: u64;
 }
 
 public machine classify_branch_flags(
     name: @[u8],
-    is_protected_linked: bool,
-    is_merged_into_default: bool,
+    is_protected_linked: bool8,
+    is_merged_into_default: bool8,
     commit_time: i64,
     default_branch: @[u8],
-    has_open_pr: bool,
-    has_finished_pr: bool,
+    has_open_pr: bool8,
+    has_finished_pr: bool8,
     matching_pr_num: u64,
-    matching_pr_merged: bool,
+    matching_pr_merged: bool8,
     cutoff: i64,
-    include_unmerged: bool
+    include_unmerged: bool8
 ) -> BranchClassification
     reaches none {
     transition is_protected_branch_base(name, default_branch) || is_protected_linked {
@@ -316,12 +316,12 @@ public machine classify_branch(
     default_branch: @[u8],
     linked: @|slist|::DynamicStringList,
     merged_set: @|slist|::DynamicStringList,
-    has_open_pr: bool,
-    has_finished_pr: bool,
+    has_open_pr: bool8,
+    has_finished_pr: bool8,
     matching_pr_num: u64,
-    matching_pr_merged: bool,
+    matching_pr_merged: bool8,
     cutoff: i64,
-    include_unmerged: bool
+    include_unmerged: bool8
 ) -> BranchClassification
     reaches none {
     let _sha: @[u8] = sha;
@@ -341,7 +341,7 @@ public machine classify_branch(
 }
 
 data ProgCaptureOutcome {
-    ok: bool;
+    ok: bool8;
     stdout: |bytes|::DynamicBytes;
     stderr: |bytes|::DynamicBytes;
 }
@@ -353,7 +353,7 @@ data HeadsLists {
 }
 
 data BranchEndMatch [copy] {
-    found: bool;
+    found: bool8;
     end_pos: u64;
 }
 
@@ -371,23 +371,23 @@ public machine run_cli(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    mutable has_repo: bool = false;
+    mutable has_repo: bool8 = false;
     mutable repository_arg_index: u64 = 0u64;
-    mutable has_git_dir: bool = false;
+    mutable has_git_dir: bool8 = false;
     mutable git_dir_arg_index: u64 = 0u64;
-    mutable has_checkout: bool = false;
+    mutable has_checkout: bool8 = false;
     mutable checkout_arg_index: u64 = 0u64;
-    mutable has_remote: bool = false;
+    mutable has_remote: bool8 = false;
     mutable remote_arg_index: u64 = 0u64;
-    mutable has_min_age: bool = false;
+    mutable has_min_age: bool8 = false;
     mutable min_age_arg_index: u64 = 0u64;
     mutable min_age_secs: i64 = 48i64 * 3600i64;
     mutable max_delete: u64 = 2000u64;
-    mutable include_unmerged: bool = false;
-    mutable do_fetch: bool = true;
-    mutable has_out: bool = false;
+    mutable include_unmerged: bool8 = false;
+    mutable do_fetch: bool8 = true;
+    mutable has_out: bool8 = false;
     mutable out_arg_index: u64 = 0u64;
-    mutable do_delete: bool = false;
+    mutable do_delete: bool8 = false;
 
     let parse_code: i32 = match arg_start <= arguments.count {
         true ->
@@ -445,23 +445,23 @@ public machine run_cli(
 
     machine dispatch_git_dir(
         arguments: @|slist|::DynamicStringList,
-        has_repo: bool,
+        has_repo: bool8,
         repository_arg_index: u64,
-        has_git_dir: bool,
+        has_git_dir: bool8,
         git_dir_arg_index: u64,
-        has_checkout: bool,
+        has_checkout: bool8,
         checkout_arg_index: u64,
-        has_remote: bool,
+        has_remote: bool8,
         remote_arg_index: u64,
-        has_min_age: bool,
+        has_min_age: bool8,
         min_age_arg_index: u64,
         min_age_secs: i64,
         max_delete: u64,
-        include_unmerged: bool,
-        do_fetch: bool,
-        has_out: bool,
+        include_unmerged: bool8,
+        do_fetch: bool8,
+        has_out: bool8,
         out_arg_index: u64,
-        do_delete: bool
+        do_delete: bool8
     ) -> i32
         blocks?
         terminates?
@@ -520,21 +520,21 @@ public machine run_cli(
     machine dispatch_checkout(
         arguments: @|slist|::DynamicStringList,
         git_dir: @[u8],
-        has_repo: bool,
+        has_repo: bool8,
         repository_arg_index: u64,
-        has_checkout: bool,
+        has_checkout: bool8,
         checkout_arg_index: u64,
-        has_remote: bool,
+        has_remote: bool8,
         remote_arg_index: u64,
-        has_min_age: bool,
+        has_min_age: bool8,
         min_age_arg_index: u64,
         min_age_secs: i64,
         max_delete: u64,
-        include_unmerged: bool,
-        do_fetch: bool,
-        has_out: bool,
+        include_unmerged: bool8,
+        do_fetch: bool8,
+        has_out: bool8,
         out_arg_index: u64,
-        do_delete: bool
+        do_delete: bool8
     ) -> i32
         blocks?
         terminates?
@@ -592,19 +592,19 @@ public machine run_cli(
         arguments: @|slist|::DynamicStringList,
         git_dir: @[u8],
         checkout: @[u8],
-        has_repo: bool,
+        has_repo: bool8,
         repository_arg_index: u64,
-        has_remote: bool,
+        has_remote: bool8,
         remote_arg_index: u64,
-        has_min_age: bool,
+        has_min_age: bool8,
         min_age_arg_index: u64,
         min_age_secs: i64,
         max_delete: u64,
-        include_unmerged: bool,
-        do_fetch: bool,
-        has_out: bool,
+        include_unmerged: bool8,
+        do_fetch: bool8,
+        has_out: bool8,
         out_arg_index: u64,
-        do_delete: bool
+        do_delete: bool8
     ) -> i32
         blocks?
         terminates?
@@ -661,17 +661,17 @@ public machine run_cli(
         git_dir: @[u8],
         checkout: @[u8],
         remote: @[u8],
-        has_repo: bool,
+        has_repo: bool8,
         repository_arg_index: u64,
-        has_min_age: bool,
+        has_min_age: bool8,
         min_age_arg_index: u64,
         min_age_secs: i64,
         max_delete: u64,
-        include_unmerged: bool,
-        do_fetch: bool,
-        has_out: bool,
+        include_unmerged: bool8,
+        do_fetch: bool8,
+        has_out: bool8,
         out_arg_index: u64,
-        do_delete: bool
+        do_delete: bool8
     ) -> i32
         blocks?
         terminates?
@@ -727,15 +727,15 @@ public machine run_cli(
         checkout: @[u8],
         remote: @[u8],
         min_age_text: @[u8],
-        has_repo: bool,
+        has_repo: bool8,
         repository_arg_index: u64,
         min_age_secs: i64,
         max_delete: u64,
-        include_unmerged: bool,
-        do_fetch: bool,
-        has_out: bool,
+        include_unmerged: bool8,
+        do_fetch: bool8,
+        has_out: bool8,
         out_arg_index: u64,
-        do_delete: bool
+        do_delete: bool8
     ) -> i32
         blocks?
         terminates?
@@ -790,13 +790,13 @@ public machine run_cli(
         remote: @[u8],
         min_age_text: @[u8],
         out_dir: @[u8],
-        has_repo: bool,
+        has_repo: bool8,
         repository_arg_index: u64,
         min_age_secs: i64,
         max_delete: u64,
-        include_unmerged: bool,
-        do_fetch: bool,
-        do_delete: bool
+        include_unmerged: bool8,
+        do_fetch: bool8,
+        do_delete: bool8
     ) -> i32
         blocks?
         terminates?
@@ -921,23 +921,23 @@ public machine run_cli(
     machine parse_cleanup_args(
         arguments: @|slist|::DynamicStringList,
         index: u64,
-        has_repo: @mutable bool,
+        has_repo: @mutable bool8,
         repository_arg_index: @mutable u64,
-        has_git_dir: @mutable bool,
+        has_git_dir: @mutable bool8,
         git_dir_arg_index: @mutable u64,
-        has_checkout: @mutable bool,
+        has_checkout: @mutable bool8,
         checkout_arg_index: @mutable u64,
-        has_remote: @mutable bool,
+        has_remote: @mutable bool8,
         remote_arg_index: @mutable u64,
-        has_min_age: @mutable bool,
+        has_min_age: @mutable bool8,
         min_age_arg_index: @mutable u64,
         min_age_secs: @mutable i64,
         max_delete: @mutable u64,
-        include_unmerged: @mutable bool,
-        do_fetch: @mutable bool,
-        has_out: @mutable bool,
+        include_unmerged: @mutable bool8,
+        do_fetch: @mutable bool8,
+        has_out: @mutable bool8,
         out_arg_index: @mutable u64,
-        do_delete: @mutable bool
+        do_delete: @mutable bool8
     ) -> i32
         requires index <= arguments.count
         crashes? Trap
@@ -1096,21 +1096,21 @@ public machine run_cli(
         machine handle_val_flag(
             arguments: @|slist|::DynamicStringList,
             index: u64,
-            has_repo: @mutable bool,
+            has_repo: @mutable bool8,
             repository_arg_index: @mutable u64,
-            has_git_dir: @mutable bool,
+            has_git_dir: @mutable bool8,
             git_dir_arg_index: @mutable u64,
-            has_checkout: @mutable bool,
+            has_checkout: @mutable bool8,
             checkout_arg_index: @mutable u64,
-            has_remote: @mutable bool,
+            has_remote: @mutable bool8,
             remote_arg_index: @mutable u64,
-            has_min_age: @mutable bool,
+            has_min_age: @mutable bool8,
             min_age_arg_index: @mutable u64,
             min_age_secs: @mutable i64,
             max_delete: @mutable u64,
-            has_out: @mutable bool,
+            has_out: @mutable bool8,
             out_arg_index: @mutable u64
-        ) -> bool
+        ) -> bool8
             requires index < arguments.count
             crashes? Trap
             crashes? Abort
@@ -1120,14 +1120,14 @@ public machine run_cli(
             let list_item_span_9: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_9.length);
             let list_item_view_9: @[u8] = @list_full_text_9[list_item_span_9.start..list_item_span_9.end];
             let flag: @[u8] = list_item_view_9;
-            let is_repo: bool = |bytes|::slice_equal(flag, "--repo");
-            let is_git_dir: bool = |bytes|::slice_equal(flag, "--git-dir");
-            let is_checkout: bool = |bytes|::slice_equal(flag, "--checkout");
-            let is_remote: bool = |bytes|::slice_equal(flag, "--remote");
-            let is_min_age: bool = |bytes|::slice_equal(flag, "--min-age-hours");
-            let is_max_del: bool = |bytes|::slice_equal(flag, "--max-delete");
-            let is_out: bool = |bytes|::slice_equal(flag, "--out");
-            let known: bool = is_repo || is_git_dir || is_checkout || is_remote || is_min_age || is_max_del || is_out;
+            let is_repo: bool8 = |bytes|::slice_equal(flag, "--repo");
+            let is_git_dir: bool8 = |bytes|::slice_equal(flag, "--git-dir");
+            let is_checkout: bool8 = |bytes|::slice_equal(flag, "--checkout");
+            let is_remote: bool8 = |bytes|::slice_equal(flag, "--remote");
+            let is_min_age: bool8 = |bytes|::slice_equal(flag, "--min-age-hours");
+            let is_max_del: bool8 = |bytes|::slice_equal(flag, "--max-delete");
+            let is_out: bool8 = |bytes|::slice_equal(flag, "--out");
+            let known: bool8 = is_repo || is_git_dir || is_checkout || is_remote || is_min_age || is_max_del || is_out;
             transition !known {
                 true -> {
                     |stderr|::ErrorConsole::write("unknown argument ");
@@ -1149,7 +1149,7 @@ public machine run_cli(
                             let list_item_span_10: |slist|::StringSpanRange = |slist|::list_span(arguments, value_arg_index, list_full_text_10.length);
                             let list_item_view_10: @[u8] = @list_full_text_10[list_item_span_10.start..list_item_span_10.end];
                             let field_value: @[u8] = list_item_view_10;
-                            mutable val_ok: bool = true;
+                            mutable val_ok: bool8 = true;
                             match is_repo {
                                 true -> {
                                     $has_repo = true;
@@ -1243,7 +1243,7 @@ public machine run_cli(
                     move out_buffer,
                     move effort_env_buffer
                 );
-                let ok: bool = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
+                let ok: bool8 = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
                 let |execution|::CommandOutput {
                     succeeded as _,
                     spawn_failed as _,
@@ -1268,10 +1268,10 @@ public machine run_cli(
         min_age_text: @[u8],
         min_age_secs: i64,
         max_delete: u64,
-        include_unmerged: bool,
-        do_fetch: bool,
+        include_unmerged: bool8,
+        do_fetch: bool8,
         out_dir: @[u8],
-        do_delete: bool
+        do_delete: bool8
     ) -> i32
         blocks?
         terminates?
@@ -1359,10 +1359,10 @@ public machine run_cli(
         min_age_text: @[u8],
         min_age_secs: i64,
         max_delete: u64,
-        include_unmerged: bool,
-        do_fetch: bool,
+        include_unmerged: bool8,
+        do_fetch: bool8,
         out_dir: @[u8],
-        do_delete: bool
+        do_delete: bool8
     ) -> i32
         blocks?
         terminates?
@@ -1390,7 +1390,7 @@ public machine run_cli(
         let slice_raw_bytes_15: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rem_prefix.run);
         let slice_bytes_15: @[u8] = @slice_raw_bytes_15[0..|bytes|::min_u64(rem_prefix.length, slice_raw_bytes_15.length)];
         let prefix_s: @[u8] = slice_bytes_15;
-        let fetch_ok: bool = match !do_fetch {
+        let fetch_ok: bool8 = match !do_fetch {
             true -> true,
             false -> {
                 let refspec: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(256u64) {
@@ -1423,7 +1423,7 @@ public machine run_cli(
                 ];
                 let f_res: ProgCaptureOutcome = blocks? run_prog("git", @fetch_args[..], git_dir);
                 |bytes|::buffer_release(move refspec);
-                let fetch_ok_inner: bool = f_res.ok;
+                let fetch_ok_inner: bool8 = f_res.ok;
                 match fetch_ok_inner {
                     true -> {},
                     false -> {
@@ -1473,9 +1473,9 @@ public machine run_cli(
         min_age_text: @[u8],
         min_age_secs: i64,
         max_delete: u64,
-        include_unmerged: bool,
+        include_unmerged: bool8,
         out_dir: @[u8],
-        do_delete: bool
+        do_delete: bool8
     ) -> i32
         blocks?
         terminates?
@@ -1518,7 +1518,7 @@ public machine run_cli(
                     shas as branch_shas,
                     times as branch_times
                 } = move parsed_heads;
-                let has_default: bool = |slist|::list_contains(@branch_names, default_branch);
+                let has_default: bool8 = |slist|::list_contains(@branch_names, default_branch);
                 let outcome_value: i32 = match !has_default {
                     true -> {
                         |stderr|::ErrorConsole::write("branch-cleanup: default branch \"");
@@ -1552,7 +1552,7 @@ public machine run_cli(
                         ];
                         let merged_res: ProgCaptureOutcome = blocks? run_prog("git", @m_args[..], git_dir);
                         |bytes|::buffer_release(move base_ref);
-                        let merged_ok: bool = merged_res.ok;
+                        let merged_ok: bool8 = merged_res.ok;
                         let merged_set: |slist|::DynamicStringList = match merged_ok {
                             false -> {
                                 |stderr|::ErrorConsole::write("branch-cleanup: ");
@@ -1776,9 +1776,9 @@ public machine run_cli(
         min_age_text: @[u8],
         min_age_secs: i64,
         max_delete: u64,
-        include_unmerged: bool,
+        include_unmerged: bool8,
         out_dir: @[u8],
-        do_delete: bool,
+        do_delete: bool8,
         names: @|slist|::DynamicStringList,
         shas: @|slist|::DynamicStringList,
         times: @|slist|::DynamicStringList,
@@ -1822,9 +1822,9 @@ public machine run_cli(
             min_age_text: @[u8],
             min_age_secs: i64,
             max_delete: u64,
-            include_unmerged: bool,
+            include_unmerged: bool8,
             out_dir: @[u8],
-            do_delete: bool,
+            do_delete: bool8,
             names: @|slist|::DynamicStringList,
             shas: @|slist|::DynamicStringList,
             times: @|slist|::DynamicStringList,
@@ -1893,9 +1893,9 @@ public machine run_cli(
             min_age_text: @[u8],
             min_age_secs: i64,
             max_delete: u64,
-            include_unmerged: bool,
+            include_unmerged: bool8,
             out_dir: @[u8],
-            do_delete: bool,
+            do_delete: bool8,
             names: @|slist|::DynamicStringList,
             shas: @|slist|::DynamicStringList,
             times: @|slist|::DynamicStringList,
@@ -1937,7 +1937,7 @@ public machine run_cli(
             );
             |bytes|::buffer_release(move pattern);
             let exit_code: u32 = out.exit_code;
-            let no_err: bool = !out.spawn_failed && !out.timed_out && !out.stdout_truncated && (exit_code == 0u32 || exit_code == 1u32);
+            let no_err: bool8 = !out.spawn_failed && !out.timed_out && !out.stdout_truncated && (exit_code == 0u32 || exit_code == 1u32);
             let |execution|::CommandOutput {
                 succeeded as _,
                 spawn_failed as _,
@@ -2248,9 +2248,9 @@ public machine run_cli(
             min_age_text: @[u8],
             min_age_secs: i64,
             max_delete: u64,
-            include_unmerged: bool,
+            include_unmerged: bool8,
             out_dir: @[u8],
-            do_delete: bool,
+            do_delete: bool8,
             names: @|slist|::DynamicStringList,
             shas: @|slist|::DynamicStringList,
             times: @|slist|::DynamicStringList,
@@ -2335,7 +2335,7 @@ public machine run_cli(
 
             machine check_pr_merged(
                 pr_object: @[u8]
-            ) -> bool
+            ) -> bool8
                 terminates?
                 crashes? Trap {
                 let merged_span: |json|::JsonSpan = |json|::find_object_field_raw(pr_object, "merged_at");
@@ -2348,7 +2348,7 @@ public machine run_cli(
             machine is_same_head_repo(
                 head_obj: @[u8],
                 repo: @[u8]
-            ) -> bool
+            ) -> bool8
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
@@ -2359,7 +2359,7 @@ public machine run_cli(
                         let head_repo_b: |bytes|::DynamicBytes = read_str_field(@head_obj[repo_span.start..repo_span.end], "full_name");
                         let slice_raw_bytes_30: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@head_repo_b.run);
                         let slice_bytes_30: @[u8] = @slice_raw_bytes_30[0..|bytes|::min_u64(head_repo_b.length, slice_raw_bytes_30.length)];
-                        let same: bool = |bytes|::equals_ignore_ascii_case(slice_bytes_30, repo);
+                        let same: bool8 = |bytes|::equals_ignore_ascii_case(slice_bytes_30, repo);
                         |bytes|::buffer_release(move head_repo_b);
                         same
                     }
@@ -2374,9 +2374,9 @@ public machine run_cli(
                 min_age_text: @[u8],
                 min_age_secs: i64,
                 max_delete: u64,
-                include_unmerged: bool,
+                include_unmerged: bool8,
                 out_dir: @[u8],
-                do_delete: bool,
+                do_delete: bool8,
                 names: @|slist|::DynamicStringList,
                 shas: @|slist|::DynamicStringList,
                 times: @|slist|::DynamicStringList,
@@ -2483,7 +2483,7 @@ public machine run_cli(
                             },
                             false -> {
                                 let head_obj: @[u8] = @pr_object[head_span.start..head_span.end];
-                                let same_repo: bool = is_same_head_repo(head_obj, repo);
+                                let same_repo: bool8 = is_same_head_repo(head_obj, repo);
                                 match same_repo {
                                     false ->
                                         blocks? step_pr_array_item(
@@ -2542,8 +2542,8 @@ public machine run_cli(
                                             false -> {
                                                 let slice_raw_bytes_35: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@state_b.run);
                                                 let slice_bytes_35: @[u8] = @slice_raw_bytes_35[0..|bytes|::min_u64(state_b.length, slice_raw_bytes_35.length)];
-                                                let is_open: bool = |bytes|::slice_equal(slice_bytes_35, "open");
-                                                let is_merged: bool = check_pr_merged(pr_object);
+                                                let is_open: bool8 = |bytes|::slice_equal(slice_bytes_35, "open");
+                                                let is_merged: bool8 = check_pr_merged(pr_object);
                                                 mutable num_buffer: [u8; 24];
                                                 let nlen: u64 = |bytes|::format_u64(number_opt.value, @mutable num_buffer[..]);
                                                 let header_step_1: |slist|::DynamicStringList = match |slist|::list_push(move pr_heads, ref_s) {
@@ -2641,9 +2641,9 @@ public machine run_cli(
             min_age_text: @[u8],
             min_age_secs: i64,
             max_delete: u64,
-            include_unmerged: bool,
+            include_unmerged: bool8,
             out_dir: @[u8],
-            do_delete: bool,
+            do_delete: bool8,
             names: @|slist|::DynamicStringList,
             shas: @|slist|::DynamicStringList,
             times: @|slist|::DynamicStringList,
@@ -2765,8 +2765,8 @@ public machine run_cli(
                 repo: @[u8],
                 default_branch: @[u8],
                 min_age_text: @[u8],
-                include_unmerged: bool,
-                do_delete: bool,
+                include_unmerged: bool8,
+                do_delete: bool8,
                 active_doomed: u64,
                 capped: u64,
                 now_secs: i64,
@@ -2803,15 +2803,15 @@ public machine run_cli(
                     @results_list
                 );
                 let branches_json: |bytes|::DynamicBytes = render_branches_json(@rows_table, names.count, names, shas, @notes_list, @results_list);
-                let dir_ok: bool = blocks? |execution|::reserve_directory(out_dir);
+                let dir_ok: bool8 = blocks? |execution|::reserve_directory(out_dir);
                 let slice_raw_bytes_36: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@summary.run);
                 let slice_bytes_36: @[u8] = @slice_raw_bytes_36[0..|bytes|::min_u64(summary.length, slice_raw_bytes_36.length)];
                 let sum_slice: @[u8] = slice_bytes_36;
-                let write_sum_ok: bool = match dir_ok {
+                let write_sum_ok: bool8 = match dir_ok {
                     true -> blocks? write_out_file(out_dir, "summary.md", sum_slice),
                     false -> false
                 };
-                let write_json_ok: bool = match dir_ok {
+                let write_json_ok: bool8 = match dir_ok {
                     true -> {
                         let slice_raw_bytes_37: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@branches_json.run);
                         let slice_bytes_37: @[u8] = @slice_raw_bytes_37[0..|bytes|::min_u64(branches_json.length, slice_raw_bytes_37.length)];
@@ -2820,7 +2820,7 @@ public machine run_cli(
                     false -> false
                 };
                 print_stdout_before_details(sum_slice);
-                let any_failed: bool = has_any_failure(@rows_table, names.count, @results_list, 0u64);
+                let any_failed: bool8 = has_any_failure(@rows_table, names.count, @results_list, 0u64);
 
                 |bytes|::buffer_release(move summary);
                 |bytes|::buffer_release(move branches_json);
@@ -3006,7 +3006,7 @@ public machine run_cli(
             row: BranchRow
         )
             reaches none {
-            let is_valid: bool = index < table.count;
+            let is_valid: bool8 = index < table.count;
             let safe_len: u64 = table.bytes.length;
             let raw: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable table.bytes.run);
             let byte_off: u64 = index *| 56u64;
@@ -3109,7 +3109,7 @@ public machine run_cli(
             entry: DoomedIdx
         )
             reaches none {
-            let is_valid: bool = index < table.count;
+            let is_valid: bool8 = index < table.count;
             let safe_len: u64 = table.bytes.length;
             let raw: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable table.bytes.run);
             let byte_off: u64 = index *| 24u64;
@@ -3138,7 +3138,7 @@ public machine run_cli(
             pr_nums: @|slist|::DynamicStringList,
             pr_flags: @|slist|::DynamicStringList,
             cutoff: i64,
-            include_unmerged: bool,
+            include_unmerged: bool8,
             index: u64,
             total: u64,
             rows: BranchTable,
@@ -3171,10 +3171,10 @@ public machine run_cli(
                         |bytes|::I64ParseOutcome::Ok { value } -> value,
                         |bytes|::I64ParseOutcome::Invalid -> 0i64
                     };
-                    mutable has_open: bool = false;
-                    mutable has_fin: bool = false;
+                    mutable has_open: bool8 = false;
+                    mutable has_fin: bool8 = false;
                     mutable match_num: u64 = 0u64;
-                    mutable match_merged: bool = false;
+                    mutable match_merged: bool8 = false;
                     inspect_branch_prs(
                         bname,
                         bsha,
@@ -3380,10 +3380,10 @@ public machine run_cli(
                 pr_flags: @|slist|::DynamicStringList,
                 index: u64,
                 remaining: u64,
-                has_open: @mutable bool,
-                has_fin: @mutable bool,
+                has_open: @mutable bool8,
+                has_fin: @mutable bool8,
                 match_num: @mutable u64,
-                match_merged: @mutable bool
+                match_merged: @mutable bool8
             )
                 requires remaining <= pr_heads.count && index == pr_heads.count - remaining
                 reaches none
@@ -3469,7 +3469,7 @@ public machine run_cli(
                     pr_nums: @|slist|::DynamicStringList,
                     pr_flags: @|slist|::DynamicStringList,
                     ceiling: u64,
-                    has_any: bool,
+                    has_any: bool8,
                     note_buffer: |bytes|::DynamicBytes
                 ) -> |bytes|::DynamicBytes
                     terminates?
@@ -3583,7 +3583,7 @@ public machine run_cli(
                     false -> {
                         let row_current: BranchRow = row_table_get(rows, index);
                         let row_best: BranchRow = row_table_get(rows, best);
-                        let is_smaller: bool = match row_current.category != row_best.category {
+                        let is_smaller: bool8 = match row_current.category != row_best.category {
                             true -> row_current.category < row_best.category,
                             false -> {
                                 let list_raw_text_50: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@names.text.run);
@@ -3847,7 +3847,7 @@ public machine run_cli(
 
                 let arg_count: u64 = |bytes|::min_u64(arg_bufs.count, 108u64);
                 mutable spawn_arena: |slist|::SpawnArgArena;
-                let packed_ok: bool = |slist|::spawn_arena_from_list(@arg_bufs, @mutable spawn_arena);
+                let packed_ok: bool8 = |slist|::spawn_arena_from_list(@arg_bufs, @mutable spawn_arena);
                 transition packed_ok {
                     false -> {
                         |slist|::list_release(move arg_bufs);
@@ -4290,7 +4290,7 @@ public machine run_cli(
                                 let trim_cr_len_16: u64 = |bytes|::trim_end_cr_length(trim_cr_in_16);
                                 let trim_cr_view_16: @[u8] = @trim_cr_in_16[0..trim_cr_len_16];
                                 let line: @[u8] = trim_cr_view_16;
-                                let matched: bool = match |bytes|::find_byte_from(line, 9u8, 0u64) {
+                                let matched: bool8 = match |bytes|::find_byte_from(line, 9u8, 0u64) {
                                     |bytes|::FindOutcome::NotFound -> false,
                                     |bytes|::FindOutcome::Found { index as tab_pos_1 } ->
                                         match tab_pos_1 < line.length {
@@ -4398,7 +4398,7 @@ public machine run_cli(
             count: u64,
             results_list: @|slist|::DynamicStringList,
             index: u64
-        ) -> bool
+        ) -> bool8
             requires index <= count
             reaches none
             terminates by count - index {
@@ -4453,8 +4453,8 @@ public machine run_cli(
             default_branch: @[u8],
             total_branches: u64,
             min_age_text: @[u8],
-            include_unmerged: bool,
-            do_delete: bool,
+            include_unmerged: bool8,
+            do_delete: bool8,
             doomed_count: u64,
             capped: u64,
             now_secs: i64,
@@ -4765,7 +4765,7 @@ public machine run_cli(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                let any_fail: bool = has_any_failure(rows, total, results_list, 0u64);
+                let any_fail: bool8 = has_any_failure(rows, total, results_list, 0u64);
                 transition !any_fail {
                     true -> replace_or_append(move work_buffer, ""),
                     false -> {
@@ -4946,7 +4946,7 @@ public machine run_cli(
 
         machine append_table_rows(
             cat_counts: @[u64; 9],
-            include_unmerged: bool,
+            include_unmerged: bool8,
             cat: u64,
             work_buffer: |bytes|::DynamicBytes
         ) -> |bytes|::DynamicBytes
@@ -4958,7 +4958,7 @@ public machine run_cli(
             transition cat >= 9u64 {
                 true -> work_buffer,
                 false -> {
-                    let deletes: bool = cat == CATEGORY_MERGED_PR || cat == CATEGORY_CLOSED_PR || cat == CATEGORY_ANCESTOR || cat == CATEGORY_EXPLICIT
+                    let deletes: bool8 = cat == CATEGORY_MERGED_PR || cat == CATEGORY_CLOSED_PR || cat == CATEGORY_ANCESTOR || cat == CATEGORY_EXPLICIT
                         || (cat == CATEGORY_UNMERGED_NO_PR && include_unmerged);
                     let report_step_0: |bytes|::DynamicBytes = replace_or_append(move work_buffer, "| ");
                     let report_step_1: |bytes|::DynamicBytes = replace_or_append(move report_step_0, category_title(cat));
@@ -4981,7 +4981,7 @@ public machine run_cli(
         machine write_all_checked(
             path: @[u8],
             content: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -4999,7 +4999,7 @@ public machine run_cli(
             out_dir: @[u8],
             file_name: @[u8],
             content: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             crashes? Trap
@@ -5016,7 +5016,7 @@ public machine run_cli(
                         |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
                             let slice_raw_bytes_68: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
                             let slice_bytes_68: @[u8] = @slice_raw_bytes_68[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_68.length)];
-                            let wrote: bool = blocks? write_all_checked(slice_bytes_68, content);
+                            let wrote: bool8 = blocks? write_all_checked(slice_bytes_68, content);
                             |bytes|::buffer_release(move ready_path);
                             wrote
                         }

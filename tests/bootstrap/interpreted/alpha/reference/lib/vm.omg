@@ -230,7 +230,7 @@ machine write_mem_byte_raw(
     max_pages: u64,
     address: u64,
     value: u8
-) -> bool
+) -> bool8
     reaches none {
     let page_index: u64 = address >> PAGE_SHIFT;
     let offset: u64 = address & PAGE_MASK;
@@ -413,7 +413,7 @@ machine load_tape_into_memory(
     used_pages: @mutable [u64; 1],
     page_data: @mutable [u8],
     max_pages: u64
-) -> bool
+) -> bool8
     reaches none {
     copy_pages(tape, page_tags, page_slots, used_pages, page_data, max_pages, 0u64)
 
@@ -421,7 +421,7 @@ machine load_tape_into_memory(
         bytes: @[u8],
         start: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires start <= end, end <= bytes.length
         reaches none
         terminates by end - start {
@@ -462,7 +462,7 @@ machine load_tape_into_memory(
         page_data: @mutable [u8],
         max_pages: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= tape.length
         reaches none
         terminates by tape.length - offset {
@@ -474,7 +474,7 @@ machine load_tape_into_memory(
                     true -> remaining,
                     false -> PAGE_SIZE
                 };
-                let copied: bool = match slice_has_nonzero(tape, offset, offset + count) {
+                let copied: bool8 = match slice_has_nonzero(tape, offset, offset + count) {
                     false -> true,
                     true -> {
                         let page_index: u64 = offset >> PAGE_SHIFT;
@@ -965,7 +965,7 @@ public machine observe(
         sp: u64,
         stdin_pos: u64,
         out_len: u64,
-        is_div: bool
+        is_div: bool8
     ) -> VmOutcome
         requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
         terminates?
@@ -977,8 +977,8 @@ public machine observe(
         transition divisor == 0u64 || (dividend == SIGN_BIT && divisor == ALL_ONES) {
             true -> VmOutcome::Trapped { output_len: out_len },
             false -> {
-                let dividend_neg: bool = (dividend & SIGN_BIT) != 0u64;
-                let divisor_neg: bool = (divisor & SIGN_BIT) != 0u64;
+                let dividend_neg: bool8 = (dividend & SIGN_BIT) != 0u64;
+                let divisor_neg: bool8 = (divisor & SIGN_BIT) != 0u64;
                 let dividend_mag: u64 = match dividend_neg {
                     true -> 0u64 -% dividend,
                     false -> dividend

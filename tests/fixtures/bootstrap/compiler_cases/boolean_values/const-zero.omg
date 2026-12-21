@@ -1,3 +1,3 @@
 const ZERO: u8 = 0;
 
-machine main() -> u8 { let flag: bool = ZERO; 42 }
+machine main() -> u8 { let flag: bool8 = ZERO; 42 }

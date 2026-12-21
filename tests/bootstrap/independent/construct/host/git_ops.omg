@@ -34,7 +34,7 @@ public data CollectedSourcesOutcome {
 public machine write_host_file_exact(
     file_path: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -49,8 +49,8 @@ public machine write_host_file_exact(
                     transition slash_index <= file_path.length {
                         false -> false,
                         true -> {
-                            let skip_mkdir: bool = slash_index == 0u64 || (slash_index > 0u64 && file_path[slash_index - 1u64] == 58u8);
-                            let ensure_parent: bool = match skip_mkdir {
+                            let skip_mkdir: bool8 = slash_index == 0u64 || (slash_index > 0u64 && file_path[slash_index - 1u64] == 58u8);
+                            let ensure_parent: bool8 = match skip_mkdir {
                                 true -> true,
                                 false -> blocks? |source_lib|::host_ensure_dir_all(@file_path[0..slash_index])
                             };
@@ -87,7 +87,7 @@ public machine write_host_file_exact(
     machine write_direct(
         file_path: @[u8],
         contents: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_observation|::no_nul(file_path)
         blocks?
         terminates?
@@ -122,7 +122,7 @@ public machine git_run_capture(
 
 public machine is_lower_hex_git_oid(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition bytes.length == 40u64 || bytes.length == 64u64 {
         false -> false,
@@ -132,7 +132,7 @@ public machine is_lower_hex_git_oid(
     machine check_chars(
         bytes: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= bytes.length
         reaches none
         terminates by bytes.length - index {
@@ -140,7 +140,7 @@ public machine is_lower_hex_git_oid(
             true -> true,
             false -> {
                 let octet: u8 = bytes[index];
-                let ok: bool = (octet >= 48u8 && octet <= 57u8) || (octet >= 97u8 && octet <= 102u8);
+                let ok: bool8 = (octet >= 48u8 && octet <= 57u8) || (octet >= 97u8 && octet <= 102u8);
                 transition ok {
                     true -> check_chars(bytes, index + 1u64),
                     false -> false
@@ -153,7 +153,7 @@ public machine is_lower_hex_git_oid(
 public machine check_revision(
     snapshot_dir: @[u8],
     revision: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -190,8 +190,8 @@ public machine check_revision(
                                             let args: [@[u8]; 3] = ["rev-parse", "--verify", @query_storage[0..query_length]];
                                             let process_outcome: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @args[..], "");
                                             |buffer_lib|::buffer_close(move query_buffer);
-                                            let ok_flag: bool = process_outcome.ok && process_outcome.exited && process_outcome.exit_code == 0u32;
-                                            let trimmed_match: bool = match ok_flag {
+                                            let ok_flag: bool8 = process_outcome.ok && process_outcome.exited && process_outcome.exit_code == 0u32;
+                                            let trimmed_match: bool8 = match ok_flag {
                                                 false -> false,
                                                 true -> {
                                                     let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@process_outcome.stdout_buffer.run);
@@ -217,7 +217,7 @@ public machine check_revision(
     machine matches_trimmed_revision(
         output: @[u8],
         revision: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let trimmed_length: u64 = trim_end_space(output, output.length);
         |buffer_lib|::bytes_equal(@output[0..trimmed_length], revision)
@@ -458,13 +458,13 @@ public machine snapshot_file(
 }
 
 data BatchReadStep [linear] {
-    ok: bool;
-    eof: bool;
+    ok: bool8;
+    eof: bool8;
     buffer: |buffer_lib|::ByteBuffer;
 }
 
 data ParsedHeaderInfo [copy] {
-    valid: bool;
+    valid: bool8;
     body_start: u64;
     body_end: u64;
     next_cursor: u64;
@@ -713,7 +713,7 @@ public machine blob_reader_fetch_sized(
         stdin_pipe: @|console_process|::PipeWriter,
         bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= bytes.length
         blocks?
         terminates?
@@ -830,7 +830,7 @@ public machine blob_reader_fetch_sized(
 
     machine wait_child_exit_zero(
         process_handle: |console_process|::ChildProcess
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |time_host|::TimeHost {
@@ -910,7 +910,7 @@ public machine blob_reader_fetch_sized(
                         |buffer_lib|::buffer_close(move final_rb);
                         _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
                         _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
-                        let zero_exit: bool = blocks? wait_child_exit_zero(move process_handle);
+                        let zero_exit: bool8 = blocks? wait_child_exit_zero(move process_handle);
                         transition eof_ok && is_eof && zero_exit {
                             true -> BlobBatchOutcome::Ok { blobs_arena: move blobs_arena, spans_rows: move spans_rows },
                             false -> {
@@ -945,8 +945,8 @@ public machine blob_reader_fetch_sized(
                             move spans_rows
                         ),
                     false -> {
-                        let wrote_oid: bool = blocks? write_pipe_exact(@stdin_pipe, expected_oid, 0u64);
-                        let wrote_nl: bool = wrote_oid && blocks? write_pipe_exact(@stdin_pipe, "\n", 0u64);
+                        let wrote_oid: bool8 = blocks? write_pipe_exact(@stdin_pipe, expected_oid, 0u64);
+                        let wrote_nl: bool8 = wrote_oid && blocks? write_pipe_exact(@stdin_pipe, "\n", 0u64);
                         transition wrote_nl {
                             false ->
                                 blocks? abort_session(
@@ -1022,7 +1022,7 @@ public machine blob_reader_fetch_sized(
                     true -> {
                         let header: @[u8] = @storage[read_cursor..header_end];
                         let header_len: u64 = header.length;
-                        let hdr_valid: bool = oid_len <= header_len && kind_end <= header_len && kind_end >= oid_len && (header_len - oid_len) >= 7u64
+                        let hdr_valid: bool8 = oid_len <= header_len && kind_end <= header_len && kind_end >= oid_len && (header_len - oid_len) >= 7u64
                             && |buffer_lib|::bytes_equal(@header[0..oid_len], expected_oid) && |buffer_lib|::bytes_equal(@header[oid_len..kind_end], " blob ");
                         transition hdr_valid {
                             false -> invalid,
@@ -1255,7 +1255,7 @@ public machine blob_reader_fetch_sized(
 public machine hosted_imports_read(
     snapshot_dir: @[u8],
     revision: @[u8],
-    has_revision: bool
+    has_revision: bool8
 ) -> BytesOutcome
     blocks?
     terminates?
@@ -1359,7 +1359,7 @@ public machine hosted_imports_read(
 
     machine is_ws(
         octet: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         octet == 32u8 || octet == 9u8 || octet == 13u8
     }
@@ -1469,13 +1469,13 @@ public machine hosted_imports_read(
                         let path_end: u64 = skip_non_ws_in_line(line, token_one_start);
                         let rel_path: @[u8] = @line[token_one_start..path_end];
                         let tail_ws: u64 = skip_ws_in_line(line, path_end);
-                        let root_ok: bool = |wire_v2|::is_canonical_relative_path(root);
-                        let path_ok: bool = |wire_v2|::is_canonical_relative_path(rel_path);
-                        let ext_ok: bool = |buffer_lib|::bytes_ends_with(rel_path, ".omg");
-                        let root_nonempty: bool = root.length > 0u64;
-                        let path_nonempty: bool = rel_path.length > 0u64;
+                        let root_ok: bool8 = |wire_v2|::is_canonical_relative_path(root);
+                        let path_ok: bool8 = |wire_v2|::is_canonical_relative_path(rel_path);
+                        let ext_ok: bool8 = |buffer_lib|::bytes_ends_with(rel_path, ".omg");
+                        let root_nonempty: bool8 = root.length > 0u64;
+                        let path_nonempty: bool8 = rel_path.length > 0u64;
                         let line_len: u64 = line.length;
-                        let valid_tokens: bool = tail_ws == line_len && root_nonempty && path_nonempty && root_ok && path_ok && ext_ok;
+                        let valid_tokens: bool8 = tail_ws == line_len && root_nonempty && path_nonempty && root_ok && path_ok && ext_ok;
                         transition valid_tokens {
                             false -> {
                                 |buffer_lib|::buffer_close(move out_tsv);
@@ -1486,7 +1486,7 @@ public machine hosted_imports_read(
                                 let tsv_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@out_tsv.run);
                                 let tsv_cap: u64 = tsv_storage.length;
                                 let tsv_len: u64 = out_tsv.length;
-                                let dup_found: bool = match tsv_len <= tsv_cap {
+                                let dup_found: bool8 = match tsv_len <= tsv_cap {
                                     false -> true,
                                     true -> has_duplicate_import_line(@tsv_storage[0..tsv_len], root, rel_path)
                                 };
@@ -1517,7 +1517,7 @@ public machine hosted_imports_read(
         existing_tsv: @[u8],
         root: @[u8],
         rel_path: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         scan_dup(existing_tsv, 0u64, root, rel_path)
 
@@ -1526,7 +1526,7 @@ public machine hosted_imports_read(
             cursor: u64,
             root: @[u8],
             rel_path: @[u8]
-        ) -> bool
+        ) -> bool8
             requires cursor <= existing_tsv.length
             reaches none
             terminates by existing_tsv.length - cursor {
@@ -1544,8 +1544,8 @@ public machine hosted_imports_read(
                     transition tab_pos < line.length && rel_start <= line.length {
                         false -> scan_dup(existing_tsv, next_cursor, root, rel_path),
                         true -> {
-                            let matched_bytes: bool = |buffer_lib|::bytes_equal(@line[0..tab_pos], root);
-                            let path_match: bool = |buffer_lib|::bytes_equal(@line[rel_start..line.length], rel_path);
+                            let matched_bytes: bool8 = |buffer_lib|::bytes_equal(@line[0..tab_pos], root);
+                            let path_match: bool8 = |buffer_lib|::bytes_equal(@line[rel_start..line.length], rel_path);
                             transition matched_bytes && path_match {
                                 true -> true,
                                 false -> scan_dup(existing_tsv, next_cursor, root, rel_path)
@@ -1604,7 +1604,7 @@ public machine extract_revision_archive(
     revision: @[u8],
     destination_dir: @[u8],
     subpaths: @[@[u8]]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1636,7 +1636,7 @@ public machine extract_revision_archive(
                             |buffer_lib|::buffer_close(move stderr_buffer);
                             let tree_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
                             let tree_len: u64 = stdout_buffer.length;
-                            let extracted: bool = match tree_len <= tree_storage.length {
+                            let extracted: bool8 = match tree_len <= tree_storage.length {
                                 false -> false,
                                 true -> blocks? extract_matched_entries(snapshot_dir, destination_dir, subpaths, @tree_storage[0..tree_len])
                             };
@@ -1654,7 +1654,7 @@ public machine extract_revision_archive(
         destination_dir: @[u8],
         subpaths: @[@[u8]],
         ls_tree_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1698,7 +1698,7 @@ public machine extract_revision_archive(
         paths_arena: |buffer_lib|::ByteBuffer,
         span_rows: |buffer_lib|::ByteBuffer,
         oid_queries: |buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1722,7 +1722,7 @@ public machine extract_revision_archive(
         snapshot_dir: @[u8],
         destination_dir: @[u8],
         good_acc: TreeScanAcc
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1738,7 +1738,7 @@ public machine extract_revision_archive(
         query_lines_buffer: |buffer_lib|::ByteBuffer,
         paths_buffer: |buffer_lib|::ByteBuffer,
         rows_buffer: |buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1763,7 +1763,7 @@ public machine extract_revision_archive(
                     },
                     BlobBatchOutcome::Ok { blobs_arena, spans_rows } -> {
                         |buffer_lib|::buffer_close(move query_lines_buffer);
-                        let wrote_all: bool = blocks? write_extracted_entries(destination_dir, @paths_buffer, @rows_buffer, @blobs_arena, @spans_rows);
+                        let wrote_all: bool8 = blocks? write_extracted_entries(destination_dir, @paths_buffer, @rows_buffer, @blobs_arena, @spans_rows);
                         |buffer_lib|::buffer_close(move paths_buffer);
                         |buffer_lib|::buffer_close(move rows_buffer);
                         |buffer_lib|::buffer_close(move blobs_arena);
@@ -1796,7 +1796,7 @@ public machine extract_revision_archive(
     machine entry_matches_subpath(
         rel_path: @[u8],
         subpath: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let stripped_len: u64 = strip_trailing_slashes(subpath, subpath.length);
         let prefix: @[u8] = @subpath[0..stripped_len];
@@ -1836,7 +1836,7 @@ public machine extract_revision_archive(
         rel_path: @[u8],
         subpaths: @[@[u8]],
         subpath_index: u64
-    ) -> bool
+    ) -> bool8
         requires subpath_index <= subpaths.length
         reaches none
         terminates by subpaths.length - subpath_index {
@@ -1901,7 +1901,7 @@ public machine extract_revision_archive(
                                             false -> space2
                                         };
                                         let oid: @[u8] = @meta[after_s2..meta.length];
-                                        let mode_ok: bool = (|buffer_lib|::bytes_equal(mode, "100644") || |buffer_lib|::bytes_equal(mode, "100755"))
+                                        let mode_ok: bool8 = (|buffer_lib|::bytes_equal(mode, "100644") || |buffer_lib|::bytes_equal(mode, "100755"))
                                             && |buffer_lib|::bytes_equal(kind, "blob") && is_lower_hex_git_oid(oid) && |wire_v2|::is_canonical_relative_path(rel_path);
                                         transition mode_ok {
                                             false -> TreeScanOutcome::Failed { acc: move acc },
@@ -2002,7 +2002,7 @@ public machine extract_revision_archive(
         rows_buffer: @|buffer_lib|::ByteBuffer,
         blobs_buffer: @|buffer_lib|::ByteBuffer,
         spans_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -2023,7 +2023,7 @@ public machine extract_revision_archive(
                 match |buffer_lib|::buffer_open(512u64) {
                     |buffer_lib|::BufferOpenOutcome::Failed -> false,
                     |buffer_lib|::BufferOpenOutcome::Ok { buffer as path_work } -> {
-                        let ok_write: bool = blocks? write_row_loop(
+                        let ok_write: bool8 = blocks? write_row_loop(
                             destination_dir,
                             @paths_storage[0..paths_len],
                             @rows_storage[0..rows_len],
@@ -2046,7 +2046,7 @@ public machine extract_revision_archive(
         spans_slice: @[u8],
         offset: u64,
         dest_work: |buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         requires offset <= rows_slice.length && rows_slice.length == spans_slice.length
         blocks?
         terminates?
@@ -2084,7 +2084,7 @@ public machine extract_revision_archive(
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_dest } -> {
                                         let dest_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_dest.run);
                                         let dest_len: u64 = full_dest.length;
-                                        let file_ok: bool = match dest_len <= dest_storage.length {
+                                        let file_ok: bool8 = match dest_len <= dest_storage.length {
                                             false -> false,
                                             true -> blocks? write_host_file_exact(@dest_storage[0..dest_len], @blobs_slice[data_start..data_end])
                                         };

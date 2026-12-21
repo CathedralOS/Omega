@@ -1,5 +1,5 @@
 machine find_raw(hi: u64) -> u64 { hi }
-machine bad(items: @[u64], hi: u64, f: bool) -> u64 requires hi < items.length {
+machine bad(items: @[u64], hi: u64, f: bool8) -> u64 requires hi < items.length {
     let idx: u64 = match f { true -> 0u64, false -> find_raw(hi) };
     items[idx]
 }

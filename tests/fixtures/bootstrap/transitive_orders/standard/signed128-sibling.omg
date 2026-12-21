@@ -7,7 +7,7 @@ machine endpoint(value: i128) -> u64
 }
 
 data Interval [copy] {
-    known: bool;
+    known: bool8;
     minimum: i128;
     maximum: i128;
 }

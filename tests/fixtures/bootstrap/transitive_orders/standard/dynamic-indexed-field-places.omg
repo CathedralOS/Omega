@@ -13,7 +13,7 @@ data Stream [copy] {
     count: u64;
 }
 
-machine push_tok(s: @mutable Stream, kind: u16, start: u64, tag: u8) -> bool
+machine push_tok(s: @mutable Stream, kind: u16, start: u64, tag: u8) -> bool8
 requires s.count < 7, start < 1000 terminates? {
     let next: u64 = s.count + 1;
     s.tokens[next].kind = kind;
@@ -42,15 +42,15 @@ machine main() -> u8 terminates? {
     }
     machine step1(s: @mutable Stream) -> u8
     requires s.count < 7 terminates? {
-        let ok1: bool = push_tok(s, 11, 20, 3);
+        let ok1: bool8 = push_tok(s, 11, 20, 3);
         transition s.count < 7 {
             true -> step2(s, ok1),
             _ -> 1
         }
     }
-    machine step2(s: @mutable Stream, ok1: bool) -> u8
+    machine step2(s: @mutable Stream, ok1: bool8) -> u8
     requires s.count < 7 terminates? {
-        let ok2: bool = push_tok(s, 22, 30, 9);
+        let ok2: bool8 = push_tok(s, 22, 30, 9);
         patch_at(s, 2, 55);
         transition ok1 && ok2 && s.count == 2 &&
             s.tokens[1].kind == 11 && s.tokens[1].start == 20 &&

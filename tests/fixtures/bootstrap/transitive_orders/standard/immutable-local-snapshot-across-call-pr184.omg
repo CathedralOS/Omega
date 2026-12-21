@@ -5,7 +5,7 @@ machine scan(homes: @[u64], limit: u64) -> u64
 {
     limit
 }
-machine insert_home(c: @mutable Counter, homes: @mutable [u64], val: u64) -> bool {
+machine insert_home(c: @mutable Counter, homes: @mutable [u64], val: u64) -> bool8 {
     transition c.count < homes.length {
         false -> false,
         true -> {
@@ -25,6 +25,6 @@ machine insert_home(c: @mutable Counter, homes: @mutable [u64], val: u64) -> boo
 public machine main() -> u8 {
     mutable c: Counter = Counter { count: 0u64 };
     mutable homes: [u64; 2] = [0u64, 0u64];
-    let ok: bool = insert_home(@mutable c, @mutable homes[..], 42u64);
+    let ok: bool8 = insert_home(@mutable c, @mutable homes[..], 42u64);
     match ok && homes[0u64] == 42u64 { true -> 42u8, _ -> 1u8 }
 }

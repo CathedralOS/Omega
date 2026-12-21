@@ -2,8 +2,8 @@
 public machine merge_pick(lhs: @[u8], lhs_bound: u64, rem_l: u64, rem_r: u64) -> u8
     requires lhs_bound <= lhs.length && rem_l <= lhs_bound
 {
-    let has_l: bool = rem_l > 0u64;
-    let has_r: bool = rem_r > 0u64;
+    let has_l: bool8 = rem_l > 0u64;
+    let has_r: bool8 = rem_r > 0u64;
     match !has_l && !has_r {
         true -> 0u8,
         false ->

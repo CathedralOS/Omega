@@ -1,4 +1,4 @@
-data Cell { value: bool; }
+data Cell { value: bool8; }
 
 machine main() -> u8 {
     mutable cell: Cell;
@@ -6,4 +6,4 @@ machine main() -> u8 {
     accept(cell.value)
 }
 
-machine accept(x: bool) -> u8 { 42 }
+machine accept(x: bool8) -> u8 { 42 }

@@ -1,7 +1,7 @@
 data DecodedScalar [copy] {
     scalar: u32 in Trapping;
     width: u64 in Trapping;
-    valid: bool;
+    valid: bool8;
 }
 
 machine decode_scalar(source: @SourceUnit, index: u64 in Trapping) -> DecodedScalar crashes? Trap {
@@ -241,21 +241,21 @@ machine decode_scalar(source: @SourceUnit, index: u64 in Trapping) -> DecodedSca
     }
 }
 
-machine is_identifier_start(scalar: u32 in Trapping) -> bool {
+machine is_identifier_start(scalar: u32 in Trapping) -> bool8 {
     transition scalar == 95 {
         true -> true,
         _ -> upper(scalar)
     }
-    machine upper(scalar: u32 in Trapping) -> bool { transition scalar >= 65 && scalar <= 90 { true -> true, _ -> lower(scalar) } }
-    machine lower(scalar: u32 in Trapping) -> bool { transition scalar >= 97 && scalar <= 122 { true -> true, _ -> false } }
+    machine upper(scalar: u32 in Trapping) -> bool8 { transition scalar >= 65 && scalar <= 90 { true -> true, _ -> lower(scalar) } }
+    machine lower(scalar: u32 in Trapping) -> bool8 { transition scalar >= 97 && scalar <= 122 { true -> true, _ -> false } }
 }
 
-machine is_identifier_continue(scalar: u32 in Trapping) -> bool {
+machine is_identifier_continue(scalar: u32 in Trapping) -> bool8 {
     transition scalar == 95 {
         true -> true,
         _ -> upper(scalar)
     }
-    machine upper(scalar: u32 in Trapping) -> bool { transition scalar >= 65 && scalar <= 90 { true -> true, _ -> lower(scalar) } }
-    machine lower(scalar: u32 in Trapping) -> bool { transition scalar >= 97 && scalar <= 122 { true -> true, _ -> digit(scalar) } }
-    machine digit(scalar: u32 in Trapping) -> bool { transition scalar >= 48 && scalar <= 57 { true -> true, _ -> false } }
+    machine upper(scalar: u32 in Trapping) -> bool8 { transition scalar >= 65 && scalar <= 90 { true -> true, _ -> lower(scalar) } }
+    machine lower(scalar: u32 in Trapping) -> bool8 { transition scalar >= 97 && scalar <= 122 { true -> true, _ -> digit(scalar) } }
+    machine digit(scalar: u32 in Trapping) -> bool8 { transition scalar >= 48 && scalar <= 57 { true -> true, _ -> false } }
 }

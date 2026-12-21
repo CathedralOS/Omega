@@ -1,4 +1,4 @@
-machine skip(p: @[u8]) -> bool { false }
+machine skip(p: @[u8]) -> bool8 { false }
 machine first_byte(p: @[u8]) -> u8 requires p.length > 0 { p[0] }
 machine check(p: @[u8], mode: u32) -> u8 {
     transition {

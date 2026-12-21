@@ -49,7 +49,7 @@ machine tickets_file_name(
 }
 
 public data TimestampNanos [copy] {
-    valid: bool;
+    valid: bool8;
     seconds: i64;
     nanoseconds: u32;
 }
@@ -57,7 +57,7 @@ public data TimestampNanos [copy] {
 public machine timestamp_greater(
     left: TimestampNanos,
     right: TimestampNanos
-) -> bool
+) -> bool8
     reaches none {
     transition left.seconds != right.seconds {
         true -> left.seconds > right.seconds,
@@ -68,7 +68,7 @@ public machine timestamp_greater(
 public machine timestamp_ge(
     left: TimestampNanos,
     right: TimestampNanos
-) -> bool
+) -> bool8
     reaches none {
     transition left.seconds != right.seconds {
         true -> left.seconds > right.seconds,
@@ -100,7 +100,7 @@ machine timestamp_min(
 
 machine is_leap_year(
     year: u64
-) -> bool
+) -> bool8
     reaches none {
     (year % 4u64 == 0u64) && ((year % 100u64 != 0u64) || (year % 400u64 == 0u64))
 }
@@ -191,7 +191,7 @@ public machine parse_expiry(
         invalid: TimestampNanos
     ) -> TimestampNanos
         reaches none {
-        let valid_cal: bool = year >= 1u64 && year <= 9999u64 && month >= 1u64 && month <= 12u64 && day >= 1u64 && day <= days_in_month(year, month)
+        let valid_cal: bool8 = year >= 1u64 && year <= 9999u64 && month >= 1u64 && month <= 12u64 && day >= 1u64 && day <= days_in_month(year, month)
             && hour <= 23u64 && minute <= 59u64 && second <= 59u64;
         transition valid_cal {
             false -> invalid,
@@ -285,7 +285,7 @@ public machine parse_expiry(
             digits: @[u8]
         ) -> |bytes|::U64ParseOutcome
             reaches none {
-            let all_digits: bool = check_digits(digits, 0u64, digits.length);
+            let all_digits: bool8 = check_digits(digits, 0u64, digits.length);
             match all_digits {
                 false -> |bytes|::U64ParseOutcome::Invalid,
                 true -> {
@@ -309,7 +309,7 @@ public machine parse_expiry(
             digits: @[u8],
             index: u64,
             remaining: u64
-        ) -> bool
+        ) -> bool8
             requires remaining <= digits.length && index == digits.length - remaining
             reaches none
             terminates by remaining {
@@ -338,7 +338,7 @@ public machine parse_expiry(
         machine has_nonzero_digit(
             digits: @[u8],
             index: u64
-        ) -> bool
+        ) -> bool8
             requires index <= digits.length
             reaches none
             terminates by digits.length - index {
@@ -558,7 +558,7 @@ public machine format_utc(
 }
 
 data SegmentSpan [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     end: u64;
 }
@@ -566,7 +566,7 @@ data SegmentSpan [copy] {
 public machine paths_overlap(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     terminates?
     reaches none {
     transition left.length == 0u64 || right.length == 0u64 {
@@ -629,7 +629,7 @@ public machine paths_overlap(
         right: @[u8],
         left_pos: u64,
         right_pos: u64
-    ) -> bool
+    ) -> bool8
         requires left_pos <= left.length && right_pos <= right.length
         reaches none
         terminates? {
@@ -722,7 +722,7 @@ public machine compute_claim_expiry(
 public machine is_claim_live(
     claim_json: @[u8],
     now: TimestampNanos
-) -> bool
+) -> bool8
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
@@ -756,7 +756,7 @@ machine run_git_output(
                 move out_buffer,
                 move effort_env_buffer
             );
-            let ok: bool = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
+            let ok: bool8 = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
             let |execution|::CommandOutput {
                 succeeded as _,
                 spawn_failed as _,
@@ -784,7 +784,7 @@ machine run_git_output(
 
 machine is_json_array_slice(
     raw: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let span: |bytes|::ByteSpan = |bytes|::trim_ascii_span(raw);
     let trimmed: @[u8] = @raw[span.start..span.end];
@@ -1000,7 +1000,7 @@ machine fetch_remote_head(
 machine snapshot_is_cached(
     repository: @[u8],
     version: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -1028,7 +1028,7 @@ machine snapshot_is_cached(
     machine run_cached_check(
         repository: @[u8],
         ready_spec: |bytes|::DynamicBytes
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -1062,7 +1062,7 @@ machine snapshot_is_cached(
 }
 
 data SnapshotFetchOutcome {
-    ok: bool;
+    ok: bool8;
     version: |bytes|::DynamicBytes;
     record_json: |bytes|::DynamicBytes;
 }
@@ -1070,11 +1070,11 @@ data SnapshotFetchOutcome {
 data HandoffSplit {
     handoffs_json: |bytes|::DynamicBytes;
     claims_json: |bytes|::DynamicBytes;
-    error: bool;
+    error: bool8;
 }
 
 data OpenPrsOutcome {
-    ok: bool;
+    ok: bool8;
     json: |bytes|::DynamicBytes;
 }
 
@@ -1085,8 +1085,8 @@ data LinkedPrLists {
 
 data OverlapParseOutcome {
     code: i32;
-    strict: bool;
-    json_out: bool;
+    strict: bool8;
+    json_out: bool8;
     paths: |slist|::DynamicStringList;
 }
 
@@ -1107,20 +1107,20 @@ data CasMutationParts {
     next_claims: |bytes|::DynamicBytes;
     next_notes: |bytes|::DynamicBytes;
     next_handoffs: |bytes|::DynamicBytes;
-    failed: bool;
+    failed: bool8;
 }
 
 data ClaimParseOutcome {
     code: i32;
-    has_pr: bool;
+    has_pr: bool8;
     pr_num: u64;
-    has_board: bool;
+    has_board: bool8;
     board_index: u64;
-    has_item: bool;
+    has_item: bool8;
     item_index: u64;
-    has_owner: bool;
+    has_owner: bool8;
     owner_index: u64;
-    has_note: bool;
+    has_note: bool8;
     note_index: u64;
     paths: |slist|::DynamicStringList;
 }
@@ -1146,7 +1146,7 @@ data ReviveOverlapAcc {
 
 data ClaimsCopyAcc {
     work_buffer: |bytes|::DynamicBytes;
-    has_any: bool;
+    has_any: bool8;
 }
 
 machine release_snapshot(
@@ -1246,14 +1246,14 @@ machine fetch_snapshot(
                 let span_bounds_1: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_1);
                 let span_slice_1: @[u8] = @span_src_1[span_bounds_1.start..span_bounds_1.end];
                 let body: @[u8] = span_slice_1;
-                let prot_ok: bool = match |bytes|::buffer_allocate(64u64) {
+                let prot_ok: bool8 = match |bytes|::buffer_allocate(64u64) {
                     |bytes|::BufferCreateOutcome::Failed -> false,
                     |bytes|::BufferCreateOutcome::Ok { buffer as project_path_buffer } ->
                         match |json|::parse_object_string_field_to_buffer(body, "protocol", move project_path_buffer) {
                             |json|::JsonStringFieldOutcome::Found { buffer as ready_p } -> {
                                 let slice_raw_bytes_7: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_p.run);
                                 let slice_bytes_7: @[u8] = @slice_raw_bytes_7[0..|bytes|::min_u64(ready_p.length, slice_raw_bytes_7.length)];
-                                let eq: bool = |bytes|::slice_equal(slice_bytes_7, claims_protocol());
+                                let eq: bool8 = |bytes|::slice_equal(slice_bytes_7, claims_protocol());
                                 |bytes|::buffer_release(move ready_p);
                                 eq
                             },
@@ -1269,7 +1269,7 @@ machine fetch_snapshot(
                 };
                 let claims_field: |json|::JsonSpan = |json|::find_object_field_raw(body, "claims");
                 let notes_field: |json|::JsonSpan = |json|::find_object_field_raw(body, "notes");
-                let arrays_ok: bool = claims_field.found && claims_field.start <= claims_field.end && claims_field.end <= body.length && is_json_array_slice(@body[claims_field.start..claims_field.end])
+                let arrays_ok: bool8 = claims_field.found && claims_field.start <= claims_field.end && claims_field.end <= body.length && is_json_array_slice(@body[claims_field.start..claims_field.end])
                     && notes_field.found && notes_field.start <= notes_field.end && notes_field.end <= body.length && is_json_array_slice(@body[notes_field.start..notes_field.end]);
                 match prot_ok && arrays_ok {
                     false -> {
@@ -1395,7 +1395,7 @@ machine fetch_snapshot(
                         },
                         |bytes|::BufferCreateOutcome::Ok { buffer as fb2 } -> {
                             let fout: |execution|::CommandOutput = blocks? |repo|::with_git_fetch_held(repository, @fetch_args[..], move fb1, move fb2);
-                            let ok: bool = fout.succeeded;
+                            let ok: bool8 = fout.succeeded;
                             |execution|::release_command_output(move fout);
                             match ok {
                                 false -> {
@@ -1539,7 +1539,7 @@ machine commit_and_push_record(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let ct_ok: bool = ct_res.succeeded && !ct_res.spawn_failed;
+        let ct_ok: bool8 = ct_res.succeeded && !ct_res.spawn_failed;
         let |execution|::CommandOutput {
             succeeded as _,
             spawn_failed as _,
@@ -1790,8 +1790,8 @@ public machine run_cli(
             elem: |json|::JsonArrayStep,
             h_buffer: |bytes|::DynamicBytes,
             c_buffer: |bytes|::DynamicBytes,
-            saw_handoffs: bool,
-            has_claim: bool
+            saw_handoffs: bool8,
+            has_claim: bool8
         ) -> HandoffSplit
             terminates?
             crashes? Trap
@@ -1807,7 +1807,7 @@ public machine run_cli(
                     let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
                     let t_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "ticket");
                     let h_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "handoffs");
-                    let is_queue: bool = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
+                    let is_queue: bool8 = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
                         @obj[t_span.start..t_span.end],
                         queue_ticket()
                     ) && h_span.found && h_span.start <= h_span.end && h_span.end <= obj.length;
@@ -1872,7 +1872,7 @@ public machine run_cli(
             elem: |json|::JsonArrayStep,
             now: TimestampNanos,
             work_buffer: |bytes|::DynamicBytes,
-            has_any: bool
+            has_any: bool8
         ) -> |bytes|::DynamicBytes
             terminates?
             crashes? Trap
@@ -1936,7 +1936,7 @@ public machine run_cli(
     machine fetch_open_prs_json(
         repository: @[u8],
         out_prs: |bytes|::DynamicBytes
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -1968,7 +1968,7 @@ public machine run_cli(
                     move out_prs,
                     move effort_env_buffer
                 );
-                let ok: bool = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
+                let ok: bool8 = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
                 let |execution|::CommandOutput {
                     succeeded as _,
                     spawn_failed as _,
@@ -2044,7 +2044,7 @@ public machine run_cli(
                             move ob,
                             move effort_env_buffer
                         );
-                        let ok: bool = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
+                        let ok: bool8 = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
                         let |execution|::CommandOutput {
                             succeeded as _,
                             spawn_failed as _,
@@ -2123,7 +2123,7 @@ public machine run_cli(
                 prs_json: @[u8],
                 elem: |json|::JsonArrayStep,
                 out_storage: |bytes|::DynamicBytes,
-                has_any: bool
+                has_any: bool8
             ) -> |bytes|::DynamicBytes
                 blocks?
                 terminates?
@@ -2233,7 +2233,7 @@ public machine run_cli(
                     move effort_env_buffer
                 );
                 |bytes|::buffer_release(move ep3);
-                let ok: bool = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
+                let ok: bool8 = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
                 let |execution|::CommandOutput {
                     succeeded as _,
                     spawn_failed as _,
@@ -2264,7 +2264,7 @@ public machine run_cli(
             }
 
             machine build_flat_pr_files(
-                ok: bool,
+                ok: bool8,
                 pr_number: u64,
                 pages_s: @[u8],
                 err_s: @[u8],
@@ -2299,7 +2299,7 @@ public machine run_cli(
                 pages_json: @[u8],
                 page_elem: |json|::JsonArrayStep,
                 out_storage: |bytes|::DynamicBytes,
-                has_any: bool
+                has_any: bool8
             ) -> |bytes|::DynamicBytes
                 terminates?
                 crashes? Trap
@@ -2309,7 +2309,7 @@ public machine run_cli(
                     false -> out_storage,
                     true -> {
                         let page_array: @[u8] = @pages_json[page_elem.item_start..page_elem.item_end];
-                        mutable next_has: bool = has_any;
+                        mutable next_has: bool8 = has_any;
                         let appended: |bytes|::DynamicBytes = copy_page_items(
                             page_array,
                             |json|::json_array_first_element(page_array),
@@ -2326,7 +2326,7 @@ public machine run_cli(
                 page_array: @[u8],
                 item_elem: |json|::JsonArrayStep,
                 out_storage: |bytes|::DynamicBytes,
-                has_any: @mutable bool
+                has_any: @mutable bool8
             ) -> |bytes|::DynamicBytes
                 terminates?
                 crashes? Trap
@@ -2365,8 +2365,8 @@ public machine run_cli(
             |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
         };
         let out_buf_open: |bytes|::DynamicBytes = append_bytes_local(move out_storage, "{");
-        mutable wrote_target: bool = false;
-        mutable has_any: bool = false;
+        mutable wrote_target: bool8 = false;
+        mutable has_any: bool8 = false;
         let walked: |bytes|::DynamicBytes = step_fields(
             obj_json,
             |json|::json_object_first_entry(obj_json),
@@ -2381,8 +2381,8 @@ public machine run_cli(
 
         machine append_missing_target(
             finalized: |bytes|::DynamicBytes,
-            wrote_target: bool,
-            has_any: bool,
+            wrote_target: bool8,
+            has_any: bool8,
             target_key: @[u8],
             raw_value: @[u8]
         ) -> |bytes|::DynamicBytes
@@ -2425,8 +2425,8 @@ public machine run_cli(
             target_key: @[u8],
             raw_value: @[u8],
             out_storage: |bytes|::DynamicBytes,
-            has_any: @mutable bool,
-            wrote_target: @mutable bool
+            has_any: @mutable bool8,
+            wrote_target: @mutable bool8
         ) -> |bytes|::DynamicBytes
             terminates?
             crashes? Trap
@@ -2438,7 +2438,7 @@ public machine run_cli(
                 true -> {
                     let key_quoted: @[u8] = @obj_json[entry.key_start..entry.key_end];
                     let value_bytes: @[u8] = @obj_json[entry.value_start..entry.value_end];
-                    let is_target: bool = |json|::is_json_string_equal(key_quoted, target_key);
+                    let is_target: bool8 = |json|::is_json_string_equal(key_quoted, target_key);
                     let sep_buffer: |bytes|::DynamicBytes = match $has_any {
                         true -> append_bytes_local(move out_storage, ","),
                         false -> out_storage
@@ -2463,7 +2463,7 @@ public machine run_cli(
     machine hide_finished_claims(
         repository: @[u8],
         claims_array_json: @[u8],
-        has_prs: bool,
+        has_prs: bool8,
         prs_json: @[u8]
     ) -> |bytes|::DynamicBytes
         blocks?
@@ -2545,7 +2545,7 @@ public machine run_cli(
             prs_json: @[u8],
             elem: |json|::JsonArrayStep,
             target_pr: u64
-        ) -> bool
+        ) -> bool8
             terminates?
             reaches none {
             transition elem.found && elem.item_end <= prs_json.length && elem.item_start < elem.item_end {
@@ -2565,7 +2565,7 @@ public machine run_cli(
             repository: @[u8],
             claims_json: @[u8],
             elem: |json|::JsonArrayStep,
-            has_prs: bool,
+            has_prs: bool8,
             prs_json: @[u8],
             checked: |slist|::DynamicStringList,
             finished: |slist|::DynamicStringList
@@ -2587,13 +2587,13 @@ public machine run_cli(
                             mutable num_buffer: [u8; 24];
                             let nlen: u64 = |bytes|::min_u64(|bytes|::format_u64(pr_opt.value, @mutable num_buffer[..]), 24u64);
                             let num_text: @[u8] = @num_buffer[0..nlen];
-                            let already_checked: bool = |slist|::list_contains(@checked, num_text);
-                            let in_open: bool = has_prs && is_pr_in_open_list(prs_json, |json|::json_array_first_element(prs_json), pr_opt.value);
+                            let already_checked: bool8 = |slist|::list_contains(@checked, num_text);
+                            let in_open: bool8 = has_prs && is_pr_in_open_list(prs_json, |json|::json_array_first_element(prs_json), pr_opt.value);
                             match !already_checked && !in_open {
                                 false -> blocks? inspect_linked_prs(repository, claims_json, next_e, has_prs, prs_json, move checked, move finished),
                                 true -> {
                                     let next_checked: |slist|::DynamicStringList = push_unique_list(move checked, num_text);
-                                    let is_fin: bool = blocks? query_pr_is_finished(repository, num_text);
+                                    let is_fin: bool8 = blocks? query_pr_is_finished(repository, num_text);
                                     let next_finished: |slist|::DynamicStringList = match is_fin {
                                         true -> push_unique_list(move finished, num_text),
                                         false -> finished
@@ -2610,7 +2610,7 @@ public machine run_cli(
         machine query_pr_is_finished(
             repository: @[u8],
             num_text: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             crashes? Trap
@@ -2639,7 +2639,7 @@ public machine run_cli(
                 move ob,
                 move effort_env_buffer
             );
-            let ok: bool = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
+            let ok: bool8 = out.succeeded && !out.stdout_truncated && !out.spawn_failed;
             let |execution|::CommandOutput {
                 succeeded as _,
                 spawn_failed as _,
@@ -2651,7 +2651,7 @@ public machine run_cli(
                 stdout as cap_out,
                 stderr as cap_err
             } = move out;
-            let finished: bool = match !ok {
+            let finished: bool8 = match !ok {
                 true -> {
                     |stderr|::ErrorConsole::write("claims: warning: keeping claims with unknown PR state (#");
                     |stderr|::ErrorConsole::write(num_text);
@@ -2690,7 +2690,7 @@ public machine run_cli(
             elem: |json|::JsonArrayStep,
             finished: @|slist|::DynamicStringList,
             out_storage: |bytes|::DynamicBytes,
-            has_any: bool
+            has_any: bool8
         ) -> |bytes|::DynamicBytes
             terminates?
             crashes? Trap
@@ -2701,7 +2701,7 @@ public machine run_cli(
                 true -> {
                     let obj: @[u8] = @claims_json[elem.item_start..elem.item_end];
                     let pr_opt: |json|::JsonOptionalU64 = |json|::parse_object_u64_field(obj, "pr");
-                    let is_finished: bool = match pr_opt.found && pr_opt.value > 0u64 {
+                    let is_finished: bool8 = match pr_opt.found && pr_opt.value > 0u64 {
                         false -> false,
                         true -> {
                             mutable num_buffer: [u8; 24];
@@ -2736,7 +2736,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        mutable include_prs: bool = false;
+        mutable include_prs: bool8 = false;
         let args_ok: i32 = parse_status_args(arguments, arg_start, @mutable include_prs);
         transition args_ok != 0i32 {
             true ->
@@ -2787,7 +2787,7 @@ public machine run_cli(
         machine emit_status_from_snapshot(
             repository: @[u8],
             snap: @SnapshotFetchOutcome,
-            include_prs: bool,
+            include_prs: bool8,
             h_alloc: |bytes|::DynamicBytes,
             c_alloc: |bytes|::DynamicBytes,
             live_alloc: |bytes|::DynamicBytes
@@ -2856,7 +2856,7 @@ public machine run_cli(
 
         machine load_optional_prs(
             repository: @[u8],
-            include_prs: bool
+            include_prs: bool8
         ) -> OpenPrsOutcome
             blocks?
             terminates?
@@ -2881,7 +2881,7 @@ public machine run_cli(
         machine parse_status_args(
             arguments: @|slist|::DynamicStringList,
             index: u64,
-            include_prs: @mutable bool
+            include_prs: @mutable bool8
         ) -> i32
             requires index <= arguments.count
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError
@@ -2922,15 +2922,15 @@ public machine run_cli(
             live_claims_json: @[u8],
             notes_pending: u64,
             handoffs_json: @[u8],
-            has_prs: bool,
+            has_prs: bool8,
             prs_json: @[u8]
         )
             terminates?
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |virtual_memory|::OsPageMemory {
-            let empty_claims: bool = count_array_items(live_claims_json) == 0u64;
-            let empty_prs: bool = !has_prs || count_array_items(prs_json) == 0u64;
+            let empty_claims: bool8 = count_array_items(live_claims_json) == 0u64;
+            let empty_prs: bool8 = !has_prs || count_array_items(prs_json) == 0u64;
             let state_label: @[u8] = match empty_claims && empty_prs {
                 true -> "available",
                 false -> "claimed"
@@ -2979,7 +2979,7 @@ public machine run_cli(
         };
         let parsed: OverlapParseOutcome = parse_overlap_args(arguments, arg_start, false, false, false, move init_paths);
         let OverlapParseOutcome { code as parse_res, strict, json_out, paths } = move parsed;
-        let has_empty: bool = has_empty_trimmed(@paths, 0u64, paths.count);
+        let has_empty: bool8 = has_empty_trimmed(@paths, 0u64, paths.count);
         let exit_code: i32 = match parse_res != 0i32 {
             true ->
                 match parse_res == -1i32 {
@@ -3014,9 +3014,9 @@ public machine run_cli(
         machine parse_overlap_args(
             arguments: @|slist|::DynamicStringList,
             index: u64,
-            after_dashdash: bool,
-            strict: bool,
-            json_out: bool,
+            after_dashdash: bool8,
+            strict: bool8,
+            json_out: bool8,
             paths: |slist|::DynamicStringList
         ) -> OverlapParseOutcome
             requires index <= arguments.count
@@ -3095,7 +3095,7 @@ public machine run_cli(
             paths: @|slist|::DynamicStringList,
             index: u64,
             remaining: u64
-        ) -> bool
+        ) -> bool8
             requires remaining <= paths.count && index == paths.count - remaining
             reaches none
             terminates by remaining {
@@ -3134,8 +3134,8 @@ public machine run_cli(
         machine run_overlap(
             repository: @[u8],
             paths: @|slist|::DynamicStringList,
-            strict: bool,
-            json_out: bool
+            strict: bool8,
+            json_out: bool8
         ) -> i32
             blocks?
             terminates?
@@ -3188,7 +3188,7 @@ public machine run_cli(
                         json_prs_buffer,
                         table_rows_buffer
                     } = move acc2;
-                    let had_overlaps: bool = matched_count > 0u64 || matched_pr_count > 0u64;
+                    let had_overlaps: bool8 = matched_count > 0u64 || matched_pr_count > 0u64;
                     match json_out {
                         true -> {
                             |console|::Console::write("{\"claims\":[");
@@ -3233,7 +3233,7 @@ public machine run_cli(
             machine load_visible_overlap_claims(
                 repository: @[u8],
                 record_json: @|bytes|::DynamicBytes,
-                has_prs: bool,
+                has_prs: bool8,
                 prs_slice: @[u8]
             ) -> |bytes|::DynamicBytes
                 blocks?
@@ -3253,7 +3253,7 @@ public machine run_cli(
             }
 
             machine collect_optional_pr_overlaps(
-                has_prs: bool,
+                has_prs: bool8,
                 prs_slice: @[u8],
                 paths: @|slist|::DynamicStringList,
                 acc: OverlapResultAcc
@@ -3285,7 +3285,7 @@ public machine run_cli(
                 true -> {
                     let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
                     let t_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "ticket");
-                    let is_queue: bool = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
+                    let is_queue: bool8 = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
                         @obj[t_span.start..t_span.end],
                         queue_ticket()
                     );
@@ -3479,7 +3479,7 @@ public machine run_cli(
             cand: @[u8],
             index: u64,
             remaining: u64
-        ) -> bool
+        ) -> bool8
             requires remaining <= targets.count && index == targets.count - remaining
             terminates?
             reaches none {
@@ -3844,9 +3844,9 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        mutable has_for: bool = false;
+        mutable has_for: bool8 = false;
         mutable for_arg_index: u64 = 0u64;
-        mutable json_out: bool = false;
+        mutable json_out: bool8 = false;
         let p_code: i32 = parse_handoffs_args(arguments, arg_start, @mutable has_for, @mutable for_arg_index, @mutable json_out);
         transition p_code != 0i32 {
             true ->
@@ -3954,9 +3954,9 @@ public machine run_cli(
         machine parse_handoffs_args(
             arguments: @|slist|::DynamicStringList,
             index: u64,
-            has_for: @mutable bool,
+            has_for: @mutable bool8,
             for_arg_index: @mutable u64,
-            json_out: @mutable bool
+            json_out: @mutable bool8
         ) -> i32
             requires index <= arguments.count
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError
@@ -4009,9 +4009,9 @@ public machine run_cli(
 
         machine print_handoffs(
             handoffs_json: @[u8],
-            has_for: bool,
+            has_for: bool8,
             target_filter: @[u8],
-            json_out: bool
+            json_out: bool8
         )
             terminates?
             crashes? Trap
@@ -4034,7 +4034,7 @@ public machine run_cli(
             machine walk_handoffs(
                 byte_array: @[u8],
                 elem: |json|::JsonArrayStep,
-                has_for: bool,
+                has_for: bool8,
                 target_filter: @[u8],
                 count: @mutable u64
             )
@@ -4050,7 +4050,7 @@ public machine run_cli(
                         let slice_raw_bytes_67: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@to_b.run);
                         let slice_bytes_67: @[u8] = @slice_raw_bytes_67[0..|bytes|::min_u64(to_b.length, slice_raw_bytes_67.length)];
                         let to_s: @[u8] = slice_bytes_67;
-                        let matched: bool = !has_for || paths_overlap(target_filter, to_s);
+                        let matched: bool8 = !has_for || paths_overlap(target_filter, to_s);
                         match matched {
                             true -> {
                                 $count = $count +| 1u64;
@@ -4136,7 +4136,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let has_handoffs: bool = count_array_items(handoffs_json) > 0u64;
+        let has_handoffs: bool8 = count_array_items(handoffs_json) > 0u64;
         mutable byte_buffer: |bytes|::DynamicBytes = move out_wire;
         |bytes|::buffer_clear(@mutable byte_buffer);
         let buffer_step_1: |bytes|::DynamicBytes = append_raw_w(move byte_buffer, "{\"protocol\":\"omega-claims-v1\",\"claims\":");
@@ -4273,7 +4273,7 @@ public machine run_cli(
             elem: |json|::JsonArrayStep,
             tickets: @|slist|::DynamicStringList,
             work_buffer: |bytes|::DynamicBytes,
-            has_any: bool
+            has_any: bool8
         ) -> |bytes|::DynamicBytes
             terminates?
             crashes? Trap
@@ -4284,11 +4284,11 @@ public machine run_cli(
                 true -> {
                     let obj: @[u8] = @notes_array[elem.item_start..elem.item_end];
                     let swept_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "swept_utc");
-                    let is_unswept: bool = !swept_span.found || (swept_span.start <= swept_span.end && swept_span.end <= obj.length && |bytes|::slice_equal(
+                    let is_unswept: bool8 = !swept_span.found || (swept_span.start <= swept_span.end && swept_span.end <= obj.length && |bytes|::slice_equal(
                         @obj[swept_span.start..swept_span.end],
                         "null"
                     ));
-                    let keep_note: bool = match !is_unswept {
+                    let keep_note: bool8 = match !is_unswept {
                         true -> false,
                         false ->
                             match |bytes|::buffer_allocate(128u64) {
@@ -4298,7 +4298,7 @@ public machine run_cli(
                                         |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
                                             let slice_raw_bytes_74: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_t.run);
                                             let slice_bytes_74: @[u8] = @slice_raw_bytes_74[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_74.length)];
-                                            let has: bool = |slist|::list_contains(tickets, slice_bytes_74);
+                                            let has: bool8 = |slist|::list_contains(tickets, slice_bytes_74);
                                             |bytes|::buffer_release(move ready_t);
                                             has
                                         },
@@ -4409,7 +4409,7 @@ public machine run_cli(
                 true -> @rec_s[n_span.start..n_span.end],
                 false -> @rec_s[0..0]
             };
-            let malformed_notes: bool = !n_span.found || !is_json_array_slice(raw_n);
+            let malformed_notes: bool8 = !n_span.found || !is_json_array_slice(raw_n);
             let h_alloc: |bytes|::DynamicBytes = alloc_zero(1024u64);
             let c_alloc: |bytes|::DynamicBytes = alloc_zero(4096u64);
             let split: HandoffSplit = extract_handoffs_from_claims(raw_c, move h_alloc, move c_alloc);
@@ -4589,7 +4589,7 @@ public machine run_cli(
             reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
             transition mode {
                 1u64 -> {
-                    mutable conflict: bool = false;
+                    mutable conflict: bool8 = false;
                     let next_c: |bytes|::DynamicBytes = append_claim_checked(claims_json, arg_b, alloc_zero(4096u64), @mutable conflict);
                     CasMutationParts {
                         next_claims: move next_c,
@@ -4606,7 +4606,7 @@ public machine run_cli(
                         failed: false
                     },
                 3u64 -> {
-                    mutable renewed_live: bool = false;
+                    mutable renewed_live: bool8 = false;
                     let next_c: |bytes|::DynamicBytes = renew_existing_claim_in_array(claims_json, arg_a, now, alloc_zero(4096u64), @mutable renewed_live);
                     let next_n: |bytes|::DynamicBytes = match !renewed_live {
                         true -> {
@@ -4625,7 +4625,7 @@ public machine run_cli(
                     }
                 },
                 4u64 -> {
-                    mutable handoff_conflict: bool = false;
+                    mutable handoff_conflict: bool8 = false;
                     let next_h: |bytes|::DynamicBytes = append_handoff_checked(handoffs_json, arg_b, alloc_zero(1024u64), @mutable handoff_conflict);
                     CasMutationParts {
                         next_claims: append_mut(alloc_zero(4096u64), claims_json),
@@ -4635,7 +4635,7 @@ public machine run_cli(
                     }
                 },
                 5u64 -> {
-                    mutable removed_any: bool = false;
+                    mutable removed_any: bool8 = false;
                     let next_h: |bytes|::DynamicBytes = remove_handoff_by_id(handoffs_json, arg_a, alloc_zero(1024u64), @mutable removed_any);
                     match !removed_any {
                         true -> {
@@ -4664,12 +4664,12 @@ public machine run_cli(
             left_obj: @[u8],
             right_obj: @[u8],
             key: @[u8]
-        ) -> bool
+        ) -> bool8
             reaches none {
             let l_span: |json|::JsonSpan = |json|::find_object_field_raw(left_obj, key);
             let r_span: |json|::JsonSpan = |json|::find_object_field_raw(right_obj, key);
-            let l_ok: bool = l_span.found && l_span.start <= l_span.end && l_span.end <= left_obj.length;
-            let r_ok: bool = r_span.found && r_span.start <= r_span.end && r_span.end <= right_obj.length;
+            let l_ok: bool8 = l_span.found && l_span.start <= l_span.end && l_span.end <= left_obj.length;
+            let r_ok: bool8 = r_span.found && r_span.start <= r_span.end && r_span.end <= right_obj.length;
             transition l_ok != r_ok {
                 true -> false,
                 false ->
@@ -4683,7 +4683,7 @@ public machine run_cli(
         machine claim_identity_matches(
             existing_obj: @[u8],
             new_obj: @[u8]
-        ) -> bool
+        ) -> bool8
             reaches none {
             fields_equal_or_both_absent(existing_obj, new_obj, "claimed_utc") && fields_equal_or_both_absent(existing_obj, new_obj, "item") && fields_equal_or_both_absent(
                 existing_obj,
@@ -4700,7 +4700,7 @@ public machine run_cli(
             claims_json: @[u8],
             new_claim_json: @[u8],
             out_storage: |bytes|::DynamicBytes,
-            conflict: @mutable bool
+            conflict: @mutable bool8
         ) -> |bytes|::DynamicBytes
             terminates?
             crashes? Trap
@@ -4711,7 +4711,7 @@ public machine run_cli(
                 true -> @new_claim_json[new_ticket_span.start..new_ticket_span.end],
                 false -> @new_claim_json[0..0]
             };
-            let matched: bool = scan_existing(claims_json, |json|::json_array_first_element(claims_json), new_claim_json, new_ticket_quoted, conflict);
+            let matched: bool8 = scan_existing(claims_json, |json|::json_array_first_element(claims_json), new_claim_json, new_ticket_quoted, conflict);
             transition $conflict {
                 true -> out_storage,
                 false ->
@@ -4726,8 +4726,8 @@ public machine run_cli(
                 elem: |json|::JsonArrayStep,
                 new_obj: @[u8],
                 new_ticket_quoted: @[u8],
-                conflict: @mutable bool
-            ) -> bool
+                conflict: @mutable bool8
+            ) -> bool8
                 terminates?
                 crashes? Trap
                 crashes? Abort
@@ -4737,7 +4737,7 @@ public machine run_cli(
                     true -> {
                         let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
                         let t_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "ticket");
-                        let same_ticket: bool = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && new_ticket_quoted.length > 0u64
+                        let same_ticket: bool8 = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && new_ticket_quoted.length > 0u64
                             && |bytes|::slice_equal(@obj[t_span.start..t_span.end], new_ticket_quoted);
                         match same_ticket {
                             true ->
@@ -4773,7 +4773,7 @@ public machine run_cli(
         machine handoff_identity_matches(
             existing_obj: @[u8],
             new_obj: @[u8]
-        ) -> bool
+        ) -> bool8
             reaches none {
             fields_equal_or_both_absent(existing_obj, new_obj, "created_utc") && fields_equal_or_both_absent(existing_obj, new_obj, "to") && fields_equal_or_both_absent(
                 existing_obj,
@@ -4786,7 +4786,7 @@ public machine run_cli(
             handoffs_json: @[u8],
             new_handoff_json: @[u8],
             out_storage: |bytes|::DynamicBytes,
-            conflict: @mutable bool
+            conflict: @mutable bool8
         ) -> |bytes|::DynamicBytes
             terminates?
             crashes? Trap
@@ -4797,7 +4797,7 @@ public machine run_cli(
                 true -> @new_handoff_json[new_id_span.start..new_id_span.end],
                 false -> @new_handoff_json[0..0]
             };
-            let matched: bool = scan_existing_handoffs(
+            let matched: bool8 = scan_existing_handoffs(
                 handoffs_json,
                 |json|::json_array_first_element(handoffs_json),
                 new_handoff_json,
@@ -4818,8 +4818,8 @@ public machine run_cli(
                 elem: |json|::JsonArrayStep,
                 new_obj: @[u8],
                 new_handoff_id_quoted: @[u8],
-                conflict: @mutable bool
-            ) -> bool
+                conflict: @mutable bool8
+            ) -> bool8
                 terminates?
                 crashes? Trap
                 crashes? Abort
@@ -4829,7 +4829,7 @@ public machine run_cli(
                     true -> {
                         let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
                         let id_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "id");
-                        let same_id: bool = id_span.found && id_span.start <= id_span.end && id_span.end <= obj.length && new_handoff_id_quoted.length > 0u64
+                        let same_id: bool8 = id_span.found && id_span.start <= id_span.end && id_span.end <= obj.length && new_handoff_id_quoted.length > 0u64
                             && |bytes|::slice_equal(@obj[id_span.start..id_span.end], new_handoff_id_quoted);
                         match same_id {
                             true ->
@@ -4867,7 +4867,7 @@ public machine run_cli(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            let duplicate: bool = has_identical_note(notes_json, |json|::json_array_first_element(notes_json), new_note_json);
+            let duplicate: bool8 = has_identical_note(notes_json, |json|::json_array_first_element(notes_json), new_note_json);
             transition duplicate {
                 true -> append_mut(move out_storage, notes_json),
                 false -> append_item_to_array(notes_json, new_note_json, move out_storage)
@@ -4877,14 +4877,14 @@ public machine run_cli(
                 array_json: @[u8],
                 elem: |json|::JsonArrayStep,
                 new_obj: @[u8]
-            ) -> bool
+            ) -> bool8
                 terminates?
                 reaches none {
                 transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
                     false -> false,
                     true -> {
                         let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
-                        let same_note: bool = fields_equal_or_both_absent(obj, new_obj, "ticket") && fields_equal_or_both_absent(obj, new_obj, "created_utc")
+                        let same_note: bool8 = fields_equal_or_both_absent(obj, new_obj, "ticket") && fields_equal_or_both_absent(obj, new_obj, "created_utc")
                             && fields_equal_or_both_absent(obj, new_obj, "item") && fields_equal_or_both_absent(obj, new_obj, "owner") && fields_equal_or_both_absent(
                             obj,
                             new_obj,
@@ -4912,7 +4912,7 @@ public machine run_cli(
             let span_bounds_10: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_10);
             let span_slice_10: @[u8] = @span_src_10[span_bounds_10.start..span_bounds_10.end];
             let trimmed: @[u8] = span_slice_10;
-            let has_items: bool = count_array_items(trimmed) > 0u64;
+            let has_items: bool8 = count_array_items(trimmed) > 0u64;
             let inner_end: u64 = match trimmed.length >= 2u64 {
                 true -> trimmed.length - 1u64,
                 false -> trimmed.length
@@ -4953,7 +4953,7 @@ public machine run_cli(
             array_json: @[u8],
             id: @[u8],
             out_storage: |bytes|::DynamicBytes,
-            removed_any: @mutable bool
+            removed_any: @mutable bool8
         ) -> |bytes|::DynamicBytes
             terminates?
             crashes? Trap
@@ -4979,13 +4979,13 @@ public machine run_cli(
             key: @[u8],
             exclude_value: @[u8],
             out_storage: |bytes|::DynamicBytes,
-            track_dummy: bool
+            track_dummy: bool8
         ) -> |bytes|::DynamicBytes
             terminates?
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            mutable unused_flag: bool = false;
+            mutable unused_flag: bool8 = false;
             mutable filtered_buffer: |bytes|::DynamicBytes = move out_storage;
             |bytes|::buffer_clear(@mutable filtered_buffer);
             let filtered_open: |bytes|::DynamicBytes = append_mut(move filtered_buffer, "[");
@@ -5007,8 +5007,8 @@ public machine run_cli(
             key: @[u8],
             exclude_value: @[u8],
             work_buffer: |bytes|::DynamicBytes,
-            has_any: bool,
-            removed_any: @mutable bool
+            has_any: bool8,
+            removed_any: @mutable bool8
         ) -> |bytes|::DynamicBytes
             terminates?
             crashes? Trap
@@ -5018,14 +5018,14 @@ public machine run_cli(
                 false -> work_buffer,
                 true -> {
                     let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
-                    let matches_excl: bool = match |bytes|::buffer_allocate(128u64) {
+                    let matches_excl: bool8 = match |bytes|::buffer_allocate(128u64) {
                         |bytes|::BufferCreateOutcome::Failed -> false,
                         |bytes|::BufferCreateOutcome::Ok { buffer as vb } ->
                             match |json|::parse_object_string_field_to_buffer(obj, key, move vb) {
                                 |json|::JsonStringFieldOutcome::Found { buffer as ready_v } -> {
                                     let slice_raw_bytes_87: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_v.run);
                                     let slice_bytes_87: @[u8] = @slice_raw_bytes_87[0..|bytes|::min_u64(ready_v.length, slice_raw_bytes_87.length)];
-                                    let eq: bool = |bytes|::slice_equal(slice_bytes_87, exclude_value);
+                                    let eq: bool8 = |bytes|::slice_equal(slice_bytes_87, exclude_value);
                                     |bytes|::buffer_release(move ready_v);
                                     eq
                                 },
@@ -5070,13 +5070,13 @@ public machine run_cli(
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         mutable to_arg_index: u64 = 0u64;
-        mutable has_to: bool = false;
+        mutable has_to: bool8 = false;
         mutable repro_arg_index: u64 = 0u64;
-        mutable has_repro: bool = false;
+        mutable has_repro: bool8 = false;
         mutable reason_arg_index: u64 = 0u64;
-        mutable has_reason: bool = false;
+        mutable has_reason: bool8 = false;
         mutable owner_index: u64 = 0u64;
-        mutable has_owner: bool = false;
+        mutable has_owner: bool8 = false;
         let p_code: i32 = parse_hadd(
             arguments,
             arg_start,
@@ -5170,13 +5170,13 @@ public machine run_cli(
         machine parse_hadd(
             arguments: @|slist|::DynamicStringList,
             index: u64,
-            has_to: @mutable bool,
+            has_to: @mutable bool8,
             to_arg_index: @mutable u64,
-            has_repro: @mutable bool,
+            has_repro: @mutable bool8,
             repro_arg_index: @mutable u64,
-            has_reason: @mutable bool,
+            has_reason: @mutable bool8,
             reason_arg_index: @mutable u64,
-            has_owner: @mutable bool,
+            has_owner: @mutable bool8,
             owner_index: @mutable u64
         ) -> i32
             requires index <= arguments.count
@@ -5263,7 +5263,7 @@ public machine run_cli(
             to_s: @[u8],
             repro_s: @[u8],
             reason_s: @[u8],
-            has_owner: bool,
+            has_owner: bool8,
             owner_s: @[u8]
         ) -> |bytes|::DynamicBytes
             crashes? Trap
@@ -5330,7 +5330,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        mutable has_id: bool = false;
+        mutable has_id: bool8 = false;
         mutable id_arg_index: u64 = 0u64;
         let p_code: i32 = parse_res_args(arguments, arg_start, @mutable has_id, @mutable id_arg_index);
         transition p_code != 0i32 {
@@ -5379,7 +5379,7 @@ public machine run_cli(
         machine parse_res_args(
             arguments: @|slist|::DynamicStringList,
             index: u64,
-            has_id: @mutable bool,
+            has_id: @mutable bool8,
             id_arg_index: @mutable u64
         ) -> i32
             requires index <= arguments.count
@@ -5934,15 +5934,15 @@ public machine run_cli(
         machine build_claim_json(
             ticket: @[u8],
             item: @[u8],
-            has_board: bool,
+            has_board: bool8,
             board: @[u8],
             owner: @[u8],
             paths: @|slist|::DynamicStringList,
-            has_note: bool,
+            has_note: bool8,
             note: @[u8],
             claimed_utc: @[u8],
             expires_utc: @[u8],
-            has_pr: bool,
+            has_pr: bool8,
             pr_num: u64
         ) -> |bytes|::DynamicBytes
             crashes? Trap
@@ -6078,7 +6078,7 @@ public machine run_cli(
             let span_bounds_15: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_15);
             let span_slice_15: @[u8] = @span_src_15[span_bounds_15.start..span_bounds_15.end];
             let rel_s: @[u8] = span_slice_15;
-            let is_win: bool = |host_platform|::HostPlatform::is_windows();
+            let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
             match |bytes|::buffer_allocate(512u64) {
                 |bytes|::BufferCreateOutcome::Failed -> |bytes|::buffer_release(move rel_buffer),
                 |bytes|::BufferCreateOutcome::Ok { buffer as jb } -> {
@@ -6130,7 +6130,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        mutable has_ticket: bool = false;
+        mutable has_ticket: bool8 = false;
         mutable ticket_index: u64 = 0u64;
         let parse_code: i32 = parse_release_args(arguments, arg_start, @mutable has_ticket, @mutable ticket_index);
         transition parse_code != 0i32 {
@@ -6203,7 +6203,7 @@ public machine run_cli(
                     let item_span: |slist|::StringSpanRange = |slist|::list_span(held_lines, index, full_text.length);
                     let line_slice: @[u8] = @full_text[item_span.start..item_span.end];
                     let ticket_json_span: |json|::JsonSpan = |json|::find_object_field_raw(line_slice, "ticket");
-                    let matches_released: bool = match ticket_json_span.found && ticket_json_span.start <= ticket_json_span.end && ticket_json_span.end <= line_slice.length {
+                    let matches_released: bool8 = match ticket_json_span.found && ticket_json_span.start <= ticket_json_span.end && ticket_json_span.end <= line_slice.length {
                         true -> |json|::is_json_string_equal(@line_slice[ticket_json_span.start..ticket_json_span.end], released_ticket),
                         false -> false
                     };
@@ -6224,7 +6224,7 @@ public machine run_cli(
         machine parse_release_args(
             arguments: @|slist|::DynamicStringList,
             index: u64,
-            has_ticket_flag: @mutable bool,
+            has_ticket_flag: @mutable bool8,
             ticket_idx_out: @mutable u64
         ) -> i32
             requires index <= arguments.count
@@ -6282,9 +6282,9 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        mutable has_ticket: bool = false;
+        mutable has_ticket: bool8 = false;
         mutable ticket_arg_index: u64 = 0u64;
-        mutable has_text: bool = false;
+        mutable has_text: bool8 = false;
         mutable text_arg_index: u64 = 0u64;
         let p_code: i32 = parse_note_args(arguments, arg_start, @mutable has_ticket, @mutable ticket_arg_index, @mutable has_text, @mutable text_arg_index);
         transition p_code != 0i32 {
@@ -6380,9 +6380,9 @@ public machine run_cli(
         machine parse_note_args(
             arguments: @|slist|::DynamicStringList,
             index: u64,
-            has_tkt: @mutable bool,
+            has_tkt: @mutable bool8,
             ticket_option_index: @mutable u64,
-            has_txt: @mutable bool,
+            has_txt: @mutable bool8,
             text_option_index: @mutable u64
         ) -> i32
             requires index <= arguments.count
@@ -6828,7 +6828,7 @@ public machine run_cli(
                         |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
                         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                     };
-                    mutable was_renewed: bool = false;
+                    mutable was_renewed: bool8 = false;
                     let slice_raw_bytes_135: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@claims_snap.run);
                     let slice_bytes_135: @[u8] = @slice_raw_bytes_135[0..|bytes|::min_u64(claims_snap.length, slice_raw_bytes_135.length)];
                     let wc_after_ren: |bytes|::DynamicBytes = renew_existing_claim_in_array(slice_bytes_135, ticket, now, move wc_in, @mutable was_renewed);
@@ -6934,14 +6934,14 @@ public machine run_cli(
                     let list_item_span_140: |slist|::StringSpanRange = |slist|::list_span(held_lines, index, list_full_text_140.length);
                     let list_item_view_140: @[u8] = @list_full_text_140[list_item_span_140.start..list_item_span_140.end];
                     let line: @[u8] = list_item_view_140;
-                    let matched: bool = match |bytes|::buffer_allocate(128u64) {
+                    let matched: bool8 = match |bytes|::buffer_allocate(128u64) {
                         |bytes|::BufferCreateOutcome::Failed -> false,
                         |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } ->
                             match |json|::parse_object_string_field_to_buffer(line, "ticket", move text_decode_buffer) {
                                 |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
                                     let slice_raw_bytes_141: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_t.run);
                                     let slice_bytes_141: @[u8] = @slice_raw_bytes_141[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_141.length)];
-                                    let eq: bool = |bytes|::slice_equal(slice_bytes_141, ticket);
+                                    let eq: bool8 = |bytes|::slice_equal(slice_bytes_141, ticket);
                                     |bytes|::buffer_release(move ready_t);
                                     eq
                                 },
@@ -6998,7 +6998,7 @@ public machine run_cli(
                     true -> {
                         let obj: @[u8] = @claims_array[elem.item_start..elem.item_end];
                         let t_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "ticket");
-                        let same_ticket: bool = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
+                        let same_ticket: bool8 = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
                             @obj[t_span.start..t_span.end],
                             ticket
                         );
@@ -7066,7 +7066,7 @@ public machine run_cli(
                 my_paths: @[u8],
                 my_elem: |json|::JsonArrayStep,
                 their_paths: @[u8]
-            ) -> bool
+            ) -> bool8
                 terminates?
                 crashes? Trap
                 crashes? Abort
@@ -7075,7 +7075,7 @@ public machine run_cli(
                     false -> false,
                     true -> {
                         let mine_bytes: @[u8] = @my_paths[my_elem.item_start..my_elem.item_end];
-                        let hit: bool = match mine_bytes.length >= 2u64 && mine_bytes[0] == 34u8 {
+                        let hit: bool8 = match mine_bytes.length >= 2u64 && mine_bytes[0] == 34u8 {
                             false -> false,
                             true ->
                                 match |json|::decode_json_string_to_buffer(mine_bytes, alloc_zero_local(256u64)) {
@@ -7086,7 +7086,7 @@ public machine run_cli(
                                     |bytes|::BufferAppendOutcome::Ok { buffer as my_dec } -> {
                                         let slice_raw_bytes_142: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@my_dec.run);
                                         let slice_bytes_142: @[u8] = @slice_raw_bytes_142[0..|bytes|::min_u64(my_dec.length, slice_raw_bytes_142.length)];
-                                        let matched: bool = any_theirs_overlaps(slice_bytes_142, their_paths, |json|::json_array_first_element(their_paths));
+                                        let matched: bool8 = any_theirs_overlaps(slice_bytes_142, their_paths, |json|::json_array_first_element(their_paths));
                                         |bytes|::buffer_release(move my_dec);
                                         matched
                                     }
@@ -7103,7 +7103,7 @@ public machine run_cli(
                     my_path: @[u8],
                     their_paths: @[u8],
                     their_elem: |json|::JsonArrayStep
-                ) -> bool
+                ) -> bool8
                     terminates?
                     crashes? Trap
                     crashes? Abort
@@ -7112,7 +7112,7 @@ public machine run_cli(
                         false -> false,
                         true -> {
                             let theirs_bytes: @[u8] = @their_paths[their_elem.item_start..their_elem.item_end];
-                            let hit: bool = match theirs_bytes.length >= 2u64 && theirs_bytes[0] == 34u8 {
+                            let hit: bool8 = match theirs_bytes.length >= 2u64 && theirs_bytes[0] == 34u8 {
                                 false -> false,
                                 true ->
                                     match |json|::decode_json_string_to_buffer(theirs_bytes, alloc_zero_local(256u64)) {
@@ -7123,7 +7123,7 @@ public machine run_cli(
                                         |bytes|::BufferAppendOutcome::Ok { buffer as their_dec } -> {
                                             let slice_raw_bytes_143: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@their_dec.run);
                                             let slice_bytes_143: @[u8] = @slice_raw_bytes_143[0..|bytes|::min_u64(their_dec.length, slice_raw_bytes_143.length)];
-                                            let matched: bool = paths_overlap(my_path, slice_bytes_143);
+                                            let matched: bool8 = paths_overlap(my_path, slice_bytes_143);
                                             |bytes|::buffer_release(move their_dec);
                                             matched
                                         }
@@ -7207,7 +7207,7 @@ public machine run_cli(
                     true -> {
                         let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
                         let t_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "ticket");
-                        let is_match: bool = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
+                        let is_match: bool8 = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
                             @obj[t_span.start..t_span.end],
                             ticket
                         );
@@ -7317,7 +7317,7 @@ public machine run_cli(
                 elem: |json|::JsonArrayStep,
                 tickets: @|slist|::DynamicStringList,
                 work_buffer: |bytes|::DynamicBytes,
-                has_any: bool
+                has_any: bool8
             ) -> |bytes|::DynamicBytes
                 terminates?
                 crashes? Trap
@@ -7328,11 +7328,11 @@ public machine run_cli(
                     true -> {
                         let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
                         let swept_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "swept_utc");
-                        let is_unswept: bool = !swept_span.found || (swept_span.start <= swept_span.end && swept_span.end <= obj.length && |bytes|::slice_equal(
+                        let is_unswept: bool8 = !swept_span.found || (swept_span.start <= swept_span.end && swept_span.end <= obj.length && |bytes|::slice_equal(
                             @obj[swept_span.start..swept_span.end],
                             "null"
                         ));
-                        let keep: bool = match !is_unswept {
+                        let keep: bool8 = match !is_unswept {
                             true -> false,
                             false ->
                                 match |bytes|::buffer_allocate(128u64) {
@@ -7342,7 +7342,7 @@ public machine run_cli(
                                             |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
                                                 let slice_raw_bytes_146: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_t.run);
                                                 let slice_bytes_146: @[u8] = @slice_raw_bytes_146[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_146.length)];
-                                                let has: bool = |slist|::list_contains(tickets, slice_bytes_146);
+                                                let has: bool8 = |slist|::list_contains(tickets, slice_bytes_146);
                                                 |bytes|::buffer_release(move ready_t);
                                                 has
                                             },
@@ -7382,7 +7382,7 @@ public machine run_cli(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            let has_handoffs: bool = count_array_items(handoffs_json) > 0u64;
+            let has_handoffs: bool8 = count_array_items(handoffs_json) > 0u64;
             let buffer_step_0: |bytes|::DynamicBytes = append_w(alloc_zero_local(4096u64), "{\"protocol\":\"omega-claims-v1\",\"claims\":");
             let buffer_step_1: |bytes|::DynamicBytes = match !has_handoffs {
                 true -> append_w(move buffer_step_0, live_claims_json),
@@ -7545,7 +7545,7 @@ public machine run_cli(
                     true -> {
                         let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
                         let t_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "ticket");
-                        let is_match: bool = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
+                        let is_match: bool8 = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
                             @obj[t_span.start..t_span.end],
                             ticket
                         );
@@ -7748,7 +7748,7 @@ public machine run_cli(
             let span_bounds_16: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_16);
             let span_slice_16: @[u8] = @span_src_16[span_bounds_16.start..span_bounds_16.end];
             let rel_s: @[u8] = span_slice_16;
-            let is_win: bool = |host_platform|::HostPlatform::is_windows();
+            let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
             transition |bytes|::buffer_allocate(512u64) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     |bytes|::buffer_release(move rel_b);
@@ -7882,7 +7882,7 @@ public machine run_cli(
             let span_bounds_18: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_18);
             let span_slice_18: @[u8] = @span_src_18[span_bounds_18.start..span_bounds_18.end];
             let rel_s: @[u8] = span_slice_18;
-            let is_win: bool = |host_platform|::HostPlatform::is_windows();
+            let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
             match |bytes|::buffer_allocate(512u64) {
                 |bytes|::BufferCreateOutcome::Failed -> |bytes|::buffer_release(move rel_b),
                 |bytes|::BufferCreateOutcome::Ok { buffer as jb } -> {
@@ -8016,7 +8016,7 @@ public machine run_cli(
         ticket: @[u8],
         now: TimestampNanos,
         out_storage: |bytes|::DynamicBytes,
-        renewed_out: @mutable bool
+        renewed_out: @mutable bool8
     ) -> |bytes|::DynamicBytes
         terminates?
         crashes? Trap
@@ -8067,8 +8067,8 @@ public machine run_cli(
             renewed_utc: @[u8],
             expires_utc: @[u8],
             work_buffer: |bytes|::DynamicBytes,
-            has_any: bool,
-            renewed_out: @mutable bool
+            has_any: bool8,
+            renewed_out: @mutable bool8
         ) -> |bytes|::DynamicBytes
             terminates?
             crashes? Trap
@@ -8079,7 +8079,7 @@ public machine run_cli(
                 true -> {
                     let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
                     let t_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "ticket");
-                    let ticket_matches: bool = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
+                    let ticket_matches: bool8 = t_span.found && t_span.start <= t_span.end && t_span.end <= obj.length && |json|::is_json_string_equal(
                         @obj[t_span.start..t_span.end],
                         ticket
                     );
@@ -8112,7 +8112,7 @@ public machine run_cli(
             machine check_renewed_ge_now(
                 obj: @[u8],
                 now: TimestampNanos
-            ) -> bool
+            ) -> bool8
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {

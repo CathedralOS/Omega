@@ -33,15 +33,15 @@ data PlatformKind [copy] {
 data CliConfig {
     platform: PlatformKind;
     seed_offset: u64;
-    reference: bool;
-    stack_only: bool;
-    has_ref_bin: bool;
+    reference: bool8;
+    stack_only: bool8;
+    has_ref_bin: bool8;
     ref_bin_path: [u8; 4096];
     ref_bin_len: u64;
-    has_root: bool;
+    has_root: bool8;
     root_path: [u8; 4096];
     root_len: u64;
-    has_tmp: bool;
+    has_tmp: bool8;
     tmp_dir: [u8; 4096];
     tmp_len: u64;
     seed_path: [u8; 4096];
@@ -54,17 +54,17 @@ data SeedLoadResult [copy] {
 }
 
 data CaptureOutcome [copy] {
-    ok: bool;
-    exited: bool;
+    ok: bool8;
+    exited: bool8;
     exit_code: u32;
-    signaled: bool;
+    signaled: bool8;
     signal_num: u32;
     stdout_len: u64;
     stderr_len: u64;
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
@@ -85,7 +85,7 @@ machine bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
     terminates by left.length - index {
@@ -103,7 +103,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -161,7 +161,7 @@ machine join_path(
     transition dir.length == 0u64 || dir.length > 2000u64 || rel.length > 2000u64 || destination.length < 4096u64 {
         true -> 0u64,
         false -> {
-            let need_sep: bool = dir[dir.length - 1u64] != 47u8 && dir[dir.length - 1u64] != 92u8;
+            let need_sep: bool8 = dir[dir.length - 1u64] != 47u8 && dir[dir.length - 1u64] != 92u8;
             copy_at(destination, 0u64, dir, 0u64);
             transition need_sep {
                 true -> {
@@ -181,7 +181,7 @@ machine join_path(
 
 machine file_exists(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -192,7 +192,7 @@ machine file_exists(
 
     machine try_open(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -277,7 +277,7 @@ machine read_entire_into_slice(
 machine write_entire_slice(
     path: @[u8],
     source: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -289,7 +289,7 @@ machine write_entire_slice(
     machine do_write(
         path: @[u8],
         source: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         terminates?
@@ -315,7 +315,7 @@ machine seed_rel_for_platform(
 
 machine resolve_repo_root(
     cfg: @mutable CliConfig
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -338,7 +338,7 @@ machine resolve_repo_root(
     machine probe(
         cfg: @mutable CliConfig,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -373,7 +373,7 @@ machine resolve_repo_root(
 
 machine parse_cli(
     cfg: @mutable CliConfig
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -382,7 +382,7 @@ machine parse_cli(
     machine walk(
         cfg: @mutable CliConfig,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -436,7 +436,7 @@ machine parse_cli(
         cfg: @mutable CliConfig,
         index: u64,
         which: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -475,7 +475,7 @@ machine parse_cli(
 
     machine finish(
         cfg: @mutable CliConfig
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -485,7 +485,7 @@ machine parse_cli(
                 transition cfg.reference {
                     true -> true,
                     false -> {
-                        let root_ok: bool = match cfg.has_root {
+                        let root_ok: bool8 = match cfg.has_root {
                             true -> true,
                             false -> blocks? resolve_repo_root(cfg)
                         };
@@ -566,7 +566,7 @@ machine run_child(
         pipe: @|cp|::PipeWriter,
         bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= bytes.length
         blocks?
         terminates? {
@@ -606,7 +606,7 @@ machine run_child(
             stdout as out_pipe,
             stderr as err_pipe
         } = move child;
-        let write_ok: bool = match stdin_bytes.length > 0u64 {
+        let write_ok: bool8 = match stdin_bytes.length > 0u64 {
             true -> blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64),
             false -> true
         };
@@ -654,7 +654,7 @@ machine run_child(
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
-        let both_ok: bool = out_prog.ok && err_prog.ok;
+        let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
             |cp|::WaitPollOutcome::Error { .. } ->
                 CaptureOutcome {
@@ -788,7 +788,7 @@ machine run_child(
 machine check_in_proc_reference(
     arena: @mutable BoundsRunnerArena,
     tape_len: u64
-) -> bool
+) -> bool8
     terminates?
     reaches none {
     let safe_tape: u64 = match tape_len <= arena.work_buf.length {
@@ -836,9 +836,9 @@ machine verify_native_outcome(
     expected_out: @[u8],
     cap: CaptureOutcome,
     out_buf: @[u8]
-) -> bool
+) -> bool8
     reaches none {
-    let status_ok: bool = match meta.expect_trap {
+    let status_ok: bool8 = match meta.expect_trap {
         false -> cap.exited && cap.exit_code == meta.expected_status,
         true ->
             match platform {
@@ -873,7 +873,7 @@ machine execute_one_case(
         true -> arena.case_buf.meta.total_len,
         false -> |bounds_cases|::MAX_TAPE + 16u64
     };
-    let passed: bool = match cfg.reference {
+    let passed: bool8 = match cfg.reference {
         true -> {
             match tlen <= arena.work_buf.length && hlen <= tlen {
                 false -> false,
@@ -907,7 +907,7 @@ machine execute_one_case(
         arena: @mutable BoundsRunnerArena,
         tape_path: @[u8],
         tape_len: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -926,7 +926,7 @@ machine execute_one_case(
                 mutable out_buf: [u8; 4096];
                 mutable err_buf: [u8; 4096];
                 let cap: CaptureOutcome = blocks? run_child(@cfg.ref_bin_path[0..r_len], @args[..], "Z", @mutable out_buf[..], @mutable err_buf[..]);
-                let status_ok: bool = match arena.case_buf.meta.expect_trap {
+                let status_ok: bool8 = match arena.case_buf.meta.expect_trap {
                     true -> cap.exited && cap.exit_code == 132u32,
                     false -> cap.exited && cap.exit_code == arena.case_buf.meta.expected_status
                 };
@@ -948,7 +948,7 @@ machine execute_one_case(
         exe_path: @[u8],
         hlen: u64,
         tlen: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -975,7 +975,7 @@ machine execute_one_case(
                         match blocks? write_entire_slice(exe_path, @arena.work_buf[0..slen]) {
                             false -> false,
                             true -> {
-                                let prep_ok: bool = match cfg.platform {
+                                let prep_ok: bool8 = match cfg.platform {
                                     PlatformKind::Windows -> true,
                                     PlatformKind::Linux -> blocks? prepare_posix_exe(exe_path, false),
                                     PlatformKind::MacOs -> blocks? prepare_posix_exe(exe_path, true),
@@ -1001,8 +1001,8 @@ machine execute_one_case(
 
     machine prepare_posix_exe(
         exe_path: @[u8],
-        needs_codesign: bool
-    ) -> bool
+        needs_codesign: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation {
@@ -1240,7 +1240,7 @@ machine format_u64_decimal(
 }
 
 machine print_summary(
-    reference: bool,
+    reference: bool8,
     total: u64,
     failures: u64
 )
@@ -1283,7 +1283,7 @@ machine dispatch_in_arena(
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let seed_ready: bool = match cfg.reference {
+        let seed_ready: bool8 = match cfg.reference {
             true -> true,
             false -> {
                 let slen: u64 = match cfg.seed_path_len <= 4096u64 {

@@ -3,7 +3,7 @@ data Work [copy] {
     cells: [u8; 4];
 }
 
-machine reset(work: @mutable Work) -> bool {
+machine reset(work: @mutable Work) -> bool8 {
     work.length = 4u64;
     false
 }

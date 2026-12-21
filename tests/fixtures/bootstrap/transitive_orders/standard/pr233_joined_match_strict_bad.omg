@@ -13,7 +13,7 @@ machine bad_strict(
     count: u64
 ) -> u64 {
     let first: u64 = out.count;
-    let args_ok: bool = match count == 0u64 {
+    let args_ok: bool8 = match count == 0u64 {
         true -> {
             st.bytes = 0u64;
             true

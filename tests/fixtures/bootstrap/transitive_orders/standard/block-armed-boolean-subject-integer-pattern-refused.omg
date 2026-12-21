@@ -1,5 +1,5 @@
 
-machine bad(b: bool) -> u8 {
+machine bad(b: bool8) -> u8 {
     match b {
         1 -> { 1u8 },
         _ -> 0u8

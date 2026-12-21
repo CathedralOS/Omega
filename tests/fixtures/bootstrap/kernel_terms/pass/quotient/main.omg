@@ -25,7 +25,7 @@ machine main() -> u8 terminates? {
     requires index < 20
     terminates? {
         let declaration: |term|::Declaration = declarations[index];
-        let assumed: bool = (index >= 1 && index <= 5) || index == 7 || index == 8;
+        let assumed: bool8 = (index >= 1 && index <= 5) || index == 7 || index == 8;
         transition declaration.ty != 0 && (declaration.body == 0) == assumed {
             true -> check(declarations, index + 1),
             _ -> 7

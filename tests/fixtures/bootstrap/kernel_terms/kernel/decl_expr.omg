@@ -22,7 +22,7 @@ public data MathImport [copy] {
     name_start: u32;
     name_len: u32;
     target_file: u64;
-    public_only: bool;
+    public_only: bool8;
 }
 
 public data MathParameter [copy] {
@@ -52,10 +52,10 @@ const BI_PROP: u8 = 16;
 const BI_UNTYPED_LIT: u8 = 17;
 
 public data MathNameEnv [copy] {
-    authored: bool;
-    exported: bool;
-    type_annotation: bool;
-    want_bool_result: bool;
+    authored: bool8;
+    exported: bool8;
+    type_annotation: bool8;
+    want_bool_result: bool8;
     file_id: u64;
     aliases: [MathImport; 128];
     alias_count: u64;
@@ -68,7 +68,7 @@ public data MathNameEnv [copy] {
     decl_len: [u32; 64];
     decl_id: [u32; 64];
     decl_file: [u64; 64];
-    decl_exported: [bool; 64];
+    decl_exported: [bool8; 64];
     decl_count: u32;
     field_owner: [u32; 64];
     field_start: [u32; 64];
@@ -396,7 +396,7 @@ machine env_push_bind_dom(
     ns: u32,
     nl: u32,
     dom: u32
-) -> bool {
+) -> bool8 {
     let d: u32 = env.bind_depth;
     transition d < 16 {
         true -> do_push(env, d, ns, nl, dom),
@@ -408,7 +408,7 @@ machine env_push_bind_dom(
         ns: u32,
         nl: u32,
         dom: u32
-    ) -> bool
+    ) -> bool8
         requires d < 16
     {
         env.bind_start[d] = ns;
@@ -423,7 +423,7 @@ machine env_push_bind(
     env: @mutable MathNameEnv,
     ns: u32,
     nl: u32
-) -> bool {
+) -> bool8 {
     env_push_bind_dom(env, ns, nl, 0)
 }
 
@@ -445,7 +445,7 @@ machine slice_eq_span(
     a_l: u32,
     b_s: u32,
     b_l: u32
-) -> bool {
+) -> bool8 {
     transition a_l == b_l {
         true -> chk_bounds(src, a_s as u64, b_s as u64, a_l as u64),
         _ -> false
@@ -455,7 +455,7 @@ machine slice_eq_span(
         a: u64,
         b: u64,
         n: u64
-    ) -> bool {
+    ) -> bool8 {
         transition a <= src.length && n <= src.length - a && b <= src.length && n <= src.length - b {
             true -> walk(src, a, b, 0, n),
             _ -> false
@@ -467,7 +467,7 @@ machine slice_eq_span(
         b: u64,
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires a <= src.length, n <= src.length - a, b <= src.length, n <= src.length - b, i <= n
         terminates by n - i
     {
@@ -482,7 +482,7 @@ machine slice_eq_span(
         b: u64,
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires a <= src.length, n <= src.length - a, b <= src.length, n <= src.length - b, i < n
     {
         transition src[a + i] == src[b + i] {
@@ -497,7 +497,7 @@ machine span_eq_lit(
     s: u32,
     l: u32,
     lit: @[u8]
-) -> bool {
+) -> bool8 {
     let su: u64 = s as u64;
     let lu: u64 = l as u64;
     transition lu == lit.length && su <= src.length && lu <= src.length - su {
@@ -510,7 +510,7 @@ machine span_eq_lit(
         lit: @[u8],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires su <= src.length, n <= src.length - su, n == lit.length, i <= n
         terminates by n - i
     {
@@ -525,7 +525,7 @@ machine span_eq_lit(
         lit: @[u8],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires su <= src.length, n <= src.length - su, n == lit.length, i < n
     {
         transition src[su + i] == lit[i] {
@@ -537,19 +537,19 @@ machine span_eq_lit(
 
 machine is_ws(
     c: u8
-) -> bool {
+) -> bool8 {
     c == 32 || c == 9 || c == 10 || c == 13
 }
 
 machine is_ident_start(
     c: u8
-) -> bool {
+) -> bool8 {
     (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
 }
 
 machine is_ident_cont(
     c: u8
-) -> bool {
+) -> bool8 {
     is_ident_start(c) || (c >= 48 && c <= 57)
 }
 
@@ -604,7 +604,7 @@ machine scan_u32(
         p: u32,
         end: u32,
         acc: u32,
-        any: bool
+        any: bool8
     ) -> ExprRes
         terminates by 4294967295u32 - p
     {
@@ -624,7 +624,7 @@ machine scan_u32(
         pu: u64,
         end: u32,
         acc: u32,
-        any: bool
+        any: bool8
     ) -> ExprRes
         requires p < 4294967295, pu < src.length
     {
@@ -671,7 +671,7 @@ machine match_arrow(
     src: @[u8],
     pos: u32,
     end: u32
-) -> bool {
+) -> bool8 {
     byte_at(src, pos, end) == 45 && byte_at(src, u32_inc(pos, 1), end) == 62 // "->"
 }
 
@@ -721,7 +721,7 @@ machine env_lookup_decl(
     ns: u32,
     nl: u32,
     file: u64,
-    public_only: bool
+    public_only: bool8
 ) -> u32 {
     let c: u32 = env.decl_count;
     walk(src, env, ns, nl, file, public_only, c)
@@ -731,7 +731,7 @@ machine env_lookup_decl(
         ns: u32,
         nl: u32,
         file: u64,
-        public_only: bool,
+        public_only: bool8,
         rem: u32
     ) -> u32
         terminates by rem
@@ -747,7 +747,7 @@ machine env_lookup_decl(
         ns: u32,
         nl: u32,
         file: u64,
-        public_only: bool,
+        public_only: bool8,
         idx: u32
     ) -> u32
         requires idx < 64
@@ -772,7 +772,7 @@ machine is_foundation_level_span(
     env: @MathNameEnv,
     start: u32,
     len: u32
-) -> bool {
+) -> bool8 {
     let su: u64 = start as u64;
     let lu: u64 = len as u64;
     transition lu > 0 && su <= src.length && lu <= src.length - su && su + lu <= 4294967295 {
@@ -784,7 +784,7 @@ machine is_foundation_level_span(
         env: @MathNameEnv,
         s: u32,
         end: u32
-    ) -> bool {
+    ) -> bool8 {
         let p: u32 = skip_ws(src, s, end);
         let a_s: u32 = u32_inc(p, 1);
         let a_e: u32 = scan_ident_end(src, a_s, end);
@@ -1039,7 +1039,7 @@ machine ensure_bi_cmp_op(
     ta: @mutable |tm|::TermArena,
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv,
-    as_bool: bool
+    as_bool: bool8
 ) -> u32 {
     let cur: u32 = match as_bool {
         true -> env.bi_cmp_bool_op,
@@ -1080,7 +1080,7 @@ machine ensure_bi_logic_op(
     ta: @mutable |tm|::TermArena,
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv,
-    as_bool: bool
+    as_bool: bool8
 ) -> u32 {
     let cur: u32 = match as_bool {
         true -> env.bi_logic_bool_op,
@@ -1117,7 +1117,7 @@ machine ensure_bi_not_op(
     ta: @mutable |tm|::TermArena,
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv,
-    as_bool: bool
+    as_bool: bool8
 ) -> u32 {
     let cur: u32 = match as_bool {
         true -> env.bi_not_bool_op,
@@ -1477,7 +1477,7 @@ machine ps_push(
     op: u8,
     a0: u32,
     a1: u32
-) -> bool {
+) -> bool8 {
     let s: u32 = st.sp;
     transition s < 32 {
         true -> do_p(st, s, k, op, a0, a1),
@@ -1490,7 +1490,7 @@ machine ps_push(
         op: u8,
         a0: u32,
         a1: u32
-    ) -> bool
+    ) -> bool8
         requires s < 32
     {
         st.kind[s] = k;
@@ -1532,7 +1532,7 @@ machine lower_expr_iter(
     {
         let p: u32 = skip_ws(src, pos, end);
         let c: u8 = byte_at(src, p, end);
-        let allow_num: bool = env.authored && (!env.type_annotation || has_open_angle_frame(st, st.sp));
+        let allow_num: bool8 = env.authored && (!env.type_annotation || has_open_angle_frame(st, st.sp));
         transition {
             steps >= |lvl|::DEFAULT_CONVERSION_STEPS -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_STEP_CEILING },
             p >= end -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM },
@@ -1588,7 +1588,7 @@ machine lower_expr_iter(
             true -> BI_INT,
             false -> bi_carrier_from_name(src, d_end, s_len)
         };
-        let valid_k: bool = sk == BI_INT || (sk >= BI_U8 && sk <= BI_I64);
+        let valid_k: bool8 = sk == BI_INT || (sk >= BI_U8 && sk <= BI_I64);
         let lit_op: u32 = match valid_k {
             true -> ensure_bi_lit_op(la, ta, sa, env),
             false -> 0
@@ -1692,7 +1692,7 @@ machine lower_expr_iter(
         start: u32,
         end: u32,
         file: u64,
-        public_only: bool,
+        public_only: bool8,
         steps: u32
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
@@ -1729,7 +1729,7 @@ machine lower_expr_iter(
             true -> stop - start,
             false -> 0
         };
-        let strict: bool = span_eq_lit(src, start, len, "Strict");
+        let strict: bool8 = span_eq_lit(src, start, len, "Strict");
         let open: u32 = skip_ws(src, stop, end);
         let formation: u8 = foundation_formation(src, start, len);
         transition {
@@ -1763,7 +1763,7 @@ machine lower_expr_iter(
         src: @[u8],
         open: u32,
         end: u32,
-        strict: bool,
+        strict: bool8,
         steps: u32
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
@@ -1783,7 +1783,7 @@ machine lower_expr_iter(
             src: @[u8],
             p: u32,
             end: u32,
-            strict: bool,
+            strict: bool8,
             steps: u32
         ) -> ExprRes
             requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
@@ -1814,7 +1814,7 @@ machine lower_expr_iter(
             open: u32,
             p: u32,
             end: u32,
-            strict: bool,
+            strict: bool8,
             steps: u32
         ) -> ExprRes
             requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
@@ -2007,7 +2007,7 @@ machine lower_expr_iter(
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
         transition {
-            span_eq_lit(src, ns, nl, "bool") -> {
+            span_eq_lit(src, ns, nl, "bool8") -> {
                 let h: u32 = |tm|::term_two(ta);
                 after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
             },
@@ -2055,7 +2055,7 @@ machine lower_expr_iter(
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
         let bk: u8 = bi_carrier_from_name(src, ns, nl);
-        let is_addr_cc: bool = bk == BI_ADDRESS && !env.type_annotation && byte_at(src, ne, end) == 58 && byte_at(src, u32_inc(ne, 1), end) == 58;
+        let is_addr_cc: bool8 = bk == BI_ADDRESS && !env.type_annotation && byte_at(src, ne, end) == 58 && byte_at(src, u32_inc(ne, 1), end) == 58;
         transition {
             !env.type_annotation && span_eq_lit(src, ns, nl, "embed") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 5, steps),
             is_addr_cc -> parse_addr_member(la, ta, sa, env, st, src, u32_inc(ne, 2), end, steps),
@@ -2107,7 +2107,7 @@ machine lower_expr_iter(
         src: @[u8],
         ne: u32,
         end: u32,
-        is_strict: bool,
+        is_strict: bool8,
         steps: u32
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
@@ -2172,8 +2172,8 @@ machine lower_expr_iter(
                 true -> ce - cs,
                 _ -> 0
             };
-            let is_zero: bool = span_eq_lit(src, cs, cl, "Zero");
-            let is_one: bool = !is_zero && span_eq_lit(src, cs, cl, "One");
+            let is_zero: bool8 = span_eq_lit(src, cs, cl, "Zero");
+            let is_one: bool8 = !is_zero && span_eq_lit(src, cs, cl, "One");
             transition {
                 is_zero -> {
                     let h: u32 = |tm|::term_two_zero(ta);
@@ -2293,10 +2293,10 @@ machine lower_expr_iter(
         val: u32
     ) -> u32 {
         let k: u8 = bi_carrier_of_expr(ta, sa, env, val);
-        let wb: bool = env.want_bool_result;
+        let wb: bool8 = env.want_bool_result;
         transition op {
             1 -> { // '!'
-                let as_bool: bool = k == BI_BOOL || (k == BI_NONE && wb);
+                let as_bool: bool8 = k == BI_BOOL || (k == BI_NONE && wb);
                 let nop: u32 = ensure_bi_not_op(la, ta, sa, env, as_bool);
                 match nop != 0 {
                     true -> |tm|::term_app(ta, nop, val),
@@ -2340,7 +2340,7 @@ machine lower_expr_iter(
         cur_k: u8,
         target_k: u8
     ) -> u32 {
-        let can_coerce: bool = cur_k == BI_UNTYPED_LIT && (target_k == BI_INT || target_k == BI_NAT || target_k == BI_RAT || (target_k >= BI_U8
+        let can_coerce: bool8 = cur_k == BI_UNTYPED_LIT && (target_k == BI_INT || target_k == BI_NAT || target_k == BI_RAT || (target_k >= BI_U8
             && target_k <= BI_I64));
         transition can_coerce {
             true -> {
@@ -2391,10 +2391,10 @@ machine lower_expr_iter(
         };
         let lhs: u32 = rewrite_lit_for_carrier(la, ta, sa, env, lhs0, lk, base_k);
         let rhs: u32 = rewrite_lit_for_carrier(la, ta, sa, env, rhs0, rk, base_k);
-        let wb: bool = env.want_bool_result;
+        let wb: bool8 = env.want_bool_result;
         transition {
             op == INFIX_OR || op == INFIX_AND -> {
-                let as_bool: bool = base_k == BI_BOOL || (base_k == BI_NONE && wb);
+                let as_bool: bool8 = base_k == BI_BOOL || (base_k == BI_NONE && wb);
                 let lop: u32 = ensure_bi_logic_op(la, ta, sa, env, as_bool);
                 match lop != 0 {
                     true -> {
@@ -2405,7 +2405,7 @@ machine lower_expr_iter(
                 }
             },
             op >= INFIX_ADD -> { // +, -, *
-                let is_num: bool = base_k >= BI_INT && base_k <= BI_F64 && base_k != BI_ADDRESS;
+                let is_num: bool8 = base_k >= BI_INT && base_k <= BI_F64 && base_k != BI_ADDRESS;
                 let aop: u32 = match is_num {
                     true -> ensure_bi_arith_op(la, ta, sa, env),
                     false -> 0
@@ -2424,8 +2424,8 @@ machine lower_expr_iter(
                 }
             },
             _ -> { // ==, !=, <=, <, >=, >
-                let is_eq: bool = op == INFIX_EQ || op == INFIX_NEQ;
-                let cmp_ok: bool = (base_k >= BI_INT && base_k <= BI_F64) || (is_eq && base_k == BI_BOOL);
+                let is_eq: bool8 = op == INFIX_EQ || op == INFIX_NEQ;
+                let cmp_ok: bool8 = (base_k >= BI_INT && base_k <= BI_F64) || (is_eq && base_k == BI_BOOL);
                 let cop: u32 = match cmp_ok {
                     true -> ensure_bi_cmp_op(la, ta, sa, env, wb),
                     false -> 0
@@ -2452,7 +2452,7 @@ machine lower_expr_iter(
     machine has_open_angle_frame(
         st: @ParseStack,
         cur: u32
-    ) -> bool
+    ) -> bool8
         terminates by cur
     {
         transition cur > 0 && cur <= 32 {
@@ -2462,7 +2462,7 @@ machine lower_expr_iter(
         machine chk_f(
             st: @ParseStack,
             idx: u32
-        ) -> bool
+        ) -> bool8
             requires idx < 32
         {
             let k: u8 = st.kind[idx];
@@ -2490,10 +2490,10 @@ machine lower_expr_iter(
     {
         let p: u32 = skip_ws(src, pos, end);
         let sp: u32 = st.sp;
-        let has_pfx: bool = sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_PREFIX;
-        let in_id_ty: bool = sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_FOUNDATION_ARGUMENT && st.subop[sp - 1] == FOUNDATION_IDENTITY;
-        let is_ty_angle: bool = env.authored && (env.type_annotation || in_id_ty) && byte_at(src, p, end) == 60;
-        let is_turbofish: bool = env.authored && !env.type_annotation && byte_at(src, p, end) == 58 && byte_at(src, u32_inc(p, 1), end) == 58
+        let has_pfx: bool8 = sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_PREFIX;
+        let in_id_ty: bool8 = sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_FOUNDATION_ARGUMENT && st.subop[sp - 1] == FOUNDATION_IDENTITY;
+        let is_ty_angle: bool8 = env.authored && (env.type_annotation || in_id_ty) && byte_at(src, p, end) == 60;
+        let is_turbofish: bool8 = env.authored && !env.type_annotation && byte_at(src, p, end) == 58 && byte_at(src, u32_inc(p, 1), end) == 58
             && byte_at(src, u32_inc(p, 2), end) == 60;
         let iop_raw: u8 = match env.authored && !env.type_annotation {
             true -> peek_infix_op(src, p, end),
@@ -2504,7 +2504,7 @@ machine lower_expr_iter(
             false -> iop_raw
         };
         let iprec: u32 = infix_prec(iop);
-        let pop_inf: bool = iop != 0 && sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_INFIX && st.h1[sp - 1] >= iprec;
+        let pop_inf: bool8 = iop != 0 && sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_INFIX && st.h1[sp - 1] >= iprec;
         transition {
             steps >= |lvl|::DEFAULT_CONVERSION_STEPS -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_STEP_CEILING },
             env.authored && !env.type_annotation && byte_at(src, p, end) == 46 -> apply_field_proj(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps + 1), // '.'
@@ -3071,7 +3071,7 @@ machine lower_expr_iter(
             requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
         {
             let k: u8 = bi_carrier_of_expr(ta, sa, env, arg);
-            let can_embed: bool = k >= BI_INT && k <= BI_I64;
+            let can_embed: bool8 = k >= BI_INT && k <= BI_I64;
             transition {
                 k == BI_UNTYPED_LIT -> after_atom(la, ta, sa, env, st, src, arg, next_p, end, steps),
                 can_embed -> {
@@ -3249,7 +3249,7 @@ public machine lower_math_span(
     start: u32,
     len: u32,
     pre_term: u32,
-    type_annotation: bool
+    type_annotation: bool8
 ) -> |sub|::TermRes {
     env.type_annotation = type_annotation;
     transition pre_term != 0 {
@@ -3351,7 +3351,7 @@ public machine read_math_parameters(
         let p_tl: u32 = parameters[i].type_len;
         let p_ns: u32 = parameters[i].name_start;
         let p_nl: u32 = parameters[i].name_len;
-        let is_level: bool = env.authored && p_tl > 0 && is_foundation_level_span(src, env, p_ts, p_tl);
+        let is_level: bool8 = env.authored && p_tl > 0 && is_foundation_level_span(src, env, p_ts, p_tl);
         transition is_level {
             true -> push_level_param(la, ta, sa, env, src, parameters, i, end, p_ns, p_nl),
             false -> push_term_param(la, ta, sa, env, src, parameters, i, end, p_ns, p_nl, p_ts, p_tl)
@@ -3419,7 +3419,7 @@ public machine close_math_parameters(
     env: @MathNameEnv,
     body: u32,
     count: u32,
-    definition: bool
+    definition: bool8
 ) -> u32
     terminates by count
 {

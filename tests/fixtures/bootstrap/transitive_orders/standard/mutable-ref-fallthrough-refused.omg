@@ -1,4 +1,4 @@
-data Req { flag: bool; a: u64; }
+data Req { flag: bool8; a: u64; }
 machine bad(req: @mutable Req) -> u8 {
     transition {
         req.flag -> 1,

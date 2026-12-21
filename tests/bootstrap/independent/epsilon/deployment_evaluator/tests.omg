@@ -11,7 +11,7 @@ public trait DeploymentEvaluatorTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -29,14 +29,14 @@ public machine test_parse_deployment_input_limit()
     crashes? Trap {
     let sample_gamma: @[u8] = "; profile config\n(def di_input_limit () Int 167772160)\n(def other () Int 0)\n";
     let parsed: |bytes_mod|::ParseU64Outcome = |dep_eval|::parse_deployment_input_limit_from_bytes(sample_gamma);
-    let ok_value: bool = match parsed {
+    let ok_value: bool8 = match parsed {
         |bytes_mod|::ParseU64Outcome::Ok { value } -> value == 167772160u64,
         |bytes_mod|::ParseU64Outcome::Invalid -> false
     };
     require_true(ok_value);
 
     let duplicate_gamma: @[u8] = "(def di_input_limit () Int 1)\n(def di_input_limit () Int 2)\n";
-    let dup_rejected: bool = match |dep_eval|::parse_deployment_input_limit_from_bytes(duplicate_gamma) {
+    let dup_rejected: bool8 = match |dep_eval|::parse_deployment_input_limit_from_bytes(duplicate_gamma) {
         |bytes_mod|::ParseU64Outcome::Ok { .. } -> false,
         |bytes_mod|::ParseU64Outcome::Invalid -> true
     };

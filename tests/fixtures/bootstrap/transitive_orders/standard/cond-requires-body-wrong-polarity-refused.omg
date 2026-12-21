@@ -1,4 +1,4 @@
-machine bad(bytes: @[u8], found: bool, pos: u64) -> u8 requires !found || pos < bytes.length {
+machine bad(bytes: @[u8], found: bool8, pos: u64) -> u8 requires !found || pos < bytes.length {
     match found { false -> bytes[pos], true -> 0u8 }
 }
 machine main() -> u8 { 42u8 }

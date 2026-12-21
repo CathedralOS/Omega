@@ -244,7 +244,7 @@ public machine verify_preparing_root_bytes(
     observation_bytes: @[u8],
     build_source: @[u8],
     expected_successor: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition observation_bytes.length != 25u64 {
         true -> false,
@@ -254,12 +254,12 @@ public machine verify_preparing_root_bytes(
                 true -> {
                     let path_start: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, 5u64) as u64;
                     let path_end: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, 9u64) as u64;
-                    let path_in_bounds: bool = path_start < path_end && path_end <= build_source.length;
-                    let path_valid: bool = match path_in_bounds {
+                    let path_in_bounds: bool8 = path_start < path_end && path_end <= build_source.length;
+                    let path_valid: bool8 = match path_in_bounds {
                         false -> false,
                         true -> |stage_checks|::is_canonical_relative_path(@build_source[path_start..path_end])
                     };
-                    let successor_ok: bool = match path_valid {
+                    let successor_ok: bool8 = match path_valid {
                         false -> false,
                         true ->
                             match expected_successor.length == 0u64 {
@@ -275,7 +275,7 @@ public machine verify_preparing_root_bytes(
     machine check_single_system_registration(
         observation_bytes: @[u8],
         build_source: @[u8]
-    ) -> bool
+    ) -> bool8
         requires observation_bytes.length >= 25u64
         reaches none {
         let kind: u32 = |stage_checks|::read_u32_le_safe(observation_bytes, 13u64);
@@ -289,7 +289,7 @@ public machine verify_scoped_observer_header(
     observation_bytes: @[u8],
     package_count: u64,
     system_index: u64
-) -> bool
+) -> bool8
     reaches none {
     transition observation_bytes.length < 9u64 || package_count >(observation_bytes.length - 9u64) / 4u64 {
         true -> false,
@@ -309,7 +309,7 @@ public machine verify_scoped_observer_header(
         package_count: u64,
         system_index: u64,
         word_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires package_index <= package_count
         requires word_cursor <= observation_bytes.length
         reaches none
@@ -339,7 +339,7 @@ public machine verify_scoped_observer_header(
 public machine verify_test_group_join_header(
     observation_bytes: @[u8],
     expected_request_count: u64
-) -> bool
+) -> bool8
     reaches none {
     let min_bytes: u64 = 5u64 +| (32u64 *| expected_request_count);
     transition expected_request_count == 0u64 || observation_bytes.length < min_bytes || observation_bytes.length < 21u64 {
@@ -365,7 +365,7 @@ public machine verify_test_group_join_header(
 }
 
 public machine run_packet_projection_self_test(
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -373,7 +373,7 @@ public machine run_packet_projection_self_test(
 }
 
 public machine run_posix_relpath_test(
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -381,7 +381,7 @@ public machine run_posix_relpath_test(
 }
 
 public machine run_json_helpers_test(
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -389,7 +389,7 @@ public machine run_json_helpers_test(
 }
 
 public machine run_sha_part_test(
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {

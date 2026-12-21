@@ -22,11 +22,11 @@ machine program_prefix(
 }
 
 data ParsedArguments [linear] {
-    valid: bool;
+    valid: bool8;
     exit_code: i32;
     inspector_executable: |buffer_lib|::ByteBuffer;
     tape_path: |buffer_lib|::ByteBuffer;
-    has_plain_path: bool;
+    has_plain_path: bool8;
     plain_path: |buffer_lib|::ByteBuffer;
 }
 
@@ -114,7 +114,7 @@ machine find_trimmed_span(
 
     machine is_ascii_whitespace(
         byte_value: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
     }
@@ -177,7 +177,7 @@ machine find_first_mismatch(
 machine compare_plain_bytes(
     normalized_bytes: @[u8],
     plain_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
@@ -272,7 +272,7 @@ machine parse_arguments(
         positional_count: u64,
         inspector_executable: |buffer_lib|::ByteBuffer,
         tape_path: |buffer_lib|::ByteBuffer,
-        has_plain_path: bool,
+        has_plain_path: bool8,
         plain_path: |buffer_lib|::ByteBuffer
     ) -> ParsedArguments
         terminates?
@@ -318,7 +318,7 @@ machine parse_arguments(
                             },
                             true -> {
                                 let token: @[u8] = @argument_storage[0..argument_buffer.length];
-                                let is_inspector: bool = |buffer_lib|::bytes_equal(token, "--inspector");
+                                let is_inspector: bool8 = |buffer_lib|::bytes_equal(token, "--inspector");
                                 transition is_inspector {
                                     true -> {
                                         |buffer_lib|::buffer_close(move argument_buffer);
@@ -456,7 +456,7 @@ machine parse_arguments(
 machine run_audit(
     inspector_executable: @[u8],
     tape_path: @[u8],
-    has_plain_path: bool,
+    has_plain_path: bool8,
     plain_path: @[u8]
 ) -> i32
     blocks?
@@ -490,7 +490,7 @@ machine run_audit(
         inspector_executable: @[u8],
         tape_length: u64,
         tape_storage: @[u8],
-        has_plain_path: bool,
+        has_plain_path: bool8,
         plain_path: @[u8]
     ) -> i32
         blocks?
@@ -518,7 +518,7 @@ machine run_audit(
 
     machine inspect_process_output(
         run_result: @|process_lib|::ProcessRunResult,
-        has_plain_path: bool,
+        has_plain_path: bool8,
         plain_path: @[u8]
     ) -> i32
         blocks?
@@ -567,7 +567,7 @@ machine run_audit(
     machine verify_plain_and_print(
         normalized_bytes: @[u8],
         stderr_trimmed: @[u8],
-        has_plain_path: bool,
+        has_plain_path: bool8,
         plain_path: @[u8]
     ) -> i32
         blocks?
@@ -575,7 +575,7 @@ machine run_audit(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let plain_ok: bool = match has_plain_path {
+        let plain_ok: bool8 = match has_plain_path {
             false -> true,
             true -> blocks? load_and_compare_plain(normalized_bytes, plain_path)
         };
@@ -602,7 +602,7 @@ machine run_audit(
     machine load_and_compare_plain(
         normalized_bytes: @[u8],
         plain_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -628,7 +628,7 @@ machine run_audit(
                                 false
                             },
                             true -> {
-                                let matched: bool = compare_plain_bytes(normalized_bytes, @plain_storage[0..plain_buffer.length]);
+                                let matched: bool8 = compare_plain_bytes(normalized_bytes, @plain_storage[0..plain_buffer.length]);
                                 |buffer_lib|::buffer_close(move plain_buffer);
                                 matched
                             }

@@ -15,7 +15,7 @@ machine stack_push(st: Stack8, val: u64) -> Stack8
     }
 }
 
-machine push_if(st: Stack8, val: u64, cond: bool) -> Stack8
+machine push_if(st: Stack8, val: u64, cond: bool8) -> Stack8
     requires st.len <= 8u64
     ensures result.len <= 8u64
 {

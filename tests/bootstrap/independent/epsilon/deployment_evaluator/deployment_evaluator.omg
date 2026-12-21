@@ -196,7 +196,7 @@ public machine deployment_input_gamma(
         let h_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@helper_buf.run);
         let h_length: u64 = |bytes_mod|::min_u64(helper_buf.length, h_raw.length);
         let base_helper: @[u8] = @h_raw[0..h_length];
-        let in_prog: bool = match |bytes_mod|::bytes_find_from(program, base_helper, 0u64) {
+        let in_prog: bool8 = match |bytes_mod|::bytes_find_from(program, base_helper, 0u64) {
             |bytes_mod|::FindOutcome::Found { .. } -> true,
             |bytes_mod|::FindOutcome::Missing -> false
         };
@@ -347,7 +347,7 @@ public machine run_deployment_evaluator(
     repo_root: @[u8],
     stages_dir: @[u8],
     output_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -361,14 +361,14 @@ public machine run_deployment_evaluator_with_controls(
     stages_dir: @[u8],
     output_dir: @[u8],
     controls_paths_nul: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     let host_kind: u8 = blocks? |process_mod|::detect_host_kind();
-    let created_ok: bool = match |byte_obs|::no_nul(output_dir) {
+    let created_ok: bool8 = match |byte_obs|::no_nul(output_dir) {
         false -> false,
         true ->
             match blocks? |fs|::Filesystem::create_dir_all(output_dir as + |paths|::Path) {
@@ -387,7 +387,7 @@ public machine run_deployment_evaluator_with_controls(
         output_dir: @[u8],
         controls_paths_nul: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -406,7 +406,7 @@ public machine run_deployment_evaluator_with_controls(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as closure_buf } -> {
-                                let ok: bool = blocks? build_eval_variants(
+                                let ok: bool8 = blocks? build_eval_variants(
                                     repo_root,
                                     stages_dir,
                                     output_dir,
@@ -431,7 +431,7 @@ public machine run_deployment_evaluator_with_controls(
         input_limit: u64,
         controls_paths_nul: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -499,7 +499,7 @@ public machine run_deployment_evaluator_with_controls(
         input_limit: u64,
         controls_paths_nul: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -528,7 +528,7 @@ public machine run_deployment_evaluator_with_controls(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as eval_buf } -> {
-                                let ok: bool = blocks? compile_and_report(
+                                let ok: bool8 = blocks? compile_and_report(
                                     repo_root,
                                     stages_dir,
                                     output_dir,
@@ -556,7 +556,7 @@ public machine run_deployment_evaluator_with_controls(
         input_limit: u64,
         controls_paths_nul: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -577,7 +577,7 @@ public machine run_deployment_evaluator_with_controls(
                         let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sup_buf.run);
                         let s_length: u64 = |bytes_mod|::min_u64(sup_buf.length, s_raw.length);
                         let support: @[u8] = @s_raw[0..s_length];
-                        let ok: bool = match blocks? write_artifact(output_dir, "support.bin", support) {
+                        let ok: bool8 = match blocks? write_artifact(output_dir, "support.bin", support) {
                             false -> false,
                             true ->
                                 blocks? compile_stock_and_deployed(
@@ -609,7 +609,7 @@ public machine run_deployment_evaluator_with_controls(
         input_limit: u64,
         controls_paths_nul: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -627,7 +627,7 @@ public machine run_deployment_evaluator_with_controls(
                         let d_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@delta_path.run);
                         let d_length: u64 = |bytes_mod|::min_u64(delta_path.length, d_raw.length);
                         let delta_exe: @[u8] = @d_raw[0..d_length];
-                        let ok: bool = blocks? compile_with_delta_path(
+                        let ok: bool8 = blocks? compile_with_delta_path(
                             repo_root,
                             stages_dir,
                             delta_exe,
@@ -657,7 +657,7 @@ public machine run_deployment_evaluator_with_controls(
         input_limit: u64,
         controls_paths_nul: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -675,7 +675,7 @@ public machine run_deployment_evaluator_with_controls(
                         let g_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@gamma_path.run);
                         let g_length: u64 = |bytes_mod|::min_u64(gamma_path.length, g_raw.length);
                         let gamma_exe: @[u8] = @g_raw[0..g_length];
-                        let ok: bool = blocks? build_both_evaluators(
+                        let ok: bool8 = blocks? build_both_evaluators(
                             repo_root,
                             delta_exe,
                             gamma_exe,
@@ -705,7 +705,7 @@ public machine run_deployment_evaluator_with_controls(
         input_limit: u64,
         controls_paths_nul: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -729,7 +729,7 @@ public machine run_deployment_evaluator_with_controls(
                             @req_raw[0..req_length],
                             0u64
                         );
-                        let written: bool = blocks? handle_delta_eval_result(
+                        let written: bool8 = blocks? handle_delta_eval_result(
                             repo_root,
                             delta_exe,
                             gamma_exe,
@@ -761,7 +761,7 @@ public machine run_deployment_evaluator_with_controls(
         input_limit: u64,
         controls_paths_nul: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -783,7 +783,7 @@ public machine run_deployment_evaluator_with_controls(
                 |bytes_mod|::buffer_close(move err_buf);
                 let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@orig_buf.run);
                 let o_length: u64 = |bytes_mod|::min_u64(orig_buf.length, o_raw.length);
-                let wrote_all: bool = blocks? write_eval_artifacts(
+                let wrote_all: bool8 = blocks? write_eval_artifacts(
                     repo_root,
                     delta_exe,
                     gamma_exe,
@@ -814,7 +814,7 @@ public machine run_deployment_evaluator_with_controls(
         input_limit: u64,
         controls_paths_nul: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -832,7 +832,7 @@ public machine run_deployment_evaluator_with_controls(
                         let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sel_buf.run);
                         let s_length: u64 = |bytes_mod|::min_u64(sel_buf.length, s_raw.length);
                         let selected: @[u8] = @s_raw[0..s_length];
-                        let ok: bool = blocks? emit_eval_bins_and_report(
+                        let ok: bool8 = blocks? emit_eval_bins_and_report(
                             repo_root,
                             delta_exe,
                             gamma_exe,
@@ -866,7 +866,7 @@ public machine run_deployment_evaluator_with_controls(
         input_limit: u64,
         controls_paths_nul: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -915,7 +915,7 @@ public machine run_deployment_evaluator_with_controls(
         selected_gamma: @[u8],
         input_limit: u64,
         controls_paths_nul: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -944,7 +944,7 @@ public machine run_deployment_evaluator_with_controls(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as wide_path } -> {
-                                        let ok: bool = blocks? run_controls_with_paths(
+                                        let ok: bool8 = blocks? run_controls_with_paths(
                                             repo_root,
                                             delta_exe,
                                             gamma_exe,
@@ -984,7 +984,7 @@ public machine run_deployment_evaluator_with_controls(
         controls_paths_nul: @[u8],
         stock_path: @|bytes_mod|::ByteBuffer,
         wide_path: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -994,7 +994,7 @@ public machine run_deployment_evaluator_with_controls(
         let sp_len: u64 = |bytes_mod|::min_u64(stock_path.length, sp_raw.length);
         let wp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@wide_path.run);
         let wp_len: u64 = |bytes_mod|::min_u64(wide_path.length, wp_raw.length);
-        let has_controls: bool = controls_paths_nul.length > 0u64;
+        let has_controls: bool8 = controls_paths_nul.length > 0u64;
         match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as ctrl_init } ->
@@ -1013,7 +1013,7 @@ public machine run_deployment_evaluator_with_controls(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as ctrl_json_buf } -> {
-                        let ok: bool = blocks? write_report_json(
+                        let ok: bool8 = blocks? write_report_json(
                             delta_exe,
                             gamma_exe,
                             output_dir,
@@ -1032,7 +1032,7 @@ public machine run_deployment_evaluator_with_controls(
     }
 
     machine maybe_run_controls(
-        has_controls: bool,
+        has_controls: bool8,
         repo_root: @[u8],
         closure: @[u8],
         input_limit: u64,
@@ -1056,7 +1056,7 @@ public machine run_deployment_evaluator_with_controls(
         output_dir: @[u8],
         name: @[u8],
         contents: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1073,7 +1073,7 @@ public machine run_deployment_evaluator_with_controls(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
                         let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready.run);
                         let length: u64 = |bytes_mod|::min_u64(ready.length, raw.length);
-                        let wrote: bool = blocks? |bytes_mod|::write_file_exact(@raw[0..length], contents);
+                        let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@raw[0..length], contents);
                         |bytes_mod|::buffer_close(move ready);
                         wrote
                     }
@@ -1087,7 +1087,7 @@ public machine run_deployment_evaluator_with_controls(
         output_dir: @[u8],
         name: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1109,7 +1109,7 @@ public machine run_deployment_evaluator_with_controls(
                     stderr as err_buf
                 } = move res;
                 |bytes_mod|::buffer_close(move err_buf);
-                let ok: bool = blocks? write_compiled_gamma_binary(@bin_buf, output_dir, name, host_kind);
+                let ok: bool8 = blocks? write_compiled_gamma_binary(@bin_buf, output_dir, name, host_kind);
                 |bytes_mod|::buffer_close(move bin_buf);
                 ok
             }
@@ -1121,7 +1121,7 @@ public machine run_deployment_evaluator_with_controls(
         output_dir: @[u8],
         name: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1140,7 +1140,7 @@ public machine run_deployment_evaluator_with_controls(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as out_path } -> {
                         let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@out_path.run);
                         let o_length: u64 = |bytes_mod|::min_u64(out_path.length, o_raw.length);
-                        let wrote: bool = blocks? |process_mod|::make_executable_file(@o_raw[0..o_length], @b_raw[0..b_length], host_kind);
+                        let wrote: bool8 = blocks? |process_mod|::make_executable_file(@o_raw[0..o_length], @b_raw[0..b_length], host_kind);
                         |bytes_mod|::buffer_close(move out_path);
                         wrote
                     }
@@ -1152,7 +1152,7 @@ public machine run_deployment_evaluator_with_controls(
         buffer: |bytes_mod|::ByteBuffer,
         file_path: @[u8],
         key: @[u8],
-        trailing_comma: bool
+        trailing_comma: bool8
     ) -> |bytes_mod|::BufferGrowOutcome
         blocks?
         terminates?
@@ -1189,7 +1189,7 @@ public machine run_deployment_evaluator_with_controls(
         directory: @[u8],
         file_name: @[u8],
         key: @[u8],
-        trailing_comma: bool
+        trailing_comma: bool8
     ) -> |bytes_mod|::BufferGrowOutcome
         blocks?
         terminates?
@@ -1237,10 +1237,10 @@ public machine run_deployment_evaluator_with_controls(
 
     machine finish_report_tail(
         output_dir: @[u8],
-        has_controls: bool,
+        has_controls: bool8,
         ctrl_json_buf: @|bytes_mod|::ByteBuffer,
         buffer: |bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1266,7 +1266,7 @@ public machine run_deployment_evaluator_with_controls(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as j_ready } -> {
                                 let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@j_ready.run);
                                 let length: u64 = |bytes_mod|::min_u64(j_ready.length, raw.length);
-                                let wrote: bool = blocks? write_artifact(output_dir, "result.json", @raw[0..length]);
+                                let wrote: bool8 = blocks? write_artifact(output_dir, "result.json", @raw[0..length]);
                                 |bytes_mod|::buffer_close(move j_ready);
                                 wrote
                             }
@@ -1275,7 +1275,7 @@ public machine run_deployment_evaluator_with_controls(
         }
 
         machine build_final_report_json(
-            has_controls: bool,
+            has_controls: bool8,
             ctrl_json_buf: @|bytes_mod|::ByteBuffer,
             step8: |bytes_mod|::ByteBuffer
         ) -> |bytes_mod|::BufferGrowOutcome
@@ -1308,9 +1308,9 @@ public machine run_deployment_evaluator_with_controls(
         request_bytes: @[u8],
         original_gamma: @[u8],
         selected_gamma: @[u8],
-        has_controls: bool,
+        has_controls: bool8,
         ctrl_json_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation

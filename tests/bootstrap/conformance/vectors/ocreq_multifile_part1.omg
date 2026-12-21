@@ -19,8 +19,8 @@ machine push_4_snapshot_app_with_owner(
     body_2: @[u8],
     name_3: @[u8],
     body_3: @[u8],
-    anonymous: bool,
-    has_expected: bool,
+    anonymous: bool8,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -101,7 +101,7 @@ machine push_4_snapshot_app(
     body_2: @[u8],
     name_3: @[u8],
     body_3: @[u8],
-    has_expected: bool,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -119,8 +119,8 @@ machine push_3_snapshot_app_with_owner(
     body_1: @[u8],
     name_2: @[u8],
     body_2: @[u8],
-    anonymous: bool,
-    has_expected: bool,
+    anonymous: bool8,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -192,7 +192,7 @@ machine push_3_snapshot_app(
     body_1: @[u8],
     name_2: @[u8],
     body_2: @[u8],
-    has_expected: bool,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -337,7 +337,7 @@ machine emit_group_0_limit_case(
     label: @[u8],
     declarations: @[u8],
     extra: @[u8],
-    has_expected: bool,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -621,8 +621,8 @@ public machine append_ocreq_multifile_group_1(
         bind_b: @[u8],
         bind_c: @[u8],
         suffix: @[u8],
-        anonymous: bool,
-        has_expected: bool,
+        anonymous: bool8,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -981,7 +981,7 @@ public machine append_ocreq_multifile_group_2(
         sel_b: @[u8],
         run_src: @[u8],
         defs_src: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -1221,7 +1221,7 @@ public machine append_ocreq_multifile_group_4(
         iface: @[u8],
         body_to_pad: @[u8],
         run_src: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -1252,7 +1252,7 @@ public machine append_ocreq_multifile_group_4(
         iface: @[u8],
         body: @[u8],
         run_src: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -1501,7 +1501,7 @@ public machine append_ocreq_multifile_group_5(
         iface: @[u8],
         body_to_pad: @[u8],
         run_src: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -1532,7 +1532,7 @@ public machine append_ocreq_multifile_group_5(
         iface: @[u8],
         impl_src: @[u8],
         run_src: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -1941,7 +1941,7 @@ public machine append_ocreq_multifile_group_6(
         list: |case_table|::OcreqCaseList,
         label: @[u8],
         next_stage: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -2020,7 +2020,7 @@ public machine append_ocreq_multifile_group_6(
         body_0: @[u8],
         name_1: @[u8],
         body_1: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -2521,7 +2521,7 @@ public machine append_ocreq_multifile_group_6(
         list: |case_table|::OcreqCaseList,
         label: @[u8],
         body: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -2731,7 +2731,7 @@ public machine append_ocreq_multifile_group_7(
         sup_member: @[u8],
         alias: @[u8],
         scope: u32,
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         requires sup_ws.length == 32u64
@@ -2795,7 +2795,7 @@ public machine append_ocreq_multifile_group_7(
             alias: @[u8],
             scope: u32,
             sup_member: @[u8],
-            has_expected: bool,
+            has_expected: bool8,
             expected_exit: u64,
             app_lineage: @[u8],
             sup_lineage: @[u8]
@@ -2861,7 +2861,7 @@ public machine append_ocreq_multifile_group_7(
             alias: @[u8],
             scope: u32,
             sup_member: @[u8],
-            has_expected: bool,
+            has_expected: bool8,
             expected_exit: u64,
             app_lineage: @[u8],
             sup_lineage: @[u8],
@@ -2949,7 +2949,7 @@ public machine append_ocreq_multifile_group_7(
         label: @[u8],
         body: @[u8],
         sup_ws: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         requires sup_ws.length == 32u64
@@ -3010,7 +3010,7 @@ public machine append_ocreq_multifile_group_7(
             app_head_in: @[u8],
             body_in: @[u8],
             run_src_in: @[u8],
-            has_expected_in: bool,
+            has_expected_in: bool8,
             expected_exit_in: u64,
             app_lineage: @[u8],
             sup_lineage: @[u8]
@@ -3048,7 +3048,7 @@ public machine append_ocreq_multifile_group_7(
                 list: |case_table|::OcreqCaseList,
                 label_arg: @[u8],
                 run_src_arg: @[u8],
-                has_expected_arg: bool,
+                has_expected_arg: bool8,
                 expected_exit_arg: u64,
                 app_lineage_arg: @[u8],
                 sup_lineage_arg: @[u8],

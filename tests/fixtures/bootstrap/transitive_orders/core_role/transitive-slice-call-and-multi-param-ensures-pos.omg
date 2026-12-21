@@ -1,4 +1,4 @@
-data Bucket [copy] { ok: bool; count: u64; }
+data Bucket [copy] { ok: bool8; count: u64; }
 machine collect(buf: @[u64]) -> u64 ensures result <= buf.length { buf.length }
 machine collect_cond(buf: @[u64]) -> Bucket
     ensures !result.ok || result.count <= buf.length

@@ -77,7 +77,7 @@ public machine encoder_case_name(
 }
 
 public data EquationCheck [copy] {
-    ok: bool;
+    ok: bool8;
     last_left: u32;
     last_right: u32;
 }
@@ -106,7 +106,7 @@ machine mk_state(
     catalog: @|encoding|::TheoryCatalog,
     arena_buffer: @mutable [u8],
     layout: @mutable |stepper|::StepperLayout,
-    comment: bool,
+    comment: bool8,
     pending: u32,
     expect: u32,
     count: u64,
@@ -3213,7 +3213,7 @@ public machine build_encoder_case(
             true -> {
                 mutable unused_coord: u64 = 0;
                 let empty_words: [u32; 0] = [];
-                let ok_emit: bool = |stepper|::stepper_encode_mutated(
+                let ok_emit: bool8 = |stepper|::stepper_encode_mutated(
                     arena_buffer,
                     layout,
                     definitions,
@@ -3243,7 +3243,7 @@ public machine build_encoder_case(
                 let mut_forward_premise: [u32; 5] = [3u32, 22u32, 5u32, 9u32, 99u32];
                 let mut_swapped_transitivity: [u32; 5] = [3u32, 22u32, 5u32, 10u32, 9u32];
                 let mut_cong_forward_premise: [u32; 6] = [4u32, 17u32, 22u32, 2u32, 7u32, 40u32];
-                let ok_mut: bool = match mut_idx {
+                let ok_mut: bool8 = match mut_idx {
                     0 ->
                         |stepper|::stepper_encode_mutated(
                             arena_buffer,

@@ -1,1 +1,1 @@
-machine main() -> u8 { let x: bool = true; x }
+machine main() -> u8 { let x: bool8 = true; x }

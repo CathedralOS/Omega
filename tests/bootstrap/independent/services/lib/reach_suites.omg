@@ -84,14 +84,14 @@ public machine suite_service_reach_case(
         crashes? Abort {
         let exit_import: @[u8] = "use {omega}/language/core/process/process_exit.omg;\n";
         let never_import: @[u8] = "use {omega}/language/core/types/never.omg;\n";
-        let empty_arm: @[u8] = "data Cell [copy] {n:u8;} machine choose(c:@mutable Cell,skip:bool){transition skip {true->{},_->put(c)} machine put(c:@mutable Cell){c.n=42;}} machine main()->u8 {mutable early:Cell;early.n=7;mutable late:Cell;choose(@mutable early,true);choose(@mutable late,false);transition early.n==7 {true->late.n,_->1}}";
+        let empty_arm: @[u8] = "data Cell [copy] {n:u8;} machine choose(c:@mutable Cell,skip:bool8){transition skip {true->{},_->put(c)} machine put(c:@mutable Cell){c.n=42;}} machine main()->u8 {mutable early:Cell;early.n=7;mutable late:Cell;choose(@mutable early,true);choose(@mutable late,false);transition early.n==7 {true->late.n,_->1}}";
         match sub_index {
             0u64 -> encode_standalone_v1("empty-arm-choice", empty_arm, false, 42i32, 0u32, ""),
             1u64 -> encode_standalone_v1("empty-arm-entry", "machine main(){transition {_-> { /* explicit Unit */ }}}", false, 0i32, 0u32, ""),
             2u64 ->
                 encode_standalone_v1(
                     "empty-arm-value",
-                    "machine f(flag:bool)->u8 {transition flag {true->42,_-> {}}} machine main()->u8{42}",
+                    "machine f(flag:bool8)->u8 {transition flag {true->42,_-> {}}} machine main()->u8{42}",
                     false,
                     42i32,
                     1u32,
@@ -118,7 +118,7 @@ public machine suite_service_reach_case(
             11u64 ->
                 encode_terminal_with_core(
                     "uninhabited-untaken",
-                    "use {omega}/language/core/types/never.omg;\nmachine stop()->|never|::Never crashes? Trap {crash Trap;}\nmachine relay()->|never|::Never crashes? Trap {stop();}\nmachine choose(stop_now:bool)->u8 crashes? Trap {transition stop_now {true -> stopped(), _ -> ordinary()} machine stopped()->u8 crashes? Trap {relay();} machine ordinary()->u8{42}}\nmachine main()->u8 crashes? Trap {choose(false)}",
+                    "use {omega}/language/core/types/never.omg;\nmachine stop()->|never|::Never crashes? Trap {crash Trap;}\nmachine relay()->|never|::Never crashes? Trap {stop();}\nmachine choose(stop_now:bool8)->u8 crashes? Trap {transition stop_now {true -> stopped(), _ -> ordinary()} machine stopped()->u8 crashes? Trap {relay();} machine ordinary()->u8{42}}\nmachine main()->u8 crashes? Trap {choose(false)}",
                     process_exit_bytes,
                     never_bytes,
                     false,
@@ -129,7 +129,7 @@ public machine suite_service_reach_case(
             12u64 ->
                 encode_terminal_with_core(
                     "uninhabited-taken",
-                    "use {omega}/language/core/types/never.omg;\nmachine stop()->|never|::Never crashes? Trap {crash Trap;}\nmachine relay()->|never|::Never crashes? Trap {stop();}\nmachine choose(stop_now:bool)->u8 crashes? Trap {transition stop_now {true -> stopped(), _ -> ordinary()} machine stopped()->u8 crashes? Trap {relay();} machine ordinary()->u8{42}}\nmachine main()->u8 crashes? Trap {choose(true)}",
+                    "use {omega}/language/core/types/never.omg;\nmachine stop()->|never|::Never crashes? Trap {crash Trap;}\nmachine relay()->|never|::Never crashes? Trap {stop();}\nmachine choose(stop_now:bool8)->u8 crashes? Trap {transition stop_now {true -> stopped(), _ -> ordinary()} machine stopped()->u8 crashes? Trap {relay();} machine ordinary()->u8{42}}\nmachine main()->u8 crashes? Trap {choose(true)}",
                     process_exit_bytes,
                     never_bytes,
                     true,
@@ -161,7 +161,7 @@ public machine suite_service_reach_case(
                 ),
             15u64 -> encode_atomic_borrow("atomic-borrow-installed", "@AtomicU64", true, wait_wake_contract_bytes, wait_wake_core_bytes),
             16u64 -> encode_atomic_borrow("atomic-borrow-parameterized", "@Atomic<u64>", true, wait_wake_contract_bytes, wait_wake_core_bytes),
-            17u64 -> encode_atomic_borrow("atomic-borrow-bool", "@AtomicBool", true, wait_wake_contract_bytes, wait_wake_core_bytes),
+            17u64 -> encode_atomic_borrow("atomic-borrow-bool8", "@AtomicBool", true, wait_wake_contract_bytes, wait_wake_core_bytes),
             18u64 -> encode_atomic_borrow("atomic-borrow-signed-wide", "@Atomic<i128>", false, wait_wake_contract_bytes, wait_wake_core_bytes),
             _ -> encode_atomic_borrow("atomic-borrow-by-value", "AtomicU64", false, wait_wake_contract_bytes, wait_wake_core_bytes)
         }
@@ -170,7 +170,7 @@ public machine suite_service_reach_case(
     machine encode_standalone_v1(
         name: @[u8],
         app_source: @[u8],
-        is_trap: bool,
+        is_trap: bool8,
         exit_code: i32,
         refusal_code: u32,
         refusal_token: @[u8]
@@ -209,10 +209,10 @@ public machine suite_service_reach_case(
         app_source: @[u8],
         service_bytes: @[u8],
         never_bytes: @[u8],
-        is_trap: bool,
+        is_trap: bool8,
         refusal_code: u32,
         refusal_token: @[u8],
-        token_in_service: bool
+        token_in_service: bool8
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -269,7 +269,7 @@ public machine suite_service_reach_case(
     machine encode_atomic_borrow(
         name: @[u8],
         reference: @[u8],
-        accepted: bool,
+        accepted: bool8,
         wait_wake_contract_bytes: @[u8],
         wait_wake_core_bytes: @[u8]
     ) -> |suites|::DeploymentCase
@@ -293,7 +293,7 @@ public machine suite_service_reach_case(
         machine encode_atomic_from_unit0(
             name: @[u8],
             unit0_ref: @|buffer_lib|::ByteBuffer,
-            accepted: bool,
+            accepted: bool8,
             wait_wake_core_bytes: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
@@ -764,7 +764,7 @@ public machine suite_service_reach_case(
         service_bytes: @[u8],
         never_bytes: @[u8],
         primitive_bytes: @[u8],
-        is_refusal: bool,
+        is_refusal: bool8,
         refusal_code: u32,
         refusal_token: @[u8]
     ) -> |suites|::DeploymentCase
@@ -792,7 +792,7 @@ public machine suite_service_reach_case(
             service_bytes: @[u8],
             never_bytes: @[u8],
             primitive_bytes: @[u8],
-            is_refusal: bool,
+            is_refusal: bool8,
             refusal_code: u32,
             refusal_token: @[u8]
         ) -> |suites|::DeploymentCase
@@ -900,7 +900,7 @@ public machine suite_service_reach_case(
         never_bytes: @[u8],
         primitive_bytes: @[u8],
         core_default_build_bytes: @[u8],
-        is_service_refusal: bool,
+        is_service_refusal: bool8,
         service_marker: @[u8],
         exit_code: i32
     ) -> |suites|::DeploymentCase
@@ -938,7 +938,7 @@ public machine suite_service_reach_case(
         never_bytes: @[u8],
         primitive_bytes: @[u8],
         core_default_build_bytes: @[u8],
-        is_service_refusal: bool,
+        is_service_refusal: bool8,
         service_marker: @[u8],
         exit_code: i32
     ) -> |suites|::DeploymentCase
@@ -993,7 +993,7 @@ public machine suite_service_reach_case(
         never_bytes: @[u8],
         primitive_bytes: @[u8],
         core_default_build_bytes: @[u8],
-        is_service_refusal: bool,
+        is_service_refusal: bool8,
         service_marker: @[u8],
         exit_code: i32
     ) -> |suites|::DeploymentCase
@@ -1048,7 +1048,7 @@ public machine suite_service_reach_case(
         provider_bytes: @[u8],
         service_bytes: @[u8],
         core_default_build_bytes: @[u8],
-        is_service_refusal: bool,
+        is_service_refusal: bool8,
         service_marker: @[u8],
         exit_code: i32
     ) -> |suites|::DeploymentCase
@@ -1098,7 +1098,7 @@ public machine suite_service_reach_case(
         product_successor_omg: @[u8],
         service_bytes: @[u8],
         core_default_build_bytes: @[u8],
-        is_service_refusal: bool,
+        is_service_refusal: bool8,
         service_marker: @[u8],
         exit_code: i32
     ) -> |suites|::DeploymentCase
@@ -1153,7 +1153,7 @@ public machine suite_service_reach_case(
         name: @[u8],
         encoder: |wire_v2|::DeploymentEncoder,
         service_bytes: @[u8],
-        is_service_refusal: bool,
+        is_service_refusal: bool8,
         service_marker: @[u8],
         exit_code: i32
     ) -> |suites|::DeploymentCase
@@ -1212,7 +1212,7 @@ public machine suite_service_reach_case(
     machine encode_build_native_scope(
         name: @[u8],
         native_call: @[u8],
-        accepted: bool,
+        accepted: bool8,
         external_binding_decls_bytes: @[u8],
         provider_bytes: @[u8],
         service_bytes: @[u8],
@@ -1242,7 +1242,7 @@ public machine suite_service_reach_case(
     machine call_native_scope_encode(
         name: @[u8],
         build_ref: @|buffer_lib|::ByteBuffer,
-        accepted: bool,
+        accepted: bool8,
         external_binding_decls_bytes: @[u8],
         provider_bytes: @[u8],
         service_bytes: @[u8],
@@ -1286,7 +1286,7 @@ public machine suite_service_reach_case(
             name: @[u8],
             build_slice: @[u8],
             entry_buffer: @|buffer_lib|::ByteBuffer,
-            accepted: bool,
+            accepted: bool8,
             external_binding_decls_bytes: @[u8],
             service_bytes: @[u8],
             never_bytes: @[u8],

@@ -10152,7 +10152,7 @@ machine OmegaScalarCompiler::sum_eq_expr_matches(
 }
 
 // Decode a conditional exit guard disjunct on a record result field:
-// - `!result.<bool_field>`, `result.<bool_field>`, `result.<bool_field> ==/!= <bool>`
+// - `!result.<bool_field>`, `result.<bool_field>`, `result.<bool_field> ==/!= <bool8>`
 //   -> Match(field, 0, want) where want in {0, 1}
 // - `result.<unsigned_field> ==/!= <const>` (or `<const> ==/!= result.<unsigned_field>`)
 //   -> Match(field, is_ne, val) where is_ne == 0 for `==`, 1 for `!=`, val >= 0.
@@ -10366,7 +10366,7 @@ machine OmegaScalarCompiler::prove_expr_not_equal_const(
 // Check whether the active guard or enclosing statement match discharges the
 // guard disjunct of conditional result-field bound `b` on immutable local `lroot`.
 // Shared conditional guard discharge for both result-field postconditions and
-// ConditionalOrder entry bounds. For bool (`kind == 1`), `val` is the guard's
+// ConditionalOrder entry bounds. For bool8 (`kind == 1`), `val` is the guard's
 // bypass truth (`0` for `!flag`, `1` for `flag`) so discharging proves `1 - val`.
 // For unsigned scalars (`val >= 0`), `is_ne == 0` (`p == val`) discharges via
 // `p != val` and `is_ne == 1` (`p != val`) discharges via `p == val`.
@@ -10484,7 +10484,7 @@ machine OmegaScalarCompiler::result_cond_guard_discharged(
         b.outer_field % 2, b.guard_value, guard, truth);
 }
 
-// Prove that a checked scalar or bool expression evaluates to exact constant `(low, high)`.
+// Prove that a checked scalar or bool8 expression evaluates to exact constant `(low, high)`.
 machine OmegaScalarCompiler::prove_expr_exact_const(
     @mutable self, source: @[u8], state_index: i32, before: i32, value: i32,
     low: i32, high: i32, depth: i32
@@ -14704,7 +14704,7 @@ machine OmegaScalarCompiler::is_negated_result_expr(@mutable self, source: @[u8]
 }
 
 // Record tag-17 (`is_slice_len == 17`) parameter field constant bounds implied
-// when a bool-returning machine returns `true` (`ensures !result || P`).
+// when a bool8-returning machine returns `true` (`ensures !result || P`).
 machine OmegaScalarCompiler::record_bool_impl_param_bounds(
     @mutable self, source: @[u8], state_index: i32, expr: i32
 ) {

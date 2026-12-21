@@ -31,7 +31,7 @@ public data PosixRusage {
 }
 
 public data ChildRusage [copy] {
-    supported: bool;
+    supported: bool8;
     user_microseconds: u64;
     system_microseconds: u64;
     max_rss_kib: u64;

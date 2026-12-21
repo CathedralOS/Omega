@@ -1,5 +1,5 @@
 const MAX_HALF: u64 = 4611686018427387903u64;
-machine count_lits(flags: @[bool], idx: u64, acc: u64) -> u64
+machine count_lits(flags: @[bool8], idx: u64, acc: u64) -> u64
     requires flags.length <= MAX_HALF
     requires idx <= flags.length
     requires acc <= idx
@@ -14,7 +14,7 @@ machine count_lits(flags: @[bool], idx: u64, acc: u64) -> u64
         }
     }
 }
-machine check_layout(def_count: u64, flags: @[bool], total: u64) -> bool {
+machine check_layout(def_count: u64, flags: @[bool8], total: u64) -> bool8 {
     transition def_count != flags.length || def_count > MAX_HALF {
         true -> false,
         false -> {
@@ -35,7 +35,7 @@ machine write8(buf: @mutable [u8], off: u64, lo: u8, hi: u8)
     write4(buf, off, lo);
     write4(buf, off + 4u64, hi);
 }
-data Env [copy] { complete: bool; s0: u64; s1: u64; i0: u64; i1: u64; }
+data Env [copy] { complete: bool8; s0: u64; s1: u64; i0: u64; i1: u64; }
 machine env_reject() -> Env
     ensures !result.complete
 {
@@ -61,7 +61,7 @@ machine frame_mini(bytes: @[u8], slen: u64, ilen: u64) -> Env
         }
     }
 }
-data Cur [copy] { ok: bool; cursor: u64; end: u64; }
+data Cur [copy] { ok: bool8; cursor: u64; end: u64; }
 machine cur_fail(st: Cur) -> Cur
     ensures !result.ok
 {
@@ -80,8 +80,8 @@ machine advance4(st: Cur) -> Cur
     }
 }
 machine main() -> u8 {
-    let flags: [bool; 3] = [true, false, true];
-    let lay: bool = check_layout(3u64, @flags[..], 5u64);
+    let flags: [bool8; 3] = [true, false, true];
+    let lay: bool8 = check_layout(3u64, @flags[..], 5u64);
     mutable buf: [u8; 10];
     write8(@mutable buf[..], 1u64, 7u8, 9u8);
     let env: Env = frame_mini(@buf[..], 2u64, 3u64);

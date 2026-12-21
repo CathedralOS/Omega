@@ -10,7 +10,7 @@ public const GAMMA_CASE_COUNT: u64 = 37u64;
 public const INVALID_GAMMA_COUNT: u64 = 32u64;
 
 public data GammaCaseParts [copy] {
-    ok: bool;
+    ok: bool8;
     name: @[u8];
     source: @[u8];
     stdin_bytes: @[u8];

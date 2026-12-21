@@ -10,7 +10,7 @@ machine pick_second(
     arg_len: u32
 ) -> u32 {
     let pos: u64 = pos_u32 as u64;
-    let ok1: bool = match arg_len == 1u32 {
+    let ok1: bool8 = match arg_len == 1u32 {
         true -> true,
         _ ->
             pos + 1u64 < arg_pool.length

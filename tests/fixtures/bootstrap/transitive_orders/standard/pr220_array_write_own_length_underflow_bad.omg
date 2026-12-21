@@ -2,7 +2,7 @@ data Tbl {
     rows: [u64; 4];
     pending: u64;
 }
-machine bad_underflow(table: @mutable Tbl, val: u64) -> bool {
+machine bad_underflow(table: @mutable Tbl, val: u64) -> bool8 {
     let pending: u64 = table.pending;
     table.rows[table.rows.length - pending - 1u64] = val;
     true

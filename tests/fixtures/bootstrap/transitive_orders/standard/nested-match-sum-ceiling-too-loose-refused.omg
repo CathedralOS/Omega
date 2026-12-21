@@ -1,5 +1,5 @@
 machine callee(a: u64, b: u64) -> u64 requires a <= 945u64 && b <= 945u64 - a { a + b }
-machine bad(a: u64, b: u64, flag: bool) -> u64 {
+machine bad(a: u64, b: u64, flag: bool8) -> u64 {
     match a <= 946u64 && b <= 946u64 - a {
         true -> match flag && a <= 945u64 { true -> callee(a, b), _ -> 0u64 },
         _ -> 0u64

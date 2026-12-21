@@ -200,7 +200,7 @@ public machine list_get<'list>(
 public machine list_contains(
     list: @DynamicStringList,
     needle: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     step(list, needle, 0u64, list.count)
 
@@ -209,7 +209,7 @@ public machine list_contains(
         needle: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= list.count && index == list.count - remaining
         reaches none
         terminates by remaining {
@@ -375,7 +375,7 @@ public data SpawnArgArena [copy] {
 public machine spawn_arena_from_list(
     list: @DynamicStringList,
     out_arena: @mutable SpawnArgArena
-) -> bool
+) -> bool8
     reaches none {
     out_arena.bytes_used = 0u64;
     out_arena.count = 0u64;
@@ -394,7 +394,7 @@ public machine spawn_arena_from_list(
         out_arena: @mutable SpawnArgArena,
         index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires index <= limit && limit <= 127u64
         reaches none
         terminates by limit - index {

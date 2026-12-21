@@ -13,7 +13,7 @@ machine shift_left(buf: @mutable [Entry], pos: u64, new_count: u64)
     buf[pos] = buf[new_count];
 }
 
-machine insert_entry(state: @mutable State, buf: @mutable [Entry], entry: Entry) -> bool
+machine insert_entry(state: @mutable State, buf: @mutable [Entry], entry: Entry) -> bool8
     requires state.count <= buf.length
     ensures state.count <= buf.length
 {
@@ -49,12 +49,12 @@ machine main() -> u8 {
     mutable state: State = State { first_id: 0u64, count: 0u64 };
     mutable buf: [Entry; 2];
     let item: Entry = Entry { id: 7u64, tag: 1u8, payload: 9u64 };
-    let ok1: bool = insert_entry(@mutable state, @mutable buf[..], item);
-    let ok2: bool = match state.count <= 2u64 {
+    let ok1: bool8 = insert_entry(@mutable state, @mutable buf[..], item);
+    let ok2: bool8 = match state.count <= 2u64 {
         true -> insert_entry(@mutable state, @mutable buf[..], item),
         _ -> false
     };
-    let ok3: bool = match state.count <= 2u64 {
+    let ok3: bool8 = match state.count <= 2u64 {
         true -> insert_entry(@mutable state, @mutable buf[..], item),
         _ -> true
     };

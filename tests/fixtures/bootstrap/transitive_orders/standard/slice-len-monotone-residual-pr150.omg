@@ -3,13 +3,13 @@ data FieldSpan [copy] {
     length: u64;
 }
 
-machine cmp_loop(src: @[u8], base: u64, tgt: @[u8]) -> bool
+machine cmp_loop(src: @[u8], base: u64, tgt: @[u8]) -> bool8
     requires base <= src.length && tgt.length <= src.length - base
 {
     true
 }
 
-machine check_span(backing: @[u8], span: FieldSpan, expected: @[u8]) -> bool {
+machine check_span(backing: @[u8], span: FieldSpan, expected: @[u8]) -> bool8 {
     match span.offset <= backing.length && span.length <= backing.length - span.offset && span.length == expected.length {
         true -> cmp_loop(backing, span.offset, expected),
         _ -> false

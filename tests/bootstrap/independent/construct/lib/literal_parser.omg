@@ -28,7 +28,7 @@ data StringStepResult {
 }
 
 data IntReadResult [copy] {
-    ok: bool;
+    ok: bool8;
     cursor: u64;
     value: u64;
 }
@@ -110,21 +110,21 @@ public machine parse_construct_graph_source(
 
     machine is_space(
         byte_value: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         byte_value == 32u8 || byte_value == 9u8 || byte_value == 13u8
     }
 
     machine is_space_or_newline(
         byte_value: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         is_space(byte_value) || byte_value == 10u8
     }
 
     machine is_ident_char(
         byte_value: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         (byte_value >= 97u8 && byte_value <= 122u8) || (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 48u8 && byte_value <= 57u8)
             || byte_value == 95u8
@@ -195,7 +195,7 @@ public machine parse_construct_graph_source(
         source: @[u8],
         cursor: u64,
         quote_byte: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         let source_length: u64 = source.length;
         transition source_length >= 3u64 && cursor <= source_length - 3u64 {
@@ -213,7 +213,7 @@ public machine parse_construct_graph_source(
         source: @[u8],
         cursor: u64,
         quote_byte: u8,
-        triple: bool
+        triple: bool8
     ) -> u64
         requires cursor <= source.length
         ensures result <= source.length || result == 0xFFFFFFFFFFFFFFFFu64
@@ -302,7 +302,7 @@ public machine parse_construct_graph_source(
                     false ->
                         match current_byte == 34u8 || current_byte == 39u8 {
                             true -> {
-                                let triple: bool = is_triple_quote(source, cursor, current_byte);
+                                let triple: bool8 = is_triple_quote(source, cursor, current_byte);
                                 let body_start: u64 = match triple && source.length >= 3u64 && cursor <= source.length - 3u64 {
                                     true -> cursor + 3u64,
                                     false -> cursor + 1u64
@@ -378,8 +378,8 @@ public machine parse_construct_graph_source(
         source: @[u8],
         cursor: u64,
         quote_byte: u8,
-        triple: bool,
-        string_slice: bool,
+        triple: bool8,
+        string_slice: bool8,
         output: |buffer_lib|::ByteBuffer
     ) -> StringStepResult
         requires cursor <= source.length
@@ -391,7 +391,7 @@ public machine parse_construct_graph_source(
             true -> StringStepResult::Failed { value: move output },
             false -> {
                 let current_byte: u8 = source[cursor];
-                let triple_match: bool = is_triple_quote(source, cursor, quote_byte);
+                let triple_match: bool8 = is_triple_quote(source, cursor, quote_byte);
                 transition triple && triple_match && source.length >= 3u64 && cursor <= source.length - 3u64 {
                     true -> StringStepResult::Ok { cursor: cursor + 3u64, value: move output },
                     false ->
@@ -509,7 +509,7 @@ public machine parse_construct_graph_source(
             source: @[u8],
             cursor: u64,
             output: |buffer_lib|::ByteBuffer,
-            had_one: bool
+            had_one: bool8
         ) -> ScalarReadResult
             requires cursor <= source.length
             terminates?
@@ -524,10 +524,10 @@ public machine parse_construct_graph_source(
                         false -> ScalarReadResult::Failed { output: move output }
                     },
                 true -> {
-                    let is_r_prefix: bool = source[trimmed] == 114u8 || source[trimmed] == 82u8;
+                    let is_r_prefix: bool8 = source[trimmed] == 114u8 || source[trimmed] == 82u8;
                     let next_pos: u64 = trimmed + 1u64;
-                    let next_is_quote: bool = next_pos < source.length && (source[next_pos] == 34u8 || source[next_pos] == 39u8);
-                    let prefix_slice: bool = is_r_prefix && next_is_quote;
+                    let next_is_quote: bool8 = next_pos < source.length && (source[next_pos] == 34u8 || source[next_pos] == 39u8);
+                    let prefix_slice: bool8 = is_r_prefix && next_is_quote;
                     let quote_pos: u64 = match prefix_slice {
                         true -> next_pos,
                         false -> trimmed
@@ -547,7 +547,7 @@ public machine parse_construct_graph_source(
                                         false -> ScalarReadResult::Failed { output: move output }
                                     },
                                 true -> {
-                                    let triple: bool = is_triple_quote(source, quote_pos, quote_byte);
+                                    let triple: bool8 = is_triple_quote(source, quote_pos, quote_byte);
                                     let body_start: u64 = match triple && source.length >= 3u64 && quote_pos <= source.length - 3u64 {
                                         true -> quote_pos + 3u64,
                                         false -> quote_pos + 1u64
@@ -961,7 +961,7 @@ public machine parse_construct_graph_source(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let is_tuple_key: bool = source[cursor] == 40u8;
+            let is_tuple_key: bool8 = source[cursor] == 40u8;
             let key_start: u64 = match is_tuple_key {
                 true -> cursor + 1u64,
                 false -> cursor
@@ -1007,7 +1007,7 @@ public machine parse_construct_graph_source(
                                                                     let scope_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@scope_buffer.run);
                                                                     let scope_cap: u64 = scope_storage.length;
                                                                     let scope_len: u64 = scope_buffer.length;
-                                                                    let scope_is_build: bool = match scope_len <= scope_cap {
+                                                                    let scope_is_build: bool8 = match scope_len <= scope_cap {
                                                                         false -> false,
                                                                         true -> |buffer_lib|::bytes_equal(@scope_storage[0..scope_len], "build")
                                                                     };
@@ -1224,9 +1224,9 @@ public machine parse_construct_graph_source(
         machine read_inputs_entries(
             source: @[u8],
             cursor: u64,
-            seen_core: bool,
-            seen_system: bool,
-            seen_build: bool,
+            seen_core: bool8,
+            seen_system: bool8,
+            seen_build: bool8,
             inputs_tsv: |buffer_lib|::ByteBuffer
         ) -> ScalarReadResult
             requires cursor <= source.length
@@ -1314,9 +1314,9 @@ public machine parse_construct_graph_source(
             source: @[u8],
             cursor: u64,
             key_buffer: |buffer_lib|::ByteBuffer,
-            seen_core: bool,
-            seen_system: bool,
-            seen_build: bool,
+            seen_core: bool8,
+            seen_system: bool8,
+            seen_build: bool8,
             inputs_tsv: |buffer_lib|::ByteBuffer
         ) -> ScalarReadResult
             requires cursor <= source.length
@@ -1326,9 +1326,9 @@ public machine parse_construct_graph_source(
             crashes? Abort {
             let key_kind: u32 = classify_input_key(@key_buffer);
             |buffer_lib|::buffer_close(move key_buffer);
-            let is_core: bool = key_kind == 1u32;
-            let is_system: bool = key_kind == 2u32;
-            let is_build: bool = key_kind == 3u32;
+            let is_core: bool8 = key_kind == 1u32;
+            let is_system: bool8 = key_kind == 2u32;
+            let is_build: bool8 = key_kind == 3u32;
             transition is_core && !seen_core {
                 true ->
                     match parse_core_input_value(source, cursor, move inputs_tsv) {
@@ -1370,9 +1370,9 @@ public machine parse_construct_graph_source(
         machine continue_inputs_dict(
             source: @[u8],
             cursor: u64,
-            seen_core: bool,
-            seen_system: bool,
-            seen_build: bool,
+            seen_core: bool8,
+            seen_system: bool8,
+            seen_build: bool8,
             inputs_tsv: |buffer_lib|::ByteBuffer
         ) -> ScalarReadResult
             requires cursor <= source.length
@@ -1772,9 +1772,9 @@ public machine parse_construct_graph_source(
     machine scan_top_level(
         source: @[u8],
         cursor: u64,
-        seen_packages: bool,
-        seen_dependencies: bool,
-        seen_inputs: bool,
+        seen_packages: bool8,
+        seen_dependencies: bool8,
+        seen_inputs: bool8,
         packages_tsv: |buffer_lib|::ByteBuffer,
         dependencies_tsv: |buffer_lib|::ByteBuffer,
         inputs_tsv: |buffer_lib|::ByteBuffer
@@ -1839,9 +1839,9 @@ public machine parse_construct_graph_source(
                                 let ident_end: u64 = read_top_identifier_end(source, cursor);
                                 let ident: @[u8] = @source[cursor..ident_end];
                                 let after_ident: u64 = skip_spaces_same_line(source, ident_end);
-                                let ident_is_pkgs: bool = |buffer_lib|::bytes_equal(ident, "CLI_PACKAGES");
-                                let ident_is_deps: bool = |buffer_lib|::bytes_equal(ident, "CLI_DEPENDENCIES");
-                                let ident_is_inputs: bool = |buffer_lib|::bytes_equal(ident, "HOSTED_INPUTS");
+                                let ident_is_pkgs: bool8 = |buffer_lib|::bytes_equal(ident, "CLI_PACKAGES");
+                                let ident_is_deps: bool8 = |buffer_lib|::bytes_equal(ident, "CLI_DEPENDENCIES");
+                                let ident_is_inputs: bool8 = |buffer_lib|::bytes_equal(ident, "HOSTED_INPUTS");
                                 transition after_ident < source.length {
                                     false -> {
                                         let after_stmt: u64 = skip_statement(source, cursor, 0u64);
@@ -1859,11 +1859,11 @@ public machine parse_construct_graph_source(
                                     true -> {
                                         let eq_byte: u8 = source[after_ident];
                                         let next_pos: u64 = after_ident + 1u64;
-                                        let next_is_eq: bool = next_pos < source.length && source[next_pos] == 61u8;
-                                        let is_assign: bool = eq_byte == 61u8 && !next_is_eq;
-                                        let is_pkg_assign: bool = is_assign && ident_is_pkgs;
-                                        let is_dep_assign: bool = is_assign && ident_is_deps;
-                                        let is_inputs_assign: bool = is_assign && ident_is_inputs;
+                                        let next_is_eq: bool8 = next_pos < source.length && source[next_pos] == 61u8;
+                                        let is_assign: bool8 = eq_byte == 61u8 && !next_is_eq;
+                                        let is_pkg_assign: bool8 = is_assign && ident_is_pkgs;
+                                        let is_dep_assign: bool8 = is_assign && ident_is_deps;
+                                        let is_inputs_assign: bool8 = is_assign && ident_is_inputs;
                                         transition is_pkg_assign {
                                             true ->
                                                 match seen_packages {

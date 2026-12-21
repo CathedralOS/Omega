@@ -26,11 +26,11 @@ public machine main()
             mutable output_index: u64 = 0u64;
             mutable positional_count: u64 = 0u64;
             mutable request_index: u64 = 0u64;
-            mutable has_request: bool = false;
-            mutable full_deployment: bool = false;
-            mutable run_controls: bool = false;
-            mutable compact_ropes: bool = false;
-            let parse_ok: bool = parse_cli_args(
+            mutable has_request: bool8 = false;
+            mutable full_deployment: bool8 = false;
+            mutable run_controls: bool8 = false;
+            mutable compact_ropes: bool8 = false;
+            let parse_ok: bool8 = parse_cli_args(
                 @args,
                 0u64,
                 @mutable stages_index,
@@ -49,7 +49,7 @@ public machine main()
                     |proc_exit|::ProcessExit::exit_process(2i32);
                 },
                 true -> {
-                    let ok: bool = blocks? dispatch_from_args(
+                    let ok: bool8 = blocks? dispatch_from_args(
                         @args,
                         stages_index,
                         output_index,
@@ -74,11 +74,11 @@ public machine main()
         stages_index: u64,
         output_index: u64,
         request_index: u64,
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool
-    ) -> bool
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -120,11 +120,11 @@ public machine main()
         stages_dir: @[u8],
         output_dir: @[u8],
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool
-    ) -> bool
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -141,7 +141,7 @@ public machine main()
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
                         let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@root_buf.run);
                         let r_length: u64 = |bytes_mod|::min_u64(root_buf.length, r_raw.length);
-                        let ok: bool = blocks? |compiler_mod|::run_delta_literal_compiler(
+                        let ok: bool8 = blocks? |compiler_mod|::run_delta_literal_compiler(
                             @r_raw[0..r_length],
                             stages_dir,
                             output_dir,
@@ -165,11 +165,11 @@ public machine main()
         output_index: @mutable u64,
         positional_count: @mutable u64,
         request_index: @mutable u64,
-        has_request: @mutable bool,
-        full_deployment: @mutable bool,
-        run_controls: @mutable bool,
-        compact_ropes: @mutable bool
-    ) -> bool
+        has_request: @mutable bool8,
+        full_deployment: @mutable bool8,
+        run_controls: @mutable bool8,
+        compact_ropes: @mutable bool8
+    ) -> bool8
         terminates?
         reaches none {
         transition arg_index >= args.count {

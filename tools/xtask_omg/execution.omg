@@ -27,7 +27,7 @@ public machine capture_wait_ms(
     now_ticks: u64,
     deadline_ticks: u64,
     frequency: u64,
-    enforce_timeout: bool
+    enforce_timeout: bool8
 ) -> u32
     reaches none {
     transition {
@@ -46,13 +46,13 @@ public machine capture_wait_ms(
 }
 
 public data CommandOutput {
-    succeeded: bool;
-    spawn_failed: bool;
-    timed_out: bool;
+    succeeded: bool8;
+    spawn_failed: bool8;
+    timed_out: bool8;
     exit_code: u32;
     elapsed_milliseconds: u64;
-    stdout_truncated: bool;
-    stderr_truncated: bool;
+    stdout_truncated: bool8;
+    stderr_truncated: bool8;
     stdout: |bytes|::DynamicBytes;
     stderr: |bytes|::DynamicBytes;
 }
@@ -85,7 +85,7 @@ public machine release_command_output(
 
 public machine reserve_directory(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
     transition |byte_obs|::no_nul(path) {
@@ -120,7 +120,7 @@ public machine reserve_unique_directory(
                 |filesystem|::UnitResult::Ok -> {
                     let process_id: u32 = |proc_list|::ProcessListHost::current_id();
                     let initial_nonce: u64 = |time_host|::TimeHost::monotonic_ticks();
-                    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                     blocks? try_create_unique(parent, process_id as u64, initial_nonce, is_win, 0, move out_buffer)
                 }
             }
@@ -130,7 +130,7 @@ public machine reserve_unique_directory(
         parent: @[u8],
         process_id: u64,
         nonce: u64,
-        is_win: bool,
+        is_win: bool8,
         attempts: u64,
         buffer: |bytes|::DynamicBytes
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -202,7 +202,7 @@ public machine reserve_unique_directory(
 public machine write_new_file(
     path: @[u8],
     content: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -220,7 +220,7 @@ public machine write_new_file(
             match blocks? |filesystem|::Filesystem::open_with(path as + |fs_paths|::Path, options) {
                 |filesystem|::OpenResult::Error { kind as _ } -> false,
                 |filesystem|::OpenResult::Ok { file } -> {
-                    let wrote: bool = blocks? |fs_helpers|::write_all_to_open_file(file, content);
+                    let wrote: bool8 = blocks? |fs_helpers|::write_all_to_open_file(file, content);
                     let flushed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::sync_data(file);
                     _ = blocks? |filesystem|::Filesystem::close(file);
                     match flushed {
@@ -236,7 +236,7 @@ public machine write_new_file(
 public machine write_json_file(
     path: @[u8],
     json_bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -254,7 +254,7 @@ public machine write_json_file(
             match blocks? |filesystem|::Filesystem::open_with(path as + |fs_paths|::Path, options) {
                 |filesystem|::OpenResult::Error { kind as _ } -> false,
                 |filesystem|::OpenResult::Ok { file } -> {
-                    let wrote: bool = blocks? |fs_helpers|::write_all_to_open_file(file, json_bytes);
+                    let wrote: bool8 = blocks? |fs_helpers|::write_all_to_open_file(file, json_bytes);
                     let flushed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::sync_data(file);
                     _ = blocks? |filesystem|::Filesystem::close(file);
                     match flushed {
@@ -283,7 +283,7 @@ public machine run_recorded(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     transition timeout_milliseconds == 0u64 {
         true ->
             CommandOutput {
@@ -298,8 +298,8 @@ public machine run_recorded(
                 stderr: move stderr_buffer
             },
         false -> {
-            let dir_ok: bool = blocks? reserve_directory(directory);
-            let reserved_ok: bool = match dir_ok {
+            let dir_ok: bool8 = blocks? reserve_directory(directory);
+            let reserved_ok: bool8 = match dir_ok {
                 false -> false,
                 true -> blocks? reserve_recording_files(directory, name, is_win, executable, arguments, working_directory, environment, timeout_milliseconds)
             };
@@ -326,13 +326,13 @@ public machine run_recorded(
                         move stdout_buffer,
                         move stderr_buffer
                     );
-                    let succeeded: bool = outcome.succeeded;
-                    let spawn_failed: bool = outcome.spawn_failed;
-                    let timed_out: bool = outcome.timed_out;
+                    let succeeded: bool8 = outcome.succeeded;
+                    let spawn_failed: bool8 = outcome.spawn_failed;
+                    let timed_out: bool8 = outcome.timed_out;
                     let exit_code: u32 = outcome.exit_code;
                     let elapsed_ms: u64 = outcome.elapsed_milliseconds;
-                    let out_trunc: bool = outcome.stdout_truncated;
-                    let err_trunc: bool = outcome.stderr_truncated;
+                    let out_trunc: bool8 = outcome.stdout_truncated;
+                    let err_trunc: bool8 = outcome.stderr_truncated;
                     let CommandOutput {
                         succeeded as _,
                         spawn_failed as _,
@@ -344,7 +344,7 @@ public machine run_recorded(
                         stdout as captured_out,
                         stderr as captured_err
                     } = move outcome;
-                    let wrote_files: bool = blocks? write_outputs_and_receipt(
+                    let wrote_files: bool8 = blocks? write_outputs_and_receipt(
                         directory,
                         name,
                         is_win,
@@ -361,7 +361,7 @@ public machine run_recorded(
                         @captured_out,
                         @captured_err
                     );
-                    let final_succeeded: bool = succeeded && wrote_files;
+                    let final_succeeded: bool8 = succeeded && wrote_files;
                     let final_exit_code: u32 = match !wrote_files && exit_code == 0u32 {
                         true -> 1u32,
                         false -> exit_code
@@ -385,23 +385,23 @@ public machine run_recorded(
     machine reserve_recording_files(
         directory: @[u8],
         name: @[u8],
-        is_win: bool,
+        is_win: bool8,
         executable: @[u8],
         arguments: @[@[u8]],
         working_directory: @[u8],
         environment: @[@[u8]],
         timeout_ms: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-        let out_reserved: bool = blocks? reserve_empty_file(directory, name, ".stdout", is_win);
+        let out_reserved: bool8 = blocks? reserve_empty_file(directory, name, ".stdout", is_win);
         transition out_reserved {
             false -> false,
             true -> {
-                let err_reserved: bool = blocks? reserve_empty_file(directory, name, ".stderr", is_win);
+                let err_reserved: bool8 = blocks? reserve_empty_file(directory, name, ".stderr", is_win);
                 match err_reserved {
                     false -> false,
                     true ->
@@ -430,8 +430,8 @@ public machine run_recorded(
         directory: @[u8],
         name: @[u8],
         suffix: @[u8],
-        is_win: bool
-    ) -> bool
+        is_win: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -448,7 +448,7 @@ public machine run_recorded(
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
                         let raw_p: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
                         let path_slice: @[u8] = @raw_p[0..|bytes|::min_u64(ready_path.length, raw_p.length)];
-                        let reserved: bool = blocks? write_new_file(path_slice, "");
+                        let reserved: bool8 = blocks? write_new_file(path_slice, "");
                         |bytes|::buffer_release(move ready_path);
                         reserved
                     }
@@ -459,28 +459,28 @@ public machine run_recorded(
     machine write_outputs_and_receipt(
         directory: @[u8],
         name: @[u8],
-        is_win: bool,
+        is_win: bool8,
         executable: @[u8],
         arguments: @[@[u8]],
         working_directory: @[u8],
         environment: @[@[u8]],
-        succeeded: bool,
-        spawn_failed: bool,
-        timed_out: bool,
+        succeeded: bool8,
+        spawn_failed: bool8,
+        timed_out: bool8,
         exit_code: u32,
         elapsed_ms: u64,
         timeout_ms: u64,
         captured_out: @|bytes|::DynamicBytes,
         captured_err: @|bytes|::DynamicBytes
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-        let wrote_out: bool = blocks? write_stream_file(directory, name, ".stdout", is_win, captured_out);
-        let wrote_err: bool = blocks? write_stream_file(directory, name, ".stderr", is_win, captured_err);
-        let wrote_receipt: bool = blocks? write_receipt_file_mode(
+        let wrote_out: bool8 = blocks? write_stream_file(directory, name, ".stdout", is_win, captured_out);
+        let wrote_err: bool8 = blocks? write_stream_file(directory, name, ".stderr", is_win, captured_err);
+        let wrote_receipt: bool8 = blocks? write_receipt_file_mode(
             directory,
             name,
             is_win,
@@ -503,9 +503,9 @@ public machine run_recorded(
         directory: @[u8],
         name: @[u8],
         suffix: @[u8],
-        is_win: bool,
+        is_win: bool8,
         content: @|bytes|::DynamicBytes
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -524,7 +524,7 @@ public machine run_recorded(
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
                         let raw_p: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
                         let path_slice: @[u8] = @raw_p[0..|bytes|::min_u64(ready_path.length, raw_p.length)];
-                        let wrote: bool = blocks? write_json_file(path_slice, content_slice);
+                        let wrote: bool8 = blocks? write_json_file(path_slice, content_slice);
                         |bytes|::buffer_release(move ready_path);
                         wrote
                     }
@@ -535,19 +535,19 @@ public machine run_recorded(
     machine write_receipt_file_mode(
         directory: @[u8],
         name: @[u8],
-        is_win: bool,
+        is_win: bool8,
         executable: @[u8],
         arguments: @[@[u8]],
         working_directory: @[u8],
         environment: @[@[u8]],
-        succeeded: bool,
-        spawn_failed: bool,
-        timed_out: bool,
+        succeeded: bool8,
+        spawn_failed: bool8,
+        timed_out: bool8,
         exit_code: u32,
         elapsed_ms: u64,
         timeout_ms: u64,
-        create_only_new: bool
-    ) -> bool
+        create_only_new: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -633,7 +633,7 @@ public machine run_recorded(
                                                                         let path_slice: @[u8] = @raw_p[0..|bytes|::min_u64(json_path.length, raw_p.length)];
                                                                         let raw_j: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_json.run);
                                                                         let j_slice: @[u8] = @raw_j[0..|bytes|::min_u64(ready_json.length, raw_j.length)];
-                                                                        let wrote: bool = match create_only_new {
+                                                                        let wrote: bool8 = match create_only_new {
                                                                             true -> blocks? write_new_file(path_slice, j_slice),
                                                                             false -> blocks? write_json_file(path_slice, j_slice)
                                                                         };
@@ -657,7 +657,7 @@ public machine run_recorded(
         directory: @[u8],
         name: @[u8],
         suffix: @[u8],
-        is_win: bool
+        is_win: bool8
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
@@ -672,20 +672,20 @@ public machine run_recorded(
 
     machine build_receipt_json(
         buffer: |bytes|::DynamicBytes,
-        is_win: bool,
+        is_win: bool8,
         executable: @[u8],
         arguments: @[@[u8]],
         working_directory: @[u8],
         environment: @[@[u8]],
         stdout_path: @[u8],
         stderr_path: @[u8],
-        succeeded: bool,
-        spawn_failed: bool,
-        timed_out: bool,
+        succeeded: bool8,
+        spawn_failed: bool8,
+        timed_out: bool8,
         exit_code: u32,
         elapsed_ms: u64,
         timeout_ms: u64,
-        is_initial_reservation: bool
+        is_initial_reservation: bool8
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
@@ -727,7 +727,7 @@ public machine run_recorded(
 
         machine append_optional_container(
             outcome: |bytes|::BufferAppendOutcome,
-            should_emit: bool,
+            should_emit: bool8,
             kind_name: @[u8]
         ) -> |bytes|::BufferAppendOutcome
             crashes? Trap
@@ -741,10 +741,10 @@ public machine run_recorded(
 
         machine append_post_run_fields(
             outcome: |bytes|::BufferAppendOutcome,
-            is_initial_reservation: bool,
-            spawn_failed: bool,
-            timed_out: bool,
-            succeeded: bool,
+            is_initial_reservation: bool8,
+            spawn_failed: bool8,
+            timed_out: bool8,
+            succeeded: bool8,
             exit_code: u32
         ) -> |bytes|::BufferAppendOutcome
             crashes? Trap
@@ -767,7 +767,7 @@ public machine run_recorded(
 
         machine append_optional_exit_code(
             outcome: |bytes|::BufferAppendOutcome,
-            should_emit: bool,
+            should_emit: bool8,
             exit_code: u32
         ) -> |bytes|::BufferAppendOutcome
             crashes? Trap
@@ -781,7 +781,7 @@ public machine run_recorded(
 
         machine append_optional_timeout_cleanup(
             outcome: |bytes|::BufferAppendOutcome,
-            should_emit: bool,
+            should_emit: bool8,
             cleanup_value: @[u8]
         ) -> |bytes|::BufferAppendOutcome
             crashes? Trap
@@ -795,9 +795,9 @@ public machine run_recorded(
 
         machine append_optional_error_label(
             outcome: |bytes|::BufferAppendOutcome,
-            should_emit: bool,
-            timed_out: bool,
-            spawn_failed: bool
+            should_emit: bool8,
+            timed_out: bool8,
+            spawn_failed: bool8
         ) -> |bytes|::BufferAppendOutcome
             crashes? Trap
             crashes? Abort
@@ -822,7 +822,7 @@ public machine run_recorded(
             outcome: |bytes|::BufferAppendOutcome,
             key: @[u8],
             value: @[u8],
-            trailing_comma: bool
+            trailing_comma: bool8
         ) -> |bytes|::BufferAppendOutcome
             crashes? Trap
             crashes? Abort
@@ -838,7 +838,7 @@ public machine run_recorded(
             outcome: |bytes|::BufferAppendOutcome,
             key: @[u8],
             value: u64,
-            trailing_comma: bool
+            trailing_comma: bool8
         ) -> |bytes|::BufferAppendOutcome
             crashes? Trap
             crashes? Abort
@@ -853,8 +853,8 @@ public machine run_recorded(
         machine append_bool_or_fail(
             outcome: |bytes|::BufferAppendOutcome,
             key: @[u8],
-            value: bool,
-            trailing_comma: bool
+            value: bool8,
+            trailing_comma: bool8
         ) -> |bytes|::BufferAppendOutcome
             crashes? Trap
             crashes? Abort
@@ -1003,7 +1003,7 @@ public machine run_recorded(
                                     true -> safe_equals + 1u64,
                                     false -> entry.length
                                 };
-                                let has_value: bool = safe_equals < entry.length;
+                                let has_value: bool8 = safe_equals < entry.length;
                                 match |json|::append_json_string(move ready, env_key) {
                                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as with_key } ->
@@ -1054,7 +1054,7 @@ public machine resolve_program_in_path(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    let has_separator: bool = match |bytes|::find_byte_from(program, 47, 0) {
+    let has_separator: bool8 = match |bytes|::find_byte_from(program, 47, 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound ->
             match |bytes|::find_byte_from(program, 92, 0) {
@@ -1083,7 +1083,7 @@ public machine resolve_program_in_path(
                     PathResolveOutcome::NotFound { path_buffer: move out_buffer }
                 },
                 |fs_helpers|::EnvReadOutcome::Ok { buffer as path_env } -> {
-                    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                     let sep: u8 = match is_win {
                         true -> 59,
                         false -> 58
@@ -1101,7 +1101,7 @@ public machine resolve_program_in_path(
         program: @[u8],
         env_slice: @[u8],
         separator: u8,
-        is_win: bool,
+        is_win: bool8,
         start: u64,
         candidate: |bytes|::DynamicBytes
     ) -> PathResolveOutcome
@@ -1127,7 +1127,7 @@ public machine resolve_program_in_path(
                                 match blocks? probe_candidate(segment, program, false, is_win, move candidate) {
                                     PathResolveOutcome::Found { path_buffer as hit } -> PathResolveOutcome::Found { path_buffer: move hit },
                                     PathResolveOutcome::NotFound { path_buffer as missed } -> {
-                                        let try_exe: bool = is_win && !|bytes|::ends_with(program, ".exe") && !|bytes|::ends_with(program, ".EXE");
+                                        let try_exe: bool8 = is_win && !|bytes|::ends_with(program, ".exe") && !|bytes|::ends_with(program, ".EXE");
                                         match try_exe {
                                             true ->
                                                 match blocks? probe_candidate(segment, program, true, is_win, move missed) {
@@ -1150,7 +1150,7 @@ public machine resolve_program_in_path(
         program: @[u8],
         env_slice: @[u8],
         separator: u8,
-        is_win: bool,
+        is_win: bool8,
         end: u64,
         candidate: |bytes|::DynamicBytes
     ) -> PathResolveOutcome
@@ -1168,8 +1168,8 @@ public machine resolve_program_in_path(
     machine probe_candidate(
         directory: @[u8],
         program: @[u8],
-        append_exe: bool,
-        is_win: bool,
+        append_exe: bool8,
+        is_win: bool8,
         buffer: |bytes|::DynamicBytes
     ) -> PathResolveOutcome
         blocks?
@@ -1207,7 +1207,7 @@ public machine resolve_program_in_path(
 
     machine path_is_regular_file(
         candidate_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
         transition |byte_obs|::no_nul(candidate_path) {
@@ -1229,7 +1229,7 @@ public machine drain_available_pipe(
     pipe: @|console_process|::PipeReader,
     buffer: |bytes|::DynamicBytes,
     limit: u64,
-    was_truncated: bool
+    was_truncated: bool8
 ) -> DrainPipeOutcome
     blocks?
     terminates?
@@ -1244,7 +1244,7 @@ public machine drain_available_pipe(
         buffer: |bytes|::DynamicBytes,
         chunk: @mutable [u8],
         limit: u64,
-        was_truncated: bool
+        was_truncated: bool8
     ) -> DrainPipeOutcome
         blocks?
         requires chunk.length == 65536u64
@@ -1299,15 +1299,15 @@ public machine drain_available_pipe(
 
 public data DrainPipeOutcome {
     buffer: |bytes|::DynamicBytes;
-    truncated: bool;
-    read_error: bool;
+    truncated: bool8;
+    read_error: bool8;
 }
 
 machine append_capped(
     buffer: |bytes|::DynamicBytes,
     chunk: @[u8],
     limit: u64,
-    was_truncated: bool
+    was_truncated: bool8
 ) -> DrainPipeOutcome
     crashes? Trap
     crashes? Abort
@@ -1318,7 +1318,7 @@ machine append_capped(
         false -> {
             let room: u64 = limit - used;
             let take: u64 = |bytes|::min_u64(chunk.length, room);
-            let now_truncated: bool = was_truncated || (chunk.length > room);
+            let now_truncated: bool8 = was_truncated || (chunk.length > room);
             match |bytes|::buffer_append_bytes(move buffer, @chunk[0..take]) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> DrainPipeOutcome { buffer: move failed, truncated: true, read_error: false },
                 |bytes|::BufferAppendOutcome::Ok { buffer as appended } ->
@@ -1336,7 +1336,7 @@ public machine drain_pipe_to_eof(
     pipe: @|console_process|::PipeReader,
     buffer: |bytes|::DynamicBytes,
     limit: u64,
-    was_truncated: bool
+    was_truncated: bool8
 ) -> DrainPipeOutcome
     blocks?
     terminates?
@@ -1351,7 +1351,7 @@ public machine drain_pipe_to_eof(
         buffer: |bytes|::DynamicBytes,
         chunk: @mutable [u8],
         limit: u64,
-        was_truncated: bool
+        was_truncated: bool8
     ) -> DrainPipeOutcome
         blocks?
         requires chunk.length == 131072
@@ -1487,12 +1487,12 @@ public machine run_command_with_timeout(
         err_pipe: |console_process|::PipeReader,
         stdout_buffer: |bytes|::DynamicBytes,
         stderr_buffer: |bytes|::DynamicBytes,
-        out_trunc: bool,
-        err_trunc: bool,
+        out_trunc: bool8,
+        err_trunc: bool8,
         start_ticks: u64,
         deadline_ticks: u64,
         freq: u64,
-        enforce_timeout: bool
+        enforce_timeout: bool8
     ) -> CommandOutput
         blocks?
         terminates?
@@ -1554,7 +1554,7 @@ public machine run_command_with_timeout(
                                 },
                             |console_process|::ExitStatus::Unknown -> 1
                         };
-                        let any_read_err: bool = final_out_read_err || final_err_read_err;
+                        let any_read_err: bool8 = final_out_read_err || final_err_read_err;
                         let code: u32 = match any_read_err && raw_code == 0u32 {
                             true -> 1u32,
                             false -> raw_code
@@ -1588,7 +1588,7 @@ public machine run_command_with_timeout(
                     },
                     |console_process|::WaitPollOutcome::Running { child as still_running } -> {
                         let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                        let expired: bool = enforce_timeout && now_ticks >= deadline_ticks;
+                        let expired: bool8 = enforce_timeout && now_ticks >= deadline_ticks;
                         match expired {
                             true -> {
                                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move still_running);
@@ -1675,7 +1675,7 @@ machine map_exit_status_i32(
 machine write_all_pipe_ignoring_broken_pipe(
     pipe: @|console_process|::PipeWriter,
     bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches none {
@@ -1686,7 +1686,7 @@ machine write_all_pipe_ignoring_broken_pipe(
         bytes: @[u8],
         offset: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         requires remaining <= bytes.length && offset == bytes.length - remaining
         terminates?
@@ -1775,7 +1775,7 @@ public machine run_inherited_with_stdin(
             } = move spawned;
             _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
             _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
-            let write_ok: bool = blocks? write_all_pipe_ignoring_broken_pipe(@stdin_pipe, stdin_bytes);
+            let write_ok: bool8 = blocks? write_all_pipe_ignoring_broken_pipe(@stdin_pipe, stdin_bytes);
             _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
             match blocks? |console_process|::ConsoleProcessService::wait(move proc_handle) {
                 |console_process|::WaitOutcome::Error { kind as _ } -> InheritedStdinOutcome::WaitFailed,
@@ -1793,8 +1793,8 @@ public machine run_inherited_with_stdin(
 
 data PumpStep [copy] {
     next_offset: u64;
-    write_failed: bool;
-    done: bool;
+    write_failed: bool8;
+    done: bool8;
 }
 
 public machine run_command_with_stdin(
@@ -1863,7 +1863,7 @@ public machine run_command_with_stdin(
 
     machine prepare_stdin_pipe(
         stdin_pipe: |console_process|::PipeWriter,
-        close_now: bool
+        close_now: bool8
     ) -> |console_process|::PipeWriter
         reaches none {
         transition close_now {
@@ -1960,7 +1960,7 @@ public machine run_command_with_stdin(
 
     machine advance_stdin_pipe(
         stdin_pipe: |console_process|::PipeWriter,
-        close_now: bool
+        close_now: bool8
     ) -> |console_process|::PipeWriter
         reaches none {
         transition close_now {
@@ -1979,15 +1979,15 @@ public machine run_command_with_stdin(
         err_pipe: |console_process|::PipeReader,
         stdin_bytes: @[u8],
         stdin_offset: u64,
-        stdin_failed: bool,
+        stdin_failed: bool8,
         stdout_buffer: |bytes|::DynamicBytes,
         stderr_buffer: |bytes|::DynamicBytes,
-        out_trunc: bool,
-        err_trunc: bool,
+        out_trunc: bool8,
+        err_trunc: bool8,
         start_ticks: u64,
         deadline_ticks: u64,
         ticks_per_second: u64,
-        enforce_timeout: bool
+        enforce_timeout: bool8
     ) -> CommandOutput
         blocks?
         terminates?
@@ -2002,9 +2002,9 @@ public machine run_command_with_stdin(
                     done: true
                 }
         };
-        let next_stdin_failed: bool = stdin_failed || pump_step.write_failed;
+        let next_stdin_failed: bool8 = stdin_failed || pump_step.write_failed;
         let next_stdin_offset: u64 = pump_step.next_offset;
-        let should_close_stdin: bool = |console_process|::pipe_writer_is_open(@stdin_pipe) && pump_step.done;
+        let should_close_stdin: bool8 = |console_process|::pipe_writer_is_open(@stdin_pipe) && pump_step.done;
         let next_stdin_pipe: |console_process|::PipeWriter = advance_stdin_pipe(move stdin_pipe, should_close_stdin);
         let out_step: DrainPipeOutcome = blocks? drain_available_pipe(@out_pipe, move stdout_buffer, MAX_CAPTURED_BYTES, out_trunc);
         let DrainPipeOutcome {
@@ -2063,7 +2063,7 @@ public machine run_command_with_stdin(
                                 },
                             |console_process|::ExitStatus::Unknown -> 1u32
                         };
-                        let any_fail: bool = next_stdin_failed || final_out_read_err || final_err_read_err;
+                        let any_fail: bool8 = next_stdin_failed || final_out_read_err || final_err_read_err;
                         let final_code: u32 = match any_fail && raw_code == 0u32 {
                             true -> 1u32,
                             false -> raw_code
@@ -2098,7 +2098,7 @@ public machine run_command_with_stdin(
                     },
                     |console_process|::WaitPollOutcome::Running { child as still_running } -> {
                         let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                        let expired: bool = enforce_timeout && now_ticks >= deadline_ticks;
+                        let expired: bool8 = enforce_timeout && now_ticks >= deadline_ticks;
                         match expired {
                             true -> {
                                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move still_running);
@@ -2133,7 +2133,7 @@ public machine run_command_with_stdin(
                                 let wait_interval_ms: u32 = capture_wait_ms(now_ticks, deadline_ticks, ticks_per_second, enforce_timeout);
                                 let resumed_stdin_offset: u64 = match |console_process|::pipe_writer_is_open(@next_stdin_pipe) && next_stdin_offset < stdin_bytes.length {
                                     true -> {
-                                        let sent: bool = blocks? |console_process|::PipeProbe::wait_or_write(
+                                        let sent: bool8 = blocks? |console_process|::PipeProbe::wait_or_write(
                                             @still_running,
                                             @out_pipe,
                                             @next_stdin_pipe,

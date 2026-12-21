@@ -21,8 +21,8 @@ use {system}/virtual_memory/virtual_memory.omg;
 // validates REPLAY OUTPUT `--evaluator EXE` before directory creation, packs
 // evaluator + observer driver, and verifies optimization and test-group controls.
 data StageCliOptions [linear] {
-    valid: bool;
-    show_help: bool;
+    valid: bool8;
+    show_help: bool8;
     timeout_seconds: u64;
     replay_dir: |buffer_lib|::ByteBuffer;
     output_dir: |buffer_lib|::ByteBuffer;
@@ -120,7 +120,7 @@ machine main()
                         fail_option(move options, "failed copying CLI argument")
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as argument_buffer } -> {
-                        let takes_value: bool = is_value_flag(@argument_buffer);
+                        let takes_value: bool8 = is_value_flag(@argument_buffer);
                         let next_options: StageCliOptions = consume_arg(table, arg_index, arg_total, @argument_buffer, move options);
                         |buffer_lib|::buffer_close(move argument_buffer);
                         let remaining: u64 = arg_total - arg_index;
@@ -136,7 +136,7 @@ machine main()
 
     machine is_value_flag(
         argument_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@argument_buffer.run);
         let arg_length: u64 = argument_buffer.length;
@@ -593,7 +593,7 @@ machine main()
                                         1i32
                                     },
                                     true -> {
-                                        let wrote_eval: bool = blocks? |replay_loader|::write_buffer_relative_to_dir(
+                                        let wrote_eval: bool8 = blocks? |replay_loader|::write_buffer_relative_to_dir(
                                             output_dir,
                                             "evaluator.delta",
                                             @closure_buffer
@@ -870,7 +870,7 @@ machine main()
                         @req_storage[0..req_len],
                         timeout_seconds
                     );
-                    let wrote: bool = blocks? |replay_loader|::write_buffer_relative_to_dir(output_dir, save_filename, @run_res.stdout_buffer);
+                    let wrote: bool8 = blocks? |replay_loader|::write_buffer_relative_to_dir(output_dir, save_filename, @run_res.stdout_buffer);
                     let |process_lib|::ProcessRunResult {
                         ok,
                         exited,
@@ -881,7 +881,7 @@ machine main()
                         stderr_buffer
                     } = move run_res;
                     |buffer_lib|::buffer_close(move stderr_buffer);
-                    let len_ok: bool = stdout_buffer.length >= 5u64;
+                    let len_ok: bool8 = stdout_buffer.length >= 5u64;
                     match wrote && ok && exited && exit_code == 0u32 && len_ok {
                         true -> |source_lib|::ReadFileOutcome::Ok { buffer: move stdout_buffer },
                         false -> {
@@ -936,8 +936,8 @@ machine main()
                         let succ_path: @[u8] = @root_source[root_parsed.successor_start..root_parsed.successor_end];
                         let reg_name: @[u8] = @root_source[root_parsed.first_start..root_parsed.first_end];
                         let succ_span: |packet_projection|::SpanWindow = find_owner_build_source_by_path(pkt, layout, owner, succ_path, 0u64);
-                        let is_canon_succ: bool = |stage_checks|::is_canonical_relative_path(succ_path);
-                        let is_sys_reg: bool = |buffer_lib|::bytes_equal(reg_name, "system");
+                        let is_canon_succ: bool8 = |stage_checks|::is_canonical_relative_path(succ_path);
+                        let is_sys_reg: bool8 = |buffer_lib|::bytes_equal(reg_name, "system");
                         transition is_canon_succ && is_sys_reg && succ_span.valid && succ_span.start_offset <= succ_span.end_offset && succ_span.end_offset <= pkt.length {
                             false -> {
                                 |stderr_console|::ErrorConsole::write_line("unexpected preparing registrations or missing successor source");
@@ -1115,7 +1115,7 @@ machine main()
                 1i32
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as stripped_buffer } -> {
-                let without_ok: bool = blocks? call_verify_without_add(
+                let without_ok: bool8 = blocks? call_verify_without_add(
                     output_dir,
                     evaluator_path,
                     timeout_seconds,
@@ -1153,7 +1153,7 @@ machine main()
             succ_path: @[u8],
             closure_buffer: @|buffer_lib|::ByteBuffer,
             driver_buffer: @|buffer_lib|::ByteBuffer
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1230,7 +1230,7 @@ machine main()
         expected_succ: @[u8],
         closure_buffer: @|buffer_lib|::ByteBuffer,
         driver_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1301,7 +1301,7 @@ machine main()
                 1i32
             },
             true -> {
-                let opt_ok: bool = blocks? invoke_optimization_controls(
+                let opt_ok: bool8 = blocks? invoke_optimization_controls(
                     output_dir,
                     evaluator_path,
                     closure_buffer,
@@ -1317,7 +1317,7 @@ machine main()
                         1i32
                     },
                     true -> {
-                        let group_ok: bool = blocks? invoke_test_group_controls(
+                        let group_ok: bool8 = blocks? invoke_test_group_controls(
                             output_dir,
                             evaluator_path,
                             closure_buffer,
@@ -1329,8 +1329,8 @@ machine main()
                         match group_ok {
                             false -> 1i32,
                             true -> {
-                                let wrote_opt: bool = blocks? write_ok_summary_json(output_dir, "optimization-observations.json", expected_opt_mask);
-                                let wrote_grp: bool = blocks? write_ok_summary_json(output_dir, "test-group-observations.json", expected_opt_mask);
+                                let wrote_opt: bool8 = blocks? write_ok_summary_json(output_dir, "optimization-observations.json", expected_opt_mask);
+                                let wrote_grp: bool8 = blocks? write_ok_summary_json(output_dir, "test-group-observations.json", expected_opt_mask);
                                 match wrote_opt && wrote_grp {
                                     false -> 1i32,
                                     true -> {
@@ -1354,7 +1354,7 @@ machine main()
         controls: @|stage_checks|::OptimizationControlPack,
         expected_opt_mask: u32,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1380,7 +1380,7 @@ machine main()
                         false
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as out_buffer } -> {
-                        let verified: bool = verify_opt_stdout_buffer(controls, @out_buffer, expected_opt_mask);
+                        let verified: bool8 = verify_opt_stdout_buffer(controls, @out_buffer, expected_opt_mask);
                         |buffer_lib|::buffer_close(move out_buffer);
                         verified
                     }
@@ -1391,7 +1391,7 @@ machine main()
             controls: @|stage_checks|::OptimizationControlPack,
             out_buffer: @|buffer_lib|::ByteBuffer,
             expected_opt_mask: u32
-        ) -> bool
+        ) -> bool8
             reaches none {
             let out_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@out_buffer.run);
             let out_len: u64 = out_buffer.length;
@@ -1407,7 +1407,7 @@ machine main()
         output_dir: @[u8],
         filename: @[u8],
         mask: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1427,7 +1427,7 @@ machine main()
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as done } -> {
-                        let wrote: bool = blocks? |replay_loader|::write_buffer_relative_to_dir(output_dir, filename, @done);
+                        let wrote: bool8 = blocks? |replay_loader|::write_buffer_relative_to_dir(output_dir, filename, @done);
                         |buffer_lib|::buffer_close(move done);
                         wrote
                     }
@@ -1559,7 +1559,7 @@ machine main()
         driver_buffer: @|buffer_lib|::ByteBuffer,
         controls: @|stage_checks|::TestGroupControlPack,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1580,7 +1580,7 @@ machine main()
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                        let verified: bool = blocks? execute_and_check_groups(
+                        let verified: bool8 = blocks? execute_and_check_groups(
                             output_dir,
                             evaluator_path,
                             closure_buffer,
@@ -1620,7 +1620,7 @@ machine main()
         controls: @|stage_checks|::TestGroupControlPack,
         request_buffer: @|buffer_lib|::ByteBuffer,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1638,7 +1638,7 @@ machine main()
                     @req_storage[0..req_len],
                     timeout_seconds
                 );
-                let verified: bool = blocks? verify_stage_stdout(output_dir, controls, @run_res);
+                let verified: bool8 = blocks? verify_stage_stdout(output_dir, controls, @run_res);
                 |process_lib|::process_run_result_close(move run_res);
                 verified
             }
@@ -1649,7 +1649,7 @@ machine main()
         output_dir: @[u8],
         controls: @|stage_checks|::TestGroupControlPack,
         run_res: @|process_lib|::ProcessRunResult
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1660,7 +1660,7 @@ machine main()
         transition out_len <= out_storage.length {
             false -> false,
             true -> {
-                let wrote: bool = blocks? |replay_loader|::write_relative_to_dir(output_dir, "test-group-requests.bin", @out_storage[0..out_len]);
+                let wrote: bool8 = blocks? |replay_loader|::write_relative_to_dir(output_dir, "test-group-requests.bin", @out_storage[0..out_len]);
                 transition wrote && run_res.ok && run_res.exited && run_res.exit_code == 0u32 && out_len >= 5u64 && out_storage[0] == 0u8 && out_storage[1] == 0u8
                         && out_storage[2] == 0u8 && out_storage[3] == 0u8 && out_storage[4] == 0u8 {
                     false -> false,

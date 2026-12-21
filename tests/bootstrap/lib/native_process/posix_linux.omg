@@ -11,7 +11,7 @@ use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/virtual_memory/virtual_memory.omg;
 
 data StdoutDrainResult {
-    ok: bool;
+    ok: bool8;
     byte_count: u64;
 }
 
@@ -580,16 +580,16 @@ machine pump_parent_pipes<const Io: LinuxNativeProcessIo>(
     stdin_fd: i32,
     stdin_bytes: @[u8],
     stdin_offset: u64,
-    stdin_open: bool,
+    stdin_open: bool8,
     stdout_fd: i32,
-    stdout_open: bool,
+    stdout_open: bool8,
     io_chunk: @mutable [u8],
     stdout_byte_count: u64
 ) -> StdoutDrainResult
     requires io_chunk.length >= IO_CHUNK_LIMIT
     terminates?
     reaches none {
-    let still_writing: bool = stdin_open && stdin_offset < stdin_bytes.length;
+    let still_writing: bool8 = stdin_open && stdin_offset < stdin_bytes.length;
     transition !still_writing {
         true -> {
             match stdin_open {
@@ -613,8 +613,8 @@ machine pump_parent_pipes<const Io: LinuxNativeProcessIo>(
                 false -> IO_CHUNK_LIMIT
             };
             let wrote: i64 = Io::write(stdin_fd, @stdin_bytes[stdin_offset..stdin_offset + write_size]);
-            let close_writer: bool = wrote < 0i64 && wrote != ERRNO_EAGAIN && wrote != ERRNO_EINTR;
-            let next_stdin_open: bool = match close_writer {
+            let close_writer: bool8 = wrote < 0i64 && wrote != ERRNO_EAGAIN && wrote != ERRNO_EINTR;
+            let next_stdin_open: bool8 = match close_writer {
                 true -> {
                     _ = Io::close(stdin_fd);
                     false
@@ -729,8 +729,8 @@ machine linux_wait_reap<const Io: LinuxNativeProcessIo>(
 machine linux_run_special<const Io: LinuxNativeProcessIo>(
     executable: @[u8],
     stdin_bytes: @[u8],
-    close_stdin: bool,
-    close_stdout: bool,
+    close_stdin: bool8,
+    close_stdout: bool8,
     memory_limit_bytes: u64
 ) -> |api|::SpecialProcessOutcome
     blocks?
@@ -756,8 +756,8 @@ machine linux_run_special<const Io: LinuxNativeProcessIo>(
     machine linux_run_special_with_path<const IoInner: LinuxNativeProcessIo>(
         path_buffer: @|buffer_lib|::ByteBuffer,
         stdin_bytes: @[u8],
-        close_stdin: bool,
-        close_stdout: bool,
+        close_stdin: bool8,
+        close_stdout: bool8,
         memory_limit_bytes: u64
     ) -> |api|::SpecialProcessOutcome
         blocks?
@@ -771,11 +771,11 @@ machine linux_run_special<const Io: LinuxNativeProcessIo>(
             true -> {
                 mutable stdin_fds: [i32; 2] = [-1i32, -1i32];
                 mutable stdout_fds: [i32; 2] = [-1i32, -1i32];
-                let stdin_ok: bool = match close_stdin {
+                let stdin_ok: bool8 = match close_stdin {
                     true -> true,
                     false -> IoInner::pipe2(@mutable stdin_fds, O_NONBLOCK) == 0i32
                 };
-                let stdout_ok: bool = match stdin_ok {
+                let stdout_ok: bool8 = match stdin_ok {
                     false -> false,
                     true ->
                         match close_stdout {
@@ -897,7 +897,7 @@ machine linux_run_special<const Io: LinuxNativeProcessIo>(
                                             true -> {
                                                 let raw_status: u32 = (wait_status & 65535i32) as u32;
                                                 let signal_part: u32 = raw_status & 127u32;
-                                                let exited: bool = signal_part == 0u32;
+                                                let exited: bool8 = signal_part == 0u32;
                                                 let exit_code: u32 = match exited {
                                                     true -> (raw_status >> 8u32) & 255u32,
                                                     false -> 0u32
@@ -927,7 +927,7 @@ machine linux_run_special<const Io: LinuxNativeProcessIo>(
 machine linux_create_symlink(
     target_path: @[u8],
     link_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |filesystem_auth|::FilesystemNamespaceMutation {
     transition |byte_observation|::no_nul(target_path) && |byte_observation|::no_nul(link_path) {
@@ -944,8 +944,8 @@ public LinuxX86NativeProcessHost satisfies |api|::NativeProcessHost {
     machine run_special(
         executable: @[u8],
         stdin_bytes: @[u8],
-        close_stdin: bool,
-        close_stdout: bool,
+        close_stdin: bool8,
+        close_stdout: bool8,
         memory_limit_bytes: u64
     ) -> |api|::SpecialProcessOutcome
         blocks?
@@ -959,7 +959,7 @@ public LinuxX86NativeProcessHost satisfies |api|::NativeProcessHost {
     machine create_symlink(
         target_path: @[u8],
         link_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
@@ -972,8 +972,8 @@ public LinuxArm64NativeProcessHost satisfies |api|::NativeProcessHost {
     machine run_special(
         executable: @[u8],
         stdin_bytes: @[u8],
-        close_stdin: bool,
-        close_stdout: bool,
+        close_stdin: bool8,
+        close_stdout: bool8,
         memory_limit_bytes: u64
     ) -> |api|::SpecialProcessOutcome
         blocks?
@@ -987,7 +987,7 @@ public LinuxArm64NativeProcessHost satisfies |api|::NativeProcessHost {
     machine create_symlink(
         target_path: @[u8],
         link_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap

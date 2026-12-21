@@ -1,10 +1,10 @@
 
 public data State [copy] {
     len: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 public data MatchRes [copy] {
-    found: bool;
+    found: bool8;
     slot_position: u64;
 }
 machine find_slot(state: State, slots: @[u64]) -> MatchRes

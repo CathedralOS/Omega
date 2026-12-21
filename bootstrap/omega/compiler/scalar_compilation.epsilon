@@ -323,7 +323,7 @@ data OmegaScalarCompiler {
     value_payloads: [i32; 65536];
     // Only a WideLiteral uses a second word. Its low bits are never a complete bound.
     wide_literal_highs: [i32; 65536];
-    // Primitive codes retain carrier and policy: 1 bool, 2 Unit, 8 plain u8,
+    // Primitive codes retain carrier and policy: 1 bool8, 2 Unit, 8 plain u8,
     // 32 plain u32, 33 plain i32, 64 plain u64, 288 Trapping u32, 320 Trapping u64,
     // 576 Wrapping u64. Compound codes below
     // retain their declaration/type-row identity. Zero is never admitted.
@@ -1242,7 +1242,7 @@ machine OmegaScalarCompiler::primitive_type(
 machine omega_address_carrier() -> i32 { return 66; }
 
 machine OmegaScalarCompiler::scalar_name(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
-    transition self.span_equals(source, start, end, "bool") {
+    transition self.span_equals(source, start, end, "bool8") {
         1 -> 1
         _ -> numeric()
     }
@@ -4572,7 +4572,7 @@ machine OmegaScalarCompiler::check_value(
         let from_bits: i32 = omega_unsigned_width(kind);
         let to_bits: i32 = omega_unsigned_width(target);
         // Every admitted integer target represents both Boolean values.
-        // Check the operand as bool, then keep its canonical zero or one.
+        // Check the operand as bool8, then keep its canonical zero or one.
         transition (kind == 1) ||
             ((from_bits > 0) && ((from_bits <= to_bits) || (from_bits < omega_signed_width(target)))) ||
             ((omega_signed_width(kind) > 0) && (omega_signed_width(kind) < omega_signed_width(target))) {

@@ -21,16 +21,16 @@ public const OCREQ_SUBJECT_LIMIT: u64 = 201326592u64;
 public const OCREQ_INVOCATION_LIMIT: u64 = 1048576u64;
 
 public data GammaProgramOutcome {
-    ok: bool;
+    ok: bool8;
     runner_path: |byte_buffer|::ByteBuffer;
     prefix_bytes: |byte_buffer|::ByteBuffer;
 }
 
 public data RunProcessCaptureOutcome {
-    ok: bool;
-    exited: bool;
+    ok: bool8;
+    exited: bool8;
     exit_code: u32;
-    signaled: bool;
+    signaled: bool8;
     signal_number: u32;
     stdout_bytes: |byte_buffer|::ByteBuffer;
     stderr_bytes: |byte_buffer|::ByteBuffer;
@@ -500,13 +500,13 @@ public machine push_ocreq_request(
 
 public machine exit_status_matches(
     expected_exit: i32,
-    ok: bool,
-    exited: bool,
+    ok: bool8,
+    exited: bool8,
     exit_code: u32,
-    signaled: bool,
+    signaled: bool8,
     signal_number: u32,
-    empty_streams: bool
-) -> bool
+    empty_streams: bool8
+) -> bool8
     reaches none {
     transition ok && empty_streams {
         false -> false,
@@ -519,11 +519,11 @@ public machine exit_status_matches(
 
     machine match_negative_exit(
         expected_exit: i32,
-        exited: bool,
+        exited: bool8,
         exit_code: u32,
-        signaled: bool,
+        signaled: bool8,
         signal_number: u32
-    ) -> bool
+    ) -> bool8
         requires expected_exit < 0i32
         reaches none {
         let signal_expect: u32 = (0i64 - (expected_exit as i64)) as u32;
@@ -548,7 +548,7 @@ public machine run_alpha_tape(
     program_path: @[u8],
     expected_exit: i32,
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -575,8 +575,8 @@ public machine run_alpha_tape(
                         "",
                         timeout_seconds
                     );
-                    let empty_streams: bool = streams_both_empty(outcome.stdout_buffer.length, outcome.stderr_buffer.length);
-                    let matched: bool = exit_status_matches(
+                    let empty_streams: bool8 = streams_both_empty(outcome.stdout_buffer.length, outcome.stderr_buffer.length);
+                    let matched: bool8 = exit_status_matches(
                         expected_exit,
                         outcome.ok,
                         outcome.exited,
@@ -595,7 +595,7 @@ public machine run_alpha_tape(
     machine streams_both_empty(
         stdout_len: u64,
         stderr_len: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition stdout_len == 0u64 {
             false -> false,
@@ -604,7 +604,7 @@ public machine run_alpha_tape(
     }
 
     machine return_false_blocking(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         false
@@ -964,18 +964,18 @@ public machine prepare_gamma_program(
                 );
                 |byte_buffer|::buffer_close(move compile_req);
                 |byte_buffer|::buffer_close(move proc_res.stderr_buffer);
-                let compile_ok: bool = check_compile_success(proc_res.ok, proc_res.exited, proc_res.exit_code, proc_res.stdout_buffer.length);
+                let compile_ok: bool8 = check_compile_success(proc_res.ok, proc_res.exited, proc_res.exit_code, proc_res.stdout_buffer.length);
                 blocks? finish_produced_artifact(repo_root, target_host, artifact_path, compile_ok, move proc_res.stdout_buffer)
             }
         }
     }
 
     machine check_compile_success(
-        run_ok: bool,
-        exited: bool,
+        run_ok: bool8,
+        exited: bool8,
         exit_code: u32,
         stdout_len: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition run_ok {
             false -> false,
@@ -995,7 +995,7 @@ public machine prepare_gamma_program(
         repo_root: @[u8],
         target_host: @[u8],
         artifact_path: @[u8],
-        compile_ok: bool,
+        compile_ok: bool8,
         artifact_bytes: |byte_buffer|::ByteBuffer
     ) -> GammaProgramOutcome
         blocks?
@@ -1017,7 +1017,7 @@ public machine prepare_gamma_program(
                     },
                     true -> {
                         let art_slice: @[u8] = @art_raw[0..artifact_bytes.length];
-                        let wrote_ok: bool = blocks? |source_lib|::write_host_file(artifact_path, art_slice);
+                        let wrote_ok: bool8 = blocks? |source_lib|::write_host_file(artifact_path, art_slice);
                         match wrote_ok {
                             false -> {
                                 |byte_buffer|::buffer_close(move artifact_bytes);
@@ -1048,7 +1048,7 @@ public machine prepare_gamma_program(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(artifact_path.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> {
                 |byte_buffer|::buffer_close(move artifact_bytes);
@@ -1097,7 +1097,7 @@ public machine prepare_gamma_program(
                                 blocks? fail_gamma_blocking()
                             },
                             true -> {
-                                let stamped: bool = blocks? stamp_alpha_program(
+                                let stamped: bool8 = blocks? stamp_alpha_program(
                                     repo_root,
                                     @art_raw[0..artifact_bytes.length],
                                     @vm_raw[0..vm_path_buffer.length]
@@ -1128,7 +1128,7 @@ public machine prepare_gamma_program(
         repo_root: @[u8],
         tape_slice: @[u8],
         vm_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1151,7 +1151,7 @@ public machine prepare_gamma_program(
     }
 
     machine fail_stamp_blocking(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         false
@@ -1175,9 +1175,9 @@ public machine prepare_gamma_program(
                         blocks? fail_gamma_blocking()
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as runner_buffer } -> {
-                        let need_chmod: bool = |byte_buffer|::bytes_equal(target_host, "linux") || |byte_buffer|::bytes_equal(target_host, "macos")
+                        let need_chmod: bool8 = |byte_buffer|::bytes_equal(target_host, "linux") || |byte_buffer|::bytes_equal(target_host, "macos")
                             || |byte_buffer|::bytes_equal(target_host, "macos-x64");
-                        let perms_ok: bool = match need_chmod {
+                        let perms_ok: bool8 = match need_chmod {
                             false -> blocks? skip_posix_exec(),
                             true -> blocks? apply_posix_exec(artifact_path)
                         };
@@ -1209,7 +1209,7 @@ public machine prepare_gamma_program(
     }
 
     machine skip_posix_exec(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         true
@@ -1217,7 +1217,7 @@ public machine prepare_gamma_program(
 
     machine apply_posix_exec(
         artifact_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation {
         transition |byte_obs|::no_nul(artifact_path) {

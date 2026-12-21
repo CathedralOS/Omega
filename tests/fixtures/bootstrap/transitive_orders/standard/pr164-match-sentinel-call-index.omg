@@ -10,7 +10,7 @@ machine find_slot(table: @[u64], len: u64) -> u64
     }
 }
 
-public machine read_flag(table: @[u64], len: u64, enabled: bool) -> u64
+public machine read_flag(table: @[u64], len: u64, enabled: bool8) -> u64
     requires len <= table.length
 {
     let slot: u64 = match enabled {

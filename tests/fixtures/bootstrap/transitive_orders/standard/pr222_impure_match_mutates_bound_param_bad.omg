@@ -3,11 +3,11 @@ data Box [copy] {
 }
 
 data Out [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
-machine corrupt_box(b: @mutable Box) -> bool {
+machine corrupt_box(b: @mutable Box) -> bool8 {
     b.limit = 0u64;
     true
 }

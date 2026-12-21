@@ -1,4 +1,4 @@
-data Cell { value: bool; }
+data Cell { value: bool8; }
 
 machine main() -> u8 {
     mutable cell: Cell;
@@ -6,4 +6,4 @@ machine main() -> u8 {
     transition cell.value { true -> 42, _ -> 7 }
 }
 
-machine get() -> bool { true }
+machine get() -> bool8 { true }

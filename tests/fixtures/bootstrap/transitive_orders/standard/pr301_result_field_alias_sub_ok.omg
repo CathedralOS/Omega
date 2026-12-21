@@ -1,6 +1,6 @@
 data PushResult {
     len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine push_items(

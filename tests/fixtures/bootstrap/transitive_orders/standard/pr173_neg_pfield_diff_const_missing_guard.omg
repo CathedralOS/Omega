@@ -8,7 +8,7 @@ data Table [copy] {
     values: [u64; 8];
 }
 
-machine contains_span_bad(table: @Table, span: Span) -> bool
+machine contains_span_bad(table: @Table, span: Span) -> bool8
     ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start)
 {
     transition {

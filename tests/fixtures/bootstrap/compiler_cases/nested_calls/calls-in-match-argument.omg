@@ -4,7 +4,7 @@ machine combine(a: u8, b: u8, c: u8) -> u8 {
     transition a == 1 && b == 42 && c == 3 { true -> b, _ -> 9 }
 }
 
-machine route(flag: bool) -> u8 {
+machine route(flag: bool8) -> u8 {
     transition flag {
         true -> combine(1, match flag { true -> value(42), _ -> value(7) }, 3),
         _ -> 4

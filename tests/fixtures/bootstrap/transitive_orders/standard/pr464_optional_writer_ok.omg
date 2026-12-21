@@ -9,7 +9,7 @@ machine finish(output: @[u8], position: u64) -> u8
     42u8
 }
 
-machine write(output: @[u8], optional: bool) -> u8 {
+machine write(output: @[u8], optional: bool8) -> u8 {
     match output.length < 16u64 {
         true -> 0u8,
         false -> {

@@ -17,7 +17,7 @@ machine copy_entries(src: @[u64], dst: @mutable [u64], idx: u64)
     }
 }
 
-machine concat_bufs(left: @Buf, right: @Buf, left_count: u64, right_count: u64, out: @mutable Buf) -> bool
+machine concat_bufs(left: @Buf, right: @Buf, left_count: u64, right_count: u64, out: @mutable Buf) -> bool8
     requires left_count <= 8u64 && right_count <= 8u64
 {
     let first: @[u64] = @left.items[..left_count];
@@ -37,7 +37,7 @@ public machine main() -> u8 {
     let a: Buf = Buf { items: [20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] };
     let b: Buf = Buf { items: [22u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] };
     mutable out: Buf = Buf { .. };
-    let ok: bool = concat_bufs(@a, @b, 1u64, 1u64, @mutable out);
+    let ok: bool8 = concat_bufs(@a, @b, 1u64, 1u64, @mutable out);
     match ok && out.items[0u64] == 20u64 && out.items[1u64] == 22u64 {
         true -> 42u8,
         _ -> 1u8

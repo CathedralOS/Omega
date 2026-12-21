@@ -1,4 +1,4 @@
-machine bad(c: @[u8]) -> bool {
+machine bad(c: @[u8]) -> bool8 {
     match c.length { 1 -> c[1] == 46u8, _ -> false }
 }
 machine main() -> u8 { 42u8 }

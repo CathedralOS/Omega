@@ -32,7 +32,7 @@ public data SelectOutcome {
 public machine reframe_header_valid(
     packet: @[u8],
     source_limit: u64
-) -> bool
+) -> bool8
     reaches none {
     let prefix: [u8; 8] = [68u8, 67u8, 82u8, 69u8, 81u8, 1u8, 0u8, 0u8];
     transition packet.length >= 16u64 && |bytes_mod|::bytes_starts_with(packet, @prefix[..]) {
@@ -106,7 +106,7 @@ public machine select_source(
     repo_root: @[u8],
     source: @[u8],
     support: @[u8],
-    compact_ropes: bool
+    compact_ropes: bool8
 ) -> SelectOutcome
     blocks?
     terminates?
@@ -129,7 +129,7 @@ public machine select_source(
         repo_root: @[u8],
         src_buf: |bytes_mod|::ByteBuffer,
         support: @[u8],
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> SelectOutcome
         blocks?
         terminates?
@@ -159,7 +159,7 @@ public machine select_source(
         src_buf: |bytes_mod|::ByteBuffer,
         lit_buf: |bytes_mod|::ByteBuffer,
         support: @[u8],
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> SelectOutcome
         blocks?
         terminates?
@@ -250,7 +250,7 @@ public machine select_source(
         repo_root: @[u8],
         src_buf: |bytes_mod|::ByteBuffer,
         support: @[u8],
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> SelectOutcome
         blocks?
         terminates?
@@ -331,7 +331,7 @@ public machine select_source(
         repo_root: @[u8],
         src_buf: |bytes_mod|::ByteBuffer,
         support: @[u8],
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> SelectOutcome
         blocks?
         terminates?
@@ -361,7 +361,7 @@ public machine select_source(
         src_buf: |bytes_mod|::ByteBuffer,
         tail_buf: |bytes_mod|::ByteBuffer,
         support: @[u8],
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> SelectOutcome
         blocks?
         terminates?
@@ -394,7 +394,7 @@ public machine select_source(
         tail_buf: |bytes_mod|::ByteBuffer,
         dec_buf: |bytes_mod|::ByteBuffer,
         support: @[u8],
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> SelectOutcome
         blocks?
         terminates?
@@ -444,7 +444,7 @@ public machine select_source(
         dec_buf: @|bytes_mod|::ByteBuffer,
         tbl_buf: @|bytes_mod|::ByteBuffer,
         support: @[u8],
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> SelectOutcome
         blocks?
         terminates?
@@ -467,7 +467,7 @@ public machine select_source(
         dec_buf: @|bytes_mod|::ByteBuffer,
         tbl_buf: @|bytes_mod|::ByteBuffer,
         support: @[u8],
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> SelectOutcome
         requires support.length >= tail_slice.length
         blocks?
@@ -569,7 +569,7 @@ public machine select_source(
         dec_buf: @|bytes_mod|::ByteBuffer,
         tbl_buf: @|bytes_mod|::ByteBuffer,
         support: @[u8],
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> SelectOutcome
         requires support.length >= tail_slice.length
         reaches |vm|::OsPageMemory
@@ -624,7 +624,7 @@ public machine select_source(
         final_buf: @|bytes_mod|::ByteBuffer,
         tbl_buf: @|bytes_mod|::ByteBuffer,
         support: @[u8],
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> SelectOutcome
         requires support.length >= tail_slice.length
         reaches |vm|::OsPageMemory
@@ -680,7 +680,7 @@ public machine select_source(
         support_length: u64,
         trailer_length: u64,
         tbl_buf: @|bytes_mod|::ByteBuffer,
-        compact_ropes: bool
+        compact_ropes: bool8
     ) -> |bytes_mod|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -703,7 +703,7 @@ public machine select_source(
 
     machine patch_emit_calls(
         src_slice: @[u8],
-        compact_ropes: bool,
+        compact_ropes: bool8,
         output: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
@@ -898,13 +898,13 @@ public machine check_source_limit(
     compiler_exe: @[u8],
     profile: u32,
     limit: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    let exact_ok: bool = blocks? check_one_limit_header(compiler_exe, profile, limit, false);
+    let exact_ok: bool8 = blocks? check_one_limit_header(compiler_exe, profile, limit, false);
     transition exact_ok {
         false -> false,
         true -> blocks? check_one_limit_header(compiler_exe, profile, limit, true)
@@ -914,8 +914,8 @@ public machine check_source_limit(
         compiler_exe: @[u8],
         profile: u32,
         limit: u64,
-        over_limit: bool
-    ) -> bool
+        over_limit: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -968,7 +968,7 @@ public machine check_source_limit(
                 let res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(compiler_exe, @no_args[..], @header[..], 0u64);
                 let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@res.stdout.run);
                 let out_length: u64 = |bytes_mod|::min_u64(res.stdout.length, out_raw.length);
-                let matched: bool = res.ok && res.exit_code == (expected_status as u32) && |bytes_mod|::bytes_equal(
+                let matched: bool8 = res.ok && res.exit_code == (expected_status as u32) && |bytes_mod|::bytes_equal(
                     @out_raw[0..out_length],
                     @expected_frame[..]
                 );
@@ -1017,18 +1017,18 @@ public machine run_delta_literal_compiler(
     stages_dir: @[u8],
     output_dir: @[u8],
     request_path: @[u8],
-    has_request: bool,
-    full_deployment: bool,
-    run_controls: bool,
-    compact_ropes: bool
-) -> bool
+    has_request: bool8,
+    full_deployment: bool8,
+    run_controls: bool8,
+    compact_ropes: bool8
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     let host_kind: u8 = blocks? |process_mod|::detect_host_kind();
-    let dir_ok: bool = blocks? ensure_dir_created(output_dir);
+    let dir_ok: bool8 = blocks? ensure_dir_created(output_dir);
     transition dir_ok {
         false -> false,
         true -> blocks? pack_and_build(repo_root, stages_dir, output_dir, request_path, has_request, full_deployment, run_controls, compact_ropes, host_kind)
@@ -1036,7 +1036,7 @@ public machine run_delta_literal_compiler(
 
     machine ensure_dir_created(
         directory_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition |byte_obs|::no_nul(directory_path) {
@@ -1082,7 +1082,7 @@ public machine run_delta_literal_compiler(
         output_dir: @[u8],
         file_name: @[u8],
         contents: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1099,7 +1099,7 @@ public machine run_delta_literal_compiler(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
                         let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready.run);
                         let p_length: u64 = |bytes_mod|::min_u64(ready.length, p_raw.length);
-                        let wrote: bool = blocks? |bytes_mod|::write_file_exact(@p_raw[0..p_length], contents);
+                        let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@p_raw[0..p_length], contents);
                         |bytes_mod|::buffer_close(move ready);
                         wrote
                     }
@@ -1112,12 +1112,12 @@ public machine run_delta_literal_compiler(
         stages_dir: @[u8],
         output_dir: @[u8],
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1135,8 +1135,8 @@ public machine run_delta_literal_compiler(
                         let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@support_buf.run);
                         let sl: u64 = |bytes_mod|::min_u64(support_buf.length, sr.length);
                         let support: @[u8] = @sr[0..sl];
-                        let wrote_sup: bool = blocks? write_output_artifact(output_dir, "support.bin", support);
-                        let ok: bool = match wrote_sup {
+                        let wrote_sup: bool8 = blocks? write_output_artifact(output_dir, "support.bin", support);
+                        let ok: bool8 = match wrote_sup {
                             false -> false,
                             true ->
                                 blocks? load_stage_binaries(
@@ -1165,12 +1165,12 @@ public machine run_delta_literal_compiler(
         output_dir: @[u8],
         support: @[u8],
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1185,7 +1185,7 @@ public machine run_delta_literal_compiler(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as gamma_bytes_buf } -> {
-                        let ok: bool = match |bytes_mod|::buffer_open(65536u64) {
+                        let ok: bool8 = match |bytes_mod|::buffer_open(65536u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as o_init } ->
                                 match blocks? read_joined_exact(stages_dir, "program", move o_init) {
@@ -1194,7 +1194,7 @@ public machine run_delta_literal_compiler(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as orig_bytes_buf } -> {
-                                        let res: bool = blocks? load_tail_and_delta_source(
+                                        let res: bool8 = blocks? load_tail_and_delta_source(
                                             repo_root,
                                             stages_dir,
                                             output_dir,
@@ -1228,12 +1228,12 @@ public machine run_delta_literal_compiler(
         gamma_bytes_buf: @|bytes_mod|::ByteBuffer,
         orig_bytes_buf: @|bytes_mod|::ByteBuffer,
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1269,7 +1269,7 @@ public machine run_delta_literal_compiler(
                                         let ol: u64 = |bytes_mod|::min_u64(orig_bytes_buf.length, or_raw.length);
                                         let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@source_buf.run);
                                         let sl: u64 = |bytes_mod|::min_u64(source_buf.length, sr.length);
-                                        let ok: bool = blocks? reproduce_and_select(
+                                        let ok: bool8 = blocks? reproduce_and_select(
                                             repo_root,
                                             stages_dir,
                                             output_dir,
@@ -1304,12 +1304,12 @@ public machine run_delta_literal_compiler(
         stock_source: @[u8],
         tail_size: u64,
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1327,7 +1327,7 @@ public machine run_delta_literal_compiler(
                         let gpr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@gamma_path_buf.run);
                         let gpl: u64 = |bytes_mod|::min_u64(gamma_path_buf.length, gpr.length);
                         let gamma_exe: @[u8] = @gpr[0..gpl];
-                        let reproduced_ok: bool = match |bytes_mod|::buffer_open(original_delta_bytes.length +| 4096u64) {
+                        let reproduced_ok: bool8 = match |bytes_mod|::buffer_open(original_delta_bytes.length +| 4096u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as rep_init } ->
                                 match blocks? |process_mod|::build_gamma_artifact(
@@ -1345,13 +1345,13 @@ public machine run_delta_literal_compiler(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as rep_buf } -> {
                                         let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@rep_buf.run);
                                         let rl: u64 = |bytes_mod|::min_u64(rep_buf.length, rr.length);
-                                        let matches_orig: bool = |bytes_mod|::bytes_equal(@rr[0..rl], original_delta_bytes);
+                                        let matches_orig: bool8 = |bytes_mod|::bytes_equal(@rr[0..rl], original_delta_bytes);
                                         |bytes_mod|::buffer_close(move rep_buf);
                                         matches_orig
                                     }
                                 }
                         };
-                        let ok: bool = match reproduced_ok {
+                        let ok: bool8 = match reproduced_ok {
                             false -> false,
                             true ->
                                 match blocks? select_source(repo_root, stock_source, support, compact_ropes) {
@@ -1361,7 +1361,7 @@ public machine run_delta_literal_compiler(
                                         let tl: u64 = |bytes_mod|::min_u64(sel_trailer.length, tr.length);
                                         let ssr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sel_src.run);
                                         let ssl: u64 = |bytes_mod|::min_u64(sel_src.length, ssr.length);
-                                        let built_ok: bool = blocks? apply_deployment_and_build(
+                                        let built_ok: bool8 = blocks? apply_deployment_and_build(
                                             repo_root,
                                             stages_dir,
                                             output_dir,
@@ -1406,12 +1406,12 @@ public machine run_delta_literal_compiler(
         packed_support: @[u8],
         tail_size: u64,
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1454,7 +1454,7 @@ public machine run_delta_literal_compiler(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as patched_buf } -> {
-                                        let ok: bool = blocks? build_publisher_and_compile(
+                                        let ok: bool8 = blocks? build_publisher_and_compile(
                                             repo_root,
                                             stages_dir,
                                             output_dir,
@@ -1494,11 +1494,11 @@ public machine run_delta_literal_compiler(
         packed_support: @[u8],
         tail_size: u64,
         request_path: @[u8],
-        has_request: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1552,7 +1552,7 @@ public machine run_delta_literal_compiler(
                                                         false
                                                     },
                                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as pub_bin_buf } -> {
-                                                        let ok: bool = blocks? launch_with_publisher_path(
+                                                        let ok: bool8 = blocks? launch_with_publisher_path(
                                                             repo_root,
                                                             stages_dir,
                                                             output_dir,
@@ -1600,11 +1600,11 @@ public machine run_delta_literal_compiler(
         pub_bin_buf: @|bytes_mod|::ByteBuffer,
         tail_size: u64,
         request_path: @[u8],
-        has_request: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1625,7 +1625,7 @@ public machine run_delta_literal_compiler(
                         let pbl: u64 = |bytes_mod|::min_u64(pub_bin_buf.length, pbr.length);
                         let psr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@patched_buf.run);
                         let psl: u64 = |bytes_mod|::min_u64(patched_buf.length, psr.length);
-                        let ok: bool = blocks? compile_packed_with_producer(
+                        let ok: bool8 = blocks? compile_packed_with_producer(
                             repo_root,
                             stages_dir,
                             output_dir,
@@ -1666,16 +1666,16 @@ public machine run_delta_literal_compiler(
         selected_source: @[u8],
         stock_support: @[u8],
         packed_support: @[u8],
-        has_publisher: bool,
+        has_publisher: bool8,
         publisher_bytes: @[u8],
         tail_size: u64,
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1692,7 +1692,7 @@ public machine run_delta_literal_compiler(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as packed_bin_buf } -> {
                         let pbr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@packed_bin_buf.run);
                         let pbl: u64 = |bytes_mod|::min_u64(packed_bin_buf.length, pbr.length);
-                        let ok: bool = blocks? finish_checks_and_report(
+                        let ok: bool8 = blocks? finish_checks_and_report(
                             repo_root,
                             stages_dir,
                             output_dir,
@@ -1733,16 +1733,16 @@ public machine run_delta_literal_compiler(
         packed_delta_bytes: @[u8],
         stock_support: @[u8],
         packed_support: @[u8],
-        has_publisher: bool,
+        has_publisher: bool8,
         publisher_bytes: @[u8],
         tail_size: u64,
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1764,7 +1764,7 @@ public machine run_delta_literal_compiler(
                             true -> DEPLOYMENT_SOURCE_LIMIT,
                             false -> CONSTRUCTION_SOURCE_LIMIT
                         };
-                        let ok: bool = blocks? run_optional_suites_and_write_report(
+                        let ok: bool8 = blocks? run_optional_suites_and_write_report(
                             repo_root,
                             stages_dir,
                             output_dir,
@@ -1808,17 +1808,17 @@ public machine run_delta_literal_compiler(
         packed_delta_bytes: @[u8],
         stock_support: @[u8],
         packed_support: @[u8],
-        has_publisher: bool,
+        has_publisher: bool8,
         publisher_bytes: @[u8],
         tail_size: u64,
         source_limit: u64,
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1909,22 +1909,22 @@ public machine run_delta_literal_compiler(
         packed_delta_bytes: @[u8],
         stock_support: @[u8],
         packed_support: @[u8],
-        has_publisher: bool,
+        has_publisher: bool8,
         publisher_bytes: @[u8],
         controls_buf: |bytes_mod|::ByteBuffer,
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        run_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        full_deployment: bool8,
+        run_controls: bool8,
+        compact_ropes: bool8,
         source_limit: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ok: bool = blocks? handle_request_and_report(
+        let ok: bool8 = blocks? handle_request_and_report(
             output_dir,
             packed_exe,
             gamma_bytes,
@@ -1999,7 +1999,7 @@ public machine run_delta_literal_compiler(
         stages_dir: @[u8],
         packed_exe: @[u8],
         source_limit: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2016,7 +2016,7 @@ public machine run_delta_literal_compiler(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as orig_path } -> {
                         let op_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@orig_path.run);
                         let op_length: u64 = |bytes_mod|::min_u64(orig_path.length, op_raw.length);
-                        let orig_ok: bool = blocks? check_source_limit(@op_raw[0..op_length], 2u32, CONSTRUCTION_SOURCE_LIMIT);
+                        let orig_ok: bool8 = blocks? check_source_limit(@op_raw[0..op_length], 2u32, CONSTRUCTION_SOURCE_LIMIT);
                         |bytes_mod|::buffer_close(move orig_path);
                         match orig_ok {
                             false -> false,
@@ -2041,22 +2041,22 @@ public machine run_delta_literal_compiler(
         packed_delta_bytes: @[u8],
         stock_support: @[u8],
         packed_support: @[u8],
-        has_publisher: bool,
+        has_publisher: bool8,
         publisher_bytes: @[u8],
         controls_buf: @|bytes_mod|::ByteBuffer,
         request_path: @[u8],
-        has_request: bool,
-        full_deployment: bool,
-        has_controls: bool,
-        compact_ropes: bool,
+        has_request: bool8,
+        full_deployment: bool8,
+        has_controls: bool8,
+        compact_ropes: bool8,
         source_limit: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        mutable customer_valid: bool = true;
+        mutable customer_valid: bool8 = true;
         match |bytes_mod|::buffer_open(1024u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as cust_init } ->
@@ -2130,16 +2130,16 @@ public machine run_delta_literal_compiler(
         packed_delta_bytes: @[u8],
         stock_support: @[u8],
         packed_support: @[u8],
-        has_publisher: bool,
+        has_publisher: bool8,
         publisher_bytes: @[u8],
         controls_buf: @|bytes_mod|::ByteBuffer,
-        has_request: bool,
+        has_request: bool8,
         cust_buf: |bytes_mod|::ByteBuffer,
-        full_deployment: bool,
-        has_controls: bool,
-        compact_ropes: bool,
-        customer_valid: bool
-    ) -> bool
+        full_deployment: bool8,
+        has_controls: bool8,
+        compact_ropes: bool8,
+        customer_valid: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2149,7 +2149,7 @@ public machine run_delta_literal_compiler(
         let cl: u64 = |bytes_mod|::min_u64(controls_buf.length, cr.length);
         let ctr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@cust_buf.run);
         let ctl: u64 = |bytes_mod|::min_u64(cust_buf.length, ctr.length);
-        let wrote_json: bool = blocks? write_full_report_json(
+        let wrote_json: bool8 = blocks? write_full_report_json(
             output_dir,
             gamma_bytes,
             original_delta_bytes,
@@ -2184,7 +2184,7 @@ public machine run_delta_literal_compiler(
         packed_support: @[u8],
         request_path: @[u8],
         source_limit: u64,
-        customer_valid_out: @mutable bool,
+        customer_valid_out: @mutable bool8,
         cust_json_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         blocks?
@@ -2225,7 +2225,7 @@ public machine run_delta_literal_compiler(
         stock_support: @[u8],
         packed_support: @[u8],
         source_limit: u64,
-        customer_valid_out: @mutable bool,
+        customer_valid_out: @mutable bool8,
         cust_json_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         blocks?
@@ -2269,7 +2269,7 @@ public machine run_delta_literal_compiler(
         packed_exe: @[u8],
         packet: @[u8],
         framed_buf: @|bytes_mod|::ByteBuffer,
-        customer_valid_out: @mutable bool,
+        customer_valid_out: @mutable bool8,
         cust_json_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         requires packet.length >= 16u64
@@ -2293,7 +2293,7 @@ public machine run_delta_literal_compiler(
         source_slice: @[u8],
         packet: @[u8],
         framed: @[u8],
-        customer_valid_out: @mutable bool,
+        customer_valid_out: @mutable bool8,
         cust_json_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         blocks?
@@ -2317,13 +2317,13 @@ public machine run_delta_literal_compiler(
                 let out_l: u64 = |bytes_mod|::min_u64(out_buf.length, out_r.length);
                 let err_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@err_buf.run);
                 let err_l: u64 = |bytes_mod|::min_u64(err_buf.length, err_r.length);
-                let valid: bool = proc_ok && !did_timeout && exit_u32 == 0u32 && out_l > 0u64 && err_l == 0u64;
+                let valid: bool8 = proc_ok && !did_timeout && exit_u32 == 0u32 && out_l > 0u64 && err_l == 0u64;
                 $customer_valid_out = valid;
                 let artifact_name: @[u8] = match valid {
                     true -> "product.gamma",
                     false -> "refusal.bin"
                 };
-                let wrote: bool = blocks? write_output_artifact(output_dir, artifact_name, @out_r[0..out_l]);
+                let wrote: bool8 = blocks? write_output_artifact(output_dir, artifact_name, @out_r[0..out_l]);
                 match wrote {
                     false -> {
                         |bytes_mod|::buffer_close(move out_buf);
@@ -2420,21 +2420,21 @@ public machine run_delta_literal_compiler(
         packed_delta_bytes: @[u8],
         stock_support: @[u8],
         packed_support: @[u8],
-        has_publisher: bool,
+        has_publisher: bool8,
         publisher_bytes: @[u8],
-        full_deployment: bool,
-        compact_ropes: bool,
-        has_controls: bool,
+        full_deployment: bool8,
+        compact_ropes: bool8,
+        has_controls: bool8,
         controls_obj: @[u8],
-        has_customer: bool,
+        has_customer: bool8,
         customer_obj: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let has_tail: bool = full_deployment || compact_ropes || has_controls || has_customer;
+        let has_tail: bool8 = full_deployment || compact_ropes || has_controls || has_customer;
         transition |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as j0 } ->
@@ -2530,21 +2530,21 @@ public machine run_delta_literal_compiler(
     machine append_optional_json_fields(
         output_dir: @[u8],
         buffer: |bytes_mod|::ByteBuffer,
-        has_publisher: bool,
+        has_publisher: bool8,
         publisher_bytes: @[u8],
-        full_deployment: bool,
-        compact_ropes: bool,
-        has_controls: bool,
+        full_deployment: bool8,
+        compact_ropes: bool8,
+        has_controls: bool8,
         controls_obj: @[u8],
-        has_customer: bool,
+        has_customer: bool8,
         customer_obj: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let after_dep_comma: bool = compact_ropes || has_controls || has_customer;
+        let after_dep_comma: bool8 = compact_ropes || has_controls || has_customer;
         transition full_deployment && has_publisher {
             false -> blocks? append_step_compact(output_dir, move buffer, compact_ropes, has_controls, controls_obj, has_customer, customer_obj),
             true ->
@@ -2576,18 +2576,18 @@ public machine run_delta_literal_compiler(
     machine append_step_compact(
         output_dir: @[u8],
         buffer: |bytes_mod|::ByteBuffer,
-        compact_ropes: bool,
-        has_controls: bool,
+        compact_ropes: bool8,
+        has_controls: bool8,
         controls_obj: @[u8],
-        has_customer: bool,
+        has_customer: bool8,
         customer_obj: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let after_cr_comma: bool = has_controls || has_customer;
+        let after_cr_comma: bool8 = has_controls || has_customer;
         transition compact_ropes {
             false -> blocks? append_step_controls(output_dir, move buffer, has_controls, controls_obj, has_customer, customer_obj),
             true ->
@@ -2605,11 +2605,11 @@ public machine run_delta_literal_compiler(
     machine append_step_controls(
         output_dir: @[u8],
         buffer: |bytes_mod|::ByteBuffer,
-        has_controls: bool,
+        has_controls: bool8,
         controls_obj: @[u8],
-        has_customer: bool,
+        has_customer: bool8,
         customer_obj: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2646,9 +2646,9 @@ public machine run_delta_literal_compiler(
     machine append_step_customer_and_write(
         output_dir: @[u8],
         buffer: |bytes_mod|::ByteBuffer,
-        has_customer: bool,
+        has_customer: bool8,
         customer_obj: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2684,7 +2684,7 @@ public machine run_delta_literal_compiler(
     machine finalize_json_write(
         output_dir: @[u8],
         buffer: |bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2698,7 +2698,7 @@ public machine run_delta_literal_compiler(
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
                 let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready.run);
                 let rl: u64 = |bytes_mod|::min_u64(ready.length, rr.length);
-                let wrote: bool = blocks? write_output_artifact(output_dir, "result.json", @rr[0..rl]);
+                let wrote: bool8 = blocks? write_output_artifact(output_dir, "result.json", @rr[0..rl]);
                 |bytes_mod|::buffer_close(move ready);
                 wrote
             }

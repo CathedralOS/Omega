@@ -35,7 +35,7 @@ machine push_matching_two(
     prefix_a: @[u8],
     prefix_b: @[u8],
     offset: u64,
-    wrote_any: bool,
+    wrote_any: bool8,
     output: |buf|::ByteBuffer
 ) -> |buf|::BufferGrowOutcome
     requires offset <= source_bytes.length
@@ -52,7 +52,7 @@ machine push_matching_two(
                 false -> source_bytes.length
             };
             let line: @[u8] = @source_bytes[offset..line_end];
-            let matched: bool = |buf|::bytes_starts_with(line, prefix_a) || |buf|::bytes_starts_with(line, prefix_b);
+            let matched: bool8 = |buf|::bytes_starts_with(line, prefix_a) || |buf|::bytes_starts_with(line, prefix_b);
             transition matched {
                 false -> push_matching_two(source_bytes, prefix_a, prefix_b, next_off, wrote_any, move output),
                 true ->

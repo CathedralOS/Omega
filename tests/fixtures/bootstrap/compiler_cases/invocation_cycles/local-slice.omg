@@ -1,4 +1,4 @@
-machine visit(words: @[u8; 2], view: @[u8], done: bool) -> u8 terminates? {
+machine visit(words: @[u8; 2], view: @[u8], done: bool8) -> u8 terminates? {
     let local: [u8; 2] = [42, 9];
     transition done {
         true -> first(view),

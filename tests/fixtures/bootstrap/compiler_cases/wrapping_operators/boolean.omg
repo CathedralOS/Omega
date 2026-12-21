@@ -1,1 +1,1 @@
-machine main()->u8{let x:bool=true +% false;42}
+machine main()->u8{let x:bool8=true +% false;42}

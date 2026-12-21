@@ -11,7 +11,7 @@ public const SCALE_JOINS: u64 = 2;
 
 public data WorkloadSpec [copy] {
     id: u64; // Matches the index passed to `workload_*` lookups (`0..WORKLOAD_COUNT`).
-    ms_only: bool; // True for `floor`, where throughput units are suppressed in screen reports.
+    ms_only: bool8; // True for `floor`, where throughput units are suppressed in screen reports.
     scale_family: u64; // `SCALE_NONE`, `SCALE_FILES`, or `SCALE_JOINS`.
     scale_tier: u64; // 0 = 1x, 1 = 4x, 2 = 16x within a scaling family.
 }
@@ -143,7 +143,7 @@ public machine workload_summary(
 public machine workload_matches_filter(
     idx: u64,
     filter: @[u8]
-) -> bool
+) -> bool8
     requires idx < WORKLOAD_COUNT
     terminates? {
     transition filter.length == 0 {
@@ -154,7 +154,7 @@ public machine workload_matches_filter(
     machine check_exact(
         idx: u64,
         filter: @[u8]
-    ) -> bool
+    ) -> bool8
         requires idx < WORKLOAD_COUNT
         terminates? {
         let name: @[u8] = workload_name(idx);
@@ -167,12 +167,12 @@ public machine workload_matches_filter(
     machine check_family(
         idx: u64,
         filter: @[u8]
-    ) -> bool
+    ) -> bool8
         requires idx < WORKLOAD_COUNT
         terminates? {
         let spec: WorkloadSpec = workload_spec(idx);
-        let is_files: bool = spec.scale_family == SCALE_FILES && |text|::bytes_eq(filter, "scale_files");
-        let is_joins: bool = spec.scale_family == SCALE_JOINS && |text|::bytes_eq(filter, "scale_joins");
+        let is_files: bool8 = spec.scale_family == SCALE_FILES && |text|::bytes_eq(filter, "scale_files");
+        let is_joins: bool8 = spec.scale_family == SCALE_JOINS && |text|::bytes_eq(filter, "scale_joins");
         is_files || is_joins
     }
 }
@@ -190,7 +190,7 @@ public machine scale_family_name(
 
 public machine is_ms_only_name(
     name: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     |text|::bytes_eq(name, "floor")
 }

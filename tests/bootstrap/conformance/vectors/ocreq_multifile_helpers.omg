@@ -39,7 +39,7 @@ public machine finish_builder_into_case_list(
     builder: |ocreq|::OcreqMultiBuilder,
     root_package: u32,
     root_role: u32,
-    has_expected: bool,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -96,7 +96,7 @@ public machine push_single_named_app_case(
     member_name: @[u8],
     snapshot_count: u32,
     snapshot_bytes: @[u8],
-    has_expected: bool,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -155,7 +155,7 @@ public machine push_anonymous_root_case_with_build(
     build_mode: u32,
     snapshot_count: u32,
     snapshot_bytes: @[u8],
-    has_expected: bool,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -199,7 +199,7 @@ public machine push_anonymous_root_case(
     label: @[u8],
     snapshot_count: u32,
     snapshot_bytes: @[u8],
-    has_expected: bool,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -223,7 +223,7 @@ public machine push_pkg_with_anon_root_case(
     first_edge_alias: @[u8],
     second_edge_scope: u32,
     second_edge_alias: @[u8],
-    has_expected: bool,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -321,7 +321,7 @@ public machine push_pkg_with_anon_root_case(
         first_edge_alias: @[u8],
         second_edge_scope: u32,
         second_edge_alias: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -347,7 +347,7 @@ public machine push_pkg_with_anon_root_case(
             edge_count: u32,
             second_edge_scope: u32,
             second_edge_alias: @[u8],
-            has_expected: bool,
+            has_expected: bool8,
             expected_exit: u64
         ) -> |case_table|::OcreqCaseListStepOutcome
             reaches |virtual_memory|::OsPageMemory
@@ -454,7 +454,7 @@ public machine push_two_pkg_sorted_case(
     first_alias: @[u8],
     second_scope: u32,
     second_alias: @[u8],
-    has_expected: bool,
+    has_expected: bool8,
     expected_exit: u64
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -462,11 +462,11 @@ public machine push_two_pkg_sorted_case(
     crashes? Abort {
     mutable app_key: [u8; 32];
     mutable sup_key: [u8; 32];
-    let ok: bool = |ocreq|::blake3_package_key("app", app_lineage, @mutable app_key) && |ocreq|::blake3_package_key(sup_name, sup_lineage, @mutable sup_key);
+    let ok: bool8 = |ocreq|::blake3_package_key("app", app_lineage, @mutable app_key) && |ocreq|::blake3_package_key(sup_name, sup_lineage, @mutable sup_key);
     transition ok {
         false -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         true -> {
-            let app_first: bool = |ocreq|::compare_digest_32(@app_key[..], @sup_key[..]) <= 0i32;
+            let app_first: bool8 = |ocreq|::compare_digest_32(@app_key[..], @sup_key[..]) <= 0i32;
             let root_index: u32 = match app_first {
                 true -> 0u32,
                 false -> 1u32
@@ -601,7 +601,7 @@ public machine push_two_pkg_sorted_case(
         first_alias: @[u8],
         second_scope: u32,
         second_alias: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -629,7 +629,7 @@ public machine push_two_pkg_sorted_case(
             edge_count: u32,
             second_scope: u32,
             second_alias: @[u8],
-            has_expected: bool,
+            has_expected: bool8,
             expected_exit: u64
         ) -> |case_table|::OcreqCaseListStepOutcome
             reaches |virtual_memory|::OsPageMemory

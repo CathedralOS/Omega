@@ -8,7 +8,7 @@ data Table [copy] {
     values: [u64; 8];
 }
 
-machine contains_span(table: @Table, span: Span) -> bool
+machine contains_span(table: @Table, span: Span) -> bool8
     ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start)
 {
     transition {
@@ -19,8 +19,8 @@ machine contains_span(table: @Table, span: Span) -> bool
 
 public machine main() -> u8 {
     let t: Table = Table { values: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] };
-    let ok1: bool = contains_span(@t, Span { start: 3u64, count: 5u64 });
-    let ok2: bool = contains_span(@t, Span { start: 5u64, count: 4u64 });
+    let ok1: bool8 = contains_span(@t, Span { start: 3u64, count: 5u64 });
+    let ok2: bool8 = contains_span(@t, Span { start: 5u64, count: 4u64 });
     match ok1 && !ok2 {
         true -> 42u8,
         false -> 1u8

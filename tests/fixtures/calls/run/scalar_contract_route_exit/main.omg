@@ -6,7 +6,7 @@
 machine scaled(value: u32, factor: u32) -> u32 requires value <= 1000 && factor <= 10 {
     value * factor + 1
 }
-machine within(low: u32, high: u32, value: u32) -> bool requires low <= high ensures low <= high {
+machine within(low: u32, high: u32, value: u32) -> bool8 requires low <= high ensures low <= high {
     low <= value && value <= high
 }
 machine settle(total: u32) {
@@ -21,7 +21,7 @@ machine main() {
     mutable total: u32 = 20;
     total = total + 11;
     let product: u32 = scaled(total, 3);
-    let accepted: bool = within(1, 100, product) && total != 0;
+    let accepted: bool8 = within(1, 100, product) && total != 0;
     transition accepted {
         true -> settle(product),
         false -> settle(0)

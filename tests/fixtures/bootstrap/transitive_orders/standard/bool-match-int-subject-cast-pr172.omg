@@ -1,6 +1,6 @@
 
-machine narrow_byte_count(byte_count: u32, has1: bool, has2: bool, has4: bool, has8: bool) -> u8 {
-    let ok: bool = match byte_count {
+machine narrow_byte_count(byte_count: u32, has1: bool8, has2: bool8, has4: bool8, has8: bool8) -> u8 {
+    let ok: bool8 = match byte_count {
         1u32 -> has1,
         2u32 -> has2,
         4u32 -> has4,

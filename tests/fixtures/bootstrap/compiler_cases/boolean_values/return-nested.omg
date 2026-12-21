@@ -1,4 +1,4 @@
-machine first() -> bool { second() }
+machine first() -> bool8 { second() }
 
 machine second() -> u8 { 1 }
 

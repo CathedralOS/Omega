@@ -28,7 +28,7 @@ public machine test_balanced_add_tree_and_lets()
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as lets_buffer } -> {
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lets_buffer.run);
                     let expected: @[u8] = "(def main ((s Bytes)) Bytes (let v0 Int 0 (let v1 Int 0 s)))\n";
-                    let ok: bool = lets_buffer.length <= raw.length && |byte_buffer|::bytes_equal(@raw[0..lets_buffer.length], expected) && deep_off[0] == 54u64;
+                    let ok: bool8 = lets_buffer.length <= raw.length && |byte_buffer|::bytes_equal(@raw[0..lets_buffer.length], expected) && deep_off[0] == 54u64;
                     |byte_buffer|::buffer_close(move lets_buffer);
                     match ok {
                         true -> {},
@@ -51,7 +51,7 @@ public machine test_balanced_add_tree_and_lets()
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as tree_buffer } -> {
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree_buffer.run);
-                    let ok: bool = tree_buffer.length <= raw.length && |byte_buffer|::bytes_equal(@raw[0..tree_buffer.length], "(+ (+ 1 1) (+ 1 1))");
+                    let ok: bool8 = tree_buffer.length <= raw.length && |byte_buffer|::bytes_equal(@raw[0..tree_buffer.length], "(+ (+ 1 1) (+ 1 1))");
                     |byte_buffer|::buffer_close(move tree_buffer);
                     match ok {
                         true -> {},

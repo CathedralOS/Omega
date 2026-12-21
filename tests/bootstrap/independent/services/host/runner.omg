@@ -19,7 +19,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Host-side fixture loader, wire validation, and constructor/evaluator
 // runner for all `services/` suites with dynamic buffers (`OsPageMemory`).
 public data HostFixtureBank [linear] {
-    valid: bool;
+    valid: bool8;
     core_wasm_primitives: |buffer_lib|::ByteBuffer;
     core_wait_wake: |buffer_lib|::ByteBuffer;
     core_default_build: |buffer_lib|::ByteBuffer;
@@ -52,19 +52,19 @@ public data HostFixtureBank [linear] {
 }
 
 public data RunnerInvocationOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     stdout_buffer: |buffer_lib|::ByteBuffer;
 }
 
 public data TapeVerifyOutcome [linear] {
-    passed: bool;
+    passed: bool8;
     cache: |stamp_lib|::SeedCache;
 }
 
 data TapeTrialOutcome [linear] {
-    passed: bool;
+    passed: bool8;
     exit_code: u32;
-    signaled: bool;
+    signaled: bool8;
     signal_number: u32;
     stdout_buffer: |buffer_lib|::ByteBuffer;
     cache: |stamp_lib|::SeedCache;
@@ -152,7 +152,7 @@ public machine host_fixture_bank_close(
 machine read_rel_or_empty(
     repo_root: @[u8],
     rel_path: @[u8],
-    all_ok: @mutable [bool; 1]
+    all_ok: @mutable [bool8; 1]
 ) -> |buffer_lib|::ByteBuffer
     blocks?
     terminates?
@@ -174,7 +174,7 @@ machine extract_bounded_slice_after_start(
     start_marker: @[u8],
     end_marker: @[u8],
     end_offset: u64,
-    all_ok: @mutable [bool; 1]
+    all_ok: @mutable [bool8; 1]
 ) -> |buffer_lib|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -188,7 +188,7 @@ machine extract_bounded_slice_after_start(
         start_marker: @[u8],
         end_marker: @[u8],
         end_offset: u64,
-        all_ok: @mutable [bool; 1]
+        all_ok: @mutable [bool8; 1]
     ) -> |buffer_lib|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -238,7 +238,7 @@ machine extract_bounded_slice_after_start(
 
 machine extract_external_binding_decls(
     full_file: |buffer_lib|::ByteBuffer,
-    all_ok: @mutable [bool; 1]
+    all_ok: @mutable [bool8; 1]
 ) -> |buffer_lib|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -249,7 +249,7 @@ machine extract_external_binding_decls(
 
     machine slice_decls(
         file_ref: @|buffer_lib|::ByteBuffer,
-        all_ok: @mutable [bool; 1]
+        all_ok: @mutable [bool8; 1]
     ) -> |buffer_lib|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -285,7 +285,7 @@ public machine load_services_fixture_bank(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    mutable all_ok: [bool; 1] = [true];
+    mutable all_ok: [bool8; 1] = [true];
     let fixture_wasm_primitives: |buffer_lib|::ByteBuffer = blocks? read_rel_or_empty(repo_root, "source/library/core/wasm_primitives.omg", @mutable all_ok);
     let fixture_wait_wake: |buffer_lib|::ByteBuffer = blocks? read_rel_or_empty(repo_root, "source/library/core/concurrency/wait_wake.omg", @mutable all_ok);
     let fixture_default_build: |buffer_lib|::ByteBuffer = blocks? read_rel_or_empty(repo_root, "source/library/core/defaults/build.omg", @mutable all_ok);
@@ -477,7 +477,7 @@ public machine build_case_by_global_index(
     let slice_numeric_integer: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_numeric_integer.run);
     let slice_filesystem: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_filesystem_slice.run);
     let slice_numeric_narrow: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_numeric_conversion_narrow.run);
-    let all_in_bounds: bool = bank.valid && bank.core_wasm_primitives.length <= slice_wasm_primitives.length && bank.core_wait_wake.length <= slice_wait_wake.length
+    let all_in_bounds: bool8 = bank.valid && bank.core_wasm_primitives.length <= slice_wasm_primitives.length && bank.core_wait_wake.length <= slice_wait_wake.length
         && bank.core_default_build.length <= slice_default_build.length && bank.core_process_authority.length <= slice_process_authority.length
         && bank.core_alpha_primitives.length <= slice_alpha_primitives.length && bank.core_process_exit.length <= slice_core_exit.length && bank.core_never.length <= slice_never.length
         && bank.core_process_exit_native.length <= slice_core_native.length && bank.core_byte_observation.length <= slice_byte_observation.length
@@ -670,7 +670,7 @@ public machine find_case_by_name(
             true -> |suites|::invalid_deployment_case(),
             false -> {
                 let candidate: |suites|::DeploymentCase = build_case_by_global_index(bank, case_index);
-                let matched: bool = match candidate.valid {
+                let matched: bool8 = match candidate.valid {
                     false -> false,
                     true -> case_name_equals(@candidate.case_name, target_name)
                 };
@@ -688,7 +688,7 @@ public machine find_case_by_name(
     machine case_name_equals(
         name_buffer: @|buffer_lib|::ByteBuffer,
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@name_buffer.run);
         let len_value: u64 = name_buffer.length;
@@ -701,7 +701,7 @@ public machine find_case_by_name(
 
 public machine verify_case_packet_invariants(
     case_entry: @|suites|::DeploymentCase
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -723,10 +723,10 @@ public machine verify_case_packet_invariants(
         packet_slice: @[u8],
         expected_kind: u32,
         expected_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         // `interleaved-duplicate-build-file` intentionally emits malformed framing (`code=3`).
-        let is_malformed_expectation: bool = expected_kind == |suites|::EXPECT_REFUSAL && expected_bytes.length == 5u64 && expected_bytes[0] == 0u8
+        let is_malformed_expectation: bool8 = expected_kind == |suites|::EXPECT_REFUSAL && expected_bytes.length == 5u64 && expected_bytes[0] == 0u8
             && expected_bytes[1] == 3u8;
         transition is_malformed_expectation {
             true -> packet_slice.length >= 40u64,
@@ -743,7 +743,7 @@ public machine verify_case_packet_invariants(
                         let entry_start: u64 = |buffer_lib|::read_u32_le(packet_slice, 24u64) as u64;
                         let entry_end: u64 = |buffer_lib|::read_u32_le(packet_slice, 28u64) as u64;
                         let arena_length: u64 = |buffer_lib|::read_u32_le(packet_slice, 32u64) as u64;
-                        let header_ok: bool = purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS && (version == 1u32 || version == 2u32) && package_count <= |wire_v2|::MAX_PACKAGES
+                        let header_ok: bool8 = purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS && (version == 1u32 || version == 2u32) && package_count <= |wire_v2|::MAX_PACKAGES
                             && edge_count <= |wire_v2|::MAX_EDGES && unit_count <= |wire_v2|::MAX_TOTAL_UNITS && !(version == 2u32 && packet_slice.length < 40u64);
                         transition header_ok {
                             false -> false,
@@ -765,8 +765,8 @@ public machine verify_case_packet_invariants(
                                     false -> 0u64
                                 };
                                 let expected_length: u64 = header_bytes +| (package_count *| |wire_v2|::PACKAGE_ROW_BYTES) +| (edge_count *| |wire_v2|::EDGE_ROW_BYTES) +| (unit_count *| |wire_v2|::UNIT_ROW_BYTES) +| build_entry_bytes +| build_source_bytes +| arena_length;
-                                let entry_ok: bool = entry_start <= entry_end && entry_end <= arena_length && (unit_count == 0u64 || (entry_unit as u64) < unit_count);
-                                let packet_ok: bool = build_source_count <= |wire_v2|::MAX_BUILD_UNITS && expected_length == packet_slice.length
+                                let entry_ok: bool8 = entry_start <= entry_end && entry_end <= arena_length && (unit_count == 0u64 || (entry_unit as u64) < unit_count);
+                                let packet_ok: bool8 = build_source_count <= |wire_v2|::MAX_BUILD_UNITS && expected_length == packet_slice.length
                                     && entry_ok;
                                 transition packet_ok {
                                     false -> false,
@@ -876,7 +876,7 @@ public machine pack_sources_manifest(
                                 match trimmed[0] == 35u8 || is_closure_header_line(trimmed) {
                                     true -> blocks? append_manifest_lines(repo_root, manifest_dir, manifest_slice, next_cursor, move accumulated),
                                     false -> {
-                                        let is_member: bool = trimmed.length >= 7u64 && |buffer_lib|::bytes_equal(@trimmed[0..7], "member ");
+                                        let is_member: bool8 = trimmed.length >= 7u64 && |buffer_lib|::bytes_equal(@trimmed[0..7], "member ");
                                         let member_start: u64 = match is_member {
                                             true -> find_last_space_index(trimmed, trimmed.length),
                                             false -> 0u64
@@ -983,7 +983,7 @@ public machine pack_sources_manifest(
 
     machine is_space(
         byte_value: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         byte_value == 32u8 || byte_value == 9u8 || byte_value == 13u8 || byte_value == 10u8
     }
@@ -1041,7 +1041,7 @@ public machine pack_sources_manifest(
 
     machine is_closure_header_line(
         trimmed_line: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         |buffer_lib|::bytes_equal(trimmed_line, "EpsilonSourceClosureV1") || |buffer_lib|::bytes_equal(trimmed_line, "DeltaSourceClosureV1") || |buffer_lib|::bytes_equal(
             trimmed_line,
@@ -1080,7 +1080,7 @@ public machine build_omega_construct_driver(
 
 public machine invoke_runner_bytes(
     runner_path: @[u8],
-    is_evaluator: bool,
+    is_evaluator: bool8,
     evaluator_bytes: @[u8],
     compiler_driver_bytes: @[u8],
     packet_slice: @[u8],
@@ -1192,7 +1192,7 @@ public machine verify_compiled_output_with_cache(
                 cache: move seed_cache
             },
         false -> {
-            let valid_tape_prefix: bool = observed_bytes.length > 5u64 && observed_bytes[0] == 0u8 && observed_bytes[1] == 0u8 && observed_bytes[2] == 0u8
+            let valid_tape_prefix: bool8 = observed_bytes.length > 5u64 && observed_bytes[0] == 0u8 && observed_bytes[1] == 0u8 && observed_bytes[2] == 0u8
                 && observed_bytes[3] == 0u8 && observed_bytes[4] == 0u8;
             transition valid_tape_prefix {
                 false -> TapeVerifyOutcome { passed: false, cache: move seed_cache },
@@ -1218,7 +1218,7 @@ public machine verify_compiled_output_with_cache(
                                 stdout_buffer,
                                 cache as returned_cache
                             } = move trial_outcome;
-                            let matched: bool = match expected_kind == |suites|::EXPECT_TRAP {
+                            let matched: bool8 = match expected_kind == |suites|::EXPECT_TRAP {
                                 true -> trial_ok && matches_expected_trap(work_dir, target_kind, signaled, signal_number, exit_code),
                                 false ->
                                     trial_ok && !signaled && exit_code == |convert|::narrow_i32_to_u32_wrapping(expected_exit) && matches_buffer_bytes(
@@ -1257,7 +1257,7 @@ public machine verify_compiled_output_with_cache(
             stdout_buffer as out_empty,
             cache as cache_after_empty
         } = move trial_empty;
-        let match_empty: bool = ok_empty && !sig_empty && code_empty == 42u32 && matches_buffer_bytes(@out_empty, "A");
+        let match_empty: bool8 = ok_empty && !sig_empty && code_empty == 42u32 && matches_buffer_bytes(@out_empty, "A");
         |buffer_lib|::buffer_close(move out_empty);
         transition match_empty {
             false -> TapeVerifyOutcome { passed: false, cache: move cache_after_empty },
@@ -1280,7 +1280,7 @@ public machine verify_compiled_output_with_cache(
                     stdout_buffer as out_zero,
                     cache as cache_after_zero
                 } = move trial_zero;
-                let match_zero: bool = ok_zero && !sig_zero && code_zero == 43u32 && matches_buffer_bytes(@out_zero, "A");
+                let match_zero: bool8 = ok_zero && !sig_zero && code_zero == 43u32 && matches_buffer_bytes(@out_zero, "A");
                 |buffer_lib|::buffer_close(move out_zero);
                 transition match_zero {
                     false -> TapeVerifyOutcome { passed: false, cache: move cache_after_zero },
@@ -1303,7 +1303,7 @@ public machine verify_compiled_output_with_cache(
                             stdout_buffer as out_full,
                             cache as cache_after_full
                         } = move trial_full;
-                        let match_full: bool = ok_full && !sig_full && code_full == 43u32 && matches_buffer_bytes(@out_full, "A");
+                        let match_full: bool8 = ok_full && !sig_full && code_full == 43u32 && matches_buffer_bytes(@out_full, "A");
                         |buffer_lib|::buffer_close(move out_full);
                         TapeVerifyOutcome { passed: match_full, cache: move cache_after_full }
                     }
@@ -1315,10 +1315,10 @@ public machine verify_compiled_output_with_cache(
     machine matches_expected_trap(
         work_dir: @[u8],
         target_kind: u8,
-        signaled: bool,
+        signaled: bool8,
         signal_number: u32,
         exit_code: u32
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition work_dir.length > 0u64 && |requests_lib|::alpha_seed_executable(target_kind) {
             false -> !signaled && exit_code == 132u32,
@@ -1333,7 +1333,7 @@ public machine verify_compiled_output_with_cache(
     machine matches_buffer_bytes(
         stdout_buffer: @|buffer_lib|::ByteBuffer,
         expected_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
         let output_length: u64 = stdout_buffer.length;
@@ -1463,7 +1463,7 @@ public machine verify_compiled_output_with_cache(
                             stdout_buffer,
                             stderr_buffer
                         } = move process_result;
-                        let stderr_empty: bool = stderr_buffer.length == 0u64;
+                        let stderr_empty: bool8 = stderr_buffer.length == 0u64;
                         |buffer_lib|::buffer_close(move stderr_buffer);
                         TapeTrialOutcome {
                             passed: ran_ok && (did_exit || signaled) && stderr_empty,
@@ -1482,13 +1482,13 @@ public machine verify_compiled_output_with_cache(
 
 public machine execute_raw_request_expecting(
     runner_path: @[u8],
-    is_evaluator: bool,
+    is_evaluator: bool8,
     evaluator_bytes: @[u8],
     compiler_driver_bytes: @[u8],
     packet_slice: @[u8],
     expected_bytes: @[u8],
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardError
@@ -1505,7 +1505,7 @@ public machine execute_raw_request_expecting(
     let RunnerInvocationOutcome { ok as invoke_ok, stdout_buffer } = move invocation;
     let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
     let output_length: u64 = stdout_buffer.length;
-    let matched: bool = invoke_ok && output_length <= storage.length && |buffer_lib|::bytes_equal(@storage[0..output_length], expected_bytes);
+    let matched: bool8 = invoke_ok && output_length <= storage.length && |buffer_lib|::bytes_equal(@storage[0..output_length], expected_bytes);
     |buffer_lib|::buffer_close(move stdout_buffer);
     matched
 }
@@ -1514,12 +1514,12 @@ public machine execute_case_against_runner(
     repo_root: @[u8],
     work_dir: @[u8],
     runner_path: @[u8],
-    is_evaluator: bool,
+    is_evaluator: bool8,
     evaluator_bytes: @[u8],
     compiler_driver_bytes: @[u8],
     case_entry: @|suites|::DeploymentCase,
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::StandardError
@@ -1543,7 +1543,7 @@ public machine execute_case_against_runner(
             let RunnerInvocationOutcome { ok as invoke_ok, stdout_buffer } = move invocation;
             let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
             let obs_length: u64 = stdout_buffer.length;
-            let verified: bool = match invoke_ok && obs_length <= obs_storage.length {
+            let verified: bool8 = match invoke_ok && obs_length <= obs_storage.length {
                 false -> false,
                 true ->
                     match |stamp_lib|::seed_cache_open() {

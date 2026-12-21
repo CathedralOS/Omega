@@ -1,18 +1,18 @@
 machine to_lower(c: u8) -> u8 { transition c >= 65 && c <= 90 { true -> ((c as u64) + 32) as u8, _ -> c } }
-machine ends_with_ci(s: @[u8], suf: @[u8]) -> bool terminates? {
+machine ends_with_ci(s: @[u8], suf: @[u8]) -> bool8 terminates? {
     transition suf.length <= s.length { true -> walk(s, suf, s.length - suf.length, 0), _ -> false }
-    machine walk(s: @[u8], suf: @[u8], base: u64, i: u64) -> bool
+    machine walk(s: @[u8], suf: @[u8], base: u64, i: u64) -> bool8
     requires base <= s.length, suf.length <= s.length - base terminates? {
         transition i < suf.length { true -> step(s, suf, base, i), _ -> true }
     }
-    machine step(s: @[u8], suf: @[u8], base: u64, i: u64) -> bool
+    machine step(s: @[u8], suf: @[u8], base: u64, i: u64) -> bool8
     requires base <= s.length, suf.length <= s.length - base, i < suf.length terminates? {
         transition to_lower(s[base + i]) == to_lower(suf[i]) { true -> walk(s, suf, base, i + 1), _ -> false }
     }
 }
 machine main() -> u8 terminates? {
-    let a: bool = ends_with_ci("tool.BAT", ".bat");
-    let b: bool = ends_with_ci("tool.exe", ".bat");
-    let c: bool = ends_with_ci("ab", ".bat");
+    let a: bool8 = ends_with_ci("tool.BAT", ".bat");
+    let b: bool8 = ends_with_ci("tool.exe", ".bat");
+    let c: bool8 = ends_with_ci("ab", ".bat");
     match a && !b && !c { true -> 42, _ -> 7 }
 }

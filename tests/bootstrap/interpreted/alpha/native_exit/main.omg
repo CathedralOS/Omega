@@ -102,7 +102,7 @@ machine transfer_page_prefix(
     destination_slice: @mutable [u8],
     source_buffer: @PageBuffer,
     used_len: u64
-) -> bool
+) -> bool8
     reaches none {
     let source_slice: @[u8] = |run|::Run::as_slice::<u8 in PagePlacement, u8>(@source_buffer.storage);
     transition used_len <= source_slice.length && used_len <= destination_slice.length {
@@ -136,7 +136,7 @@ machine grow_page_buffer(
                 },
                 BufferAllocResult::Ready { buffer as fresh } -> {
                     mutable new_buf: PageBuffer = move fresh;
-                    let copied: bool = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in PagePlacement, u8>(@mutable new_buf.storage), @old_buf, used_len);
+                    let copied: bool8 = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in PagePlacement, u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
                     transition copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },
@@ -281,7 +281,7 @@ machine read_entire_file(
 machine write_entire_file(
     path: @[u8],
     data: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -293,7 +293,7 @@ machine write_entire_file(
     machine do_write(
         path: @[u8],
         data: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         terminates?
@@ -309,7 +309,7 @@ machine write_buffer_to_file(
     buf: @PageBuffer,
     used_len: u64,
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -325,7 +325,7 @@ machine write_all_pipe(
     pipe: @|cp|::PipeWriter,
     bytes: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     requires offset <= bytes.length
@@ -522,7 +522,7 @@ machine run_child(
         running: |cp|::ChildProcess,
         out_pipe: @|cp|::PipeReader,
         initial_out: PageBuffer,
-        write_ok: bool
+        write_ok: bool8
     ) -> RunOutcome
         blocks?
         terminates?
@@ -559,7 +559,7 @@ machine run_child(
             stdout as out_pipe,
             stderr as err_pipe
         } = move child;
-        let write_ok: bool = blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64);
+        let write_ok: bool8 = blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64);
         _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
         _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
         let outcome: RunOutcome = blocks? finish_drive(move running, @out_pipe, move initial_out, write_ok);
@@ -661,7 +661,7 @@ machine read_arg_len(
 
 machine check_no_extra_arg(
     index: u64
-) -> bool
+) -> bool8
     reaches |proc_auth|::ProcessArguments {
     mutable extra_buf: [u8; 64];
     match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable extra_buf[..]) {
@@ -683,7 +683,7 @@ public machine main()
     let exe_len: u64 = read_arg_len(1u64, @mutable exe_buf);
     let in_len: u64 = read_arg_len(2u64, @mutable stdin_path_buf);
     let out_len: u64 = read_arg_len(3u64, @mutable stdout_path_buf);
-    let no_extra: bool = check_no_extra_arg(4u64);
+    let no_extra: bool8 = check_no_extra_arg(4u64);
 
     transition exe_len > 0u64 && exe_len <= 4096u64 && in_len > 0u64 && in_len <= 4096u64 && out_len > 0u64 && out_len <= 4096u64 && no_extra {
         false -> {
@@ -728,7 +728,7 @@ public machine main()
                     },
                     RunOutcome::Completed { status, stdout_buffer, stdout_len } -> {
                         mutable out_buf: PageBuffer = move stdout_buffer;
-                        let wrote: bool = blocks? write_buffer_to_file(@out_buf, stdout_len, stdout_path);
+                        let wrote: bool8 = blocks? write_buffer_to_file(@out_buf, stdout_len, stdout_path);
                         release_page_buffer(move out_buf);
                         match wrote {
                             false -> {

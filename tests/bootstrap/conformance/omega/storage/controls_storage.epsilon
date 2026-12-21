@@ -41,7 +41,7 @@ machine Main::main(@mutable self) {
         // disjoint fields
         self.positive("data Leaf [copy] { word: u32 in Trapping; } data Packet [copy] { left: Leaf; right: Leaf; } machine replace(target: @mutable Leaf, value: Leaf) { target.word = value.word; } machine main() -> u8 { mutable packet: Packet = Packet { left: Leaf { word: 1 as +Trapping }, right: Leaf { word: 9 as +Trapping } }; replace(@mutable packet.left, packet.right); transition packet.left.word == packet.right.word { true -> yes(),_ -> no() } machine yes() -> u8 { 43 } machine no() -> u8 { 1 } }", 43, 11);
         // shared read
-        self.positive("data Leaf [copy] { word: u32 in Trapping; } machine same(source: @Leaf, other: Leaf) -> bool { source.word == other.word } machine main() -> u8 { let leaf: Leaf = Leaf { word: 31 as +Trapping }; transition same(@leaf, leaf) { true -> yes(),_ -> no() } machine yes() -> u8 { 44 } machine no() -> u8 { 1 } }", 44, 12);
+        self.positive("data Leaf [copy] { word: u32 in Trapping; } machine same(source: @Leaf, other: Leaf) -> bool8 { source.word == other.word } machine main() -> u8 { let leaf: Leaf = Leaf { word: 31 as +Trapping }; transition same(@leaf, leaf) { true -> yes(),_ -> no() } machine yes() -> u8 { 44 } machine no() -> u8 { 1 } }", 44, 12);
         // bounds and copy
         self.positive("data Counter [copy] requires value <= 4, { value: u64; } machine main() -> u8 { mutable counter: Counter; counter.value = 4; let snapshot: Counter = counter; counter.value = 0; transition snapshot.value == 4 && counter.value == 0 { true -> yes(),_ -> no() } machine yes() -> u8 { 45 } machine no() -> u8 { 1 } }", 45, 13);
         // record result staging
@@ -102,9 +102,9 @@ machine Main::main(@mutable self) {
         self.refusal("data B {bytes:[u8;2];} machine main()->u8 {mutable b:B;mutable index:u64=0;b.bytes[index]=1;42}", 2, 66);
         self.refusal("data I [copy] requires value<=2, {value:u64;} data B {bytes:[u8;2];index:I;} machine main()->u8 {mutable b:B;b.bytes[b.index.value]=1;42}", 2, 67);
         self.refusal("data B {bytes:[u8;2];} machine write(target:@mutable B)->u8 {target.bytes[0]=1;9} machine main()->u8 {mutable b:B;b.bytes[0]=write(@mutable b);42}", 2, 68);
-        self.positive("public machine compare(value:u64 in Trapping)->bool {value<=0} machine main()->u8 {transition compare(0 as +Trapping) {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{7}}", 42, 69);
+        self.positive("public machine compare(value:u64 in Trapping)->bool8 {value<=0} machine main()->u8 {transition compare(0 as +Trapping) {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{7}}", 42, 69);
         // A tail transfer cannot reuse a local backing while its shared loan remains live.
-        self.refusal("data Cell [copy] {value:u8;} machine main()->u8 {let seed:Cell=Cell{value:0};transition{_->again(@seed,42,false)} machine again(view:@Cell,n:u8,done:bool)->u8 {let temp:Cell=Cell{value:n};transition done {true->view.value,_->again(@temp,44,true)}}}", 2, 70);
+        self.refusal("data Cell [copy] {value:u8;} machine main()->u8 {let seed:Cell=Cell{value:0};transition{_->again(@seed,42,false)} machine again(view:@Cell,n:u8,done:bool8)->u8 {let temp:Cell=Cell{value:n};transition done {true->view.value,_->again(@temp,44,true)}}}", 2, 70);
         // An unchecked arrival cannot inherit the target contract.
         self.refusal("data B {bytes:[u8;2];} machine choose(index:u64)->u8 {transition{_->read(index)} machine read(index:u64)->u8 requires index<2 {let b:B;b.bytes[index]}} machine main()->u8{0}", 2, 71);
         // A true requirement does not invent a numeric bound.
@@ -114,7 +114,7 @@ machine Main::main(@mutable self) {
         // An earlier argument call kills an overlapping entry version within the same expression.
         self.refusal("data Cell requires length<=2,{bytes:[u8;2];length:u64;} data Outer{cell:Cell;} machine mutate(cell:@mutable Cell)->u8{cell.length=2;0} machine combine(first:u8,second:u8)->u8{second} machine victim(outer:@mutable Outer)->u8 requires outer.cell.length<2 {combine(mutate(@mutable outer.cell),outer.cell.bytes[outer.cell.length])} machine main()->u8{0}", 2, 74);
         // A mutating Boolean RHS cannot preserve the earlier left guard.
-        self.refusal("data Cell requires length<=2,{bytes:[u8;2];length:u64;} machine mutate(cell:@mutable Cell)->bool{cell.length=2;true} machine choose(cell:@mutable Cell)->u8 {transition cell.length<2 && mutate(@mutable cell) {true->read(cell),_->miss()} machine read(cell:@mutable Cell)->u8 requires cell.length<2 {cell.bytes[cell.length]} machine miss()->u8{0}} machine main()->u8{0}", 2, 75);
+        self.refusal("data Cell requires length<=2,{bytes:[u8;2];length:u64;} machine mutate(cell:@mutable Cell)->bool8{cell.length=2;true} machine choose(cell:@mutable Cell)->u8 {transition cell.length<2 && mutate(@mutable cell) {true->read(cell),_->miss()} machine read(cell:@mutable Cell)->u8 requires cell.length<2 {cell.bytes[cell.length]} machine miss()->u8{0}} machine main()->u8{0}", 2, 75);
         // A bare exclusive transfer retains its loan through later arguments.
         self.refusal("data C {value:u8;} machine write(view:@mutable C)->u8 {transition{_->next(view,view.value)} machine next(view:@mutable C,value:u8)->u8 {value}} machine main()->u8 {mutable c:C;write(@mutable c)}", 1, 76);
         // A nested reference cannot substitute local backing for its incoming owner reference.
@@ -133,7 +133,7 @@ machine Main::main(@mutable self) {
         self.refusal("data R {v:u8;} data Grid {r:[R;2];} machine main()->u8 {let grid:Grid;grid.r[0].v}", 2, 84);
         self.refusal("data R [copy] {v:u8;} data Grid {r:[R;2];} machine main()->u8 {let grid:Grid;grid.r[true].v}", 1, 85);
         self.refusal("data R [copy] {v:u8;} data Grid {r:[R;2];} machine main()->u8 {mutable grid:Grid;grid.r[0]=grid.r[1];42}", 2, 86);
-        self.refusal("data R [copy] {v:u8;} data Grid {r:[R;2];} machine main()->u8 {let grid:Grid;let b:bool=grid.r[0].v;42}", 1, 87);
+        self.refusal("data R [copy] {v:u8;} data Grid {r:[R;2];} machine main()->u8 {let grid:Grid;let b:bool8=grid.r[0].v;42}", 1, 87);
         self.refusal("data R [copy] {v:u8;} data Grid {r:[R;2];} machine main()->u8 {mutable grid:Grid;grid.r[0].v=1;42}", 2, 88);
         // Bare u64 elements retain the full word, the destination authority and the selector contract.
         self.positive("data Words { array:[u64;2]; } machine main()->u8 {mutable w:Words;w.array[0]=7;w.array[1]=42;transition w.array[0]==7 && w.array[1]==42 {true->yes(),_->no()}machine yes()->u8{42}machine no()->u8{7}}", 42, 91);

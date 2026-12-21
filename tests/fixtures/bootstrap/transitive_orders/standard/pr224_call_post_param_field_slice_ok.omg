@@ -14,7 +14,7 @@ machine push_into(
     higher_ids: @mutable [u32],
     cursors: @mutable Cur,
     pair: Pair
-) -> bool
+) -> bool8
     requires lower_ids.length == run_ends.length
         && cursors.run_count <= lower_ids.length
         && cursors.edge_count <= higher_ids.length

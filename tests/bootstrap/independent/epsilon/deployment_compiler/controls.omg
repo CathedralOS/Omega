@@ -99,7 +99,7 @@ machine write_joined_dep(
     directory: @[u8],
     relative: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -116,7 +116,7 @@ machine write_joined_dep(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_path } -> {
                     let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready_path.run);
                     let path_len: u64 = |bytes_mod|::min_u64(ready_path.length, path_raw.length);
-                    let wrote: bool = blocks? |bytes_mod|::write_file_exact(@path_raw[0..path_len], contents);
+                    let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@path_raw[0..path_len], contents);
                     |bytes_mod|::buffer_close(move ready_path);
                     wrote
                 }
@@ -130,7 +130,7 @@ machine compile_gamma_exe(
     output_dir: @[u8],
     binary_name: @[u8],
     host_kind: u8
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -152,7 +152,7 @@ machine compile_gamma_exe(
                 stderr as err_buf
             } = move proc_res;
             |bytes_mod|::buffer_close(move err_buf);
-            let ok: bool = blocks? write_exe_buf(@bin_buf, output_dir, binary_name, host_kind);
+            let ok: bool8 = blocks? write_exe_buf(@bin_buf, output_dir, binary_name, host_kind);
             |bytes_mod|::buffer_close(move bin_buf);
             ok
         }
@@ -163,7 +163,7 @@ machine compile_gamma_exe(
         output_dir: @[u8],
         binary_name: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -182,7 +182,7 @@ machine compile_gamma_exe(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
                         let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exe_path.run);
                         let ep_len: u64 = |bytes_mod|::min_u64(exe_path.length, ep_raw.length);
-                        let wrote: bool = blocks? |process_mod|::make_executable_file(@ep_raw[0..ep_len], @bin_raw[0..bin_len], host_kind);
+                        let wrote: bool8 = blocks? |process_mod|::make_executable_file(@ep_raw[0..ep_len], @bin_raw[0..bin_len], host_kind);
                         |bytes_mod|::buffer_close(move exe_path);
                         wrote
                     }
@@ -316,7 +316,7 @@ public machine run_compile_controls(
     machine verify_linkable(
         repo_root: @[u8],
         observation: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -398,7 +398,7 @@ public machine run_compile_controls(
         input_bytes: u64,
         deployed_exit: u32,
         deployed_stdout: @[u8],
-        trailing_comma: bool,
+        trailing_comma: bool8,
         json_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
@@ -441,7 +441,7 @@ public machine run_compile_controls(
         normal_stdout: @[u8],
         selected_exit: u32,
         selected_stdout: @[u8],
-        trailing_comma: bool,
+        trailing_comma: bool8,
         json_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         blocks?
@@ -486,7 +486,7 @@ public machine run_compile_controls(
         normal_stdout: @[u8],
         selected_exit: u32,
         selected_stdout: @[u8],
-        trailing_comma: bool,
+        trailing_comma: bool8,
         json_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         blocks?
@@ -501,7 +501,7 @@ public machine run_compile_controls(
         let stock_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(stock_exe, @no_args[..], probe, 0u64);
         let sr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@stock_res.stdout.run);
         let sr_len: u64 = |bytes_mod|::min_u64(stock_res.stdout.length, sr_raw.length);
-        let stock_ok: bool = stock_res.ok && stock_res.exit_code == normal_exit && stock_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
+        let stock_ok: bool8 = stock_res.ok && stock_res.exit_code == normal_exit && stock_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
             @sr_raw[0..sr_len],
             normal_stdout
         );
@@ -512,7 +512,7 @@ public machine run_compile_controls(
                 let dep_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(deployed_exe, @no_args[..], probe, 0u64);
                 let dr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_res.stdout.run);
                 let dr_len: u64 = |bytes_mod|::min_u64(dep_res.stdout.length, dr_raw.length);
-                let dep_ok: bool = dep_res.ok && dep_res.exit_code == selected_exit && dep_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
+                let dep_ok: bool8 = dep_res.ok && dep_res.exit_code == selected_exit && dep_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
                     @dr_raw[0..dr_len],
                     selected_stdout
                 );
@@ -957,7 +957,7 @@ public machine run_check_application(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as dep_gamma_buf } -> {
                                 let dg_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_gamma_buf.run);
                                 let dg_len: u64 = |bytes_mod|::min_u64(dep_gamma_buf.length, dg_raw.length);
-                                let built: bool = blocks? compile_gamma_exe(gamma_exe, original_cust, output_dir, "customer-stock", host_kind)
+                                let built: bool8 = blocks? compile_gamma_exe(gamma_exe, original_cust, output_dir, "customer-stock", host_kind)
                                     && blocks? compile_gamma_exe(gamma_exe, @dg_raw[0..dg_len], output_dir, "customer-deployed", host_kind);
                                 |bytes_mod|::buffer_close(move dep_gamma_buf);
                                 match built {
@@ -1076,7 +1076,7 @@ public machine run_check_application(
             let dep_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(deployed_exe, @no_args[..], probe, 0u64);
             let dr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_res.stdout.run);
             let dr_len: u64 = |bytes_mod|::min_u64(dep_res.stdout.length, dr_raw.length);
-            let dep_ok: bool = dep_res.ok && dep_res.exit_code == 0u32 && dep_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
+            let dep_ok: bool8 = dep_res.ok && dep_res.exit_code == 0u32 && dep_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
                 @dr_raw[0..dr_len],
                 @expected[..]
             );
@@ -1087,7 +1087,7 @@ public machine run_check_application(
                     let stock_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(stock_exe, @no_args[..], probe, 0u64);
                     let sr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@stock_res.stdout.run);
                     let sr_len: u64 = |bytes_mod|::min_u64(stock_res.stdout.length, sr_raw.length);
-                    let stock_ok: bool = stock_res.ok && stock_res.exit_code == 0u32 && stock_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
+                    let stock_ok: bool8 = stock_res.ok && stock_res.exit_code == 0u32 && stock_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
                         @sr_raw[0..sr_len],
                         @expected[..]
                     );
@@ -1146,7 +1146,7 @@ public machine run_check_application(
                         let p_len: u64 = |bytes_mod|::min_u64(probe_buf.length, p_raw.length);
                         let no_args: [@[u8]; 0] = [];
                         let dep_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(deployed_exe, @no_args[..], @p_raw[0..p_len], 0u64);
-                        let refused_ok: bool = dep_res.ok && dep_res.exit_code == 253u32 && dep_res.stderr.length == 0u64 && dep_res.stdout.length == 0u64;
+                        let refused_ok: bool8 = dep_res.ok && dep_res.exit_code == 253u32 && dep_res.stderr.length == 0u64 && dep_res.stdout.length == 0u64;
                         |process_mod|::release_process_result(move dep_res);
                         |bytes_mod|::buffer_close(move probe_buf);
                         match refused_ok {

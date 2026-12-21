@@ -1,8 +1,8 @@
 machine main() -> u8 { 42u8 }
-machine need_fit(pool: @[u8], start: u64, span_len: u64) -> bool
+machine need_fit(pool: @[u8], start: u64, span_len: u64) -> bool8
     requires start <= pool.length, span_len <= pool.length - start
 { true }
-machine bad(pool: @[u8], start: u64, len: u64, big_len: u64) -> bool
+machine bad(pool: @[u8], start: u64, len: u64, big_len: u64) -> bool8
     requires start <= pool.length, len <= pool.length - start, len <= big_len
 {
     need_fit(pool, start, big_len)

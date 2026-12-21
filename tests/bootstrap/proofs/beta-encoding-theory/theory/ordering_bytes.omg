@@ -342,9 +342,9 @@ public machine build_ordering_bytes_case(
             }
         };
 
-        let definitions_ok: bool = definitions.length <= 16777216;
-        let prop_ok: bool = prop_bytes <= 16777216;
-        let prefix_ok: bool = prefix_bytes <= 16777216;
+        let definitions_ok: bool8 = definitions.length <= 16777216;
+        let prop_ok: bool8 = prop_bytes <= 16777216;
+        let prefix_ok: bool8 = prefix_bytes <= 16777216;
         let definitions_bytes: u64 = match definitions_ok {
             true -> definitions.length,
             false -> 0

@@ -1,10 +1,10 @@
-const FLAGS: [bool; 2] = [true, false];
+const FLAGS: [bool8; 2] = [true, false];
 const ONE: [u8; 1] = [42u8];
 const WIDE: [u64; 2] = [0xffffffffffffffffu64, 0x8000000000000042u64];
 const SIGNED: [i32; 2] = [-7i32, 17i32];
 
 machine main() -> u8 {
-    let flags: [bool; 2] = FLAGS;
+    let flags: [bool8; 2] = FLAGS;
     let one: [u8; 1] = ONE;
     let wide: [u64; 2] = WIDE;
     let signed: [i32; 2] = SIGNED;

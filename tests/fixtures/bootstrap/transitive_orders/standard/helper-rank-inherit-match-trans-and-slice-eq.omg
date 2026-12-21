@@ -55,13 +55,13 @@ machine bsearch_match_trans(pages: @[u64], low: u64, high: u64, slot: u64) -> u6
 
 machine helper_scan(g: @[u32]) -> u8 { 0u8 }
 
-machine check_eq_after_call(n: u64, s: @[bool]) -> u64
+machine check_eq_after_call(n: u64, s: @[bool8]) -> u64
     requires n <= 64u64 && s.length == n
 {
     n
 }
 
-machine validate_eq(n: u64, g: @[u32], s: @[bool], gen: u32) -> u64 {
+machine validate_eq(n: u64, g: @[u32], s: @[bool8], gen: u32) -> u64 {
     match gen == 0u32 || n > 64u64 {
         true -> 0u64,
         false -> match g.length != n || s.length != n {
@@ -82,7 +82,7 @@ machine main() -> u8 {
     let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let idx: u64 = bsearch_match_trans(@arr[..], 0u64, 4u64, 25u64);
     let g: [u32; 3] = [1u32, 1u32, 1u32];
-    let s: [bool; 3] = [true, false, true];
+    let s: [bool8; 3] = [true, false, true];
     let eqv: u64 = validate_eq(3u64, @g[..], @s[..], 1u32);
     transition (sh == 7u64) && (idx == 2u64) && (eqv == 3u64) {
         true -> 42,

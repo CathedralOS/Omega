@@ -1,5 +1,5 @@
 data Header [copy] {
-    use_slots: bool;
+    use_slots: bool8;
     entry_count: u64;
 }
 data Entry [copy] {

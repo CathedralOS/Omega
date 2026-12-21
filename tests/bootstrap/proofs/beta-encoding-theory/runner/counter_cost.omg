@@ -33,7 +33,7 @@ data CounterCostLayout [copy] {
 }
 
 data DagMetrics [copy] {
-    ok: bool;
+    ok: bool8;
     increments: u64;
     ground_terms: u64;
     proof_rows: u64;
@@ -45,7 +45,7 @@ data DagMetrics [copy] {
 }
 
 data DagState [copy] {
-    overflow: bool;
+    overflow: bool8;
     term_count: u64;
     term_words_used: u64;
     proof_count: u64;
@@ -89,7 +89,7 @@ machine next_power_of_two(
 machine compute_counter_cost_layout(
     increments: u64,
     scale: u64,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) -> CounterCostLayout {
     transition scale >= 1 && scale <= 1024 && increments <= 0x00FFFFFFu64 {
         false -> {
@@ -204,7 +204,7 @@ public machine run_counter_cost(
                         && src_buffer.length >= 1 && src_buffer.length < 0xFFFFFFFFFFFFFFFFu64 && src_buffer.length <= src_raw.length {
                     false -> 1,
                     true -> {
-                        let ok: bool = blocks? execute_counter_cost(
+                        let ok: bool8 = blocks? execute_counter_cost(
                             eval_raw[0..eval_path.length],
                             chk_raw[0..checker.length],
                             defs_raw[0..definitions.length],
@@ -225,21 +225,21 @@ public machine run_counter_cost(
         checker: @[u8],
         definitions: @[u8],
         src_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires src_bytes.length >= 1 && src_bytes.length < 0xFFFFFFFFFFFFFFFFu64 && definitions.length <= 0xFFFFFFFFu64
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
-        let ok1: bool = blocks? check_count(eval_path, checker, definitions, 1u64, false);
-        let ok22: bool = ok1 && blocks? check_count(eval_path, checker, definitions, 22u64, false);
-        let ok257: bool = ok22 && blocks? check_count(eval_path, checker, definitions, 257u64, true);
+        let ok1: bool8 = blocks? check_count(eval_path, checker, definitions, 1u64, false);
+        let ok22: bool8 = ok1 && blocks? check_count(eval_path, checker, definitions, 22u64, false);
+        let ok257: bool8 = ok22 && blocks? check_count(eval_path, checker, definitions, 257u64, true);
         transition ok257 {
             false -> false,
             true -> {
                 mutable hex: [u8; 64];
-                let ok_sha: bool = |derivation_gate|::sha256_hex(src_bytes, @mutable hex);
+                let ok_sha: bool8 = |derivation_gate|::sha256_hex(src_bytes, @mutable hex);
                 |console|::Console::write("counter cost source: bytes=");
                 |runner_gate|::console_write_u64(src_bytes.length);
                 |console|::Console::write(" sha256=");
@@ -255,13 +255,13 @@ public machine run_counter_cost(
     machine run_constructed_only(
         definitions: @[u8],
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count >= 1 && count < 0xFFFFFFFFFFFFFFFFu64 && definitions.length <= 0xFFFFFFFFu64
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |vm|::OsPageMemory {
-        mutable layout_overflow: bool = false;
+        mutable layout_overflow: bool8 = false;
         let layout: CounterCostLayout = compute_counter_cost_layout(count, 1u64, @mutable layout_overflow);
         transition !layout_overflow && layout.total_dag_bytes >= 1 {
             false -> false,
@@ -272,7 +272,7 @@ public machine run_counter_cost(
                         mutable secondary_arena: |deep_stack|::SecondaryByteArena = move arena;
                         let dag_buffer: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |deep_stack|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
                         let est_req: u64 = compute_request_estimate(definitions.length, layout);
-                        let ok_constructed: bool = match est_req >= 1 {
+                        let ok_constructed: bool8 = match est_req >= 1 {
                             false -> false,
                             true -> run_constructed_with_req_arena(definitions, count, layout, dag_buffer, est_req)
                         };
@@ -290,7 +290,7 @@ public machine run_counter_cost(
         layout: CounterCostLayout,
         dag_buffer: @mutable [u8],
         est_req: u64
-    ) -> bool
+    ) -> bool8
         requires count >= 1 && count < 0xFFFFFFFFFFFFFFFFu64 && est_req >= 1 && definitions.length <= 0xFFFFFFFFu64
         terminates?
         crashes? Trap
@@ -331,15 +331,15 @@ public machine run_counter_cost(
         checker: @[u8],
         definitions: @[u8],
         count: u64,
-        also_corrupt: bool
-    ) -> bool
+        also_corrupt: bool8
+    ) -> bool8
         requires count >= 1 && count < 0xFFFFFFFFFFFFFFFFu64 && definitions.length <= 0xFFFFFFFFu64
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
-        mutable layout_overflow: bool = false;
+        mutable layout_overflow: bool8 = false;
         let layout: CounterCostLayout = compute_counter_cost_layout(count, 1u64, @mutable layout_overflow);
         transition !layout_overflow && layout.total_dag_bytes >= 1 {
             false -> false,
@@ -350,7 +350,7 @@ public machine run_counter_cost(
                         mutable secondary_arena: |deep_stack|::SecondaryByteArena = move arena;
                         let dag_buffer: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |deep_stack|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
                         let est_req: u64 = compute_request_estimate(definitions.length, layout);
-                        let ok_run: bool = match est_req >= 1 {
+                        let ok_run: bool8 = match est_req >= 1 {
                             false -> false,
                             true -> blocks? check_with_req_arena(eval_path, checker, definitions, count, also_corrupt, layout, dag_buffer, est_req)
                         };
@@ -367,11 +367,11 @@ public machine run_counter_cost(
         checker: @[u8],
         definitions: @[u8],
         count: u64,
-        also_corrupt: bool,
+        also_corrupt: bool8,
         layout: CounterCostLayout,
         dag_buffer: @mutable [u8],
         est_req: u64
-    ) -> bool
+    ) -> bool8
         requires count >= 1 && count < 0xFFFFFFFFFFFFFFFFu64 && est_req >= 1 && definitions.length <= 0xFFFFFFFFu64
         blocks?
         terminates?
@@ -383,7 +383,7 @@ public machine run_counter_cost(
             |deep_stack|::TertiaryByteArenaOutcome::Ok { arena as request_arena } -> {
                 mutable tertiary_arena: |deep_stack|::TertiaryByteArena = move request_arena;
                 let request_buffer: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |deep_stack|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
-                let ok_run: bool = blocks? evaluate_count_with_arenas(eval_path, checker, definitions, count, also_corrupt, layout, dag_buffer, request_buffer);
+                let ok_run: bool8 = blocks? evaluate_count_with_arenas(eval_path, checker, definitions, count, also_corrupt, layout, dag_buffer, request_buffer);
                 |deep_stack|::release_tertiary_byte_arena(move tertiary_arena);
                 ok_run
             }
@@ -395,11 +395,11 @@ public machine run_counter_cost(
         checker: @[u8],
         definitions: @[u8],
         count: u64,
-        also_corrupt: bool,
+        also_corrupt: bool8,
         layout: CounterCostLayout,
         dag_buffer: @mutable [u8],
         request_buffer: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires count >= 1 && count < 0xFFFFFFFFFFFFFFFFu64 && definitions.length <= 0xFFFFFFFFu64
         blocks?
         terminates?
@@ -420,7 +420,7 @@ public machine run_counter_cost(
                 transition !expected_state.overflow && expected_state.length <= 64 && !name_state.overflow && name_state.length <= 64 {
                     false -> false,
                     true -> {
-                        let ok_pos: bool = blocks? |derivation_gate|::verify_and_log_case_dynamic(
+                        let ok_pos: bool8 = blocks? |derivation_gate|::verify_and_log_case_dynamic(
                             "counter cost",
                             "checker",
                             @name_buffer[0..name_state.length],
@@ -451,7 +451,7 @@ public machine run_counter_cost(
         checker: @[u8],
         request_buffer: @mutable [u8],
         request_length: u64
-    ) -> bool
+    ) -> bool8
         requires request_length <= request_buffer.length
         blocks?
         terminates?
@@ -462,7 +462,7 @@ public machine run_counter_cost(
             false -> false,
             true -> {
                 let left_word: u32 = |wire|::read_u32_le(request_buffer, request_length - 16);
-                let patched: bool = |wire|::patch_u32_le(request_buffer, request_length - 12, left_word);
+                let patched: bool8 = |wire|::patch_u32_le(request_buffer, request_length - 12, left_word);
                 mutable expected_buffer: [u8; 64];
                 mutable expected_state: |wire|::ByteBufferState = |wire|::ByteBufferState { length: 0, overflow: false };
                 |wire|::push_failure_expectation(@mutable expected_buffer[..], @mutable expected_state, 0x01u8, 12u64, request_length - 12, 0u64, 0u64);
@@ -560,7 +560,7 @@ public machine run_counter_cost(
             && dag.term_count <= 0xFFFFFFFFu64
             && dag.proof_count <= 0xFFFFFFFFu64
             && definitions.length <= 0xFFFFFFFFu64 {
-        mutable read_overflow: bool = false;
+        mutable read_overflow: bool8 = false;
         let last_offset: u64 = cc_get2(dag_buffer, layout.offset_proof_off, dag.proof_count - 1, @mutable read_overflow) as u64;
         let last_left: u32 = cc_get3(dag_buffer, layout.offset_proof_words, last_offset, 1, @mutable read_overflow);
         let last_right: u32 = cc_get3(dag_buffer, layout.offset_proof_words, last_offset, 2, @mutable read_overflow);
@@ -872,7 +872,7 @@ public machine run_counter_cost(
             child_index: u64,
             term_map: @[u32; 4096],
             record_words: @mutable [u32; 32],
-            overflow: @mutable bool
+            overflow: @mutable bool8
         )
             requires base <= 32768 && arity <= 32768 - base && arity <= 16 && child_index <= arity
             terminates by arity - child_index {
@@ -980,7 +980,7 @@ public machine run_counter_cost(
             word_index: u64,
             proof_map: @[u32; 4096],
             record_words: @mutable [u32; 32],
-            overflow: @mutable bool
+            overflow: @mutable bool8
         )
             requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
             terminates by proof_length - word_index {
@@ -1012,7 +1012,7 @@ public machine run_counter_cost(
             layout: CounterCostLayout,
             dag_buffer: @[u8],
             record_words: @[u32],
-            overflow: @mutable bool
+            overflow: @mutable bool8
         ) -> u64
             requires record_words.length >= 3 {
             let rule: u32 = record_words[0];
@@ -1080,7 +1080,7 @@ public machine run_counter_cost(
         layout: CounterCostLayout,
         dag_buffer: @mutable [u8],
         dag: @mutable DagState,
-        is_term: bool,
+        is_term: bool8,
         record_words: @[u32]
     ) -> u32
         requires record_words.length >= 3 && record_words.length <= 32 {
@@ -1161,7 +1161,7 @@ public machine run_counter_cost(
             mask: u64,
             cap: u64,
             probes: u64,
-            overflow: @mutable bool
+            overflow: @mutable bool8
         ) -> u32
             requires probes <= cap
             terminates by cap - probes {
@@ -1175,7 +1175,7 @@ public machine run_counter_cost(
                             let entry_index: u64 = (candidate_id - 1u32) as u64;
                             let candidate_length: u64 = cc_get2(dag_buffer, len_base, entry_index, overflow) as u64;
                             let candidate_offset: u64 = cc_get2(dag_buffer, off_base, entry_index, overflow) as u64;
-                            let same: bool = !$overflow && candidate_length == record_words.length && words_eq(
+                            let same: bool8 = !$overflow && candidate_length == record_words.length && words_eq(
                                 dag_buffer,
                                 words_base,
                                 candidate_offset,
@@ -1217,8 +1217,8 @@ public machine run_counter_cost(
             word_offset: u64,
             record_words: @[u32],
             index: u64,
-            overflow: @mutable bool
-        ) -> bool
+            overflow: @mutable bool8
+        ) -> bool8
             requires index <= record_words.length
             terminates by record_words.length - index {
             transition index < record_words.length && !$overflow {
@@ -1237,7 +1237,7 @@ public machine run_counter_cost(
             layout: CounterCostLayout,
             dag_buffer: @mutable [u8],
             dag: @mutable DagState,
-            is_term: bool,
+            is_term: bool8,
             record_words: @[u32],
             slot: u64,
             mask: u64,
@@ -1297,7 +1297,7 @@ public machine run_counter_cost(
             word_offset: u64,
             record_words: @[u32],
             index: u64,
-            overflow: @mutable bool
+            overflow: @mutable bool8
         )
             requires index <= record_words.length
             terminates by record_words.length - index {
@@ -1338,7 +1338,7 @@ public machine run_counter_cost(
     machine cc_get(
         buffer: @[u8],
         word_index: u64,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     ) -> u32 {
         transition word_index <= 0x3FFFFFFFFFFFFFFFu64 {
             false -> {
@@ -1362,7 +1362,7 @@ public machine run_counter_cost(
         buffer: @[u8],
         base: u64,
         offset: u64,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     ) -> u32 {
         transition base <= 0x1FFFFFFFFFFFFFFFu64 && offset <= 0x1FFFFFFFFFFFFFFFu64 - base {
             false -> {
@@ -1378,7 +1378,7 @@ public machine run_counter_cost(
         base: u64,
         offset: u64,
         extra: u64,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     ) -> u32 {
         transition base <= 0x1FFFFFFFFFFFFFFFu64 && offset <= 0x1FFFFFFFFFFFFFFFu64 - base && extra <= 0x1FFFFFFFFFFFFFFFu64 - (base + offset) {
             false -> {
@@ -1393,7 +1393,7 @@ public machine run_counter_cost(
         buffer: @mutable [u8],
         word_index: u64,
         value: u32,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     ) {
         transition word_index <= 0x3FFFFFFFFFFFFFFFu64 {
             false -> {
@@ -1415,7 +1415,7 @@ public machine run_counter_cost(
         base: u64,
         offset: u64,
         value: u32,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     ) {
         transition base <= 0x1FFFFFFFFFFFFFFFu64 && offset <= 0x1FFFFFFFFFFFFFFFu64 - base {
             false -> {
@@ -1431,7 +1431,7 @@ public machine run_counter_cost(
         offset: u64,
         extra: u64,
         value: u32,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     ) {
         transition base <= 0x1FFFFFFFFFFFFFFFu64 && offset <= 0x1FFFFFFFFFFFFFFFu64 - base && extra <= 0x1FFFFFFFFFFFFFFFu64 - (base + offset) {
             false -> {

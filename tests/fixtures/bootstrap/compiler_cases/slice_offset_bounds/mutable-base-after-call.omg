@@ -1,5 +1,5 @@
 machine reset(cell: @mutable u64) { $cell = 18446744073709551615u64; }
-machine changes(cell: @mutable u64) -> bool { reset(cell); false }
+machine changes(cell: @mutable u64) -> bool8 { reset(cell); false }
 machine read(cell: @mutable u64) -> u8 {
     transition {
         $cell >= 100 -> 7,

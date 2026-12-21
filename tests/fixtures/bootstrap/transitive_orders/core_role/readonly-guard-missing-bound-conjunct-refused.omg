@@ -1,4 +1,4 @@
-machine same(a: u64, b: u64) -> bool { a == b }
+machine same(a: u64, b: u64) -> bool8 { a == b }
 machine bad(idx: u64, a: u64, b: u64) -> u64
     ensures result <= 64u64
 { match same(a, b) { true -> idx, false -> 64u64 } }

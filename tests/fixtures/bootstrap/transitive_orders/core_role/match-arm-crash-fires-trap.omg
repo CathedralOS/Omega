@@ -1,5 +1,5 @@
 public data Trap {}
-machine assert_true(cond: bool) crashes? Trap {
+machine assert_true(cond: bool8) crashes? Trap {
     match cond {
         true -> {},
         false -> {

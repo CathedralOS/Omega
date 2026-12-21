@@ -21,11 +21,11 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Native CLI for replaying historical hosted Omega builds from pinned Git
 // revisions (`replay_hosted_build.py` replacement).
 data ReplayOptions [linear] {
-    valid: bool;
-    show_help: bool;
-    verify_only: bool;
-    test_group_requests: bool;
-    dependency_reach: bool;
+    valid: bool8;
+    show_help: bool8;
+    verify_only: bool8;
+    test_group_requests: bool8;
+    dependency_reach: bool8;
     positional_count: u64;
     revision: |buffer_lib|::ByteBuffer;
     output_dir: |buffer_lib|::ByteBuffer;
@@ -232,10 +232,10 @@ machine main()
             },
             true -> {
                 let flag: @[u8] = @flag_storage[0..flag_len];
-                let is_help: bool = |buffer_lib|::bytes_equal(flag, "--help") || |buffer_lib|::bytes_equal(flag, "-h");
-                let is_verify_only: bool = |buffer_lib|::bytes_equal(flag, "--verify-only");
-                let is_tgr: bool = |buffer_lib|::bytes_equal(flag, "--test-group-requests");
-                let is_reach: bool = |buffer_lib|::bytes_equal(flag, "--dependency-reach");
+                let is_help: bool8 = |buffer_lib|::bytes_equal(flag, "--help") || |buffer_lib|::bytes_equal(flag, "-h");
+                let is_verify_only: bool8 = |buffer_lib|::bytes_equal(flag, "--verify-only");
+                let is_tgr: bool8 = |buffer_lib|::bytes_equal(flag, "--test-group-requests");
+                let is_reach: bool8 = |buffer_lib|::bytes_equal(flag, "--dependency-reach");
                 transition is_help {
                     true -> {
                         |buffer_lib|::buffer_close(move flag_buffer);
@@ -249,7 +249,7 @@ machine main()
                                 parse_loop(table, arg_count, index + 1u64, move updated)
                             },
                             false -> {
-                                let is_flag: bool = flag.length > 0u64 && flag[0] == 45u8;
+                                let is_flag: bool8 = flag.length > 0u64 && flag[0] == 45u8;
                                 transition is_flag {
                                     false -> {
                                         let updated: ReplayOptions = apply_positional(move options, flag);
@@ -260,7 +260,7 @@ machine main()
                                         }
                                     },
                                     true -> {
-                                        let has_value: bool = index + 1u64 < arg_count;
+                                        let has_value: bool8 = index + 1u64 < arg_count;
                                         transition has_value {
                                             false -> {
                                                 |buffer_lib|::buffer_close(move flag_buffer);
@@ -356,9 +356,9 @@ machine main()
 
     machine apply_bool_flag(
         options: ReplayOptions,
-        is_verify_only: bool,
-        is_tgr: bool,
-        is_reach: bool
+        is_verify_only: bool8,
+        is_tgr: bool8,
+        is_reach: bool8
     ) -> ReplayOptions
         reaches none {
         let ReplayOptions {
@@ -706,11 +706,11 @@ machine main()
     machine apply_replay_hosted_flag(
         flag: @[u8],
         argument_value: @[u8],
-        valid: bool,
-        show_help: bool,
-        verify_only: bool,
-        test_group_requests: bool,
-        dependency_reach: bool,
+        valid: bool8,
+        show_help: bool8,
+        verify_only: bool8,
+        test_group_requests: bool8,
+        dependency_reach: bool8,
         positional_count: u64,
         revision: |buffer_lib|::ByteBuffer,
         output_dir: |buffer_lib|::ByteBuffer,
@@ -936,7 +936,7 @@ machine main()
         let reader_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.reader_path.run);
         let omega_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.omega_tool_path.run);
         let prep_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.prepare_commit.run);
-        let bounds_ok: bool = root_buffer.length <= root_storage.length && options.revision.length <= rev_storage.length && options.target_package.length <= target_storage.length
+        let bounds_ok: bool8 = root_buffer.length <= root_storage.length && options.revision.length <= rev_storage.length && options.target_package.length <= target_storage.length
             && options.epsilon_path.length <= eps_storage.length && options.extract_dir.length <= ext_storage.length && options.output_dir.length <= out_storage.length
             && options.plan_runner_path.length <= runner_storage.length && options.reader_path.length <= reader_storage.length && options.omega_tool_path.length <= omega_storage.length
             && options.prepare_commit.length <= prep_storage.length;
@@ -1003,17 +1003,17 @@ machine main()
         reader_slice: @[u8],
         omega_slice: @[u8],
         prep_slice: @[u8],
-        verify_only: bool,
-        test_group_requests: bool,
-        dependency_reach: bool
+        verify_only: bool8,
+        test_group_requests: bool8,
+        dependency_reach: bool8
     ) -> i32
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let should_extract_opt: bool = !verify_only && out_slice.length == 0u64 && ext_slice.length > 0u64;
-        let extract_ok: bool = match should_extract_opt {
+        let should_extract_opt: bool8 = !verify_only && out_slice.length == 0u64 && ext_slice.length > 0u64;
+        let extract_ok: bool8 = match should_extract_opt {
             false -> true,
             true -> {
                 let subpaths: [@[u8]; 2] = ["source", "source/library"];
@@ -1087,9 +1087,9 @@ machine main()
         reader_slice: @[u8],
         omega_slice: @[u8],
         prep_slice: @[u8],
-        verify_only: bool,
-        test_group_requests: bool,
-        dependency_reach: bool
+        verify_only: bool8,
+        test_group_requests: bool8,
+        dependency_reach: bool8
     ) -> i32
         blocks?
         terminates?
@@ -1161,9 +1161,9 @@ machine main()
         reader_slice: @[u8],
         omega_slice: @[u8],
         prep_slice: @[u8],
-        verify_only: bool,
-        test_group_requests: bool,
-        dependency_reach: bool
+        verify_only: bool8,
+        test_group_requests: bool8,
+        dependency_reach: bool8
     ) -> i32
         blocks?
         terminates?
@@ -1188,7 +1188,7 @@ machine main()
             },
             true -> {
                 |buffer_lib|::buffer_close(move verify_detail);
-                let reader_ok: bool = match reader_slice.length > 0u64 {
+                let reader_ok: bool8 = match reader_slice.length > 0u64 {
                     false -> true,
                     true -> blocks? check_reader_drw2(reader_slice, pkt_slice)
                 };
@@ -1240,7 +1240,7 @@ machine main()
     machine check_reader_drw2(
         reader_path: @[u8],
         pkt_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1256,7 +1256,7 @@ machine main()
             30u64
         );
         let output_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_res.stdout_buffer.run);
-        let ok: bool = run_res.ok && run_res.exited && run_res.exit_code == 0u32 && run_res.stdout_buffer.length >= 12u64 && run_res.stdout_buffer.length <= output_backing.length
+        let ok: bool8 = run_res.ok && run_res.exited && run_res.exit_code == 0u32 && run_res.stdout_buffer.length >= 12u64 && run_res.stdout_buffer.length <= output_backing.length
             && |buffer_lib|::bytes_equal(@output_backing[0..4], "DRW2");
         |process_lib|::process_run_result_close(move run_res);
         ok
@@ -1272,7 +1272,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let obs: |capture_lib|::ReplayObservationOutcome = blocks? |capture_lib|::observe_epsilon_binary(eps_slice, pkt_slice, 120u64);
-        let passed: bool = obs.ok;
+        let passed: bool8 = obs.ok;
         |capture_lib|::replay_observation_close(move obs);
         match passed {
             true -> 0i32,

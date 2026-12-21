@@ -12,7 +12,7 @@ machine append_loose(out: @mutable Out) -> u8
         _ -> 1u8
     }
 }
-machine bad_bound(out: @mutable Out, flag: bool) -> u8
+machine bad_bound(out: @mutable Out, flag: bool8) -> u8
     requires out.place_count <= 64u64
     ensures out.place_count <= 64u64 {
     match flag {

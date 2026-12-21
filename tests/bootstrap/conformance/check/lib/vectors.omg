@@ -89,7 +89,7 @@ machine bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
     terminates by left.length - index {
@@ -107,7 +107,7 @@ machine bytes_eq_loop(
 public machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -183,7 +183,7 @@ public machine replace_first(
 public machine compute_sha256(
     data: @[u8],
     out_digest: @mutable [u8; 32]
-) -> bool {
+) -> bool8 {
     mutable state: |sha256|::Sha256;
     |sha256|::digest_slice(@mutable state, data);
     transition state.bad {

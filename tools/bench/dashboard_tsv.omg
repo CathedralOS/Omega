@@ -13,16 +13,16 @@ public const MAX_SCOPES: u64 = 8;
 public const KERNEL_ORDER_COUNT: u64 = 4;
 
 public data StageAccum [copy] {
-    present: bool;
+    present: bool8;
     elapsed_us: u64; // Saturating sum of microseconds across all rows mapped to this stage key.
     scope_count: u64; // Number of distinct scopes seen (`<= MAX_SCOPES`); governs whether units add or overwrite.
     scopes: [[u8; 32]; 8];
     scope_lens: [u64; 8];
-    has_in: bool;
+    has_in: bool8;
     in_units: u64; // Summed across distinct scopes with matching `in_kind`; first value kept within one scope.
     in_kind: [u8; 32];
     in_kind_len: u64;
-    has_out: bool;
+    has_out: bool8;
     out_units: u64; // Summed across distinct scopes with matching `out_kind`; last value kept within one scope.
     out_kind: [u8; 32];
     out_kind_len: u64;
@@ -33,7 +33,7 @@ public data WorkloadEntry [copy] {
     name_len: u64;
     status: [u8; 16];
     status_len: u64;
-    is_pass: bool; // Stage rows for non-passing workloads are ignored.
+    is_pass: bool8; // Stage rows for non-passing workloads are ignored.
     runs: u64;
     stage_runs: u64; // Defaults to 1 for older TSVs lacking column 15.
     wall_ns: u64;
@@ -41,16 +41,16 @@ public data WorkloadEntry [copy] {
     wall_max_ns: u64;
     cpu_ns: u64;
     rss_bytes: u64;
-    has_bin_kib: bool; // Set when an `ExecutableImage` stage row reports output bytes.
+    has_bin_kib: bool8; // Set when an `ExecutableImage` stage row reports output bytes.
     bin_kib_tenths: u64; // Output binary size in tenths of KiB.
-    has_native: bool; // True if any `Native 00..15` stage row was recorded.
+    has_native: bool8; // True if any `Native 00..15` stage row was recorded.
     stages: [StageAccum; 22]; // Indexed by `map_stage_key` (`0..7` Psi, `8..21` Native); excludes Build/Dependency Psi.
-    has_overhead: bool;
+    has_overhead: bool8;
     overhead_us: [u64; 5]; // Indexed by `map_overhead_key` (`0..4`).
-    overhead_present: [bool; 5];
-    has_sub_stages: bool;
+    overhead_present: [bool8; 5];
+    has_sub_stages: bool8;
     sub_us: [u64; 12]; // `0..9` via `map_sub_stage_key`; `10` = `build_psi`, `11` = `dep_psi`.
-    sub_present: [bool; 12];
+    sub_present: [bool8; 12];
 }
 
 public data CompileSummary {
@@ -224,7 +224,7 @@ public machine map_overhead_key(
     ) -> u64
         ensures result <= OVERHEAD_STAGE_COUNT
         terminates? {
-        let misc: bool = |text|::bytes_starts_with(s, "prepare:") || |text|::bytes_starts_with(s, "acquire root:") || |text|::bytes_starts_with(
+        let misc: bool8 = |text|::bytes_starts_with(s, "prepare:") || |text|::bytes_starts_with(s, "acquire root:") || |text|::bytes_starts_with(
             s,
             "dispose session:"
         );
@@ -251,7 +251,7 @@ public machine map_overhead_key(
     ) -> u64
         ensures result <= OVERHEAD_STAGE_COUNT
         terminates? {
-        let adv: bool = |text|::bytes_starts_with(s, "advisories:") || |text|::bytes_starts_with(s, "Product/declaration usage:");
+        let adv: bool8 = |text|::bytes_starts_with(s, "advisories:") || |text|::bytes_starts_with(s, "Product/declaration usage:");
         transition adv {
             true -> 3,
             false -> map_product_glue(s)
@@ -263,7 +263,7 @@ public machine map_overhead_key(
     ) -> u64
         ensures result <= OVERHEAD_STAGE_COUNT
         terminates? {
-        let glue: bool = |text|::bytes_starts_with(s, "Product/complete source:") || |text|::bytes_starts_with(s, "provider settlement:") || |text|::bytes_starts_with(
+        let glue: bool8 = |text|::bytes_starts_with(s, "Product/complete source:") || |text|::bytes_starts_with(s, "provider settlement:") || |text|::bytes_starts_with(
             s,
             "Product/native selections:"
         ) || |text|::bytes_starts_with(s, "Product/admit policy:") || |text|::bytes_starts_with(s, "Product/retain provider fallback:") || |text|::bytes_starts_with(
@@ -667,7 +667,7 @@ public machine div_round_even(
     let q: u64 = num / den;
     let r: u64 = num % den;
     let rem_to_den: u64 = den - r;
-    let bump: bool = r > rem_to_den || (r == rem_to_den && (q & 1) == 1);
+    let bump: bool8 = r > rem_to_den || (r == rem_to_den && (q & 1) == 1);
     transition bump {
         true -> sat_add(q, 1),
         false -> q
@@ -831,7 +831,7 @@ public machine parse_decimal_tenths(
         src: @[u8],
         i: u64,
         acc: u64,
-        saw: bool
+        saw: bool8
     ) -> |text|::ParsedU64
         requires i <= src.length && acc <= 1800000000000000000
         terminates? {
@@ -850,7 +850,7 @@ public machine parse_decimal_tenths(
         src: @[u8],
         i: u64,
         acc: u64,
-        saw: bool
+        saw: bool8
     ) -> |text|::ParsedU64
         requires i < src.length && acc <= 1800000000000000000
         terminates? {
@@ -870,7 +870,7 @@ public machine parse_decimal_tenths(
         src: @[u8],
         i: u64,
         whole: u64,
-        saw_whole: bool
+        saw_whole: bool8
     ) -> |text|::ParsedU64
         requires i <= src.length && whole <= 1800000000000000000
         terminates? {
@@ -1202,7 +1202,7 @@ machine find_runtime_row_mut(
 machine scope_present(
     acc: @mutable StageAccum,
     scope: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     walk(acc, 0, scope)
 
@@ -1210,7 +1210,7 @@ machine scope_present(
         acc: @mutable StageAccum,
         i: u64,
         scope: @[u8]
-    ) -> bool
+    ) -> bool8
         requires i <= MAX_SCOPES
         terminates? {
         transition i < acc.scope_count && i < MAX_SCOPES {
@@ -1223,7 +1223,7 @@ machine scope_present(
         acc: @mutable StageAccum,
         i: u64,
         scope: @[u8]
-    ) -> bool
+    ) -> bool8
         requires i < MAX_SCOPES
         terminates? {
         let slen: u64 = acc.scope_lens[i];
@@ -1257,10 +1257,10 @@ machine record_stage_row(
     key: u64,
     scope: @[u8],
     elapsed_us: u64,
-    has_in: bool,
+    has_in: bool8,
     in_units: u64,
     in_kind: @[u8],
-    has_out: bool,
+    has_out: bool8,
     out_units: u64,
     out_kind: @[u8]
 )
@@ -1296,10 +1296,10 @@ machine record_stage_row(
         acc: @mutable StageAccum,
         scope: @[u8],
         elapsed_us: u64,
-        has_in: bool,
+        has_in: bool8,
         in_units: u64,
         in_kind: @[u8],
-        has_out: bool,
+        has_out: bool8,
         out_units: u64,
         out_kind: @[u8]
     )
@@ -1334,7 +1334,7 @@ machine record_stage_row(
 
     machine merge_distinct_in(
         acc: @mutable StageAccum,
-        has_in: bool,
+        has_in: bool8,
         in_units: u64,
         in_kind: @[u8]
     )
@@ -1360,7 +1360,7 @@ machine record_stage_row(
 
     machine merge_distinct_out(
         acc: @mutable StageAccum,
-        has_out: bool,
+        has_out: bool8,
         out_units: u64,
         out_kind: @[u8]
     )
@@ -1512,7 +1512,7 @@ public machine parse_compile_tsv(
                 mutable sbuf: [u8; 16];
                 out.workloads[idx].status_len = |text|::copy_slice_clamped(@line[s5..e5], @mutable sbuf[..]);
                 out.workloads[idx].status = sbuf;
-                let pass: bool = |text|::bytes_eq(@line[s5..e5], "PASS");
+                let pass: bool8 = |text|::bytes_eq(@line[s5..e5], "PASS");
                 out.workloads[idx].is_pass = pass;
                 out.workloads[idx].wall_ns = |text|::parse_u64(@line[s6..e6]).value;
                 out.workloads[idx].cpu_ns = |text|::parse_u64(@line[s7..e7]).value;
@@ -1602,7 +1602,7 @@ public machine parse_compile_tsv(
     )
         requires widx < MAX_WORKLOADS
         terminates? {
-        let is_pass: bool = out.workloads[widx].is_pass;
+        let is_pass: bool8 = out.workloads[widx].is_pass;
         transition is_pass {
             true -> do_apply(line, cols, out, widx, scope, stage_name, elapsed_us),
             _ -> {}
@@ -1620,11 +1620,11 @@ public machine parse_compile_tsv(
     )
         requires widx < MAX_WORKLOADS
         terminates? {
-        mutable has_in: bool = false;
+        mutable has_in: bool8 = false;
         mutable in_u: u64 = 0;
         mutable in_k_start: u64 = 0;
         mutable in_k_end: u64 = 0;
-        mutable has_out: bool = false;
+        mutable has_out: bool8 = false;
         mutable out_u: u64 = 0;
         mutable out_k_start: u64 = 0;
         mutable out_k_end: u64 = 0;
@@ -1700,8 +1700,8 @@ public machine parse_compile_tsv(
         let key: u64 = map_stage_key(stage_name);
         match key < TOTAL_STAGES && in_k_start <= in_k_end && in_k_end <= line.length && out_k_start <= out_k_end && out_k_end <= line.length {
             true -> {
-                let is_build_psi: bool = key < PSI_STAGE_COUNT && |text|::bytes_eq(scope, "Build");
-                let is_dep_psi: bool = key < PSI_STAGE_COUNT && (|text|::bytes_eq(scope, "Dependency Builds") || |text|::bytes_eq(scope, "Dependency Handoff"));
+                let is_build_psi: bool8 = key < PSI_STAGE_COUNT && |text|::bytes_eq(scope, "Build");
+                let is_dep_psi: bool8 = key < PSI_STAGE_COUNT && (|text|::bytes_eq(scope, "Dependency Builds") || |text|::bytes_eq(scope, "Dependency Handoff"));
                 match is_build_psi {
                     true -> {
                         out.workloads[widx].has_sub_stages = true;

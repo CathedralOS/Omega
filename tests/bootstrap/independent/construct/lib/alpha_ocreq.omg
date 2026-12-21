@@ -54,7 +54,7 @@ machine read_u32_slice_field(
     out_start: @mutable [u64; 1],
     out_end: @mutable [u64; 1],
     out_next: @mutable [u64; 1]
-) -> bool
+) -> bool8
     reaches none {
     let total_len: u64 = lineage.length;
     transition total_len >= 4u64 && cursor <= total_len - 4u64 {
@@ -80,7 +80,7 @@ public machine blake3_package_key(
     name: @[u8],
     lineage_payload: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     transition lineage_payload.length == 0u64 {
         true -> false,
@@ -102,10 +102,10 @@ public machine blake3_package_key(
     }
 
     machine finish_package_key(
-        ok: bool,
+        ok: bool8,
         hasher: @|blake3|::Hasher,
         digest_out: @mutable [u8; 32]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition ok {
             false -> false,
@@ -145,7 +145,7 @@ public machine blake3_package_key(
     machine hash_github(
         hasher: @mutable |blake3|::Hasher,
         lineage: @[u8]
-    ) -> bool
+    ) -> bool8
         requires lineage.length >= 1u64
         reaches none {
         hash_field_be(hasher, "github");
@@ -186,7 +186,7 @@ public machine blake3_package_key(
     machine hash_gitlab(
         hasher: @mutable |blake3|::Hasher,
         lineage: @[u8]
-    ) -> bool
+    ) -> bool8
         requires lineage.length >= 1u64
         reaches none {
         hash_field_be(hasher, "gitlab");
@@ -214,7 +214,7 @@ public machine blake3_package_key(
         hasher: @mutable |blake3|::Hasher,
         lineage: @[u8],
         tag: @[u8]
-    ) -> bool
+    ) -> bool8
         requires lineage.length >= 1u64
         reaches none {
         hash_field_be(hasher, tag);
@@ -248,7 +248,7 @@ public machine blake3_package_key(
     machine hash_git(
         hasher: @mutable |blake3|::Hasher,
         lineage: @[u8]
-    ) -> bool
+    ) -> bool8
         requires lineage.length >= 1u64
         reaches none {
         let lineage_length: u64 = lineage.length;
@@ -256,7 +256,7 @@ public machine blake3_package_key(
             false -> false,
             true -> {
                 let transport_code: u8 = lineage[1];
-                let transport_ok: bool = transport_code <= 2u8;
+                let transport_ok: bool8 = transport_code <= 2u8;
                 transition transport_ok {
                     false -> false,
                     true -> {
@@ -280,7 +280,7 @@ public machine blake3_package_key(
         hasher: @mutable |blake3|::Hasher,
         lineage: @[u8],
         has_user: u8
-    ) -> bool
+    ) -> bool8
         requires lineage.length >= 3u64
         reaches none {
         let lineage_length: u64 = lineage.length;
@@ -313,7 +313,7 @@ public machine blake3_package_key(
         hasher: @mutable |blake3|::Hasher,
         lineage: @[u8],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         let lineage_length: u64 = lineage.length;
         mutable field_start: [u64; 1] = [0u64];
@@ -358,7 +358,7 @@ public machine blake3_package_key(
         hasher: @mutable |blake3|::Hasher,
         lineage: @[u8],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         let lineage_length: u64 = lineage.length;
         mutable field_start: [u64; 1] = [0u64];
@@ -562,7 +562,7 @@ public machine tree_hash_directory_entry(
 public machine tree_hash_file_entry(
     hasher: @mutable |blake3|::Hasher,
     relative_path: @[u8],
-    executable: bool,
+    executable: bool8,
     contents: @[u8]
 )
     reaches none {
@@ -670,7 +670,7 @@ public machine ocreq_frame_subject(
 public machine compute_sha256_bytes(
     data: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     |sha256_stream|::sha256_digest_slice(data, digest_out);
     true

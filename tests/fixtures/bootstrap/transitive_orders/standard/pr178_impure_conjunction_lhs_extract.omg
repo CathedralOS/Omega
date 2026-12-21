@@ -1,5 +1,5 @@
 
-machine helper_ok(x: u64) -> bool reaches none {
+machine helper_ok(x: u64) -> bool8 reaches none {
     x == 0u64
 }
 

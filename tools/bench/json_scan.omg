@@ -3,13 +3,13 @@
 use text.omg;
 
 public data Span [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64; // Inclusive byte offset in the scanned slice; for strings, points at the opening `"`.
     end: u64; // Exclusive byte offset; for strings, points immediately after the closing `"`.
 }
 
 public data KeyVal [copy] {
-    ok: bool;
+    ok: bool8;
     key_start: u64; // Quoted key span `[key_start..key_end)`.
     key_end: u64;
     val_start: u64; // Raw JSON value span `[val_start..val_end)`.
@@ -18,14 +18,14 @@ public data KeyVal [copy] {
 }
 
 public data ArrayElem [copy] {
-    ok: bool;
+    ok: bool8;
     val_start: u64; // Raw JSON element span `[val_start..val_end)`.
     val_end: u64;
     next_pos: u64; // Byte cursor after trailing whitespace and optional comma.
 }
 
 public data KeyHeader [copy] {
-    ok: bool;
+    ok: bool8;
     key_start: u64; // Quoted key span `[key_start..key_end)`.
     key_end: u64;
     val_pos: u64; // Byte offset immediately after `:`, before scanning the value.
@@ -222,7 +222,7 @@ public machine scan_value(
         transition i < limit {
             true -> {
                 let ch: u8 = src[i];
-                let stop: bool = ch == 32 || ch == 9 || ch == 10 || ch == 13 || ch == 44 || ch == 125 || ch == 93 || ch == 58;
+                let stop: bool8 = ch == 32 || ch == 9 || ch == 10 || ch == 13 || ch == 44 || ch == 125 || ch == 93 || ch == 58;
                 transition stop {
                     true -> finish_atom(start, i),
                     false -> scan_atom(src, start, i + 1, limit)
@@ -383,7 +383,7 @@ public machine string_eq(
     s_start: u64,
     s_end: u64,
     expected: @[u8]
-) -> bool
+) -> bool8
     requires s_end >= 2 && s_start <= s_end - 2 && s_end <= src.length
     terminates? {
     |text|::bytes_eq(@src[(s_start + 1)..(s_end - 1)], expected)
@@ -513,7 +513,7 @@ public machine is_null(
     src: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= src.length
     terminates? {
     |text|::bytes_eq(@src[start..end], "null")

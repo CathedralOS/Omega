@@ -1,6 +1,6 @@
 
-machine is_digit(b: u8) -> bool terminates? { b >= 48 && b <= 57 }
-machine is_plain(src: @[u8], idx: u64) -> bool
+machine is_digit(b: u8) -> bool8 terminates? { b >= 48 && b <= 57 }
+machine is_plain(src: @[u8], idx: u64) -> bool8
 requires idx < src.length terminates? { src[idx] != 120 }
 
 machine next_is_digit(src: @[u8], idx: u64) -> u8

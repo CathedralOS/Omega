@@ -39,14 +39,14 @@ data AppendOutcome [copy] {
 }
 
 data CaptureOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     exit_code: u32;
     stdout_len: u64;
     stderr_len: u64;
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
@@ -94,7 +94,7 @@ machine bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
     terminates by left.length - index {
@@ -112,7 +112,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -240,7 +240,7 @@ machine join_path(
     transition dir.length == 0u64 || dir.length > 2000u64 || rel.length > 2000u64 || destination.length < 4096u64 {
         true -> 0u64,
         false -> {
-            let need_sep: bool = dir[dir.length - 1u64] != 47u8 && dir[dir.length - 1u64] != 92u8;
+            let need_sep: bool8 = dir[dir.length - 1u64] != 47u8 && dir[dir.length - 1u64] != 92u8;
             copy_at(destination, 0u64, dir, 0u64);
             transition need_sep {
                 true -> {
@@ -260,7 +260,7 @@ machine join_path(
 
 machine file_exists(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -271,7 +271,7 @@ machine file_exists(
 
     machine try_open(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -287,7 +287,7 @@ machine file_exists(
 
 machine resolve_assets_dir(
     cfg: @mutable CliConfig
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -311,7 +311,7 @@ machine resolve_assets_dir(
     machine probe(
         cfg: @mutable CliConfig,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -346,7 +346,7 @@ machine resolve_assets_dir(
 
 machine parse_cli(
     cfg: @mutable CliConfig
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -355,7 +355,7 @@ machine parse_cli(
     machine walk(
         cfg: @mutable CliConfig,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -404,7 +404,7 @@ machine parse_cli(
     machine read_assets(
         cfg: @mutable CliConfig,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -426,7 +426,7 @@ machine parse_cli(
 
     machine finish(
         cfg: @mutable CliConfig
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -482,7 +482,7 @@ machine run_child(
         pipe: @|cp|::PipeWriter,
         bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= bytes.length
         blocks?
         terminates? {
@@ -522,7 +522,7 @@ machine run_child(
             stdout as out_pipe,
             stderr as err_pipe
         } = move child;
-        let write_ok: bool = match stdin_bytes.length > 0u64 {
+        let write_ok: bool8 = match stdin_bytes.length > 0u64 {
             true -> blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64),
             false -> true
         };
@@ -567,7 +567,7 @@ machine run_child(
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
-        let both_ok: bool = out_prog.ok && err_prog.ok;
+        let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
             |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome {
                     ok: false,
@@ -834,7 +834,7 @@ machine execute_check(
             mutable err_buf: [u8; 4096];
             let obs: CaptureOutcome = blocks? run_child(@cfg.interpreter_path[0..i_len], @slice[0..safe_req], @mutable out_buf[..], @mutable err_buf[..]);
             let expected: @[u8] = expected_stdout_bytes();
-            let passed: bool = obs.ok && obs.exit_code == 0u32 && obs.stderr_len == 0u64 && obs.stdout_len <= 4096u64 && bytes_eq(
+            let passed: bool8 = obs.ok && obs.exit_code == 0u32 && obs.stderr_len == 0u64 && obs.stdout_len <= 4096u64 && bytes_eq(
                 @out_buf[0..obs.stdout_len],
                 expected
             );

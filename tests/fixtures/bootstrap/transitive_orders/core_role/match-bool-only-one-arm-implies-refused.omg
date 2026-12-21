@@ -1,5 +1,5 @@
-machine bad(flag: bool, x: u64, a: @[u64], b: @[u64]) -> u64 {
-    let ok: bool = match flag { true -> x < a.length, false -> x < b.length };
+machine bad(flag: bool8, x: u64, a: @[u64], b: @[u64]) -> u64 {
+    let ok: bool8 = match flag { true -> x < a.length, false -> x < b.length };
     match ok { true -> a[x], false -> 0u64 }
 }
 machine main() -> u8 reaches none { 42u8 }

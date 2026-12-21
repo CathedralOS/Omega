@@ -1,4 +1,4 @@
-machine bump(x: @mutable u64) -> bool { $x = 64u64; false }
+machine bump(x: @mutable u64) -> bool8 { $x = 64u64; false }
 machine bad(st: @mutable [u64; 64]) -> u64 {
     mutable top: u64 = 10u64;
     match top >= 64u64 || bump(@mutable top) {

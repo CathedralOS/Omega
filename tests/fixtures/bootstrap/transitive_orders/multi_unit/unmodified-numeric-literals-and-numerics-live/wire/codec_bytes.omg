@@ -3,33 +3,33 @@
 // Omega subset without heap allocation.
 
 public data WriteResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
 }
 
 public data OptU16 [copy] {
-    some: bool;
+    some: bool8;
     value: u16;
 }
 
 public data OptU32 [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
 public data OptU128 [copy] {
-    some: bool;
+    some: bool8;
     lo: u64;
     hi: u64;
 }
 
 public data OptI128 [copy] {
-    some: bool;
+    some: bool8;
     lo: u64;
     hi: i64;
 }
@@ -328,7 +328,7 @@ public machine patch_bytes(
     bytes: @mutable [u8],
     offset: u64,
     encoded: @[u8]
-) -> bool {
+) -> bool8 {
     let res: WriteResult = write_bytes(bytes, offset, encoded);
     res.ok
 }
@@ -449,7 +449,7 @@ public machine i128_at(
 public machine encode_option_u64(
     out: @mutable [u8],
     pos: u64,
-    is_some: bool,
+    is_some: bool8,
     value: u64
 ) -> WriteResult {
     match is_some {

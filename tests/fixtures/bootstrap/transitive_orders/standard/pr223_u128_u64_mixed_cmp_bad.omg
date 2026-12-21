@@ -1,4 +1,4 @@
-machine bad_cmp(a: u128, b: u64) -> bool {
+machine bad_cmp(a: u128, b: u64) -> bool8 {
     a > b
 }
 public machine main() -> u8 { 42u8 }

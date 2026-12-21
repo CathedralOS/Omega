@@ -25,7 +25,7 @@ machine zero_pad(dst: @mutable [u8], pos: u64, end: u64) -> u64
     }
 }
 
-machine write_framed(lit: @[u8], out: @mutable [u8], wide: bool) -> u64 {
+machine write_framed(lit: @[u8], out: @mutable [u8], wide: bool8) -> u64 {
     transition lit.length <= 1024u64 {
         true -> {
             let payload_len: u64 = lit.length + 1u64;
@@ -72,7 +72,7 @@ machine write_transitive_sum(lit: @[u8], out: @mutable [u8], limit: u64) -> u64 
     }
 }
 
-machine scan_triple(s: @[u8], idx: u64) -> bool
+machine scan_triple(s: @[u8], idx: u64) -> bool8
     requires idx <= s.length
     terminates by s.length - idx
 {
@@ -98,7 +98,7 @@ machine scan_scalar_lim(lim: u64, idx: u64) -> u64
 }
 
 machine dense_lookup(ids: @[u32], id: u32) -> u64 {
-    let dense_hit: bool = match id > 0u32 {
+    let dense_hit: bool8 = match id > 0u32 {
         true -> {
             let probe: u64 = (id - 1u32) as u64;
             match probe < ids.length {
@@ -115,7 +115,7 @@ machine dense_lookup(ids: @[u32], id: u32) -> u64 {
 }
 
 machine flipped_joined_bool(id: u32) -> u32 {
-    let is_zero: bool = match id == 0u32 {
+    let is_zero: bool8 = match id == 0u32 {
         true -> true,
         false -> {
             let prev: u32 = id - 1u32;
@@ -134,7 +134,7 @@ machine main() -> u8 {
     let n1: u64 = write_framed(@lit[..], @mutable out[..], false);
     let n2: u64 = write_transitive_sum(@lit[..], @mutable out[..], 12u64);
     let url: [u8; 6] = [104u8, 58u8, 47u8, 47u8, 97u8, 98u8];
-    let ok_scan: bool = scan_triple(@url[..], 0u64);
+    let ok_scan: bool8 = scan_triple(@url[..], 0u64);
     let lim_end: u64 = scan_scalar_lim(5u64, 0u64);
     let ids: [u32; 3] = [1u32, 2u32, 3u32];
     let hit: u64 = dense_lookup(@ids[..], 3u32);

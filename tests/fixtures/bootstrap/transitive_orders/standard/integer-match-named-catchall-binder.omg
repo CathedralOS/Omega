@@ -27,7 +27,7 @@ machine plain_and_reuse(x: u64) -> u64 {
     };
     match a <= 200u64 && b <= 200u64 { true -> a + b, _ -> 0u64 }
 }
-machine nested_in_let(flag: bool, x: u64) -> u64 {
+machine nested_in_let(flag: bool8, x: u64) -> u64 {
     let r: u64 = match flag {
         true -> 1u64,
         _ -> match x {
@@ -41,13 +41,13 @@ machine nested_in_let(flag: bool, x: u64) -> u64 {
 }
 machine main() -> u8 {
     mutable c: Counter;
-    let b_ok: bool = match bump(@mutable c, 40u64) {
+    let b_ok: bool8 = match bump(@mutable c, 40u64) {
         0u64 -> false,
         1u64 -> false,
         got -> (got == 40u64) && (c.calls == 1u64)
     };
-    let s_ok: bool = signed_binder(42) == 42;
-    let p_ok: bool = plain_and_reuse(20u64) == 42u64;
-    let n_ok: bool = nested_in_let(false, 40u64) == 42u64;
+    let s_ok: bool8 = signed_binder(42) == 42;
+    let p_ok: bool8 = plain_and_reuse(20u64) == 42u64;
+    let n_ok: bool8 = nested_in_let(false, 40u64) == 42u64;
     match b_ok && s_ok && p_ok && n_ok { true -> 42u8, _ -> 1u8 }
 }

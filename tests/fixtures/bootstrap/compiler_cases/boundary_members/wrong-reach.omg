@@ -2,11 +2,11 @@ public data Session { handle: u64; }
 public data Locator { id: u64; }
 public boundary trait External {}
 public boundary trait Execution {
-    machine supported() -> bool reaches none;
+    machine supported() -> bool8 reaches none;
     machine open_image(session: @mutable Session, index: u64, locator: @Locator) -> u64
         reaches External
         terminates?;
-    machine invoke(session: @mutable Session, request: @mutable Locator) -> bool
+    machine invoke(session: @mutable Session, request: @mutable Locator) -> bool8
         reaches External
         terminates?;
     machine finish(session: @mutable Session)
@@ -15,10 +15,10 @@ public boundary trait Execution {
 }
 public Offline satisfies Execution {
     machine finish(session: @mutable Session) reaches External {}
-    machine supported() -> bool reaches External { false }
+    machine supported() -> bool8 reaches External { false }
     machine open_image(session: @mutable Session, index: u64, locator: @Locator) -> u64
         reaches External { 0 }
-    machine invoke(session: @mutable Session, request: @mutable Locator) -> bool
+    machine invoke(session: @mutable Session, request: @mutable Locator) -> bool8
         reaches External { false }
 }
 machine main() -> u8 { 42 }

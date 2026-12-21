@@ -1,5 +1,5 @@
 data Ws { b: [u32; 64]; }
-machine mutate(v: @mutable u64) -> bool { $v = 64u64; true }
+machine mutate(v: @mutable u64) -> bool8 { $v = 64u64; true }
 machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {
     transition true {
         true -> match $wl < 64u64 && mutate(wl) {

@@ -4,7 +4,7 @@ machine push_two(
     top: @mutable u64,
     v1: u64,
     v2: u64
-) -> bool {
+) -> bool8 {
     match (a.length > 1u64) && ($top < a.length - 1u64) && (b.length > 1u64) && ($top < b.length - 1u64) {
         false -> false,
         true -> {
@@ -23,6 +23,6 @@ public machine main() -> u8 {
     mutable a: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable b: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable top: u64 = 0u64;
-    let ok: bool = push_two(@mutable a[..], @mutable b[..], @mutable top, 20u64, 22u64);
+    let ok: bool8 = push_two(@mutable a[..], @mutable b[..], @mutable top, 20u64, 22u64);
     match ok && (top == 2u64) && (a[1u64] == 20u64) && (b[1u64] == 22u64) { true -> 42u8, false -> 1u8 }
 }

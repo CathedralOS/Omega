@@ -1,6 +1,6 @@
 data Norm [copy] { exp2: i64; }
 machine do_sub(sh: u64) -> u64 requires sh >= 12, sh < 64 { sh }
-machine pack_normal(e: i64, ovf: bool) -> u64 requires e >= -1022, e <= 1023 {
+machine pack_normal(e: i64, ovf: bool8) -> u64 requires e >= -1022, e <= 1023 {
     let ef: i64 = match ovf { true -> (e + 1), _ -> e };
     transition ef > 1023 {
         true -> 999,

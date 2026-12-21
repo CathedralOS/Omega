@@ -53,7 +53,7 @@ machine type_table_argument(table: @TypeTable, handle: u64 in Trapping) -> u64 i
 machine main() -> u8 crashes? Trap {
     let syntax: SyntaxTrees;
     let typing: Typing;
-    let contains_reference: bool = holds_references(@syntax, @typing, 1 as +Trapping);
-    let contains_empty: bool = holds_references(@syntax, @typing, 2 as +Trapping);
+    let contains_reference: bool8 = holds_references(@syntax, @typing, 1 as +Trapping);
+    let contains_empty: bool8 = holds_references(@syntax, @typing, 2 as +Trapping);
     transition contains_reference && !contains_empty { true -> 42, _ -> 1 }
 }

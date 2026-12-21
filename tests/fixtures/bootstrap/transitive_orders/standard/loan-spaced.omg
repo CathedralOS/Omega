@@ -19,7 +19,7 @@ machine visit(graph: @Graph) -> u8 {
 machine finish(worker: @mutable Worker) -> u8 {
     transition worker.current in State::Active {
         true -> {
-            let seen: bool = worker.before in State::Idle;
+            let seen: bool8 = worker.before in State::Idle;
             let result: u8 = visit(@worker.current.graph);
             worker.current = State::Idle;
             result

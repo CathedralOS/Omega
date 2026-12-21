@@ -1,5 +1,5 @@
 public data Inner [copy] { len: u64; }
-public data Outer [copy] { inner: Inner; flag: bool; }
+public data Outer [copy] { inner: Inner; flag: bool8; }
 
 machine check_outer(cand: Outer) -> u64
     requires cand.inner.len <= 4u64

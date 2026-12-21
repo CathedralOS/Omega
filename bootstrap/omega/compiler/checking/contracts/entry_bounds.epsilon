@@ -5818,7 +5818,7 @@ machine OmegaScalarCompiler::decode_conditional_target(
 // Resolve a conditional entry guard on an immutable formal parameter or
 // immutable record-parameter field:
 // - `flag` (`flag_want = 1, value = -1`), `!flag` (`flag_want = 0, value = -1`),
-//   or `flag ==/!= bool_lit` on an immutable `bool` formal or field;
+//   or `flag ==/!= bool_lit` on an immutable `bool8` formal or field;
 // - `p[.f] == C` (`flag_want = 0, value = C`) or `p[.f] != C` (`flag_want = 1, value = C`),
 //   in either operand order, on an immutable unsigned formal or field with non-negative i32 `C`.
 machine OmegaScalarCompiler::resolve_entry_cond_guard(
@@ -6172,7 +6172,7 @@ machine OmegaScalarCompiler::record_arg_satisfies_cond(
 }
 
 // Check whether the active guard or enclosing match arm proves that `expr`
-// satisfies the guard disjunct of a ConditionalOrder (bool `== val`, or
+// satisfies the guard disjunct of a ConditionalOrder (bool8 `== val`, or
 // unsigned scalar `== val` when `is_ne == 0`, `!= val` when `is_ne == 1`).
 machine OmegaScalarCompiler::expr_guard_satisfies_cond(
     @mutable self, state_index: i32, before: i32, expr: i32,

@@ -5,8 +5,8 @@ data Header [copy] {
     work: u64;
 }
 
-machine fuse(header: @mutable Header, extra: u64) -> bool {
-    let work_fits: bool = header.work <= MAX_U64 - extra;
+machine fuse(header: @mutable Header, extra: u64) -> bool8 {
+    let work_fits: bool8 = header.work <= MAX_U64 - extra;
     match work_fits {
         true -> {
             header.work = header.work + 1u64;

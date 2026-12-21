@@ -1,5 +1,5 @@
 domain<T> T::Flag;
-machine invert(x: bool in Flag) -> bool { !(x as -Flag) }
+machine invert(x: bool8 in Flag) -> bool8 { !(x as -Flag) }
 machine main() -> u8 {
     transition invert(false as +Flag) { true -> 42, _ -> 7 }
 }

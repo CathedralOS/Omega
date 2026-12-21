@@ -4,23 +4,23 @@ machine to_lower(c: u8) -> u8 {
 machine add_edge(c: u8) -> u8 {
     transition c <= 223 { true -> c + 32, _ -> 0 }
 }
-machine check_eq(p: @[u8], w: @[u8], i: u64) -> bool
+machine check_eq(p: @[u8], w: @[u8], i: u64) -> bool8
 requires p.length == 10, w.length == 10 terminates? {
     transition i < 10 { true -> step(p, w, i), _ -> true }
-    machine step(p: @[u8], w: @[u8], i: u64) -> bool
+    machine step(p: @[u8], w: @[u8], i: u64) -> bool8
     requires p.length == 10, w.length == 10, i < 10 terminates? {
         transition to_lower(p[i]) == w[i] { true -> check_eq(p, w, i + 1), _ -> false }
     }
 }
-machine is_lock(s: @[u8]) -> bool terminates? {
+machine is_lock(s: @[u8]) -> bool8 terminates? {
     let want: [u8; 10] = "omega.lock";
     transition s.length == 10 { true -> check_eq(s, @want[..], 0), _ -> false }
 }
 machine main() -> u8 terminates? {
     let ext: [u8; 5] = "ext::";
-    let ok1: bool = is_lock("OMEGA.LOCK");
-    let ok2: bool = !is_lock("other.lock");
-    let ok3: bool = !is_lock("short");
-    let ok4: bool = ext[0] == 101 && ext[4] == 58 && add_edge(223) == 255;
+    let ok1: bool8 = is_lock("OMEGA.LOCK");
+    let ok2: bool8 = !is_lock("other.lock");
+    let ok3: bool8 = !is_lock("short");
+    let ok4: bool8 = ext[0] == 101 && ext[4] == 58 && add_edge(223) == 255;
     match ok1 && ok2 && ok3 && ok4 { true -> 42, _ -> 7 }
 }

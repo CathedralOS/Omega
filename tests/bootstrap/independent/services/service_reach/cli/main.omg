@@ -25,11 +25,11 @@ use {system}/virtual_memory/virtual_memory.omg;
 // authored suites, supports repeatable `--case NAME`, `--seconds N`, `--list`,
 // `--constructor`, and `--evaluator` with Alpha execution & refusal checks.
 data ServiceReachOptions [linear] {
-    valid: bool;
-    show_help: bool;
-    list_cases: bool;
-    use_constructor: bool;
-    use_evaluator: bool;
+    valid: bool8;
+    show_help: bool8;
+    list_cases: bool8;
+    use_constructor: bool8;
+    use_evaluator: bool8;
     timeout_seconds: u64;
     output_dir: |buffer_lib|::ByteBuffer;
     case_filter: |buffer_lib|::ByteBuffer;
@@ -39,12 +39,12 @@ data ServiceReachOptions [linear] {
 }
 
 data AuthoredLoadOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     store: |case_runner|::CaseStore;
 }
 
 data LoopRunOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     cache: |stamp_lib|::SeedCache;
 }
 
@@ -143,11 +143,11 @@ machine main()
                         fail_option(move options, "failed copying CLI argument")
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as argument_buffer } -> {
-                        let flag_consumed: bool = is_two_token_flag(@argument_buffer);
+                        let flag_consumed: bool8 = is_two_token_flag(@argument_buffer);
                         let next_opts: ServiceReachOptions = consume_single_arg(table, arg_index, arg_total, @argument_buffer, move options);
                         |buffer_lib|::buffer_close(move argument_buffer);
                         let remaining: u64 = arg_total - arg_index;
-                        let step_two: bool = flag_consumed && next_opts.valid && remaining >= 2u64;
+                        let step_two: bool8 = flag_consumed && next_opts.valid && remaining >= 2u64;
                         match step_two && remaining >= 2u64 {
                             true -> parse_args(table, arg_index + 2u64, arg_total, move next_opts),
                             false -> parse_args(table, arg_index + 1u64, arg_total, move next_opts)
@@ -219,7 +219,7 @@ machine main()
 
     machine is_two_token_flag(
         argument_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@argument_buffer.run);
         let argument_length: u64 = argument_buffer.length;
@@ -241,8 +241,8 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let missing_out: bool = options.valid && !options.show_help && !options.list_cases && options.output_dir.length == 0u64;
-        let both_runners: bool = options.valid && options.use_constructor && options.use_evaluator;
+        let missing_out: bool8 = options.valid && !options.show_help && !options.list_cases && options.output_dir.length == 0u64;
+        let both_runners: bool8 = options.valid && options.use_constructor && options.use_evaluator;
         transition both_runners {
             true -> fail_option(move options, "--constructor and --evaluator are mutually exclusive"),
             false ->
@@ -334,7 +334,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let has_next: bool = arg_index +| 1u64 < arg_total;
+        let has_next: bool8 = arg_index +| 1u64 < arg_total;
         transition has_next {
             false -> fail_option(move options, "unrecognized or incomplete CLI flag"),
             true -> {
@@ -521,8 +521,8 @@ machine main()
 
     machine set_flag_mode(
         options: ServiceReachOptions,
-        help_mode: bool,
-        list_mode: bool
+        help_mode: bool8,
+        list_mode: bool8
     ) -> ServiceReachOptions
         reaches none {
         let ServiceReachOptions {
@@ -678,7 +678,7 @@ machine main()
         let case_len: u64 = options.case_filter.length;
         let out_len: u64 = options.output_dir.length;
         let run_len: u64 = options.runner_path.length;
-        let bounds_ok: bool = root_len <= root_storage.length && case_len <= case_storage.length && out_len <= out_storage.length && run_len <= run_storage.length;
+        let bounds_ok: bool8 = root_len <= root_storage.length && case_len <= case_storage.length && out_len <= out_storage.length && run_len <= run_storage.length;
         transition bounds_ok {
             false -> 1i32,
             true ->
@@ -700,9 +700,9 @@ machine main()
         case_filter: @[u8],
         out_dir: @[u8],
         runner_path: @[u8],
-        list_cases: bool,
-        use_constructor: bool,
-        use_evaluator: bool,
+        list_cases: bool8,
+        use_constructor: bool8,
+        use_evaluator: bool8,
         timeout_seconds: u64
     ) -> i32
         blocks?
@@ -877,7 +877,7 @@ machine main()
         target_name: @[u8],
         index: u64,
         total: u64
-    ) -> bool
+    ) -> bool8
         requires index <= total
         reaches none
         terminates by total - index {
@@ -887,7 +887,7 @@ machine main()
                 let view: |case_runner|::CaseView = |case_runner|::case_store_view(store, index);
                 let names_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@store.names.run);
                 let end_offset: u64 = view.name_start +| view.name_len;
-                let matched: bool = view.ok && view.name_start <= end_offset && end_offset <= names_storage.length && |buffer_lib|::bytes_equal(
+                let matched: bool8 = view.ok && view.name_start <= end_offset && end_offset <= names_storage.length && |buffer_lib|::bytes_equal(
                     @names_storage[view.name_start..end_offset],
                     target_name
                 );
@@ -904,7 +904,7 @@ machine main()
         store: @|case_runner|::CaseStore,
         filter_bytes: @[u8],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= filter_bytes.length
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -923,9 +923,9 @@ machine main()
                     true -> {
                         let token: @[u8] = @filter_bytes[cursor..token_end];
                         let probe: |suites|::DeploymentCase = |runner|::find_case_by_name(bank, token);
-                        let found_prog: bool = probe.valid;
+                        let found_prog: bool8 = probe.valid;
                         |suites|::deployment_case_close(move probe);
-                        let found: bool = found_prog || authored_store_contains(store, token, 0u64, store.count);
+                        let found: bool8 = found_prog || authored_store_contains(store, token, 0u64, store.count);
                         transition found {
                             false -> false,
                             true -> all_filters_exist(bank, store, filter_bytes, next_cursor)
@@ -943,8 +943,8 @@ machine main()
         case_filter: @[u8],
         out_dir: @[u8],
         runner_path: @[u8],
-        use_constructor: bool,
-        use_evaluator: bool,
+        use_constructor: bool8,
+        use_evaluator: bool8,
         timeout_seconds: u64,
         total_programmatic: u64
     ) -> i32
@@ -954,7 +954,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         // Validate every `--case` filter BEFORE creating output directory!
-        let filter_ok: bool = match case_filter.length == 0u64 {
+        let filter_ok: bool8 = match case_filter.length == 0u64 {
             true -> true,
             false -> all_filters_exist(bank, store, case_filter, 0u64)
         };
@@ -994,8 +994,8 @@ machine main()
         case_filter: @[u8],
         out_dir: @[u8],
         runner_path: @[u8],
-        use_constructor: bool,
-        use_evaluator: bool,
+        use_constructor: bool8,
+        use_evaluator: bool8,
         timeout_seconds: u64,
         total_programmatic: u64
     ) -> i32
@@ -1086,8 +1086,8 @@ machine main()
                 let eval_slice: @[u8] = @eval_storage[0..eval_length];
                 let omega_slice: @[u8] = @omega_storage[0..omega_length];
                 let construct_slice: @[u8] = @construct_storage[0..construct_length];
-                let wrote_eval: bool = blocks? write_case_suffixed_file(out_dir, "evaluator", ".delta", eval_slice);
-                let wrote_omega: bool = blocks? write_case_suffixed_file(out_dir, "omega", ".epsilon", omega_slice);
+                let wrote_eval: bool8 = blocks? write_case_suffixed_file(out_dir, "evaluator", ".delta", eval_slice);
+                let wrote_omega: bool8 = blocks? write_case_suffixed_file(out_dir, "omega", ".epsilon", omega_slice);
                 transition wrote_eval && wrote_omega {
                     false -> 1i32,
                     true ->
@@ -1133,8 +1133,8 @@ machine main()
         case_filter: @[u8],
         out_dir: @[u8],
         runner_path: @[u8],
-        use_constructor: bool,
-        use_evaluator: bool,
+        use_constructor: bool8,
+        use_evaluator: bool8,
         evaluator_bytes: @[u8],
         compiler_driver_bytes: @[u8],
         timeout_seconds: u64,
@@ -1209,8 +1209,8 @@ machine main()
         case_filter: @[u8],
         out_dir: @[u8],
         runner_path: @[u8],
-        use_constructor: bool,
-        use_evaluator: bool,
+        use_constructor: bool8,
+        use_evaluator: bool8,
         evaluator_bytes: @[u8],
         compiler_driver_bytes: @[u8],
         target_kind: u8,
@@ -1294,8 +1294,8 @@ machine main()
         case_filter: @[u8],
         out_dir: @[u8],
         runner_path: @[u8],
-        use_constructor: bool,
-        use_evaluator: bool,
+        use_constructor: bool8,
+        use_evaluator: bool8,
         evaluator_bytes: @[u8],
         compiler_driver_bytes: @[u8],
         target_kind: u8,
@@ -1318,7 +1318,7 @@ machine main()
                 let packets_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@store.packets.run);
                 let name_end: u64 = view.name_start +| view.name_len;
                 let packet_end: u64 = view.packet_start +| view.packet_len;
-                let bounds_ok: bool = view.ok && view.name_start <= name_end && name_end <= names_storage.length && view.packet_start <= packet_end
+                let bounds_ok: bool8 = view.ok && view.name_start <= name_end && name_end <= names_storage.length && view.packet_start <= packet_end
                     && packet_end <= packets_storage.length;
                 let step_outcome: LoopRunOutcome = match bounds_ok {
                     false -> LoopRunOutcome { ok: false, cache: move seed_cache },
@@ -1415,7 +1415,7 @@ machine main()
     machine matches_filter_list(
         filter_bytes: @[u8],
         case_name: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition filter_bytes.length == 0u64 {
             true -> true,
@@ -1426,7 +1426,7 @@ machine main()
             filter_bytes: @[u8],
             case_name: @[u8],
             cursor: u64
-        ) -> bool
+        ) -> bool8
             requires cursor <= filter_bytes.length
             reaches none
             terminates by filter_bytes.length - cursor {
@@ -1438,7 +1438,7 @@ machine main()
                         true -> token_end + 1u64,
                         false -> token_end
                     };
-                    let token_match: bool = cursor < token_end && token_end <= filter_bytes.length && |buffer_lib|::bytes_equal(
+                    let token_match: bool8 = cursor < token_end && token_end <= filter_bytes.length && |buffer_lib|::bytes_equal(
                         @filter_bytes[cursor..token_end],
                         case_name
                     );
@@ -1455,8 +1455,8 @@ machine main()
         repo_root: @[u8],
         out_dir: @[u8],
         runner_path: @[u8],
-        use_constructor: bool,
-        use_evaluator: bool,
+        use_constructor: bool8,
+        use_evaluator: bool8,
         evaluator_bytes: @[u8],
         compiler_driver_bytes: @[u8],
         target_kind: u8,
@@ -1473,11 +1473,11 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let wrote_input: bool = blocks? write_case_suffixed_file(out_dir, case_name, ".input", packet_bytes);
+        let wrote_input: bool8 = blocks? write_case_suffixed_file(out_dir, case_name, ".input", packet_bytes);
         transition wrote_input && (use_constructor || use_evaluator) {
             false -> LoopRunOutcome { ok: wrote_input, cache: move seed_cache },
             true -> {
-                let wrote_eereq: bool = match use_evaluator {
+                let wrote_eereq: bool8 = match use_evaluator {
                     false -> true,
                     true -> blocks? emit_eereq_file(out_dir, case_name, evaluator_bytes, compiler_driver_bytes, packet_bytes)
                 };
@@ -1540,8 +1540,8 @@ machine main()
             false -> LoopRunOutcome { ok: false, cache: move seed_cache },
             true -> {
                 let observed_slice: @[u8] = @obs_storage[0..obs_length];
-                let wrote_output: bool = blocks? write_case_suffixed_file(out_dir, case_name, ".output", observed_slice);
-                let wrote_tape: bool = match expected_kind != |suites|::EXPECT_REFUSAL && observed_slice.length > 5u64 {
+                let wrote_output: bool8 = blocks? write_case_suffixed_file(out_dir, case_name, ".output", observed_slice);
+                let wrote_tape: bool8 = match expected_kind != |suites|::EXPECT_REFUSAL && observed_slice.length > 5u64 {
                     true -> blocks? write_case_suffixed_file(out_dir, case_name, ".tape", @observed_slice[5..observed_slice.length]),
                     false -> true
                 };
@@ -1571,7 +1571,7 @@ machine main()
         evaluator_bytes: @[u8],
         compiler_driver_bytes: @[u8],
         packet_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1586,7 +1586,7 @@ machine main()
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
                 let req_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
                 let req_length: u64 = request_buffer.length;
-                let wrote: bool = match req_length <= req_storage.length {
+                let wrote: bool8 = match req_length <= req_storage.length {
                     false -> false,
                     true -> blocks? write_case_suffixed_file(out_dir, case_name, ".eereq", @req_storage[0..req_length])
                 };
@@ -1601,7 +1601,7 @@ machine main()
         case_name: @[u8],
         suffix: @[u8],
         contents: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1616,7 +1616,7 @@ machine main()
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as file_name_buffer } -> {
                 let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@file_name_buffer.run);
                 let name_length: u64 = file_name_buffer.length;
-                let wrote_ok: bool = match name_length <= name_storage.length {
+                let wrote_ok: bool8 = match name_length <= name_storage.length {
                     false -> false,
                     true -> {
                         let path_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
@@ -1628,7 +1628,7 @@ machine main()
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
                                 let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
                                 let path_length: u64 = full_path.length;
-                                let wrote: bool = match path_length <= path_storage.length {
+                                let wrote: bool8 = match path_length <= path_storage.length {
                                     false -> false,
                                     true -> blocks? |git_ops|::write_host_file_exact(@path_storage[0..path_length], contents)
                                 };

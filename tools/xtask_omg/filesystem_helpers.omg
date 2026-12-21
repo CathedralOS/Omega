@@ -544,7 +544,7 @@ public machine read_entire_file_bounded(
 public machine write_all_to_open_file(
     file: |filesystem|::File,
     bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentWrite {
@@ -554,7 +554,7 @@ public machine write_all_to_open_file(
         file: |filesystem|::File,
         bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentWrite {
@@ -615,7 +615,7 @@ public machine ensure_parent_directory(
 public machine atomic_write_bytes(
     path: @[u8],
     contents: @[u8],
-    is_windows: bool,
+    is_windows: bool8,
     tag_prefix: @[u8],
     scratch: |bytes|::DynamicBytes
 ) -> CanonicalPathOutcome
@@ -654,7 +654,7 @@ public machine atomic_write_bytes(
         parent: @[u8],
         base_name: @[u8],
         contents: @[u8],
-        is_windows: bool,
+        is_windows: bool8,
         tag_prefix: @[u8],
         ticks: u64,
         attempt: u64,
@@ -724,9 +724,9 @@ public machine atomic_write_bytes(
                     _ -> TempAttemptOutcome::Failed
                 },
             |filesystem|::OpenResult::Ok { file } -> {
-                let wrote_ok: bool = blocks? write_all_to_open_file(file, contents);
+                let wrote_ok: bool8 = blocks? write_all_to_open_file(file, contents);
                 let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
-                let close_ok: bool = match closed {
+                let close_ok: bool8 = match closed {
                     |filesystem|::UnitResult::Ok -> true,
                     |filesystem|::UnitResult::Error { kind as _ } -> false
                 };
@@ -752,7 +752,7 @@ public machine atomic_write_bytes(
         scratch: |bytes|::DynamicBytes,
         parent: @[u8],
         base_name: @[u8],
-        is_windows: bool,
+        is_windows: bool8,
         tag_prefix: @[u8],
         ticks: u64,
         attempt: u64
@@ -820,7 +820,7 @@ public machine atomic_write_bytes(
 }
 
 public data UnixTimeResult [copy] {
-    valid: bool;
+    valid: bool8;
     seconds: i64;
     nanoseconds: u32;
 }
@@ -890,7 +890,7 @@ public machine unix_now_seconds(
 }
 
 public machine read_home_dir_to_buffer(
-    is_windows: bool,
+    is_windows: bool8,
     buffer: |bytes|::DynamicBytes
 ) -> EnvReadOutcome
     terminates?
@@ -1011,7 +1011,7 @@ public machine read_home_dir_to_buffer(
 }
 
 public machine read_temp_dir_to_buffer(
-    is_windows: bool,
+    is_windows: bool8,
     buffer: |bytes|::DynamicBytes
 ) -> EnvReadOutcome
     terminates?
@@ -1143,13 +1143,13 @@ public machine try_lock_exclusive_file(
 public machine write_truncated_locked_file(
     file: |filesystem|::File,
     content: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation {
     transition blocks? |filesystem|::Filesystem::set_len(file, 0i64) {
         |filesystem|::UnitResult::Error { kind as _ } -> false,
         |filesystem|::UnitResult::Ok -> {
-            let wrote_ok: bool = blocks? write_at_loop(file, content, 0u64, content.length);
+            let wrote_ok: bool8 = blocks? write_at_loop(file, content, 0u64, content.length);
             match wrote_ok {
                 false -> false,
                 true ->
@@ -1166,7 +1166,7 @@ public machine write_truncated_locked_file(
         content: @[u8],
         offset: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         requires remaining <= content.length && offset == content.length - remaining
         reaches |fs_auth|::FilesystemContentWrite
@@ -1356,7 +1356,7 @@ public machine list_directory_names_nul_separated(
             |filesystem|::DirEntryResult::Ok { entry } -> {
                 let safe_length: u64 = |bytes|::min_u64(entry.name_len, 765u64);
                 let name_slice: @[u8] = @entry.name[0..safe_length];
-                let skip_dot: bool = |bytes|::slice_equal(name_slice, ".") || |bytes|::slice_equal(name_slice, "..");
+                let skip_dot: bool8 = |bytes|::slice_equal(name_slice, ".") || |bytes|::slice_equal(name_slice, "..");
                 match skip_dot {
                     true -> blocks? read_loop(directory, move buffer),
                     false ->

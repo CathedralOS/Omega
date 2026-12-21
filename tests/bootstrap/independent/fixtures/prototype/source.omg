@@ -19,7 +19,7 @@ requires
     id: SourceId;
     bytes: [u8; 131072];
     length: u64;
-    last_retained: bool;
+    last_retained: bool8;
 }
 
 machine source_unit_clear(source_unit: @mutable SourceUnit, id: SourceId) {
@@ -43,7 +43,7 @@ public data SourceRange [copy] {
 
 public data PackageRow [copy] {
     name: SourceRange;
-    toolchain: bool;
+    toolchain: bool8;
 }
 
 public data DependencyScope [copy] {

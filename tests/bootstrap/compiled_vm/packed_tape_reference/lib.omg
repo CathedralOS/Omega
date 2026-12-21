@@ -48,7 +48,7 @@ public machine inspection_error_message(
 }
 
 public data PackedInspection [linear] {
-    ok: bool;
+    ok: bool8;
     expanded_size: u64;
     branch_count: u64;
     sha256_hex: [u8; 64];
@@ -195,7 +195,7 @@ public machine instruction_width(
 
 public machine has_code_address(
     opcode: u8
-) -> bool
+) -> bool8
     reaches none {
     (opcode >= 12u8 && opcode <= 16u8) || opcode == 19u8
 }
@@ -213,7 +213,7 @@ machine read_header_immediate(
     tape: @[u8],
     offset: u64,
     expected_register: u8,
-    valid_flag: @mutable [bool; 1]
+    valid_flag: @mutable [bool8; 1]
 ) -> u64
     reaches none {
     transition tape.length >= 10u64 && offset <= tape.length - 10u64 {
@@ -261,31 +261,31 @@ public machine inspect(
         transition tape.length < HEADER_SIZE {
             true -> fail_inspection(move expanded_bytes, ERR_BAD_HEADER),
             false -> {
-                mutable valid_entries: [bool; 1] = [false];
+                mutable valid_entries: [bool8; 1] = [false];
                 let table_offset: u64 = read_header_immediate(tape, 0u64, 3u8, @mutable valid_entries);
-                let ok_one: bool = valid_entries[0];
+                let ok_one: bool8 = valid_entries[0];
                 let table_bytes: u64 = read_header_immediate(tape, 13u64, 12u8, @mutable valid_entries);
-                let ok_two: bool = valid_entries[0];
+                let ok_two: bool8 = valid_entries[0];
                 let stream_bytes: u64 = read_header_immediate(tape, 29u64, 12u8, @mutable valid_entries);
-                let ok_three: bool = valid_entries[0];
+                let ok_three: bool8 = valid_entries[0];
                 let base_address: u64 = read_header_immediate(tape, 42u64, 1u8, @mutable valid_entries);
-                let ok_four: bool = valid_entries[0];
+                let ok_four: bool8 = valid_entries[0];
                 let end_address: u64 = read_header_immediate(tape, 52u64, 2u8, @mutable valid_entries);
-                let ok_five: bool = valid_entries[0];
+                let ok_five: bool8 = valid_entries[0];
                 transition ok_one && ok_two && ok_three && ok_four && ok_five {
                     false -> fail_inspection(move expanded_bytes, ERR_BAD_HEADER),
                     true -> {
-                        let table_in_bounds: bool = table_offset >= HEADER_SIZE && table_offset <= tape.length && table_bytes <= tape.length - table_offset
+                        let table_in_bounds: bool8 = table_offset >= HEADER_SIZE && table_offset <= tape.length && table_bytes <= tape.length - table_offset
                             && tape.length <= MAX_TAPE_SIZE;
                         transition table_in_bounds {
                             false -> fail_inspection(move expanded_bytes, ERR_DICT_BOUNDS),
                             true -> {
                                 let cursor: u64 = table_offset + table_bytes;
-                                let stream_valid: bool = (table_bytes % 16u64) == 0u64 && table_bytes <= 240u64 * 16u64 && stream_bytes == tape.length - cursor;
+                                let stream_valid: bool8 = (table_bytes % 16u64) == 0u64 && table_bytes <= 240u64 * 16u64 && stream_bytes == tape.length - cursor;
                                 transition stream_valid {
                                     false -> fail_inspection(move expanded_bytes, ERR_BAD_DICT_OR_STREAM),
                                     true -> {
-                                        let interval_valid: bool = base_address == CODE_BASE && end_address > base_address && end_address <= CODE_LIMIT;
+                                        let interval_valid: bool8 = base_address == CODE_BASE && end_address > base_address && end_address <= CODE_LIMIT;
                                         transition interval_valid {
                                             false -> fail_inspection(move expanded_bytes, ERR_OUTSIDE_INTERVAL),
                                             true -> {
@@ -327,7 +327,7 @@ public machine inspect(
         transition entry_count * 16u64 <= tape.length - table_offset {
             false -> fail_inspection(move expanded_bytes, ERR_DICT_BOUNDS),
             true -> {
-                let dictionary_ok: bool = check_dictionary_entries(tape, table_offset, entry_count, 0u64);
+                let dictionary_ok: bool8 = check_dictionary_entries(tape, table_offset, entry_count, 0u64);
                 transition dictionary_ok {
                     false -> fail_inspection(move expanded_bytes, ERR_BAD_DICT_WIDTH),
                     true -> {
@@ -391,7 +391,7 @@ public machine inspect(
         table_offset: u64,
         entry_count: u64,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_count <= 240u64
             && tape.length <= MAX_TAPE_SIZE
             && table_offset <= tape.length
@@ -585,7 +585,7 @@ public machine inspect(
                             state [3] = ERR_EXCEEDS_INTERVAL as u64;
                         },
                         true -> {
-                            let row_valid: bool = rebase_row_in_state(opcode, row_width, end_address, row, state);
+                            let row_valid: bool8 = rebase_row_in_state(opcode, row_width, end_address, row, state);
                             transition row_valid && next_cursor > previous_cursor && next_cursor <= stream_end {
                                 false -> {
                                     state [2] = 0u64;
@@ -629,7 +629,7 @@ public machine inspect(
         end_address: u64,
         row: @mutable [u8; 11],
         state: @mutable [u64; 4]
-    ) -> bool
+    ) -> bool8
         requires row_width >= 1u64 && row_width <= 11u64
         reaches none {
         transition has_code_address(opcode) {
@@ -694,7 +694,7 @@ public machine inspect(
         end_address: u64,
         row: @mutable [u8; 11],
         branch_count: @mutable [u64; 1]
-    ) -> bool
+    ) -> bool8
         requires row_width >= 1u64 && row_width <= 11u64
         reaches none {
         transition has_code_address(opcode) {
@@ -764,7 +764,7 @@ public machine inspect(
             true -> {
                 let slice: @[u8] = @expanded_storage[0..expanded_bytes.length];
                 mutable hex_out: [u8; 64];
-                let hashed: bool = |stamp_lib|::compute_sha256_hex(slice, @mutable hex_out);
+                let hashed: bool8 = |stamp_lib|::compute_sha256_hex(slice, @mutable hex_out);
                 transition hashed {
                     false -> fail_inspection(move expanded_bytes, ERR_SHA256_FAILED),
                     true ->

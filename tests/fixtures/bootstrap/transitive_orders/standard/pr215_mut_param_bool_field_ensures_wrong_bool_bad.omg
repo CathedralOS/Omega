@@ -1,5 +1,5 @@
 data Knowledge [copy] {
-    has_shared_body: bool;
+    has_shared_body: bool8;
 }
 machine bad_init(mk: @mutable Knowledge)
     ensures !mk.has_shared_body {

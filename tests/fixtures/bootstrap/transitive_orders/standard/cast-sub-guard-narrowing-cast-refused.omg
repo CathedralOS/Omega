@@ -1,5 +1,5 @@
 
-data Arena { occ: [bool; 16]; }
+data Arena { occ: [bool8; 16]; }
 machine bad(a: @mutable Arena, x: u32) -> u64 {
     match (x as u8) < 16u8 {
         true -> {

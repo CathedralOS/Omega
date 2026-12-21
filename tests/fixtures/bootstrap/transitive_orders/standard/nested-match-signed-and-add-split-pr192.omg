@@ -3,7 +3,7 @@ const I64_HALF_MAX: i64 = 4611686018427387903i64;
 const I64_HALF_MIN: i64 = -4611686018427387904i64;
 
 data OptI64 [copy] {
-    present: bool;
+    present: bool8;
     value: i64;
 }
 

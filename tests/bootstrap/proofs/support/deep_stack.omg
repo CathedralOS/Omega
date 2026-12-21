@@ -196,7 +196,7 @@ public machine grow_byte_arena(
                 ByteArenaOutcome::Ok { arena as new_arena } -> {
                     mutable source_arena: ByteArena = move old_arena;
                     mutable destination_arena: ByteArena = move new_arena;
-                    let copied_ok: bool = copy_arena_chunks(@source_arena, @mutable destination_arena, used_bytes, 0);
+                    let copied_ok: bool8 = copy_arena_chunks(@source_arena, @mutable destination_arena, used_bytes, 0);
                     release_byte_arena(move source_arena);
                     transition copied_ok && destination_arena.capacity >= required_bytes {
                         true -> ByteArenaOutcome::Ok { arena: move destination_arena },
@@ -215,7 +215,7 @@ public machine grow_byte_arena(
         destination_arena: @mutable ByteArena,
         total_bytes: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= total_bytes
         terminates by total_bytes - offset {
         transition offset == total_bytes {
@@ -227,8 +227,8 @@ public machine grow_byte_arena(
                     false -> remaining
                 };
                 mutable chunk: [u8; 4096];
-                let read_ok: bool = read_chunk_from_arena(source_arena, offset, chunk_len, @mutable chunk[..]);
-                let write_ok: bool = match read_ok {
+                let read_ok: bool8 = read_chunk_from_arena(source_arena, offset, chunk_len, @mutable chunk[..]);
+                let write_ok: bool8 = match read_ok {
                     true -> write_chunk_to_arena(destination_arena, offset, @chunk[0..chunk_len]),
                     false -> false
                 };
@@ -245,7 +245,7 @@ public machine grow_byte_arena(
         offset: u64,
         chunk_len: u64,
         out_chunk: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires chunk_len <= out_chunk.length {
         let source_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in ArenaMemory, u8>(@source_arena.storage);
         transition offset <= source_slice.length && chunk_len <= source_slice.length - offset {
@@ -261,7 +261,7 @@ public machine grow_byte_arena(
         destination_arena: @mutable ByteArena,
         offset: u64,
         in_chunk: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let destination_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in ArenaMemory, u8>(@mutable destination_arena.storage);
         transition offset <= destination_slice.length && in_chunk.length <= destination_slice.length - offset {
             false -> false,
@@ -337,7 +337,7 @@ public machine grow_secondary_byte_arena(
                 SecondaryByteArenaOutcome::Ok { arena as new_arena } -> {
                     mutable source_arena: SecondaryByteArena = move old_arena;
                     mutable destination_arena: SecondaryByteArena = move new_arena;
-                    let copied_ok: bool = copy_secondary_chunks(@source_arena, @mutable destination_arena, used_bytes, 0);
+                    let copied_ok: bool8 = copy_secondary_chunks(@source_arena, @mutable destination_arena, used_bytes, 0);
                     release_secondary_byte_arena(move source_arena);
                     transition copied_ok && destination_arena.capacity >= required_bytes {
                         true -> SecondaryByteArenaOutcome::Ok { arena: move destination_arena },
@@ -356,7 +356,7 @@ public machine grow_secondary_byte_arena(
         destination_arena: @mutable SecondaryByteArena,
         total_bytes: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= total_bytes
         terminates by total_bytes - offset {
         transition offset == total_bytes {
@@ -368,8 +368,8 @@ public machine grow_secondary_byte_arena(
                     false -> remaining
                 };
                 mutable chunk: [u8; 4096];
-                let read_ok: bool = read_chunk_from_secondary(source_arena, offset, chunk_len, @mutable chunk[..]);
-                let write_ok: bool = match read_ok {
+                let read_ok: bool8 = read_chunk_from_secondary(source_arena, offset, chunk_len, @mutable chunk[..]);
+                let write_ok: bool8 = match read_ok {
                     true -> write_chunk_to_secondary(destination_arena, offset, @chunk[0..chunk_len]),
                     false -> false
                 };
@@ -386,7 +386,7 @@ public machine grow_secondary_byte_arena(
         offset: u64,
         chunk_len: u64,
         out_chunk: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires chunk_len <= out_chunk.length {
         let source_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in SecondaryArenaMemory, u8>(@source_arena.storage);
         transition offset <= source_slice.length && chunk_len <= source_slice.length - offset {
@@ -402,7 +402,7 @@ public machine grow_secondary_byte_arena(
         destination_arena: @mutable SecondaryByteArena,
         offset: u64,
         in_chunk: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let destination_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in SecondaryArenaMemory, u8>(@mutable destination_arena.storage);
         transition offset <= destination_slice.length && in_chunk.length <= destination_slice.length - offset {
             false -> false,
@@ -478,7 +478,7 @@ public machine grow_tertiary_byte_arena(
                 TertiaryByteArenaOutcome::Ok { arena as new_arena } -> {
                     mutable source_arena: TertiaryByteArena = move old_arena;
                     mutable destination_arena: TertiaryByteArena = move new_arena;
-                    let copied_ok: bool = copy_tertiary_chunks(@source_arena, @mutable destination_arena, used_bytes, 0);
+                    let copied_ok: bool8 = copy_tertiary_chunks(@source_arena, @mutable destination_arena, used_bytes, 0);
                     release_tertiary_byte_arena(move source_arena);
                     transition copied_ok && destination_arena.capacity >= required_bytes {
                         true -> TertiaryByteArenaOutcome::Ok { arena: move destination_arena },
@@ -497,7 +497,7 @@ public machine grow_tertiary_byte_arena(
         destination_arena: @mutable TertiaryByteArena,
         total_bytes: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= total_bytes
         terminates by total_bytes - offset {
         transition offset == total_bytes {
@@ -509,8 +509,8 @@ public machine grow_tertiary_byte_arena(
                     false -> remaining
                 };
                 mutable chunk: [u8; 4096];
-                let read_ok: bool = read_chunk_from_tertiary(source_arena, offset, chunk_len, @mutable chunk[..]);
-                let write_ok: bool = match read_ok {
+                let read_ok: bool8 = read_chunk_from_tertiary(source_arena, offset, chunk_len, @mutable chunk[..]);
+                let write_ok: bool8 = match read_ok {
                     true -> write_chunk_to_tertiary(destination_arena, offset, @chunk[0..chunk_len]),
                     false -> false
                 };
@@ -527,7 +527,7 @@ public machine grow_tertiary_byte_arena(
         offset: u64,
         chunk_len: u64,
         out_chunk: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires chunk_len <= out_chunk.length {
         let source_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in TertiaryArenaMemory, u8>(@source_arena.storage);
         transition offset <= source_slice.length && chunk_len <= source_slice.length - offset {
@@ -543,7 +543,7 @@ public machine grow_tertiary_byte_arena(
         destination_arena: @mutable TertiaryByteArena,
         offset: u64,
         in_chunk: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let destination_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in TertiaryArenaMemory, u8>(@mutable destination_arena.storage);
         transition offset <= destination_slice.length && in_chunk.length <= destination_slice.length - offset {
             false -> false,
@@ -616,7 +616,7 @@ public machine test_byte_arena_roundtrip()
                 true -> {
                     bytes[0] = 0x5Au8;
                     bytes[8191] = 0xA5u8;
-                    let ok: bool = bytes[0] == 0x5Au8 && bytes[8191] == 0xA5u8;
+                    let ok: bool8 = bytes[0] == 0x5Au8 && bytes[8191] == 0xA5u8;
                     release_byte_arena(move live);
                     transition ok {
                         true -> {},

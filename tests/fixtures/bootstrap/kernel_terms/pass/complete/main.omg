@@ -1,9 +1,9 @@
 use {kernel}/term.omg;
 use {kernel}/levels.omg;
 
-machine reset(arena: @mutable |term|::TermArena) -> bool terminates? {
+machine reset(arena: @mutable |term|::TermArena) -> bool8 terminates? {
     |term|::term_arena_reset(arena);
-    let initialized: bool = arena.count == 17 && arena.tag[16] == |term|::T_VAR
+    let initialized: bool8 = arena.count == 17 && arena.tag[16] == |term|::T_VAR
         && arena.req_bind[16] == 16;
     arena.hc_slots[37] = 9;
     arena.hc_dirty[0] = 37;
@@ -13,7 +13,7 @@ machine reset(arena: @mutable |term|::TermArena) -> bool terminates? {
     initialized && arena.hc_slots[37] == 0 && arena.hc_dirty_len == 0 && !arena.dirty
 }
 
-machine insert(arena: @mutable |term|::TermArena) -> bool terminates? {
+machine insert(arena: @mutable |term|::TermArena) -> bool8 terminates? {
     let first: u32 = |term|::term_insert_node(arena, 5, 23, 0, 0, 0, 0, 0);
     let same: u32 = |term|::term_insert_node(arena, 5, 23, 0, 0, 0, 0, 0);
     let collision: u32 = |term|::term_insert_node(arena, 5, 16407, 0, 0, 0, 0, 0);
@@ -28,20 +28,20 @@ machine insert(arena: @mutable |term|::TermArena) -> bool terminates? {
         && same_constant == constant && arena.count == 20 && arena.hc_dirty_len == 3
 }
 
-machine construct(arena: @mutable |term|::TermArena, levels: @mutable |levels|::LevelArena) -> bool terminates? {
+machine construct(arena: @mutable |term|::TermArena, levels: @mutable |levels|::LevelArena) -> bool8 terminates? {
     |term|::term_arena_reset(arena);
     |levels|::level_arena_reset(levels);
     let parameter: u16 = |levels|::level_param(levels, 1);
     let arguments: [u16; 2] = [0, parameter];
     let handle: u32 = |term|::term_const(levels, arena, 9, @arguments[0..2]);
     let count: u32 = arena.count;
-    let copied: bool = handle != 0 && arena.const_levels_len == 2 && arena.const_levels[1] == parameter;
+    let copied: bool8 = handle != 0 && arena.const_levels_len == 2 && arena.const_levels[1] == parameter;
     arena.const_levels_len = 4095;
     let overflow: u32 = |term|::term_const(levels, arena, 10, @arguments[0..2]);
     copied && overflow == 0 && arena.count == count && arena.const_levels_len == 4095
 }
 
-machine compare(arena: @mutable |term|::TermArena, levels: @mutable |levels|::LevelArena) -> bool terminates? {
+machine compare(arena: @mutable |term|::TermArena, levels: @mutable |levels|::LevelArena) -> bool8 terminates? {
     |term|::term_arena_reset(arena);
     |levels|::level_arena_reset(levels);
     let parameter: u16 = |levels|::level_param(levels, 1);
@@ -52,14 +52,14 @@ machine compare(arena: @mutable |term|::TermArena, levels: @mutable |levels|::Le
     let left: u32 = |term|::term_app(arena, first, 1);
     let right: u32 = |term|::term_app(arena, second, 1);
     let different: u32 = |term|::term_app(arena, other, 1);
-    let equal: bool = |term|::term_structurally_equal(levels, arena, left, right);
-    let unequal: bool = |term|::term_structurally_equal(levels, arena, left, different);
-    let occurs: bool = |term|::term_contains_free_var(arena, left, 0);
-    let absent: bool = |term|::term_contains_free_var(arena, left, 1);
+    let equal: bool8 = |term|::term_structurally_equal(levels, arena, left, right);
+    let unequal: bool8 = |term|::term_structurally_equal(levels, arena, left, different);
+    let occurs: bool8 = |term|::term_contains_free_var(arena, left, 0);
+    let absent: bool8 = |term|::term_contains_free_var(arena, left, 1);
     first != second && left != right && equal && !unequal && occurs && !absent
 }
 
-machine recursor() -> bool terminates? {
+machine recursor() -> bool8 terminates? {
     mutable signature: |term|::SignatureArena;
     signature.count = 1;
     signature.rec_nparams[0] = 255;
@@ -72,9 +72,9 @@ machine recursor() -> bool terminates? {
 machine main() -> u8 terminates? {
     mutable arena: |term|::TermArena;
     mutable levels: |levels|::LevelArena;
-    let clean: bool = reset(@mutable arena);
-    let interned: bool = insert(@mutable arena);
-    let constructed: bool = construct(@mutable arena, @mutable levels);
-    let compared: bool = compare(@mutable arena, @mutable levels);
+    let clean: bool8 = reset(@mutable arena);
+    let interned: bool8 = insert(@mutable arena);
+    let constructed: bool8 = construct(@mutable arena, @mutable levels);
+    let compared: bool8 = compare(@mutable arena, @mutable levels);
     match clean && interned && constructed && compared && recursor() { true -> 42, _ -> 7 }
 }

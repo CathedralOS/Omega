@@ -8,7 +8,7 @@ machine insert_into(
     stamps: @mutable [u32],
     overflow: @mutable [u32],
     id: u32
-) -> bool
+) -> bool8
     requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
     let idx: u64 = id as u64;
@@ -25,7 +25,7 @@ machine insert_into(
 }
 
 machine maybe_insert_into(
-    enabled: bool,
+    enabled: bool8,
     state: @mutable StampState,
     stamps: @mutable [u32],
     overflow: @mutable [u32],
@@ -42,7 +42,7 @@ machine maybe_insert_into(
 }
 
 machine seed_step(
-    enabled: bool,
+    enabled: bool8,
     state_a: @mutable StampState,
     stamps_a: @mutable [u32],
     overflow_a: @mutable [u32],

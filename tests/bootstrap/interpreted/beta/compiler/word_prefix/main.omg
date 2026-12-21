@@ -16,14 +16,14 @@ const TIMEOUT_SECS: u64 = 30u64;
 const POLL_MILLIS: u32 = 1u32;
 
 data CaptureOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     exit_code: u32;
     stdout_len: u64;
     stderr_len: u64;
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
@@ -31,7 +31,7 @@ machine bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
     terminates by left.length - index {
@@ -49,7 +49,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -97,7 +97,7 @@ machine run_child(
         pipe: @|cp|::PipeWriter,
         bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= bytes.length
         blocks?
         terminates? {
@@ -137,7 +137,7 @@ machine run_child(
             stdout as out_pipe,
             stderr as err_pipe
         } = move child;
-        let write_ok: bool = match stdin_bytes.length > 0u64 {
+        let write_ok: bool8 = match stdin_bytes.length > 0u64 {
             true -> blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64),
             false -> true
         };
@@ -182,7 +182,7 @@ machine run_child(
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
-        let both_ok: bool = out_prog.ok && err_prog.ok;
+        let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
             |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome {
                     ok: false,
@@ -289,7 +289,7 @@ machine run_child(
 machine build_source(
     case_kind: u64,
     prefix: u8,
-    add_newline: bool,
+    add_newline: bool8,
     buf: @mutable [u8; 32]
 ) -> u64
     reaches none {
@@ -351,7 +351,7 @@ machine build_source(
 
 machine expected_stdout_for_case(
     case_kind: u64,
-    valid: bool
+    valid: bool8
 ) -> @[u8]
     reaches none {
     match case_kind {
@@ -374,9 +374,9 @@ machine run_case_both_endings(
     compiler: @[u8],
     case_kind: u64,
     prefix: u8,
-    valid: bool,
+    valid: bool8,
     observations: @mutable [u64; 1]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError {
@@ -386,10 +386,10 @@ machine run_case_both_endings(
         compiler: @[u8],
         case_kind: u64,
         prefix: u8,
-        valid: bool,
-        add_newline: bool,
+        valid: bool8,
+        add_newline: bool8,
         observations: @mutable [u64; 1]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError {
@@ -406,7 +406,7 @@ machine run_case_both_endings(
                     false -> 7u32
                 };
                 let expected_out: @[u8] = expected_stdout_for_case(case_kind, valid);
-                let out_ok: bool = res.ok && res.exit_code == expected_exit && res.stderr_len == 0u64 && res.stdout_len <= 256u64 && bytes_eq(
+                let out_ok: bool8 = res.ok && res.exit_code == expected_exit && res.stderr_len == 0u64 && res.stdout_len <= 256u64 && bytes_eq(
                     @out_buf[0..res.stdout_len],
                     expected_out
                 );
@@ -429,11 +429,11 @@ machine run_all_cases_for_prefix(
     compiler: @[u8],
     prefix: u8,
     observations: @mutable [u64; 1]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError {
-    let valid: bool = prefix == 48u8;
+    let valid: bool8 = prefix == 48u8;
     blocks? run_case_both_endings(compiler, 0u64, prefix, valid, observations) && blocks? run_case_both_endings(compiler, 1u64, prefix, valid, observations)
         && blocks? run_case_both_endings(compiler, 2u64, prefix, valid, observations) && blocks? run_case_both_endings(
         compiler,
@@ -448,15 +448,15 @@ machine sweep_prefixes(
     compiler: @[u8],
     byte_val: u64,
     observations: @mutable [u64; 1]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError {
     transition byte_val >= 127u64 {
         true -> true,
         false -> {
-            let skip: bool = byte_val == 44u64 || byte_val == 59u64;
-            let ok: bool = match skip {
+            let skip: bool8 = byte_val == 44u64 || byte_val == 59u64;
+            let ok: bool8 = match skip {
                 true -> true,
                 false -> blocks? run_all_cases_for_prefix(compiler, byte_val as u8, observations)
             };

@@ -1,5 +1,5 @@
 data Table { count: u64; rows: [u64; 16]; }
-machine contains(table: @Table, start: u64, count: u64) -> bool
+machine contains(table: @Table, start: u64, count: u64) -> bool8
     ensures !result || (start <= table.rows.length && count <= table.rows.length - start)
 {
     transition {

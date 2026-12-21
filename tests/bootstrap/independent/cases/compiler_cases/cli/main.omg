@@ -38,10 +38,10 @@ data CliArgsState [copy] {
     output_len: u64;
     manifest_buf: [u8; 1024];
     manifest_len: u64;
-    emit_packets: bool;
+    emit_packets: bool8;
     timeout_seconds: u64;
     default_role: u32;
-    parse_ok: bool;
+    parse_ok: bool8;
 }
 
 machine parse_cli(
@@ -321,7 +321,7 @@ public machine main()
                                                     |fix|::LoadSuiteOutcome::Ok { store as ready_store } -> {
                                                         match cli.manifest_len > 0u64 {
                                                             true -> {
-                                                                let ok: bool = blocks? |run|::emit_manifest(
+                                                                let ok: bool8 = blocks? |run|::emit_manifest(
                                                                     @ready_store,
                                                                     @cli.manifest_buf[0..cli.manifest_len],
                                                                     cli.emit_packets,
@@ -339,7 +339,7 @@ public machine main()
                                                                         exit_code = 2i32;
                                                                     },
                                                                     false -> {
-                                                                        let ok: bool = blocks? |run|::execute_case_store(
+                                                                        let ok: bool8 = blocks? |run|::execute_case_store(
                                                                             @root_raw1[0..ready_root.length],
                                                                             @ready_store,
                                                                             @cli.constructor_buf[0..cli.constructor_len],

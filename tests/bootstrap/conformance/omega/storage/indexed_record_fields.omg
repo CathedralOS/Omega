@@ -22,9 +22,9 @@ machine indexed_record_fields() -> u8 {
     mutable path: ModulePath;
     unit.length = 42;
     path.length = 2;
-    let fits: bool = has_room(@sources, @unit, @path);
+    let fits: bool8 = has_room(@sources, @unit, @path);
     unit.length = 43;
-    let extra_byte: bool = has_room(@sources, @unit, @path);
+    let extra_byte: bool8 = has_room(@sources, @unit, @path);
     unit.length = 42;
     path.length = 3;
     sources.paths[0] = SourceRange { start: 5 as +Trapping, length: 17 as +Trapping };
@@ -45,7 +45,7 @@ machine indexed_record_fields() -> u8 {
 }
 
 // The remaining-byte and remaining-path tests from source_set_add.
-machine has_room(sources: @SourceSet, unit: @SourceUnit, module_path: @ModulePath) -> bool {
+machine has_room(sources: @SourceSet, unit: @SourceUnit, module_path: @ModulePath) -> bool8 {
     unit.length <= 4194304 - sources.byte_count &&
         module_path.length <= 16384 - sources.path_byte_count
 }

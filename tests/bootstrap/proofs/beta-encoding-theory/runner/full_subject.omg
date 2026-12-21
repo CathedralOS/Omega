@@ -36,7 +36,7 @@ machine recorded_tape_sha256(
 }
 
 public data FullSubjectSummary [copy] {
-    ok: bool;
+    ok: bool8;
     owner_terms: u64;
     owner_bytes: u64;
     witness_terms: u64;
@@ -112,7 +112,7 @@ public machine load_historical_blobs_dynamic(
                     mutable live_tape: |stack_mod|::DynamicBuffer = move tape_buffer;
                     let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_src.arena.storage);
                     let tape_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_tape.arena.storage);
-                    let lengths_ok: bool = live_src.length == 47756 && live_src.length <= src_raw.length && live_tape.length == 8575 && live_tape.length <= tape_raw.length;
+                    let lengths_ok: bool8 = live_src.length == 47756 && live_src.length <= src_raw.length && live_tape.length == 8575 && live_tape.length <= tape_raw.length;
                     transition lengths_ok {
                         false -> {
                             |stack_mod|::release_dynamic_buffer(move live_tape);
@@ -123,9 +123,9 @@ public machine load_historical_blobs_dynamic(
                         true -> {
                             mutable source_hex: [u8; 64];
                             mutable tape_hex: [u8; 64];
-                            let ok_src_sha: bool = |gate_mod|::sha256_hex(src_raw[0..live_src.length], @mutable source_hex);
-                            let ok_tape_sha: bool = |gate_mod|::sha256_hex(tape_raw[0..live_tape.length], @mutable tape_hex);
-                            let hashes_ok: bool = ok_src_sha && ok_tape_sha && |gate_mod|::slices_equal(@source_hex[..], recorded_source_sha256())
+                            let ok_src_sha: bool8 = |gate_mod|::sha256_hex(src_raw[0..live_src.length], @mutable source_hex);
+                            let ok_tape_sha: bool8 = |gate_mod|::sha256_hex(tape_raw[0..live_tape.length], @mutable tape_hex);
+                            let hashes_ok: bool8 = ok_src_sha && ok_tape_sha && |gate_mod|::slices_equal(@source_hex[..], recorded_source_sha256())
                                 && |gate_mod|::slices_equal(@tape_hex[..], recorded_tape_sha256());
                             transition hashes_ok {
                                 true -> HistoricalBlobsDynamic::Ok { source_buffer: move live_src, tape_buffer: move live_tape },
@@ -150,7 +150,7 @@ public machine build_full_subject_request(
     source_bytes: @[u8],
     tape_bytes: @[u8],
     request_buffer: @mutable [u8],
-    print_census: bool
+    print_census: bool8
 ) -> FullSubjectSummary
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |time_host|::TimeHost + |vm|::OsPageMemory
     crashes? Trap
@@ -175,7 +175,7 @@ public machine build_full_subject_request(
         stepper_buffer: @mutable [u8],
         layout_init: |stepper|::StepperLayout,
         request_buffer: @mutable [u8],
-        print_census: bool
+        print_census: bool8
     ) -> FullSubjectSummary
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |time_host|::TimeHost {
         let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
@@ -214,7 +214,7 @@ public machine build_full_subject_request(
                         FullSubjectSummary { .. }
                     },
                     true -> {
-                        let ok_pins: bool = verify_recorded_pins(
+                        let ok_pins: bool8 = verify_recorded_pins(
                             catalog,
                             encode_summary,
                             max_depth,
@@ -277,12 +277,12 @@ public machine build_full_subject_request(
         stepper_buffer: @[u8],
         layout: @|stepper|::StepperLayout,
         elapsed_ms: u64,
-        print_census: bool
-    ) -> bool
+        print_census: bool8
+    ) -> bool8
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
         mutable hex: [u8; 64];
-        let ok_sha: bool = |gate_mod|::sha256_hex(req, @mutable hex);
-        let ok_values: bool = ok_sha && encode_summary.owner_bytes == 532144 && encode_summary.owner_terms == 22253 && encode_summary.witness_terms == 2130844
+        let ok_sha: bool8 = |gate_mod|::sha256_hex(req, @mutable hex);
+        let ok_values: bool8 = ok_sha && encode_summary.owner_bytes == 532144 && encode_summary.owner_terms == 22253 && encode_summary.witness_terms == 2130844
             && encode_summary.certificate_bytes == 134835960 && encode_summary.proof_rows == 3182974 && encode_summary.reflexivity == 69828 && encode_summary.symmetry == 0
             && encode_summary.transitivity == 1157751 && encode_summary.congruence == 936662 && encode_summary.unfolding == 1018733 && max_depth == 204
             && req.length == FULL_SUBJECT_REQUEST_BYTES && |gate_mod|::slices_equal(@hex[..], recorded_request_sha256());
@@ -351,10 +351,10 @@ public machine build_full_subject_request(
         catalog: @|encoding|::TheoryCatalog,
         stepper_buffer: @[u8],
         layout: @|stepper|::StepperLayout
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput {
-        mutable ctor_used: [bool; 512];
-        mutable clause_used: [bool; 3200];
+        mutable ctor_used: [bool8; 512];
+        mutable clause_used: [bool8; 3200];
         clear_bools(@mutable ctor_used[..], 0);
         clear_bools(@mutable clause_used[..], 0);
         mark_ctors(stepper_buffer, layout, 0, @mutable ctor_used);
@@ -364,7 +364,7 @@ public machine build_full_subject_request(
         mutable covered_clauses: u64 = 0;
         mutable declared_clauses: u64 = 0;
         mutable ctors_used_count: u64 = 0;
-        mutable census_overflow: bool = false;
+        mutable census_overflow: bool8 = false;
         match catalog.fn_count <= |encoding|::MAX_FUNCS && catalog.ctor_count <= 512 {
             true -> {
                 count_fns(catalog, @clause_used, 0, @mutable fn_unfolded, @mutable covered_clauses, @mutable declared_clauses, @mutable census_overflow);
@@ -397,7 +397,7 @@ public machine build_full_subject_request(
         }
 
         machine clear_bools(
-            buffer: @mutable [bool],
+            buffer: @mutable [bool8],
             index: u64
         )
             requires index <= buffer.length
@@ -442,7 +442,7 @@ public machine build_full_subject_request(
             stepper_buffer: @[u8],
             layout: @|stepper|::StepperLayout,
             index: u64,
-            ctor_used: @mutable [bool; 512]
+            ctor_used: @mutable [bool8; 512]
         )
             requires index <= layout.node_count
             terminates by layout.node_count - index {
@@ -467,7 +467,7 @@ public machine build_full_subject_request(
             stepper_buffer: @[u8],
             layout: @|stepper|::StepperLayout,
             index: u64,
-            clause_used: @mutable [bool; 3200]
+            clause_used: @mutable [bool8; 3200]
         )
             requires index <= layout.proof_count
             terminates by layout.proof_count - index {
@@ -516,12 +516,12 @@ public machine build_full_subject_request(
 
         machine count_fns(
             catalog: @|encoding|::TheoryCatalog,
-            clause_used: @[bool; 3200],
+            clause_used: @[bool8; 3200],
             function_index: u64,
             fn_unfolded: @mutable u64,
             covered: @mutable u64,
             declared: @mutable u64,
-            overflow: @mutable bool
+            overflow: @mutable bool8
         )
             requires function_index <= catalog.fn_count && catalog.fn_count <= |encoding|::MAX_FUNCS
             terminates by catalog.fn_count - function_index {
@@ -554,7 +554,7 @@ public machine build_full_subject_request(
         }
 
         machine count_fn_clauses(
-            clause_used: @[bool; 3200],
+            clause_used: @[bool8; 3200],
             c_start: u64,
             c_count: u64,
             offset: u64,
@@ -575,11 +575,11 @@ public machine build_full_subject_request(
         }
 
         machine count_ctors(
-            ctor_used: @[bool; 512],
+            ctor_used: @[bool8; 512],
             total: u64,
             index: u64,
             used_count: @mutable u64,
-            overflow: @mutable bool
+            overflow: @mutable bool8
         )
             requires index <= total && total <= 512
             terminates by total - index {
@@ -611,7 +611,7 @@ public machine run_full_subject_cmd(
     git_exe: @[u8],
     repo_root: @[u8],
     emit_path: @[u8],
-    emit_mode: bool
+    emit_mode: bool8
 ) -> i32
     blocks?
     terminates?
@@ -642,7 +642,7 @@ public machine run_full_subject_cmd(
     machine run_with_defs_arena(
         blobs: @HistoricalBlobsDynamic,
         emit_path: @[u8],
-        emit_mode: bool
+        emit_mode: bool8
     ) -> i32
         blocks?
         terminates?
@@ -670,7 +670,7 @@ public machine run_full_subject_cmd(
         definitions_buffer: @[u8],
         blobs: @HistoricalBlobsDynamic,
         emit_path: @[u8],
-        emit_mode: bool
+        emit_mode: bool8
     ) -> i32
         blocks?
         terminates?
@@ -688,7 +688,7 @@ public machine run_full_subject_cmd(
         defs: @[u8],
         blobs: @HistoricalBlobsDynamic,
         emit_path: @[u8],
-        emit_mode: bool
+        emit_mode: bool8
     ) -> i32
         blocks?
         terminates?
@@ -714,7 +714,7 @@ public machine run_full_subject_cmd(
         src: @[u8],
         tape: @[u8],
         emit_path: @[u8],
-        emit_mode: bool
+        emit_mode: bool8
     ) -> i32
         blocks?
         terminates?
@@ -738,7 +738,7 @@ public machine run_full_subject_cmd(
         request_buffer: @[u8],
         sum: FullSubjectSummary,
         emit_path: @[u8],
-        emit_mode: bool
+        emit_mode: bool8
     ) -> i32
         blocks?
         terminates?
@@ -751,7 +751,7 @@ public machine run_full_subject_cmd(
                 match emit_mode {
                     false -> 0,
                     true -> {
-                        let ok_w: bool = blocks? |gate_mod|::write_file_atomic(emit_path, request_buffer[0..FULL_SUBJECT_REQUEST_BYTES]);
+                        let ok_w: bool8 = blocks? |gate_mod|::write_file_atomic(emit_path, request_buffer[0..FULL_SUBJECT_REQUEST_BYTES]);
                         match ok_w {
                             false -> 1,
                             true -> {

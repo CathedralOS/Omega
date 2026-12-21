@@ -1,6 +1,6 @@
 
 machine collect(
-    flags: @[bool],
+    flags: @[bool8],
     out: @mutable [u64],
     remaining: u64,
     package_start: u64

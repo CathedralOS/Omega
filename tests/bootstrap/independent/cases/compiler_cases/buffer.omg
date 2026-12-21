@@ -197,7 +197,7 @@ public machine buffer_push_slice(
         BufferGrowOutcome::Ok { buffer as mutable_buffer } -> {
             mutable updated: ByteBuffer = move mutable_buffer;
             let start_offset: u64 = updated.length;
-            mutable copied_ok: bool = false;
+            mutable copied_ok: bool8 = false;
             let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable updated.run);
             match start_offset <= target_slice.length && bytes.length <= target_slice.length - start_offset {
                 true -> {
@@ -363,7 +363,7 @@ public machine buffer_push_repeat(
         BufferGrowOutcome::Ok { buffer as mutable_buffer } -> {
             mutable updated: ByteBuffer = move mutable_buffer;
             let start_offset: u64 = updated.length;
-            mutable filled_ok: bool = false;
+            mutable filled_ok: bool8 = false;
             let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable updated.run);
             match start_offset <= target_slice.length && count <= target_slice.length - start_offset {
                 true -> {
@@ -405,7 +405,7 @@ public machine buffer_push_repeat(
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -416,7 +416,7 @@ public machine bytes_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         terminates by left.length - byte_index
         reaches none {
@@ -480,7 +480,7 @@ public machine bytes_compare(
 public machine bytes_starts_with(
     haystack: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition prefix.length <= haystack.length {
         false -> false,
@@ -491,7 +491,7 @@ public machine bytes_starts_with(
 public machine bytes_ends_with(
     haystack: @[u8],
     suffix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition suffix.length <= haystack.length {
         false -> false,
@@ -719,7 +719,7 @@ public machine parse_i32(
     transition text.length == 0u64 {
         true -> ParseI32Outcome::Invalid,
         false -> {
-            let negative: bool = text[0] == 45u8;
+            let negative: bool8 = text[0] == 45u8;
             let start: u64 = match negative {
                 true -> 1u64,
                 false -> 0u64
@@ -774,7 +774,7 @@ public machine buffer_write_bytes_at(
     buffer: @mutable ByteBuffer,
     offset: u64,
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let current_length: u64 = buffer.length;
     let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable buffer.run);
@@ -812,7 +812,7 @@ public machine buffer_write_u32_le_at(
     buffer: @mutable ByteBuffer,
     offset: u64,
     value: u32
-) -> bool
+) -> bool8
     reaches none {
     let bytes: [u8; 4] = [
         (value & 255u32) as u8,
@@ -827,7 +827,7 @@ public machine buffer_write_u64_le_at(
     buffer: @mutable ByteBuffer,
     offset: u64,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     let bytes: [u8; 8] = [
         (value & 255u64) as u8,

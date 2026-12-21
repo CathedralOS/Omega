@@ -1,7 +1,7 @@
 
 public data Family [copy] { member_count: u64; }
 public data Meta [copy] { family: Family; }
-public data SetRes [copy] { ok: bool; meta: Meta; }
+public data SetRes [copy] { ok: bool8; meta: Meta; }
 
 public machine set_row(meta: Meta) -> SetRes
     ensures result.meta.family.member_count == meta.family.member_count

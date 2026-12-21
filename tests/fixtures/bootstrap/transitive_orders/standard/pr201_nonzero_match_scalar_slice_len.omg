@@ -1,5 +1,5 @@
 
-machine is_dense(a: @[u64]) -> bool {
+machine is_dense(a: @[u64]) -> bool8 {
     a.length == 0u64
 }
 

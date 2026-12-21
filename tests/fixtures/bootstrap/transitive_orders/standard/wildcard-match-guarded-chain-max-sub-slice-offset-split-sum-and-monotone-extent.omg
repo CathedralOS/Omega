@@ -52,7 +52,7 @@ machine complement_u8(a: u8) -> u8 {
     max_u8 - a
 }
 
-machine has_suffix_ok(s: @[u8]) -> bool {
+machine has_suffix_ok(s: @[u8]) -> bool8 {
     transition s.length >= 6u64 {
         false -> false,
         true -> {
@@ -107,13 +107,13 @@ machine split_step(low: u64, span: u64) -> u64
     }
 }
 
-machine walk_pair(a: @[u8], sa: u64, b: @[u8], sb: u64, len: u64) -> bool
+machine walk_pair(a: @[u8], sa: u64, b: @[u8], sb: u64, len: u64) -> bool8
     requires sa <= a.length && len <= a.length - sa && sb <= b.length && len <= b.length - sb
 {
     len > 0u64
 }
 
-machine eq_spans(a: @[u8], sa: u64, la: u64, b: @[u8], sb: u64, lb: u64) -> bool {
+machine eq_spans(a: @[u8], sa: u64, la: u64, b: @[u8], sb: u64, lb: u64) -> bool8 {
     transition la == lb && sa <= a.length && la <= a.length - sa && sb <= b.length && lb <= b.length - sb {
         true -> walk_pair(a, sa, b, sb, la),
         _ -> false
@@ -130,11 +130,11 @@ machine main() -> u8 {
     let s64b: u64 = sat_add_u64(10u64, 5u64);
     let c8: u8 = complement_u8(200u8);
     let suf: [u8; 7] = [65u8, 124u8, 58u8, 58u8, 78u8, 97u8, 116u8];
-    let suf_ok: bool = has_suffix_ok(@suf[..]);
+    let suf_ok: bool8 = has_suffix_ok(@suf[..]);
     mutable out: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let pos: u64 = nested_match_pool(10u64, 4u64, @mutable out[..], 2u64);
     let sp: u64 = split_step(10u64, 20u64);
-    let eq_ok: bool = eq_spans(@hex[..], 1u64, 2u64, @suf[..], 2u64, 2u64);
+    let eq_ok: bool8 = eq_spans(@hex[..], 1u64, 2u64, @suf[..], 2u64, 2u64);
     transition (c.n == 1u64) && (at.tag == 7u8) && (ord == 11u64) && (pfx == 2u64)
         && (s64a == 18446744073709551615u64) && (s64b == 15u64) && (c8 == 55u8)
         && suf_ok && (pos == 6u64) && (sp == 30u64) && eq_ok {

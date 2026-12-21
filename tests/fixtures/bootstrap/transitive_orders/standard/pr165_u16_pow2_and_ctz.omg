@@ -1,4 +1,4 @@
-public machine is_power_of_two_u16(alignment: u16) -> bool
+public machine is_power_of_two_u16(alignment: u16) -> bool8
     ensures !result || alignment > 0u16
 {
     alignment > 0u16 && (alignment & (alignment - 1u16)) == 0u16
@@ -10,10 +10,10 @@ public machine lowest_view(bits: u64) -> u16
     match bits == 0u64 {
         true -> 64u16,
         false -> {
-            let z32: bool = (bits & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (bits & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 { true -> bits >> 32u64, false -> bits };
             let b1: u16 = match z32 { true -> 32u16, false -> 0u16 };
-            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
             let b2: u16 = match z16 { true -> b1 + 16u16, false -> b1 };
             b2
         }

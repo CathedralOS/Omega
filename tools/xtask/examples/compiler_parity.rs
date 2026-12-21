@@ -343,31 +343,31 @@ public data View = |reflect|::FieldInfo;",
             ),
             (
                 "data Rate { n: i64; } machine read() { let rate: Rate = Rate { n: true }; }",
-                "scalar carrier `bool` but the field it initializes requires `i64`",
+                "scalar carrier `bool8` but the field it initializes requires `i64`",
             ),
             (
                 "data Item { value: i32; } machine read(item: @mutable Item) { item.value = true; }",
-                "scalar carrier `bool` but the place it is assigned to requires `i32`",
+                "scalar carrier `bool8` but the place it is assigned to requires `i32`",
             ),
             (
-                "machine read() { let ok: bool = true; let x: u64 = ok; }",
-                "scalar carrier `bool` but the local it initializes requires `u64`",
+                "machine read() { let ok: bool8 = true; let x: u64 = ok; }",
+                "scalar carrier `bool8` but the local it initializes requires `u64`",
             ),
             (
                 "machine take(x: u8) {} machine read() { take(true); }",
-                "scalar carrier `bool` but the parameter it is passed for requires `u8`",
+                "scalar carrier `bool8` but the parameter it is passed for requires `u8`",
             ),
             (
                 "machine read() -> i32 { true }",
-                "scalar carrier `bool` but the machine's result requires `i32`",
+                "scalar carrier `bool8` but the machine's result requires `i32`",
             ),
             (
                 "machine read() { let xs: [u32; 1] = [true]; }",
-                "scalar carrier `bool` but the array element it initializes requires `u32`",
+                "scalar carrier `bool8` but the array element it initializes requires `u32`",
             ),
             (
-                "machine read() { let x: bool = 2u64; }",
-                "this literal has scalar carrier `u64` but its context requires `bool`",
+                "machine read() { let x: bool8 = 2u64; }",
+                "this literal has scalar carrier `u64` but its context requires `bool8`",
             ),
             (
                 "machine read() { let x: u16 = 2u8; }",
@@ -2182,7 +2182,7 @@ machine main() crashes? Trap {{
             for (valid, value) in [(true, "3u64"), (false, "69u64")] {
                 check(
                     format!(
-                        "machine check_bound(b: bool) -> u64 ensures result < 69u64 {{
+                        "machine check_bound(b: bool8) -> u64 ensures result < 69u64 {{
     mutable x: u64 = match b {{ true -> 2u64, false -> 1u64 }};
     {} x
 }}
@@ -2203,7 +2203,7 @@ machine main() {{}}",
                 for (valid, post) in [(false, relation), (true, "==")] {
                     check(
                         format!(
-                            "data R [copy] {{ offset: u64; ok: bool; }}
+                            "data R [copy] {{ offset: u64; ok: bool8; }}
 machine check_bound(i: u64, j: u64, n: u64, b: bool) -> R
     requires i {relation} n, j {relation} n
     ensures result.offset {post} n

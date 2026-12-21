@@ -15,7 +15,7 @@ public machine observed(
     source_hex: @[u8],
     input_hex: @[u8],
     observation_hex: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = space(report, 0);
     mutable seen: Fields = Fields { bits: 0 };
     transition {
@@ -66,7 +66,7 @@ machine members(
                 true -> members(text, key + 1, stack, depth, Position::Required, source_hex, input_hex, observation_hex, seen, remaining - 1)
             },
         _ -> {
-            let object: bool = stack[depth] == 125;
+            let object: bool8 = stack[depth] == 125;
             let after_key: u64 = match object {
                 true -> string_end(text, key, depth == 0),
                 false -> key
@@ -80,7 +80,7 @@ machine members(
                 object && (after_key == 0 || colon >= text.length || text[colon] != 58) -> 0,
                 start >= text.length -> 0,
                 _ -> {
-                    let nested: bool = text[start] == 123 || text[start] == 91;
+                    let nested: bool8 = text[start] == 123 || text[start] == 91;
                     let end: u64 = match {
                         nested -> start + 1,
                         text[start] == 34 -> string_end(text, start, false),
@@ -115,7 +115,7 @@ machine record_field(
     input_hex: @[u8],
     observation_hex: @[u8],
     seen: @mutable Fields
-) -> bool {
+) -> bool8 {
     transition {
         key >= after_key || after_key > text.length || start >= end || end > text.length -> false,
         _ -> {
@@ -137,8 +137,8 @@ machine record_field(
 machine accept(
     seen: @mutable Fields,
     field: u8,
-    valid: bool
-) -> bool {
+    valid: bool8
+) -> bool8 {
     transition valid && (seen.bits & field) == 0 {
         true -> {
             seen.bits = seen.bits | field;
@@ -151,21 +151,21 @@ machine accept(
 machine quoted(
     value: @[u8],
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     value.length == 66 && value[0] == 34 && value[65] == 34 && equal(@value[1..65], expected)
 }
 
 machine equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     left.length == right.length && compare(left, right, 0)
 
     machine compare(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= left.length
         terminates by left.length - index {
         transition {
@@ -193,7 +193,7 @@ machine space(
 machine string_end(
     text: @[u8],
     start: u64,
-    key: bool
+    key: bool8
 ) -> u64 {
     transition start < text.length && text[start] == 34 {
         true -> scan(text, start + 1, key, 0),
@@ -203,7 +203,7 @@ machine string_end(
     machine scan(
         text: @[u8],
         offset: u64,
-        key: bool,
+        key: bool8,
         escape: u8
     ) -> u64
         requires offset <= text.length
@@ -237,7 +237,7 @@ machine string_end(
 
 machine digit(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte >= 48 && byte <= 57
 }
 

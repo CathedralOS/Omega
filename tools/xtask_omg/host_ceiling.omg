@@ -26,23 +26,23 @@ machine ceiling_cpus_env_name(
 }
 
 public data OptionalCount [copy] {
-    has_value: bool;
+    has_value: bool8;
     value: u64;
 }
 
 public data HostCeilingObservation [copy] {
     platform_kind: u8;
     logical_cpus: u64;
-    has_cpus: bool;
+    has_cpus: bool8;
     cpus: u64;
-    affinity_ok: bool;
+    affinity_ok: bool8;
     affinity_mask: u64;
-    idle_class: bool;
-    has_job_affinity: bool;
+    idle_class: bool8;
+    has_job_affinity: bool8;
     job_affinity_mask: u64;
-    is_background: bool;
-    cgroup_capped: bool;
-    nice_valid: bool;
+    is_background: bool8;
+    cgroup_capped: bool8;
+    nice_valid: bool8;
     nice_value: i64;
 }
 
@@ -50,7 +50,7 @@ public data CheckEntry {
     name: @[u8];
     status: @[u8];
     detail: |bytes|::DynamicBytes;
-    has_fix: bool;
+    has_fix: bool8;
     fix: |bytes|::DynamicBytes;
 }
 
@@ -85,7 +85,7 @@ public machine build_check_entry(
     name: @[u8],
     status: @[u8],
     detail_text: @[u8],
-    has_fix: bool,
+    has_fix: bool8,
     fix_text: @[u8]
 ) -> CheckEntry
     crashes? Trap
@@ -154,9 +154,9 @@ public machine expected_budget(
 public machine evaluate_entry(
     expected: OptionalCount,
     logical: u64,
-    has_applied: bool,
+    has_applied: bool8,
     applied: @[u8],
-    observed_has_cpus: bool,
+    observed_has_cpus: bool8,
     observed_cpus: u64,
     observed_detail: @[u8]
 ) -> CheckEntry
@@ -188,7 +188,7 @@ public machine evaluate_entry(
                     }
                 },
                 true -> {
-                    let within: bool = match observed_has_cpus {
+                    let within: bool8 = match observed_has_cpus {
                         false -> true,
                         true -> observed_cpus <= expected.value
                     };
@@ -312,7 +312,7 @@ public machine evaluate_entry(
     machine finish_entry_from_buffer(
         status_text: @[u8],
         detail_outcome: |bytes|::BufferAppendOutcome,
-        has_fix: bool,
+        has_fix: bool8,
         fix_text: @[u8]
     ) -> CheckEntry
         crashes? Trap
@@ -440,7 +440,7 @@ machine read_mbx_setting_count(
                                 move out_buffer,
                                 move err_buffer
                             );
-                            let succeeded: bool = output.succeeded;
+                            let succeeded: bool8 = output.succeeded;
                             let |execution|::CommandOutput {
                                 succeeded as _,
                                 spawn_failed as _,

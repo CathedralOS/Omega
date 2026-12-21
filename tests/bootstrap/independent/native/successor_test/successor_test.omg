@@ -233,7 +233,7 @@ machine write_work_leaf_bytes(
     work_directory: @[u8],
     leaf_name: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -247,7 +247,7 @@ machine write_work_leaf_bytes(
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
             let path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@path_buffer.run);
             let path_slice: @[u8] = @path_bytes[0..|bytes_mod|::min_u64(path_buffer.length, path_bytes.length)];
-            let ok: bool = blocks? |source_lib|::write_host_file(path_slice, contents);
+            let ok: bool8 = blocks? |source_lib|::write_host_file(path_slice, contents);
             |bytes_mod|::buffer_close(move path_buffer);
             ok
         }
@@ -259,7 +259,7 @@ machine spawn_inherited_command(
     executable_path: @[u8],
     arguments: @[@[u8]],
     working_directory: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch
@@ -275,7 +275,7 @@ machine spawn_inherited_command(
         executable_path: @[u8],
         arguments: @[@[u8]],
         working_directory: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(executable_path) && |byte_obs|::no_nul(working_directory)
         blocks?
         terminates?
@@ -302,7 +302,7 @@ machine spawn_inherited_command(
         working_directory: @[u8],
         environment: @[@[u8]],
         stdio_config: |console_process|::StdioConfig
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(executable_path) && |byte_obs|::no_nul(working_directory)
         blocks?
         terminates?
@@ -337,7 +337,7 @@ machine spawn_inherited_command(
         arguments: @[@[u8]],
         working_directory: @[u8],
         stdio_config: |console_process|::StdioConfig
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(executable_path) && |byte_obs|::no_nul(working_directory)
         blocks?
         terminates?
@@ -520,7 +520,7 @@ machine spawn_inherited_command(
                     @packed_env_slice[span_28.start..span_28.end],
                     @packed_env_slice[span_29.start..span_29.end]
                 ];
-                let spawned_ok: bool = blocks? spawn_and_wait_with_env(
+                let spawned_ok: bool8 = blocks? spawn_and_wait_with_env(
                     executable_path,
                     arguments,
                     working_directory,
@@ -646,7 +646,7 @@ machine resolve_omega_executable(
         |bytes_mod|::EnvReadOutcome::Ok { buffer as found_buffer } -> {
             let candidate_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@found_buffer.run);
             let candidate_slice: @[u8] = @candidate_bytes[0..|bytes_mod|::min_u64(found_buffer.length, candidate_bytes.length)];
-            let exists_on_disk: bool = candidate_slice.length > 0u64 && blocks? |source_lib|::host_path_exists(candidate_slice);
+            let exists_on_disk: bool8 = candidate_slice.length > 0u64 && blocks? |source_lib|::host_path_exists(candidate_slice);
             transition exists_on_disk {
                 true -> {
                     mutable active_output: |bytes_mod|::ByteBuffer = move output;
@@ -802,7 +802,7 @@ machine resolve_omega_executable(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as full_candidate } -> {
                         let candidate_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@full_candidate.run);
                         let candidate_slice: @[u8] = @candidate_bytes[0..|bytes_mod|::min_u64(full_candidate.length, candidate_bytes.length)];
-                        let exists_on_disk: bool = blocks? |source_lib|::host_path_exists(candidate_slice);
+                        let exists_on_disk: bool8 = blocks? |source_lib|::host_path_exists(candidate_slice);
                         transition exists_on_disk {
                             false -> {
                                 |bytes_mod|::buffer_close(move full_candidate);
@@ -846,7 +846,7 @@ machine resolve_omega_executable(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as full_candidate } -> {
                         let candidate_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@full_candidate.run);
                         let candidate_slice: @[u8] = @candidate_bytes[0..|bytes_mod|::min_u64(full_candidate.length, candidate_bytes.length)];
-                        let exists_on_disk: bool = blocks? |source_lib|::host_path_exists(candidate_slice);
+                        let exists_on_disk: bool8 = blocks? |source_lib|::host_path_exists(candidate_slice);
                         transition exists_on_disk {
                             false -> {
                                 |bytes_mod|::buffer_close(move full_candidate);
@@ -872,7 +872,7 @@ machine run_source_test_substep(
     work_directory: @[u8],
     target_kind: u8,
     options: @|options_mod|::SuccessorOptions
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -889,7 +889,7 @@ machine run_source_test_substep(
         target_kind: u8,
         exe_suffix: @[u8],
         options: @|options_mod|::SuccessorOptions
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -916,7 +916,7 @@ machine run_source_test_substep(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as build_omg_buffer } -> {
-                                let ok: bool = blocks? build_and_invoke_runner(
+                                let ok: bool8 = blocks? build_and_invoke_runner(
                                     repo_root,
                                     target_kind,
                                     exe_suffix,
@@ -943,7 +943,7 @@ machine run_source_test_substep(
         omega_path_buffer: @|bytes_mod|::ByteBuffer,
         runner_dir_buffer: @|bytes_mod|::ByteBuffer,
         build_omg_buffer: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -957,8 +957,8 @@ machine run_source_test_substep(
         let build_omg_slice: @[u8] = @build_omg_bytes[0..|bytes_mod|::min_u64(build_omg_buffer.length, build_omg_bytes.length)];
         _ = blocks? |process_lib|::remove_directory_tree_if_exists(runner_dir_slice);
         let build_args: [@[u8]; 4] = ["build", "--build-dir", runner_dir_slice, build_omg_slice];
-        let built_ok: bool = blocks? spawn_inherited_command(target_kind, omega_slice, @build_args[..], repo_root);
-        mutable runner_ok: bool = false;
+        let built_ok: bool8 = blocks? spawn_inherited_command(target_kind, omega_slice, @build_args[..], repo_root);
+        mutable runner_ok: bool8 = false;
         match built_ok {
             false -> {},
             true ->
@@ -1025,14 +1025,14 @@ machine verify_predecessor_artifacts(
     scalars: @mutable |report_mod|::ReportScalars,
     gamma_compiler_path: @[u8],
     gamma_evaluator_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     let target_name: @[u8] = |request_lib|::native_target_name(target_kind);
-    let has_alpha_seed: bool = |request_lib|::alpha_seed_executable(target_kind);
+    let has_alpha_seed: bool8 = |request_lib|::alpha_seed_executable(target_kind);
     transition join_bytes_path_or_fail(predecessor_directory, "report.json") {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |bytes_mod|::buffer_close(move kept);
@@ -1041,8 +1041,8 @@ machine verify_predecessor_artifacts(
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as predecessor_report_path_buffer } -> {
             let predecessor_report_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@predecessor_report_path_buffer.run);
             let pred_report_path: @[u8] = @predecessor_report_path_bytes[0..|bytes_mod|::min_u64(predecessor_report_path_buffer.length, predecessor_report_path_bytes.length)];
-            let exists_report: bool = blocks? |source_lib|::host_path_exists(pred_report_path);
-            let ok: bool = match exists_report {
+            let exists_report: bool8 = blocks? |source_lib|::host_path_exists(pred_report_path);
+            let ok: bool8 = match exists_report {
                 false -> {
                     blocks? write_error_diagnostic("missing predecessor build/independent-native-reference/report.json");
                     false
@@ -1057,7 +1057,7 @@ machine verify_predecessor_artifacts(
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as predecessor_report_buffer } -> {
                             let predecessor_report_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@predecessor_report_buffer.run);
                             let pred_report_slice: @[u8] = @predecessor_report_bytes[0..|bytes_mod|::min_u64(predecessor_report_buffer.length, predecessor_report_bytes.length)];
-                            let pred_ok: bool = blocks? check_predecessor_contents(
+                            let pred_ok: bool8 = blocks? check_predecessor_contents(
                                 repo_root,
                                 work_directory,
                                 predecessor_directory,
@@ -1086,19 +1086,19 @@ machine verify_predecessor_artifacts(
         predecessor_directory: @[u8],
         target_kind: u8,
         target_name: @[u8],
-        has_alpha_seed: bool,
+        has_alpha_seed: bool8,
         timeout_seconds: u64,
         scalars: @mutable |report_mod|::ReportScalars,
         pred_json: @[u8],
         gamma_compiler_path: @[u8],
         gamma_evaluator_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let mode_valid: bool = match has_alpha_seed {
+        let mode_valid: bool8 = match has_alpha_seed {
             true -> |report_mod|::verify_json_string_property(pred_json, "mode", "reference", false, ""),
             false -> |report_mod|::verify_json_string_property(pred_json, "mode", "reference", true, "seed-compiler")
         };
@@ -1117,8 +1117,8 @@ machine verify_predecessor_artifacts(
                     |source_lib|::ReadFileOutcome::Ok { buffer as native_source_buffer } -> {
                         let native_source_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@native_source_buffer.run);
                         let native_source_slice: @[u8] = @native_source_bytes[0..|bytes_mod|::min_u64(native_source_buffer.length, native_source_bytes.length)];
-                        let source_ok: bool = |report_mod|::verify_json_identity_property(pred_json, "compiler_source", native_source_slice);
-                        let ok: bool = match source_ok {
+                        let source_ok: bool8 = |report_mod|::verify_json_identity_property(pred_json, "compiler_source", native_source_slice);
+                        let ok: bool8 = match source_ok {
                             false -> {
                                 blocks? write_error_diagnostic("predecessor compiler_source identity mismatch");
                                 false
@@ -1151,13 +1151,13 @@ machine verify_predecessor_artifacts(
         work_directory: @[u8],
         predecessor_directory: @[u8],
         target_kind: u8,
-        has_alpha_seed: bool,
+        has_alpha_seed: bool8,
         timeout_seconds: u64,
         scalars: @mutable |report_mod|::ReportScalars,
         pred_json: @[u8],
         gamma_compiler_path: @[u8],
         gamma_evaluator_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1174,7 +1174,7 @@ machine verify_predecessor_artifacts(
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as compiler_path_buffer } -> {
                 let compiler_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@compiler_path_buffer.run);
                 let compiler_path_slice: @[u8] = @compiler_path_bytes[0..|bytes_mod|::min_u64(compiler_path_buffer.length, compiler_path_bytes.length)];
-                let ok: bool = match blocks? |bytes_mod|::read_file_exact(compiler_path_slice, open_bytes_or_trap(262144u64)) {
+                let ok: bool8 = match blocks? |bytes_mod|::read_file_exact(compiler_path_slice, open_bytes_or_trap(262144u64)) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |bytes_mod|::buffer_close(move kept);
                         blocks? write_error_diagnostic("failed to read predecessor compiler2 artifact");
@@ -1183,15 +1183,15 @@ machine verify_predecessor_artifacts(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as compiler_bytes_buffer } -> {
                         let compiler_binary_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@compiler_bytes_buffer.run);
                         let compiler_bytes: @[u8] = @compiler_binary_bytes[0..|bytes_mod|::min_u64(compiler_bytes_buffer.length, compiler_binary_bytes.length)];
-                        let inner_ok: bool = match |report_mod|::verify_json_identity_property(pred_json, "compiler_elf", compiler_bytes) {
+                        let inner_ok: bool8 = match |report_mod|::verify_json_identity_property(pred_json, "compiler_elf", compiler_bytes) {
                             false -> {
                                 blocks? write_error_diagnostic("predecessor compiler_elf identity mismatch");
                                 false
                             },
                             true -> {
                                 scalars.native_compiler_elf = |report_mod|::identity_slot_from_bytes(compiler_bytes);
-                                let realized_primary: bool = blocks? |request_lib|::realize_native_executable(target_kind, compiler_bytes, gamma_compiler_path);
-                                let realized_extra_win: bool = match target_kind == |request_lib|::TARGET_WINDOWS_X64 {
+                                let realized_primary: bool8 = blocks? |request_lib|::realize_native_executable(target_kind, compiler_bytes, gamma_compiler_path);
+                                let realized_extra_win: bool8 = match target_kind == |request_lib|::TARGET_WINDOWS_X64 {
                                     false -> true,
                                     true ->
                                         match build_suffixed_path(work_directory, "gamma-compiler", ".exe") {
@@ -1202,7 +1202,7 @@ machine verify_predecessor_artifacts(
                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as windows_exe_buffer } -> {
                                                 let windows_exe_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@windows_exe_buffer.run);
                                                 let win_exe_slice: @[u8] = @windows_exe_bytes[0..|bytes_mod|::min_u64(windows_exe_buffer.length, windows_exe_bytes.length)];
-                                                let ok_win: bool = blocks? |request_lib|::realize_native_executable(target_kind, compiler_bytes, win_exe_slice);
+                                                let ok_win: bool8 = blocks? |request_lib|::realize_native_executable(target_kind, compiler_bytes, win_exe_slice);
                                                 |bytes_mod|::buffer_close(move windows_exe_buffer);
                                                 ok_win
                                             }
@@ -1254,7 +1254,7 @@ machine verify_predecessor_artifacts(
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as suffixed_buffer } -> {
                 let suffixed_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@suffixed_buffer.run);
                 let suffixed_slice: @[u8] = @suffixed_bytes[0..|bytes_mod|::min_u64(suffixed_buffer.length, suffixed_bytes.length)];
-                let suffixed_exists: bool = blocks? |source_lib|::host_path_exists(suffixed_slice);
+                let suffixed_exists: bool8 = blocks? |source_lib|::host_path_exists(suffixed_slice);
                 transition suffixed_exists {
                     true -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move suffixed_buffer },
                     false -> {
@@ -1264,7 +1264,7 @@ machine verify_predecessor_artifacts(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as plain_buffer } -> {
                                 let plain_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@plain_buffer.run);
                                 let plain_slice: @[u8] = @plain_bytes[0..|bytes_mod|::min_u64(plain_buffer.length, plain_bytes.length)];
-                                let plain_exists: bool = blocks? |source_lib|::host_path_exists(plain_slice);
+                                let plain_exists: bool8 = blocks? |source_lib|::host_path_exists(plain_slice);
                                 match plain_exists {
                                     true -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move plain_buffer },
                                     false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move plain_buffer }
@@ -1285,13 +1285,13 @@ machine verify_predecessor_artifacts(
         timeout_seconds: u64,
         scalars: @mutable |report_mod|::ReportScalars,
         gamma_evaluator_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let reconstructed_ok: bool = blocks? |request_lib|::reconstruct_evaluators(repo_root, work_directory, timeout_seconds);
+        let reconstructed_ok: bool8 = blocks? |request_lib|::reconstruct_evaluators(repo_root, work_directory, timeout_seconds);
         transition reconstructed_ok {
             false -> {
                 blocks? write_error_diagnostic("failed to reconstruct Gamma evaluator");
@@ -1306,7 +1306,7 @@ machine verify_predecessor_artifacts(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as expected_evaluator_path_buffer } -> {
                         let expected_evaluator_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@expected_evaluator_path_buffer.run);
                         let expected_ref_path: @[u8] = @expected_evaluator_path_bytes[0..|bytes_mod|::min_u64(expected_evaluator_path_buffer.length, expected_evaluator_path_bytes.length)];
-                        let ok: bool = match blocks? |bytes_mod|::read_file_exact(expected_ref_path, open_bytes_or_trap(262144u64)) {
+                        let ok: bool8 = match blocks? |bytes_mod|::read_file_exact(expected_ref_path, open_bytes_or_trap(262144u64)) {
                             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |bytes_mod|::buffer_close(move kept);
                                 blocks? write_error_diagnostic("missing predecessor reference evaluator");
@@ -1315,7 +1315,7 @@ machine verify_predecessor_artifacts(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as expected_evaluator_buffer } -> {
                                 let expected_evaluator_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@expected_evaluator_buffer.run);
                                 let expected_bytes: @[u8] = @expected_evaluator_bytes[0..|bytes_mod|::min_u64(expected_evaluator_buffer.length, expected_evaluator_bytes.length)];
-                                let actual_ok: bool = match blocks? |bytes_mod|::read_file_exact(gamma_evaluator_path, open_bytes_or_trap(262144u64)) {
+                                let actual_ok: bool8 = match blocks? |bytes_mod|::read_file_exact(gamma_evaluator_path, open_bytes_or_trap(262144u64)) {
                                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |bytes_mod|::buffer_close(move kept);
                                         blocks? write_error_diagnostic("missing reconstructed reference evaluator");
@@ -1324,7 +1324,7 @@ machine verify_predecessor_artifacts(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as actual_evaluator_buffer } -> {
                                         let actual_evaluator_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@actual_evaluator_buffer.run);
                                         let actual_bytes: @[u8] = @actual_evaluator_bytes[0..|bytes_mod|::min_u64(actual_evaluator_buffer.length, actual_evaluator_bytes.length)];
-                                        let same_evaluator: bool = reference_images_match(target_kind, expected_bytes, actual_bytes);
+                                        let same_evaluator: bool8 = reference_images_match(target_kind, expected_bytes, actual_bytes);
                                         match same_evaluator {
                                             false -> {
                                                 blocks? write_error_diagnostic("retained Gamma evaluator identity mismatch");
@@ -1352,9 +1352,9 @@ machine verify_predecessor_artifacts(
         target_kind: u8,
         expected_bytes: @[u8],
         actual_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
-        let is_macos: bool = target_kind == |request_lib|::TARGET_MACOS_ARM64 || target_kind == |request_lib|::TARGET_MACOS_X64;
+        let is_macos: bool8 = target_kind == |request_lib|::TARGET_MACOS_ARM64 || target_kind == |request_lib|::TARGET_MACOS_X64;
         transition !is_macos {
             true -> |bytes_mod|::bytes_equal(expected_bytes, actual_bytes),
             false -> macos_stamped_tapes_match(expected_bytes, actual_bytes)
@@ -1364,7 +1364,7 @@ machine verify_predecessor_artifacts(
     machine macos_stamped_tapes_match(
         expected_bytes: @[u8],
         actual_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition expected_bytes.length >= MACOS_SEED_HOLE_OFFSET + 4u64 && actual_bytes.length >= MACOS_SEED_HOLE_OFFSET + 4u64 {
             false -> false,
@@ -1403,13 +1403,13 @@ machine run_and_record_delta_customer(
     gamma_evaluator_path: @[u8],
     delta_exe_path: @[u8],
     scalars: @mutable |report_mod|::ReportScalars
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let customer_ok: bool = blocks? |case_lib|::run_delta_customer(
+    let customer_ok: bool8 = blocks? |case_lib|::run_delta_customer(
         repo_root,
         work_directory,
         target_kind,
@@ -1426,11 +1426,11 @@ machine run_and_record_delta_customer(
         },
         true -> {
             let native_ext: @[u8] = |request_lib|::native_extension(target_kind);
-            let receipt_saved: bool = blocks? write_delta_receipt_artifacts(work_directory, delta_exe_path, timeout_seconds);
+            let receipt_saved: bool8 = blocks? write_delta_receipt_artifacts(work_directory, delta_exe_path, timeout_seconds);
             scalars.delta_source = blocks? load_work_leaf_identity(work_directory, "delta.gamma");
             scalars.delta_elf = blocks? load_work_suffixed_identity(work_directory, "delta", native_ext);
             scalars.delta_receipt = blocks? load_work_leaf_identity(work_directory, "receipt.gamma");
-            let recorded: bool = receipt_saved && scalars.delta_source.present && scalars.delta_elf.present && scalars.delta_receipt.present;
+            let recorded: bool8 = receipt_saved && scalars.delta_source.present && scalars.delta_elf.present && scalars.delta_receipt.present;
             match recorded {
                 true -> true,
                 false -> {
@@ -1445,7 +1445,7 @@ machine run_and_record_delta_customer(
         work_directory: @[u8],
         delta_exe_path: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1460,7 +1460,7 @@ machine run_and_record_delta_customer(
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as support_path_buffer } -> {
                 let support_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@support_path_buffer.run);
                 let support_path: @[u8] = @support_path_bytes[0..|bytes_mod|::min_u64(support_path_buffer.length, support_path_bytes.length)];
-                let ok: bool = match blocks? |bytes_mod|::read_file_exact(support_path, open_bytes_or_trap(65536u64)) {
+                let ok: bool8 = match blocks? |bytes_mod|::read_file_exact(support_path, open_bytes_or_trap(65536u64)) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |bytes_mod|::buffer_close(move kept);
                         false
@@ -1468,7 +1468,7 @@ machine run_and_record_delta_customer(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as support_buffer } -> {
                         let support_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@support_buffer.run);
                         let support_slice: @[u8] = @support_bytes[0..|bytes_mod|::min_u64(support_buffer.length, support_bytes.length)];
-                        let inner_ok: bool = match |request_lib|::frame_delta_request(delta_sample, support_slice, 1u32, open_work_buffer_or_trap(65536u64)) {
+                        let inner_ok: bool8 = match |request_lib|::frame_delta_request(delta_sample, support_slice, 1u32, open_work_buffer_or_trap(65536u64)) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 false
@@ -1476,8 +1476,8 @@ machine run_and_record_delta_customer(
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
                                 let request_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
                                 let req_slice: @[u8] = @request_bytes[0..|bytes_mod|::min_u64(request_buffer.length, request_bytes.length)];
-                                let wrote_req: bool = blocks? write_work_leaf_bytes(work_directory, "request.bin", req_slice);
-                                mutable wrote_receipt: bool = false;
+                                let wrote_req: bool8 = blocks? write_work_leaf_bytes(work_directory, "request.bin", req_slice);
+                                mutable wrote_receipt: bool8 = false;
                                 match wrote_req {
                                     false -> {},
                                     true -> {
@@ -1488,7 +1488,7 @@ machine run_and_record_delta_customer(
                                         );
                                         let stdout_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
                                         let stdout_slice: @[u8] = @stdout_bytes[0..|bytes_mod|::min_u64(run_result.stdout_buffer.length, stdout_bytes.length)];
-                                        let run_ok: bool = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && stdout_slice.length > 0u64;
+                                        let run_ok: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && stdout_slice.length > 0u64;
                                         match run_ok {
                                             true -> {
                                                 wrote_receipt = blocks? write_work_leaf_bytes(work_directory, "receipt.gamma", stdout_slice);
@@ -1518,17 +1518,17 @@ machine run_and_record_epsilon_customer(
     work_directory: @[u8],
     target_kind: u8,
     timeout_seconds: u64,
-    need_profile_two: bool,
+    need_profile_two: bool8,
     gamma_compiler_path: @[u8],
     delta_exe_path: @[u8],
     scalars: @mutable |report_mod|::ReportScalars
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let epsilon_ok: bool = blocks? |case_lib|::run_epsilon_customer(
+    let epsilon_ok: bool8 = blocks? |case_lib|::run_epsilon_customer(
         repo_root,
         work_directory,
         target_kind,
@@ -1544,11 +1544,11 @@ machine run_and_record_epsilon_customer(
         },
         true -> {
             let native_ext: @[u8] = |request_lib|::native_extension(target_kind);
-            let receipt_saved: bool = blocks? write_epsilon_receipt_artifacts(repo_root, work_directory, delta_exe_path, timeout_seconds);
+            let receipt_saved: bool8 = blocks? write_epsilon_receipt_artifacts(repo_root, work_directory, delta_exe_path, timeout_seconds);
             scalars.epsilon_request = blocks? load_work_leaf_identity(work_directory, "epsilon-request.bin");
             scalars.epsilon_gamma_receipt = blocks? load_work_leaf_identity(work_directory, "epsilon.gamma");
             scalars.epsilon_elf = blocks? load_work_suffixed_identity(work_directory, "epsilon", native_ext);
-            let recorded: bool = receipt_saved && scalars.epsilon_request.present && scalars.epsilon_gamma_receipt.present && scalars.epsilon_elf.present;
+            let recorded: bool8 = receipt_saved && scalars.epsilon_request.present && scalars.epsilon_gamma_receipt.present && scalars.epsilon_elf.present;
             match recorded {
                 true -> true,
                 false -> {
@@ -1564,7 +1564,7 @@ machine run_and_record_epsilon_customer(
         work_directory: @[u8],
         delta_exe_path: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1578,7 +1578,7 @@ machine run_and_record_epsilon_customer(
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as closure_path_buffer } -> {
                 let closure_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@closure_path_buffer.run);
                 let closure_path: @[u8] = @closure_path_bytes[0..|bytes_mod|::min_u64(closure_path_buffer.length, closure_path_bytes.length)];
-                let ok: bool = match blocks? |bytes_mod|::read_file_exact(closure_path, open_bytes_or_trap(131072u64)) {
+                let ok: bool8 = match blocks? |bytes_mod|::read_file_exact(closure_path, open_bytes_or_trap(131072u64)) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |bytes_mod|::buffer_close(move kept);
                         false
@@ -1586,7 +1586,7 @@ machine run_and_record_epsilon_customer(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as closure_buffer } -> {
                         let closure_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@closure_buffer.run);
                         let closure_slice: @[u8] = @closure_bytes[0..|bytes_mod|::min_u64(closure_buffer.length, closure_bytes.length)];
-                        let inner_ok: bool = blocks? append_interp_and_run(repo_root, work_directory, delta_exe_path, timeout_seconds, closure_slice);
+                        let inner_ok: bool8 = blocks? append_interp_and_run(repo_root, work_directory, delta_exe_path, timeout_seconds, closure_slice);
                         |bytes_mod|::buffer_close(move closure_buffer);
                         inner_ok
                     }
@@ -1603,7 +1603,7 @@ machine run_and_record_epsilon_customer(
         delta_exe_path: @[u8],
         timeout_seconds: u64,
         closure_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1617,7 +1617,7 @@ machine run_and_record_epsilon_customer(
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as interpreter_path_buffer } -> {
                 let interpreter_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@interpreter_path_buffer.run);
                 let interp_path: @[u8] = @interpreter_path_bytes[0..|bytes_mod|::min_u64(interpreter_path_buffer.length, interpreter_path_bytes.length)];
-                let ok: bool = match blocks? |bytes_mod|::read_file_exact(interp_path, open_bytes_or_trap(65536u64)) {
+                let ok: bool8 = match blocks? |bytes_mod|::read_file_exact(interp_path, open_bytes_or_trap(65536u64)) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |bytes_mod|::buffer_close(move kept);
                         false
@@ -1625,7 +1625,7 @@ machine run_and_record_epsilon_customer(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as interpreter_buffer } -> {
                         let interpreter_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@interpreter_buffer.run);
                         let interp_slice: @[u8] = @interpreter_bytes[0..|bytes_mod|::min_u64(interpreter_buffer.length, interpreter_bytes.length)];
-                        let combined_ok: bool = match |bytes_mod|::buffer_push_slice(open_bytes_or_trap(131072u64), closure_slice) {
+                        let combined_ok: bool8 = match |bytes_mod|::buffer_push_slice(open_bytes_or_trap(131072u64), closure_slice) {
                             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |bytes_mod|::buffer_close(move kept);
                                 false
@@ -1639,7 +1639,7 @@ machine run_and_record_epsilon_customer(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as subject_buffer } -> {
                                         let subject_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@subject_buffer.run);
                                         let subject_slice: @[u8] = @subject_bytes[0..|bytes_mod|::min_u64(subject_buffer.length, subject_bytes.length)];
-                                        let inner_ok: bool = blocks? run_epsilon_delta_request(work_directory, delta_exe_path, timeout_seconds, subject_slice);
+                                        let inner_ok: bool8 = blocks? run_epsilon_delta_request(work_directory, delta_exe_path, timeout_seconds, subject_slice);
                                         |bytes_mod|::buffer_close(move subject_buffer);
                                         inner_ok
                                     }
@@ -1660,7 +1660,7 @@ machine run_and_record_epsilon_customer(
         delta_exe_path: @[u8],
         timeout_seconds: u64,
         subject_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1674,7 +1674,7 @@ machine run_and_record_epsilon_customer(
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as support_path_buffer } -> {
                 let support_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@support_path_buffer.run);
                 let support_path: @[u8] = @support_path_bytes[0..|bytes_mod|::min_u64(support_path_buffer.length, support_path_bytes.length)];
-                let ok: bool = match blocks? |bytes_mod|::read_file_exact(support_path, open_bytes_or_trap(65536u64)) {
+                let ok: bool8 = match blocks? |bytes_mod|::read_file_exact(support_path, open_bytes_or_trap(65536u64)) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |bytes_mod|::buffer_close(move kept);
                         false
@@ -1682,7 +1682,7 @@ machine run_and_record_epsilon_customer(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as support_buffer } -> {
                         let support_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@support_buffer.run);
                         let support_slice: @[u8] = @support_bytes[0..|bytes_mod|::min_u64(support_buffer.length, support_bytes.length)];
-                        let inner_ok: bool = match |request_lib|::frame_delta_request(subject_slice, support_slice, 1u32, open_work_buffer_or_trap(131072u64)) {
+                        let inner_ok: bool8 = match |request_lib|::frame_delta_request(subject_slice, support_slice, 1u32, open_work_buffer_or_trap(131072u64)) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 false
@@ -1690,8 +1690,8 @@ machine run_and_record_epsilon_customer(
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
                                 let request_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
                                 let req_slice: @[u8] = @request_bytes[0..|bytes_mod|::min_u64(request_buffer.length, request_bytes.length)];
-                                let wrote_req: bool = blocks? write_work_leaf_bytes(work_directory, "epsilon-request.bin", req_slice);
-                                mutable wrote_gamma: bool = false;
+                                let wrote_req: bool8 = blocks? write_work_leaf_bytes(work_directory, "epsilon-request.bin", req_slice);
+                                mutable wrote_gamma: bool8 = false;
                                 match wrote_req {
                                     false -> {},
                                     true -> {
@@ -1702,7 +1702,7 @@ machine run_and_record_epsilon_customer(
                                         );
                                         let stdout_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
                                         let stdout_slice: @[u8] = @stdout_bytes[0..|bytes_mod|::min_u64(run_result.stdout_buffer.length, stdout_bytes.length)];
-                                        let run_ok: bool = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && stdout_slice.length > 0u64;
+                                        let run_ok: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && stdout_slice.length > 0u64;
                                         match run_ok {
                                             true -> {
                                                 wrote_gamma = blocks? write_work_leaf_bytes(work_directory, "epsilon.gamma", stdout_slice);
@@ -1775,7 +1775,7 @@ machine load_work_json_section_into(
 machine record_omega_control_artifacts(
     work_directory: @[u8],
     scalars: @mutable |report_mod|::ReportScalars
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1786,7 +1786,7 @@ machine record_omega_control_artifacts(
     scalars.omega_control_program = blocks? load_work_leaf_identity(work_directory, "control-program.omg");
     scalars.omega_control_request = blocks? load_work_leaf_identity(work_directory, "control-request.bin");
     scalars.omega_control_observation = blocks? load_work_leaf_identity(work_directory, "control-observation.bin");
-    let tapes_ok: bool = blocks? record_control_tapes(work_directory, scalars, 0u64);
+    let tapes_ok: bool8 = blocks? record_control_tapes(work_directory, scalars, 0u64);
     scalars.omega_bootstrap_compiler.present && scalars.omega_control_source.present && scalars.omega_control_program.present && scalars.omega_control_request.present
         && scalars.omega_control_observation.present && tapes_ok
 
@@ -1794,7 +1794,7 @@ machine record_omega_control_artifacts(
         work_directory: @[u8],
         scalars: @mutable |report_mod|::ReportScalars,
         tape_index: u64
-    ) -> bool
+    ) -> bool8
         requires tape_index <= 17u64
         blocks?
         terminates?
@@ -1842,7 +1842,7 @@ machine record_omega_control_artifacts(
 machine record_omega_utf8_artifacts(
     work_directory: @[u8],
     scalars: @mutable |report_mod|::ReportScalars
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1851,14 +1851,14 @@ machine record_omega_utf8_artifacts(
     scalars.omega_bootstrap_compiler = blocks? load_work_leaf_identity(work_directory, "bootstrap-compiler.epsilon");
     scalars.omega_utf8_source = blocks? load_work_leaf_identity(work_directory, "utf8-source.epsilon");
     scalars.omega_utf8_program = blocks? load_work_leaf_identity(work_directory, "utf8-program.omg");
-    let batches_ok: bool = blocks? record_utf8_batches(work_directory, scalars, 0u64);
+    let batches_ok: bool8 = blocks? record_utf8_batches(work_directory, scalars, 0u64);
     scalars.omega_bootstrap_compiler.present && scalars.omega_utf8_source.present && scalars.omega_utf8_program.present && batches_ok
 
     machine record_utf8_batches(
         work_directory: @[u8],
         scalars: @mutable |report_mod|::ReportScalars,
         batch_index: u64
-    ) -> bool
+    ) -> bool8
         requires batch_index <= 4u64
         blocks?
         terminates?
@@ -2004,7 +2004,7 @@ machine execute_pipeline(
                                     "failed to write source_test report checkpoint"
                                 ),
                             true -> {
-                                let ran_source: bool = blocks? run_source_test_substep(repo_root, work_directory, target_kind, options);
+                                let ran_source: bool8 = blocks? run_source_test_substep(repo_root, work_directory, target_kind, options);
                                 match ran_source {
                                     false -> blocks? close_report_with_failure(move report_during_source, work_directory, "source_test", "source_test failed"),
                                     true ->
@@ -2110,7 +2110,7 @@ machine execute_pipeline(
             false -> blocks? close_report_with_failure(move pred_report_0, work_directory, "predecessor", "failed to write predecessor report checkpoint"),
             true -> {
                 mutable pred_report: |report_mod|::SuccessorReport = move pred_report_0;
-                let predecessor_ok: bool = blocks? verify_predecessor_artifacts(
+                let predecessor_ok: bool8 = blocks? verify_predecessor_artifacts(
                     repo_root,
                     work_directory,
                     predecessor_directory,
@@ -2129,7 +2129,7 @@ machine execute_pipeline(
                             false -> blocks? close_report_with_failure(move delta_report_0, work_directory, "delta", "failed to write delta report checkpoint"),
                             true -> {
                                 mutable delta_report: |report_mod|::SuccessorReport = move delta_report_0;
-                                let delta_ok: bool = blocks? run_and_record_delta_customer(
+                                let delta_ok: bool8 = blocks? run_and_record_delta_customer(
                                     repo_root,
                                     work_directory,
                                     target_kind,
@@ -2206,8 +2206,8 @@ machine execute_pipeline(
                     false -> blocks? close_report_with_failure(move eps_report_0, work_directory, "epsilon", "failed to write epsilon report checkpoint"),
                     true -> {
                         mutable eps_report: |report_mod|::SuccessorReport = move eps_report_0;
-                        let need_profile_two: bool = options.run_compile_omega || options.run_omega || options.run_omega_control || options.run_omega_utf8;
-                        let epsilon_ok: bool = blocks? run_and_record_epsilon_customer(
+                        let need_profile_two: bool8 = options.run_compile_omega || options.run_omega || options.run_omega_control || options.run_omega_utf8;
+                        let epsilon_ok: bool8 = blocks? run_and_record_epsilon_customer(
                             repo_root,
                             work_directory,
                             target_kind,
@@ -2256,7 +2256,7 @@ machine execute_pipeline(
         }
 
         machine run_literals_stage_if_enabled(
-            enabled: bool,
+            enabled: bool8,
             repo_root: @[u8],
             work_directory: @[u8],
             options: @|options_mod|::SuccessorOptions,
@@ -2293,7 +2293,7 @@ machine execute_pipeline(
             transition lit_cp_ok {
                 false -> |report_mod|::ReportStepOutcome { ok: false, report: move report_during_lit },
                 true -> {
-                    let lit_ran: bool = blocks? |literal_mod|::run_literal_controls(
+                    let lit_ran: bool8 = blocks? |literal_mod|::run_literal_controls(
                         repo_root,
                         work_directory,
                         delta_exe_path,
@@ -2358,7 +2358,7 @@ machine execute_pipeline(
         }
 
         machine run_compile_epsilon_if_enabled(
-            enabled: bool,
+            enabled: bool8,
             repo_root: @[u8],
             work_directory: @[u8],
             report: |report_mod|::SuccessorReport
@@ -2375,7 +2375,7 @@ machine execute_pipeline(
         }
 
         machine run_compile_omega_if_enabled(
-            enabled: bool,
+            enabled: bool8,
             repo_root: @[u8],
             work_directory: @[u8],
             report: |report_mod|::SuccessorReport
@@ -2406,7 +2406,7 @@ machine execute_pipeline(
             transition ce_cp_ok {
                 false -> |report_mod|::ReportStepOutcome { ok: false, report: move report_during_ce },
                 true -> {
-                    let ran_ce: bool = blocks? |compile_test_mod|::run_compile_test(repo_root, work_directory, work_directory);
+                    let ran_ce: bool8 = blocks? |compile_test_mod|::run_compile_test(repo_root, work_directory, work_directory);
                     transition ran_ce {
                         false -> |report_mod|::ReportStepOutcome { ok: false, report: move report_during_ce },
                         true -> {
@@ -2442,7 +2442,7 @@ machine execute_pipeline(
             transition co_cp_ok {
                 false -> |report_mod|::ReportStepOutcome { ok: false, report: move report_during_co },
                 true -> {
-                    let ran_co: bool = blocks? |omega_compiled_mod|::run_omega_compiled(repo_root, work_directory, work_directory);
+                    let ran_co: bool8 = blocks? |omega_compiled_mod|::run_omega_compiled(repo_root, work_directory, work_directory);
                     transition ran_co {
                         false -> |report_mod|::ReportStepOutcome { ok: false, report: move report_during_co },
                         true -> {
@@ -2519,7 +2519,7 @@ machine execute_pipeline(
         }
 
         machine run_omega_if_enabled(
-            enabled: bool,
+            enabled: bool8,
             repo_root: @[u8],
             work_directory: @[u8],
             target_kind: u8,
@@ -2538,7 +2538,7 @@ machine execute_pipeline(
         }
 
         machine run_omega_control_if_enabled(
-            enabled: bool,
+            enabled: bool8,
             repo_root: @[u8],
             work_directory: @[u8],
             target_kind: u8,
@@ -2557,7 +2557,7 @@ machine execute_pipeline(
         }
 
         machine run_omega_utf8_if_enabled(
-            enabled: bool,
+            enabled: bool8,
             repo_root: @[u8],
             work_directory: @[u8],
             target_kind: u8,
@@ -2593,14 +2593,14 @@ machine execute_pipeline(
                 false -> |report_mod|::ReportStepOutcome { ok: false, report: move report_0 },
                 true -> {
                     mutable active_report: |report_mod|::SuccessorReport = move report_0;
-                    let ran_o: bool = blocks? |omega_cust|::execute_single_omega_fixture(repo_root, work_directory, target_kind, timeout_seconds);
+                    let ran_o: bool8 = blocks? |omega_cust|::execute_single_omega_fixture(repo_root, work_directory, target_kind, timeout_seconds);
                     transition ran_o {
                         false -> |report_mod|::ReportStepOutcome { ok: false, report: move active_report },
                         true -> {
                             active_report.scalars.omega_request = blocks? load_work_leaf_identity(work_directory, "omega-request.bin");
                             active_report.scalars.omega_observation = blocks? load_work_leaf_identity(work_directory, "omega-observation.bin");
                             active_report.scalars.omega_tape = blocks? load_work_leaf_identity(work_directory, "omega.tape");
-                            let rec_o: bool = active_report.scalars.omega_request.present && active_report.scalars.omega_observation.present && active_report.scalars.omega_tape.present;
+                            let rec_o: bool8 = active_report.scalars.omega_request.present && active_report.scalars.omega_observation.present && active_report.scalars.omega_tape.present;
                             match rec_o {
                                 false -> |report_mod|::ReportStepOutcome { ok: false, report: move active_report },
                                 true -> |report_mod|::report_append_passed_stage(move active_report, "omega_fixture")
@@ -2629,8 +2629,8 @@ machine execute_pipeline(
                 false -> |report_mod|::ReportStepOutcome { ok: false, report: move report_0 },
                 true -> {
                     mutable active_report: |report_mod|::SuccessorReport = move report_0;
-                    let ran_c: bool = blocks? |omega_cust|::execute_omega_control_gate(repo_root, work_directory, target_kind, timeout_seconds);
-                    let rec_c: bool = match ran_c {
+                    let ran_c: bool8 = blocks? |omega_cust|::execute_omega_control_gate(repo_root, work_directory, target_kind, timeout_seconds);
+                    let rec_c: bool8 = match ran_c {
                         false -> false,
                         true -> blocks? record_omega_control_artifacts(work_directory, @mutable active_report.scalars)
                     };
@@ -2660,8 +2660,8 @@ machine execute_pipeline(
                 false -> |report_mod|::ReportStepOutcome { ok: false, report: move report_0 },
                 true -> {
                     mutable active_report: |report_mod|::SuccessorReport = move report_0;
-                    let ran_u: bool = blocks? |omega_cust|::execute_omega_utf8_gate(repo_root, work_directory, target_kind, timeout_seconds);
-                    let rec_u: bool = match ran_u {
+                    let ran_u: bool8 = blocks? |omega_cust|::execute_omega_utf8_gate(repo_root, work_directory, target_kind, timeout_seconds);
+                    let rec_u: bool8 = match ran_u {
                         false -> false,
                         true -> blocks? record_omega_utf8_artifacts(work_directory, @mutable active_report.scalars)
                     };
@@ -2711,7 +2711,7 @@ machine execute_pipeline(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as final_json_buffer } -> {
                                 let final_json_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@final_json_buffer.run);
                                 let final_json_slice: @[u8] = @final_json_bytes[0..|bytes_mod|::min_u64(final_json_buffer.length, final_json_bytes.length)];
-                                let printed: bool = blocks? |bytes_mod|::write_stdout_exact(final_json_slice);
+                                let printed: bool8 = blocks? |bytes_mod|::write_stdout_exact(final_json_slice);
                                 |bytes_mod|::buffer_close(move final_json_buffer);
                                 match printed {
                                     false -> 1i32,

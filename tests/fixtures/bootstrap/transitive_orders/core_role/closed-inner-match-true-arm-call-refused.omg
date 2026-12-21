@@ -1,5 +1,5 @@
 machine zero_it(v: @mutable u64) { $v = 0u64; }
-machine bad(wl: @mutable u64, flag: bool) -> u64 {
+machine bad(wl: @mutable u64, flag: bool8) -> u64 {
     transition $wl > 0u64 {
         true -> {
             match flag { true -> { zero_it(wl); }, _ -> {} };

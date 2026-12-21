@@ -43,7 +43,7 @@ public machine scalar_control_argument(
 
 public machine scalar_control_is_trap(
     control_index: u64
-) -> bool
+) -> bool8
     reaches none {
     |tables_mod|::scalar_control_is_trap(control_index)
 }
@@ -216,13 +216,13 @@ public machine build_scalar_calls_body(
 
 public machine dump_compile_controls(
     output_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let dir_ok: bool = blocks? ensure_dir_created(output_dir);
+    let dir_ok: bool8 = blocks? ensure_dir_created(output_dir);
     transition dir_ok {
         false -> false,
         true ->
@@ -237,7 +237,7 @@ public machine dump_compile_controls(
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as exp_buf } -> {
                             let e_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exp_buf.run);
                             let e_length: u64 = |bytes_mod|::min_u64(exp_buf.length, e_raw.length);
-                            let wrote_exp: bool = blocks? write_file_in_dir(output_dir, "controls.expected", @e_raw[0..e_length]);
+                            let wrote_exp: bool8 = blocks? write_file_in_dir(output_dir, "controls.expected", @e_raw[0..e_length]);
                             |bytes_mod|::buffer_close(move exp_buf);
                             match wrote_exp {
                                 false -> false,
@@ -250,7 +250,7 @@ public machine dump_compile_controls(
 
     machine dump_scalar_body(
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -267,7 +267,7 @@ public machine dump_compile_controls(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as body_buf } -> {
                         let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@body_buf.run);
                         let b_length: u64 = |bytes_mod|::min_u64(body_buf.length, b_raw.length);
-                        let wrote_body: bool = blocks? write_file_in_dir(output_dir, "scalars_body.delta", @b_raw[0..b_length]);
+                        let wrote_body: bool8 = blocks? write_file_in_dir(output_dir, "scalars_body.delta", @b_raw[0..b_length]);
                         |bytes_mod|::buffer_close(move body_buf);
                         wrote_body
                     }
@@ -279,7 +279,7 @@ public machine dump_compile_controls(
         dir: @[u8],
         name: @[u8],
         contents: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -296,7 +296,7 @@ public machine dump_compile_controls(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as path_buf } -> {
                         let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@path_buf.run);
                         let p_length: u64 = |bytes_mod|::min_u64(path_buf.length, p_raw.length);
-                        let wrote: bool = blocks? |bytes_mod|::write_file_exact(@p_raw[0..p_length], contents);
+                        let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@p_raw[0..p_length], contents);
                         |bytes_mod|::buffer_close(move path_buf);
                         wrote
                     }
@@ -307,7 +307,7 @@ public machine dump_compile_controls(
 
 machine ensure_dir_created(
     directory_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(directory_path) {
@@ -324,7 +324,7 @@ public machine run_compile_test(
     repo_root: @[u8],
     work_dir: @[u8],
     stages_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -352,7 +352,7 @@ public machine run_compile_test(
                                     false
                                 },
                                 true -> {
-                                    let ok: bool = blocks? resolve_stages_and_run(repo_root, compiled_dir, stages_dir, host_kind);
+                                    let ok: bool8 = blocks? resolve_stages_and_run(repo_root, compiled_dir, stages_dir, host_kind);
                                     |bytes_mod|::buffer_close(move cdir_buf);
                                     ok
                                 }
@@ -439,7 +439,7 @@ public machine run_compile_test(
                         let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sup_path.run);
                         let s_limit: u64 = |bytes_mod|::min_u64(sup_path.length, s_raw.length);
                         let sup_slice: @[u8] = @s_raw[0..s_limit];
-                        let exists: bool = blocks? |helpers|::file_exists(sup_slice);
+                        let exists: bool8 = blocks? |helpers|::file_exists(sup_slice);
                         transition exists {
                             false -> {
                                 |bytes_mod|::buffer_close(move sup_path);
@@ -461,7 +461,7 @@ public machine run_compile_test(
         compiled_dir: @[u8],
         stages_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -504,7 +504,7 @@ public machine run_compile_test(
                                                         false
                                                     },
                                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as eval_buf } -> {
-                                                        let ok: bool = blocks? resolve_alpha_and_support(
+                                                        let ok: bool8 = blocks? resolve_alpha_and_support(
                                                             repo_root,
                                                             compiled_dir,
                                                             stages_dir,
@@ -534,7 +534,7 @@ public machine run_compile_test(
         delta_buf: @|bytes_mod|::ByteBuffer,
         gamma_buf: @|bytes_mod|::ByteBuffer,
         eval_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -589,7 +589,7 @@ public machine run_compile_test(
                                                         false
                                                     },
                                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as closure_buf } -> {
-                                                        let ok: bool = blocks? execute_compile_suite_core(
+                                                        let ok: bool8 = blocks? execute_compile_suite_core(
                                                             repo_root,
                                                             compiled_dir,
                                                             @d_raw[0..d_limit],
@@ -623,7 +623,7 @@ public machine run_compile_test(
         support_buf: @|bytes_mod|::ByteBuffer,
         closure_buf: @|bytes_mod|::ByteBuffer,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -640,13 +640,13 @@ public machine run_compile_test(
         let closure: @[u8] = @cl_raw[0..cl_limit];
 
         mutable report: |report_mod|::CompileReportState = |report_mod|::empty_compile_report();
-        let _: bool = blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "running", "construction", 0u64, 0u64, 0u64, 0u64, @report);
-        let wrote_eval: bool = blocks? |helpers|::write_suffixed_file(compiled_dir, "evaluator", ".delta", closure);
-        let pre_ok: bool = match wrote_eval {
+        let _: bool8 = blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "running", "construction", 0u64, 0u64, 0u64, 0u64, @report);
+        let wrote_eval: bool8 = blocks? |helpers|::write_suffixed_file(compiled_dir, "evaluator", ".delta", closure);
+        let pre_ok: bool8 = match wrote_eval {
             false -> false,
             true -> blocks? verify_pre_compiler_delta_checks(repo_root, compiled_dir, delta_exe, gamma_exe, support, closure, host_kind)
         };
-        let passed: bool = match pre_ok {
+        let passed: bool8 = match pre_ok {
             false -> false,
             true ->
                 blocks? build_compiler_and_run_customers(
@@ -665,7 +665,7 @@ public machine run_compile_test(
         transition passed {
             true -> blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "passed", "complete", 2u64, CONTROLS_COUNT, 3u64, 300000u64, @report),
             false -> {
-                let _: bool = blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "failed", "failed", 0u64, 0u64, 0u64, 0u64, @report);
+                let _: bool8 = blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "failed", "failed", 0u64, 0u64, 0u64, 0u64, @report);
                 false
             }
         }
@@ -679,14 +679,14 @@ public machine run_compile_test(
         support: @[u8],
         closure: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ok_kw: bool = blocks? verify_keyword_codes(repo_root, compiled_dir, delta_exe, gamma_exe, support, closure, host_kind);
-        let ok_rec: bool = match ok_kw {
+        let ok_kw: bool8 = blocks? verify_keyword_codes(repo_root, compiled_dir, delta_exe, gamma_exe, support, closure, host_kind);
+        let ok_rec: bool8 = match ok_kw {
             false -> false,
             true -> {
                 let exp_rec: [u8; 4] = [1u8, 1u8, 1u8, 1u8];
@@ -704,7 +704,7 @@ public machine run_compile_test(
                 )
             }
         };
-        let ok_sca: bool = match ok_rec {
+        let ok_sca: bool8 = match ok_rec {
             false -> false,
             true -> {
                 let exp_sca: [u8; 4] = [1u8, 1u8, 1u8, 5u8];
@@ -722,7 +722,7 @@ public machine run_compile_test(
                 )
             }
         };
-        let ok_root: bool = match ok_sca {
+        let ok_root: bool8 = match ok_sca {
             false -> false,
             true -> {
                 let exp_root: [u8; 1] = [1u8];
@@ -785,7 +785,7 @@ public machine run_compile_test(
         fixture_subpath: @[u8],
         artifact_name: @[u8],
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -806,7 +806,7 @@ public machine run_compile_test(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as delta_buf } -> {
-                                let ok: bool = blocks? compile_probe_and_check(
+                                let ok: bool8 = blocks? compile_probe_and_check(
                                     compiled_dir,
                                     delta_exe,
                                     gamma_exe,
@@ -833,7 +833,7 @@ public machine run_compile_test(
         artifact_name: @[u8],
         expected: @[u8],
         delta_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -862,7 +862,7 @@ public machine run_compile_test(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
                         let x_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exe_buf.run);
                         let x_limit: u64 = |bytes_mod|::min_u64(exe_buf.length, x_raw.length);
-                        let ok: bool = blocks? |helpers|::observe_and_check_equal(@x_raw[0..x_limit], "", expected);
+                        let ok: bool8 = blocks? |helpers|::observe_and_check_equal(@x_raw[0..x_limit], "", expected);
                         |bytes_mod|::buffer_close(move exe_buf);
                         ok
                     }
@@ -878,7 +878,7 @@ public machine run_compile_test(
         support: @[u8],
         closure: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -899,7 +899,7 @@ public machine run_compile_test(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as delta_buf } -> {
-                                let ok: bool = blocks? compile_kw_probe_and_loop(compiled_dir, delta_exe, gamma_exe, support, host_kind, @delta_buf);
+                                let ok: bool8 = blocks? compile_kw_probe_and_loop(compiled_dir, delta_exe, gamma_exe, support, host_kind, @delta_buf);
                                 |bytes_mod|::buffer_close(move delta_buf);
                                 ok
                             }
@@ -915,7 +915,7 @@ public machine run_compile_test(
         support: @[u8],
         host_kind: u8,
         delta_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -942,7 +942,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? verify_keyword_edges(@exe_buf);
+                        let ok: bool8 = blocks? verify_keyword_edges(@exe_buf);
                         |bytes_mod|::buffer_close(move exe_buf);
                         ok
                     }
@@ -952,7 +952,7 @@ public machine run_compile_test(
 
     machine verify_keyword_edges(
         exe_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -961,15 +961,15 @@ public machine run_compile_test(
         let x_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exe_buf.run);
         let x_limit: u64 = |bytes_mod|::min_u64(exe_buf.length, x_raw.length);
         let probe_exe: @[u8] = @x_raw[0..x_limit];
-        let words_ok: bool = blocks? loop_16_keywords(probe_exe, 0u64);
+        let words_ok: bool8 = blocks? loop_16_keywords(probe_exe, 0u64);
         let retired_exp: [u8; 3] = [1u8, 36u8, 0u8];
         let empty_in_exp: [u8; 1] = [0u8];
         let eof_exp: [u8; 1] = [255u8];
-        let ok_retired: bool = match words_ok {
+        let ok_retired: bool8 = match words_ok {
             false -> false,
             true -> blocks? |helpers|::observe_and_check_equal(probe_exe, "Xstate;X", @retired_exp[..])
         };
-        let ok_xx: bool = match ok_retired {
+        let ok_xx: bool8 = match ok_retired {
             false -> false,
             true -> blocks? |helpers|::observe_and_check_equal(probe_exe, "XX", @empty_in_exp[..])
         };
@@ -982,7 +982,7 @@ public machine run_compile_test(
     machine loop_16_keywords(
         probe_exe: @[u8],
         keyword_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1002,7 +1002,7 @@ public machine run_compile_test(
         probe_exe: @[u8],
         code: u8,
         word: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1023,7 +1023,7 @@ public machine run_compile_test(
                                 let expected: [u8; 9] = [code, 36u8, 1u8, 1u8, 1u8, 1u8, 1u8, code, 0u8];
                                 let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@pay_buf.run);
                                 let p_limit: u64 = |bytes_mod|::min_u64(pay_buf.length, p_raw.length);
-                                let ok: bool = blocks? |helpers|::observe_and_check_equal(probe_exe, @p_raw[0..p_limit], @expected[..]);
+                                let ok: bool8 = blocks? |helpers|::observe_and_check_equal(probe_exe, @p_raw[0..p_limit], @expected[..]);
                                 |bytes_mod|::buffer_close(move pay_buf);
                                 ok
                             }
@@ -1151,7 +1151,7 @@ public machine run_compile_test(
         support: @[u8],
         host_kind: u8,
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1168,7 +1168,7 @@ public machine run_compile_test(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as comp_src_buf } -> {
                         let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@comp_src_buf.run);
                         let c_limit: u64 = |bytes_mod|::min_u64(comp_src_buf.length, c_raw.length);
-                        let ok: bool = blocks? compile_compiler_exe_and_continue(
+                        let ok: bool8 = blocks? compile_compiler_exe_and_continue(
                             repo_root,
                             compiled_dir,
                             delta_exe,
@@ -1200,7 +1200,7 @@ public machine run_compile_test(
         host_kind: u8,
         compiler_src: @[u8],
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1225,7 +1225,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as compiler_path_buf } -> {
-                        let ok: bool = blocks? load_boundary_and_run_core(
+                        let ok: bool8 = blocks? load_boundary_and_run_core(
                             repo_root,
                             compiled_dir,
                             delta_exe,
@@ -1259,7 +1259,7 @@ public machine run_compile_test(
         compiler_src: @[u8],
         compiler_path_buf: @|bytes_mod|::ByteBuffer,
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1268,7 +1268,7 @@ public machine run_compile_test(
         let comp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@compiler_path_buf.run);
         let comp_limit: u64 = |bytes_mod|::min_u64(compiler_path_buf.length, comp_raw.length);
         let compiler_exe: @[u8] = @comp_raw[0..comp_limit];
-        let compiler_recorded: bool = blocks? |report_mod|::populate_compiler_report(repo_root, compiler_src, compiler_exe, report);
+        let compiler_recorded: bool8 = blocks? |report_mod|::populate_compiler_report(repo_root, compiler_src, compiler_exe, report);
         transition compiler_recorded {
             false -> false,
             true ->
@@ -1281,7 +1281,7 @@ public machine run_compile_test(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as boundary_buf } -> {
-                                let ok: bool = blocks? run_empty_lexical_scalar_refusals(
+                                let ok: bool8 = blocks? run_empty_lexical_scalar_refusals(
                                     repo_root,
                                     compiled_dir,
                                     delta_exe,
@@ -1316,7 +1316,7 @@ public machine run_compile_test(
         host_kind: u8,
         boundary_buf: @|bytes_mod|::ByteBuffer,
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1326,7 +1326,7 @@ public machine run_compile_test(
         let b_limit: u64 = |bytes_mod|::min_u64(boundary_buf.length, b_raw.length);
         let console_boundary: @[u8] = @b_raw[0..b_limit];
 
-        let empty_ok: bool = blocks? verify_empty_entry(
+        let empty_ok: bool8 = blocks? verify_empty_entry(
             repo_root,
             compiled_dir,
             delta_exe,
@@ -1338,11 +1338,11 @@ public machine run_compile_test(
             host_kind,
             console_boundary
         );
-        let empty_recorded: bool = match empty_ok {
+        let empty_recorded: bool8 = match empty_ok {
             false -> false,
             true -> blocks? |report_mod|::populate_empty_entry_identity(compiled_dir, report)
         };
-        let lexical_ok: bool = match empty_recorded {
+        let lexical_ok: bool8 = match empty_recorded {
             false -> false,
             true ->
                 blocks? verify_actual_lexical(
@@ -1359,7 +1359,7 @@ public machine run_compile_test(
                     report
                 )
         };
-        let scalar_ok: bool = match lexical_ok {
+        let scalar_ok: bool8 = match lexical_ok {
             false -> false,
             true ->
                 blocks? verify_scalar_controls_and_refusals(
@@ -1376,10 +1376,10 @@ public machine run_compile_test(
                     report
                 )
         };
-        let enum_ok: bool = match scalar_ok {
+        let enum_ok: bool8 = match scalar_ok {
             false -> false,
             true -> {
-                let _: bool = blocks? |report_mod|::write_compile_checkpoint(
+                let _: bool8 = blocks? |report_mod|::write_compile_checkpoint(
                     compiled_dir,
                     "running",
                     "complete-lexical-module",
@@ -1392,11 +1392,11 @@ public machine run_compile_test(
                 blocks? |enum_mod|::run_enum_suite(repo_root, compiled_dir, compiler_exe, delta_exe, gamma_exe)
             }
         };
-        let stored_ok: bool = match enum_ok {
+        let stored_ok: bool8 = match enum_ok {
             false -> false,
             true -> {
                 report.has_enum = true;
-                let _: bool = blocks? |report_mod|::write_compile_checkpoint(
+                let _: bool8 = blocks? |report_mod|::write_compile_checkpoint(
                     compiled_dir,
                     "running",
                     "actual-request-and-storage",
@@ -1425,7 +1425,7 @@ public machine run_compile_test(
             false -> false,
             true -> {
                 report.has_stored = true;
-                let _: bool = blocks? |report_mod|::write_compile_checkpoint(
+                let _: bool8 = blocks? |report_mod|::write_compile_checkpoint(
                     compiled_dir,
                     "running",
                     "lexer-observations",
@@ -1435,7 +1435,7 @@ public machine run_compile_test(
                     300000u64,
                     report
                 );
-                let scan_ok: bool = blocks? |scan_runner|::run_lexer_scan_suite(
+                let scan_ok: bool8 = blocks? |scan_runner|::run_lexer_scan_suite(
                     repo_root,
                     compiled_dir,
                     compiler_exe,
@@ -1487,7 +1487,7 @@ public machine run_compile_test(
         compiler_exe: @[u8],
         host_kind: u8,
         console_boundary: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1502,7 +1502,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                        let ok: bool = blocks? compile_and_check_empty_entry(
+                        let ok: bool8 = blocks? compile_and_check_empty_entry(
                             repo_root,
                             compiled_dir,
                             delta_exe,
@@ -1532,7 +1532,7 @@ public machine run_compile_test(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1550,7 +1550,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as gen_buf } -> {
-                        let ok: bool = blocks? link_empty_entry_and_verify(
+                        let ok: bool8 = blocks? link_empty_entry_and_verify(
                             repo_root,
                             compiled_dir,
                             delta_exe,
@@ -1580,7 +1580,7 @@ public machine run_compile_test(
         host_kind: u8,
         empty_src: @[u8],
         gen_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1597,7 +1597,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as prog_buf } -> {
-                        let ok: bool = blocks? compile_empty_target(
+                        let ok: bool8 = blocks? compile_empty_target(
                             compiled_dir,
                             delta_exe,
                             gamma_exe,
@@ -1625,7 +1625,7 @@ public machine run_compile_test(
         host_kind: u8,
         empty_src: @[u8],
         prog_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1655,7 +1655,7 @@ public machine run_compile_test(
                         let zero_five: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
                         let x_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exe_buf.run);
                         let x_limit: u64 = |bytes_mod|::min_u64(exe_buf.length, x_raw.length);
-                        let ok: bool = blocks? |helpers|::check_compiled_and_reference(
+                        let ok: bool8 = blocks? |helpers|::check_compiled_and_reference(
                             compiled_dir,
                             @x_raw[0..x_limit],
                             evaluator_exe,
@@ -1684,13 +1684,13 @@ public machine run_compile_test(
         host_kind: u8,
         console_boundary: @[u8],
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let _: bool = blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "running", "actual-lexical-customer", 0u64, 0u64, 0u64, 0u64, report);
+        let _: bool8 = blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "running", "actual-lexical-customer", 0u64, 0u64, 0u64, 0u64, report);
         match |bytes_mod|::buffer_open(16384u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as bc_init } ->
@@ -1700,7 +1700,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as bc_buf } -> {
-                        let ok: bool = blocks? build_lexical_and_check(
+                        let ok: bool8 = blocks? build_lexical_and_check(
                             repo_root,
                             compiled_dir,
                             delta_exe,
@@ -1734,7 +1734,7 @@ public machine run_compile_test(
         console_boundary: @[u8],
         bc_buf: @|bytes_mod|::ByteBuffer,
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1765,7 +1765,7 @@ public machine run_compile_test(
                                                 false
                                             },
                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as lex_src_buf } -> {
-                                                let ok: bool = blocks? compile_and_exercise_lexical(
+                                                let ok: bool8 = blocks? compile_and_exercise_lexical(
                                                     repo_root,
                                                     compiled_dir,
                                                     delta_exe,
@@ -1806,7 +1806,7 @@ public machine run_compile_test(
         console_boundary: @[u8],
         prefix: @[u8],
         lex_src_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1823,7 +1823,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as gen_buf } -> {
-                        let ok: bool = blocks? link_and_run_lexical(
+                        let ok: bool8 = blocks? link_and_run_lexical(
                             repo_root,
                             compiled_dir,
                             delta_exe,
@@ -1855,7 +1855,7 @@ public machine run_compile_test(
         console_boundary: @[u8],
         prefix: @[u8],
         gen_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1896,7 +1896,7 @@ public machine run_compile_test(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as target_buf } -> {
-                                        let ok: bool = blocks? run_lexical_vectors(
+                                        let ok: bool8 = blocks? run_lexical_vectors(
                                             repo_root,
                                             compiled_dir,
                                             delta_exe,
@@ -1931,7 +1931,7 @@ public machine run_compile_test(
         console_boundary: @[u8],
         prefix: @[u8],
         target_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1958,7 +1958,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? build_and_check_lexical_256(repo_root, compiled_dir, evaluator_exe, closure, console_boundary, prefix, @exe_buf);
+                        let ok: bool8 = blocks? build_and_check_lexical_256(repo_root, compiled_dir, evaluator_exe, closure, console_boundary, prefix, @exe_buf);
                         |bytes_mod|::buffer_close(move exe_buf);
                         ok
                     }
@@ -1974,7 +1974,7 @@ public machine run_compile_test(
         console_boundary: @[u8],
         prefix: @[u8],
         exe_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2019,7 +2019,7 @@ public machine run_compile_test(
         byte_index: u64,
         payload_buf: |bytes_mod|::ByteBuffer,
         expected_buf: |bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2027,7 +2027,7 @@ public machine run_compile_test(
         crashes? Abort {
         transition byte_index >= 256u64 {
             true -> {
-                let ok: bool = blocks? check_lexical_outputs_against_reference(
+                let ok: bool8 = blocks? check_lexical_outputs_against_reference(
                     repo_root,
                     compiled_dir,
                     evaluator_exe,
@@ -2048,8 +2048,8 @@ public machine run_compile_test(
                     true -> 1u8,
                     false -> 0u8
                 };
-                let is_alpha: bool = value == 95u64 || (value >= 65u64 && value <= 90u64) || (value >= 97u64 && value <= 122u64);
-                let is_digit: bool = value >= 48u64 && value <= 57u64;
+                let is_alpha: bool8 = value == 95u64 || (value >= 65u64 && value <= 90u64) || (value >= 97u64 && value <= 122u64);
+                let is_digit: bool8 = value >= 48u64 && value <= 57u64;
                 let id_start_byte: u8 = match is_alpha {
                     true -> 1u8,
                     false -> 0u8
@@ -2113,7 +2113,7 @@ public machine run_compile_test(
         lexical_exe: @[u8],
         payload_buf: @|bytes_mod|::ByteBuffer,
         expected_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2125,8 +2125,8 @@ public machine run_compile_test(
         let ex_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@expected_buf.run);
         let ex_limit: u64 = |bytes_mod|::min_u64(expected_buf.length, ex_raw.length);
         let expected: @[u8] = @ex_raw[0..ex_limit];
-        let comp_ok: bool = blocks? |helpers|::observe_and_check_equal(lexical_exe, payload, expected);
-        let wrote_ok: bool = match comp_ok {
+        let comp_ok: bool8 = blocks? |helpers|::observe_and_check_equal(lexical_exe, payload, expected);
+        let wrote_ok: bool8 = match comp_ok {
             false -> false,
             true -> blocks? |helpers|::write_suffixed_file(compiled_dir, "lexical", ".output", expected)
         };
@@ -2157,7 +2157,7 @@ public machine run_compile_test(
         lexical_exe: @[u8],
         payload: @[u8],
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2190,7 +2190,7 @@ public machine run_compile_test(
                                                 false
                                             },
                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as ref_src_buf } -> {
-                                                let ok: bool = blocks? verify_lexical_ref_obs(
+                                                let ok: bool8 = blocks? verify_lexical_ref_obs(
                                                     compiled_dir,
                                                     evaluator_exe,
                                                     closure,
@@ -2217,7 +2217,7 @@ public machine run_compile_test(
         payload: @[u8],
         expected: @[u8],
         ref_src_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2247,7 +2247,7 @@ public machine run_compile_test(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as full_exp_buf } -> {
                                         let fe_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@full_exp_buf.run);
                                         let fe_limit: u64 = |bytes_mod|::min_u64(full_exp_buf.length, fe_raw.length);
-                                        let main_ref_ok: bool = blocks? |helpers|::check_reference_equal(
+                                        let main_ref_ok: bool8 = blocks? |helpers|::check_reference_equal(
                                             compiled_dir,
                                             evaluator_exe,
                                             closure,
@@ -2257,7 +2257,7 @@ public machine run_compile_test(
                                             @fe_raw[0..fe_limit]
                                         );
                                         |bytes_mod|::buffer_close(move full_exp_buf);
-                                        let empty_edge_ok: bool = match main_ref_ok {
+                                        let empty_edge_ok: bool8 = match main_ref_ok {
                                             false -> false,
                                             true ->
                                                 match blocks? |helpers|::observe_and_check_equal(lexical_exe, "", "") {
@@ -2323,13 +2323,13 @@ public machine run_compile_test(
         host_kind: u8,
         console_boundary: @[u8],
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let _: bool = blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "running", "scalar-controls", 2u64, 0u64, 0u64, 0u64, report);
+        let _: bool8 = blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "running", "scalar-controls", 2u64, 0u64, 0u64, 0u64, report);
         match |bytes_mod|::buffer_open(8192u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as sca_init } ->
@@ -2339,7 +2339,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as sca_buf } -> {
-                        let ok: bool = blocks? compile_and_check_scalars(
+                        let ok: bool8 = blocks? compile_and_check_scalars(
                             repo_root,
                             compiled_dir,
                             delta_exe,
@@ -2373,7 +2373,7 @@ public machine run_compile_test(
         console_boundary: @[u8],
         sca_buf: @|bytes_mod|::ByteBuffer,
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2397,7 +2397,7 @@ public machine run_compile_test(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as mod_src_buf } -> {
-                                let ok: bool = blocks? compile_scalar_module_and_driver(
+                                let ok: bool8 = blocks? compile_scalar_module_and_driver(
                                     repo_root,
                                     compiled_dir,
                                     delta_exe,
@@ -2434,7 +2434,7 @@ public machine run_compile_test(
         scalar_source: @[u8],
         mod_src_buf: @|bytes_mod|::ByteBuffer,
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2451,7 +2451,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as gen_buf } -> {
-                        let ok: bool = blocks? build_scalar_target_and_test(
+                        let ok: bool8 = blocks? build_scalar_target_and_test(
                             repo_root,
                             compiled_dir,
                             delta_exe,
@@ -2487,7 +2487,7 @@ public machine run_compile_test(
         scalar_source: @[u8],
         gen_buf: @|bytes_mod|::ByteBuffer,
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2539,7 +2539,7 @@ public machine run_compile_test(
                                                                 false
                                                             },
                                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as driver_buf } -> {
-                                                                let ok: bool = blocks? link_and_run_scalar_target(
+                                                                let ok: bool8 = blocks? link_and_run_scalar_target(
                                                                     repo_root,
                                                                     compiled_dir,
                                                                     delta_exe,
@@ -2583,7 +2583,7 @@ public machine run_compile_test(
         generated: @[u8],
         driver_buf: @|bytes_mod|::ByteBuffer,
         report: @mutable |report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2626,9 +2626,9 @@ public machine run_compile_test(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                                        let compiled_ok: bool = blocks? verify_scalar_compiled_bytes(@exe_buf);
+                                        let compiled_ok: bool8 = blocks? verify_scalar_compiled_bytes(@exe_buf);
                                         |bytes_mod|::buffer_close(move exe_buf);
-                                        let ref_ok: bool = match compiled_ok {
+                                        let ref_ok: bool8 = match compiled_ok {
                                             false -> false,
                                             true ->
                                                 blocks? loop_26_scalar_references(compiled_dir, evaluator_exe, closure, console_boundary, scalar_source, 0u64)
@@ -2660,7 +2660,7 @@ public machine run_compile_test(
 
     machine verify_scalar_compiled_bytes(
         exe_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2679,7 +2679,7 @@ public machine run_compile_test(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as exp_buf } -> {
                         let ex_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exp_buf.run);
                         let ex_limit: u64 = |bytes_mod|::min_u64(exp_buf.length, ex_raw.length);
-                        let ok: bool = blocks? |helpers|::observe_and_check_equal(@e_raw[0..e_limit], "", @ex_raw[0..ex_limit]);
+                        let ok: bool8 = blocks? |helpers|::observe_and_check_equal(@e_raw[0..e_limit], "", @ex_raw[0..ex_limit]);
                         |bytes_mod|::buffer_close(move exp_buf);
                         ok
                     }
@@ -2694,7 +2694,7 @@ public machine run_compile_test(
         console_boundary: @[u8],
         scalar_source: @[u8],
         control_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2717,7 +2717,7 @@ public machine run_compile_test(
         console_boundary: @[u8],
         scalar_source: @[u8],
         control_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2732,7 +2732,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as ref_src_buf } -> {
-                        let ok: bool = blocks? run_scalar_ref_with_name(compiled_dir, evaluator_exe, closure, control_index, @ref_src_buf);
+                        let ok: bool8 = blocks? run_scalar_ref_with_name(compiled_dir, evaluator_exe, closure, control_index, @ref_src_buf);
                         |bytes_mod|::buffer_close(move ref_src_buf);
                         ok
                     }
@@ -2790,7 +2790,7 @@ public machine run_compile_test(
         closure: @[u8],
         control_index: u64,
         ref_src_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2817,7 +2817,7 @@ public machine run_compile_test(
                                 let rn_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@rn_buf.run);
                                 let rn_limit: u64 = |bytes_mod|::min_u64(rn_buf.length, rn_raw.length);
                                 let ref_name: @[u8] = @rn_raw[0..rn_limit];
-                                let ok: bool = match scalar_control_is_trap(control_index) {
+                                let ok: bool8 = match scalar_control_is_trap(control_index) {
                                     true -> {
                                         let exp_trap: [u8; 2] = [1u8, scalar_control_trap_code(control_index)];
                                         blocks? |helpers|::check_reference_equal(compiled_dir, evaluator_exe, closure, ref_source, "", ref_name, @exp_trap[..])
@@ -2855,14 +2855,14 @@ public machine run_compile_test(
         console_boundary: @[u8],
         scalar_source: @[u8],
         report: @|report_mod|::CompileReportState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let _: bool = blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "running", "refusals", 2u64, CONTROLS_COUNT, 0u64, 0u64, report);
-        let invalid_ok: bool = blocks? check_missing_identifier_refusal(compiled_dir, evaluator_exe, closure, compiler_exe, console_boundary, scalar_source);
+        let _: bool8 = blocks? |report_mod|::write_compile_checkpoint(compiled_dir, "running", "refusals", 2u64, CONTROLS_COUNT, 0u64, 0u64, report);
+        let invalid_ok: bool8 = blocks? check_missing_identifier_refusal(compiled_dir, evaluator_exe, closure, compiler_exe, console_boundary, scalar_source);
         transition invalid_ok {
             false -> false,
             true -> blocks? check_unsupported_nominal_refusal(repo_root, compiled_dir, evaluator_exe, closure, compiler_exe, console_boundary)
@@ -2876,7 +2876,7 @@ public machine run_compile_test(
         compiler_exe: @[u8],
         console_boundary: @[u8],
         scalar_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2900,7 +2900,7 @@ public machine run_compile_test(
                                 let i_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@inv_buf.run);
                                 let i_limit: u64 = |bytes_mod|::min_u64(inv_buf.length, i_raw.length);
                                 let inv_slice: @[u8] = @i_raw[0..i_limit];
-                                let wrote_inv: bool = blocks? |helpers|::write_suffixed_file(compiled_dir, "invalid", ".epsilon", inv_slice);
+                                let wrote_inv: bool8 = blocks? |helpers|::write_suffixed_file(compiled_dir, "invalid", ".epsilon", inv_slice);
                                 transition wrote_inv {
                                     false -> {
                                         |bytes_mod|::buffer_close(move inv_buf);
@@ -2913,7 +2913,7 @@ public machine run_compile_test(
                                                 false
                                             },
                                             |bytes_mod|::FindOutcome::Found { offset as expected_offset } -> {
-                                                let ok: bool = blocks? |helpers|::check_rejection_pair(
+                                                let ok: bool8 = blocks? |helpers|::check_rejection_pair(
                                                     compiled_dir,
                                                     compiler_exe,
                                                     evaluator_exe,
@@ -2941,7 +2941,7 @@ public machine run_compile_test(
         closure: @[u8],
         compiler_exe: @[u8],
         console_boundary: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2956,7 +2956,7 @@ public machine run_compile_test(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as bc_buf } -> {
-                        let ok: bool = blocks? build_and_check_nominal_refusal(compiled_dir, evaluator_exe, closure, compiler_exe, console_boundary, @bc_buf);
+                        let ok: bool8 = blocks? build_and_check_nominal_refusal(compiled_dir, evaluator_exe, closure, compiler_exe, console_boundary, @bc_buf);
                         |bytes_mod|::buffer_close(move bc_buf);
                         ok
                     }
@@ -2971,7 +2971,7 @@ public machine run_compile_test(
         compiler_exe: @[u8],
         console_boundary: @[u8],
         bc_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -3010,7 +3010,7 @@ public machine run_compile_test(
                                                         false
                                                     },
                                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
-                                                        let ok: bool = blocks? check_nominal_refusal_outputs(
+                                                        let ok: bool8 = blocks? check_nominal_refusal_outputs(
                                                             compiled_dir,
                                                             evaluator_exe,
                                                             closure,
@@ -3034,7 +3034,7 @@ public machine run_compile_test(
         closure: @[u8],
         compiler_exe: @[u8],
         req_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -3043,7 +3043,7 @@ public machine run_compile_test(
         let q_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@req_buf.run);
         let q_limit: u64 = |bytes_mod|::min_u64(req_buf.length, q_raw.length);
         let request_slice: @[u8] = @q_raw[0..q_limit];
-        let wrote_req: bool = blocks? |helpers|::write_suffixed_file(compiled_dir, "unsupported-nominal", ".epsilon", request_slice);
+        let wrote_req: bool8 = blocks? |helpers|::write_suffixed_file(compiled_dir, "unsupported-nominal", ".epsilon", request_slice);
         transition wrote_req {
             false -> false,
             true ->
@@ -3059,8 +3059,8 @@ public machine run_compile_test(
                                 let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@obs_buf.run);
                                 let o_limit: u64 = |bytes_mod|::min_u64(obs_buf.length, o_raw.length);
                                 let obs_slice: @[u8] = @o_raw[0..o_limit];
-                                let wrote_obs: bool = blocks? |helpers|::write_suffixed_file(compiled_dir, "unsupported-nominal", ".observation", obs_slice);
-                                let comp_ok: bool = wrote_obs && |bytes_mod|::bytes_starts_with(obs_slice, "unsupported ") && |bytes_mod|::bytes_count(
+                                let wrote_obs: bool8 = blocks? |helpers|::write_suffixed_file(compiled_dir, "unsupported-nominal", ".observation", obs_slice);
+                                let comp_ok: bool8 = wrote_obs && |bytes_mod|::bytes_starts_with(obs_slice, "unsupported ") && |bytes_mod|::bytes_count(
                                     obs_slice,
                                     "(def"
                                 ) == 0u64;

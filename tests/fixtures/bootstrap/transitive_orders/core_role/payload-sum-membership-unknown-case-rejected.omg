@@ -1,6 +1,6 @@
 data A [copy] { case X(v: u32); case Y; }
 machine main() -> u8 reaches none {
     let a: A = A::X { v: 1u32 };
-    let _ok: bool = a in A::Z;
+    let _ok: bool8 = a in A::Z;
     42u8
 }

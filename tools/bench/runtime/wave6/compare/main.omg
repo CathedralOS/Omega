@@ -41,26 +41,26 @@ data ReportBuf
 }
 
 data CaptureOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     exit_code: u32;
     stdout_len: u64;
     stderr_len: u64;
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
 data Measurement [copy] {
-    ok: bool;
+    ok: bool8;
     work_units: u64;
     checksum: u64;
     elapsed_ns: u64;
 }
 
 data CaseResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte_count: u64;
     sha256_bytes: [u8; 32];
     tokens: u64;
@@ -297,7 +297,7 @@ machine poll_child(
     let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
     let out_progress: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
     let err_progress: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
-    let both_ok: bool = out_progress.ok && err_progress.ok;
+    let both_ok: bool8 = out_progress.ok && err_progress.ok;
     transition state {
         |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
         |cp|::WaitPollOutcome::Exited { status } ->
@@ -384,7 +384,7 @@ machine match_prefix(
     haystack: @[u8],
     offset: u64,
     needle: @[u8]
-) -> bool
+) -> bool8
     requires offset <= haystack.length {
     transition needle.length <= haystack.length - offset {
         false -> false,
@@ -396,7 +396,7 @@ machine match_prefix(
         offset: u64,
         needle: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= haystack.length && needle.length <= haystack.length - offset && index <= needle.length
         terminates by needle.length - index {
         transition index < needle.length {
@@ -441,7 +441,7 @@ machine find_needle(
 }
 
 data ParsedUint [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
     end_pos: u64;
 }
@@ -458,7 +458,7 @@ machine parse_decimal_at(
         text: @[u8],
         pos: u64,
         accum: u64,
-        saw_digit: bool
+        saw_digit: bool8
     ) -> ParsedUint
         requires pos <= text.length
         ensures result.end_pos <= text.length
@@ -677,7 +677,7 @@ machine run_case(
         reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
         transition round_index < TOTAL_ROUNDS && result.ok {
             true -> {
-                let omega_first: bool = (round_index % 2) == 0;
+                let omega_first: bool8 = (round_index % 2) == 0;
                 match omega_first {
                     true -> {
                         blocks? measure_one(state, result, payload_path, omega_bin, true, round_index);
@@ -699,7 +699,7 @@ machine run_case(
         result: @mutable CaseResult,
         payload_path: @[u8],
         binary_path: @[u8],
-        is_omega: bool,
+        is_omega: bool8,
         round_index: u64
     )
         requires round_index < TOTAL_ROUNDS
@@ -790,7 +790,7 @@ machine append_case_json(
     report: @mutable ReportBuf,
     label: @[u8],
     result: @CaseResult,
-    trailing_comma: bool
+    trailing_comma: bool8
 ) {
     report_push_slice(report, "    {\n      \"label\": \"");
     report_push_slice(report, label);

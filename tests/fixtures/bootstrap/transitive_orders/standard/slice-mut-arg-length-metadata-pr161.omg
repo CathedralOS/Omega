@@ -15,7 +15,7 @@ machine fill_slots(
     }
 }
 
-machine run_fill(slots: @mutable [u64]) -> bool
+machine run_fill(slots: @mutable [u64]) -> bool8
     requires slots.length >= 2u64
 {
     fill_slots(slots, slots.length);

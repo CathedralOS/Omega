@@ -13,7 +13,7 @@ data CountRes [copy] {
     index: u64;
 }
 data FlagRes [copy] {
-    flag: bool;
+    flag: bool8;
     index: u64;
 }
 
@@ -21,7 +21,7 @@ machine scan_rejoin(
     rows: @[u64],
     target: u64,
     idx: u64,
-    found: bool,
+    found: bool8,
     found_idx: u64
 ) -> RejoinRes
     reaches none

@@ -1,4 +1,4 @@
-machine evaluate(flag: bool) -> u8 {
+machine evaluate(flag: bool8) -> u8 {
     transition flag {
         true -> {
             let value: u8 = match true && 1u8 {

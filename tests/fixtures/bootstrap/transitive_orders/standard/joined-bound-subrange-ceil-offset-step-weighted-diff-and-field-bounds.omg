@@ -15,7 +15,7 @@ machine need_lt(a: u64, b: u64) -> u64
     a
 }
 
-machine check_joined_expr(flag: bool, r: u64) -> u64
+machine check_joined_expr(flag: bool8, r: u64) -> u64
     requires r <= 100u64
 {
     let x: u64 = match flag {

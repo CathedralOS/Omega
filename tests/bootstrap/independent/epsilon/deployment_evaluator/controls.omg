@@ -51,7 +51,7 @@ machine append_control_entry(
     case_label: @[u8],
     envelope: @[u8],
     expected_stdout: @[u8],
-    trailing_comma: bool,
+    trailing_comma: bool8,
     json_out: |bytes_mod|::ByteBuffer
 ) -> |bytes_mod|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
@@ -86,7 +86,7 @@ machine verify_both_evaluators_and_record(
     input_limit: u64,
     stock_exe: @[u8],
     wide_exe: @[u8],
-    trailing_comma: bool,
+    trailing_comma: bool8,
     json_out: |bytes_mod|::ByteBuffer
 ) -> |bytes_mod|::BufferGrowOutcome
     blocks?
@@ -101,7 +101,7 @@ machine verify_both_evaluators_and_record(
             let stock_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(stock_exe, @no_args[..], envelope, 0u64);
             let stock_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@stock_res.stdout.run);
             let stock_len: u64 = |bytes_mod|::min_u64(stock_res.stdout.length, stock_raw.length);
-            let stock_matches: bool = match envelope.length > STOCK_INPUT_LIMIT {
+            let stock_matches: bool8 = match envelope.length > STOCK_INPUT_LIMIT {
                 true -> stock_res.ok && stock_res.exit_code == 253u32 && stock_res.stderr.length == 0u64 && stock_len == 0u64,
                 false ->
                     stock_res.ok && stock_res.exit_code == 0u32 && stock_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
@@ -116,7 +116,7 @@ machine verify_both_evaluators_and_record(
                     let wide_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(wide_exe, @no_args[..], envelope, 0u64);
                     let wide_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@wide_res.stdout.run);
                     let wide_len: u64 = |bytes_mod|::min_u64(wide_res.stdout.length, wide_raw.length);
-                    let wide_matches: bool = wide_res.ok && wide_res.exit_code == 0u32 && wide_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
+                    let wide_matches: bool8 = wide_res.ok && wide_res.exit_code == 0u32 && wide_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
                         @wide_raw[0..wide_len],
                         expected_stdout
                     );
@@ -134,7 +134,7 @@ machine verify_both_evaluators_and_record(
 machine verify_product_header_and_arena(
     product: @[u8],
     arena_size_out: @mutable u64
-) -> bool
+) -> bool8
     reaches none {
     transition product.length >= 40u64 {
         false -> false,
@@ -192,7 +192,7 @@ machine run_source_payload_case(
     input_limit: u64,
     stock_exe: @[u8],
     wide_exe: @[u8],
-    trailing_comma: bool,
+    trailing_comma: bool8,
     json_out: |bytes_mod|::ByteBuffer
 ) -> |bytes_mod|::BufferGrowOutcome
     blocks?
@@ -263,7 +263,7 @@ machine run_source_payload_case(
         input_limit: u64,
         stock_exe: @[u8],
         wide_exe: @[u8],
-        trailing_comma: bool,
+        trailing_comma: bool8,
         json_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         blocks?
@@ -339,7 +339,7 @@ machine run_source_payload_case(
         input_limit: u64,
         stock_exe: @[u8],
         wide_exe: @[u8],
-        trailing_comma: bool,
+        trailing_comma: bool8,
         json_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         blocks?
@@ -438,7 +438,7 @@ machine run_source_payload_case(
 
     machine append_optional_tail(
         buffer: |bytes_mod|::ByteBuffer,
-        should_append: bool,
+        should_append: bool8,
         tail_slice: @[u8]
     ) -> |bytes_mod|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
@@ -476,7 +476,7 @@ machine run_directory_deployment_cases(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as ev_buf } -> {
                     let ev_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ev_buf.run);
                     let ev_len: u64 = |bytes_mod|::min_u64(ev_buf.length, ev_raw.length);
-                    let eq_closure: bool = |bytes_mod|::bytes_equal(@ev_raw[0..ev_len], closure);
+                    let eq_closure: bool8 = |bytes_mod|::bytes_equal(@ev_raw[0..ev_len], closure);
                     |bytes_mod|::buffer_close(move ev_buf);
                     match eq_closure {
                         false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
@@ -608,7 +608,7 @@ machine run_directory_deployment_cases(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as expected_req } -> {
                                 let er_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@expected_req.run);
                                 let er_len: u64 = |bytes_mod|::min_u64(expected_req.length, er_raw.length);
-                                let req_ok: bool = |bytes_mod|::bytes_equal(whole_req, @er_raw[0..er_len]);
+                                let req_ok: bool8 = |bytes_mod|::bytes_equal(whole_req, @er_raw[0..er_len]);
                                 |bytes_mod|::buffer_close(move expected_req);
                                 match req_ok {
                                     false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
@@ -879,7 +879,7 @@ machine run_literal_index_cases(
         input_limit: u64,
         stock_exe: @[u8],
         wide_exe: @[u8],
-        trailing_comma: bool,
+        trailing_comma: bool8,
         json_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         blocks?

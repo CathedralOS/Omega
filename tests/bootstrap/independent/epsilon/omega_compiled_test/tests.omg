@@ -11,7 +11,7 @@ public trait OmegaCompiledUnitTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -81,5 +81,5 @@ public machine test_check_refusal_frames()
 
     let bad_hdr: [u8; 5] = [0u8, 3u8, 0u8, 0u8, 0u8];
     require_true(!|compiled_mod|::check_refusal_bytes(@bad_hdr[..], false));
-    let _: bool = |byte_obs|::no_nul("omega");
+    let _: bool8 = |byte_obs|::no_nul("omega");
 }

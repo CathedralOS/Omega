@@ -1,4 +1,4 @@
-machine raised(flag: bool) -> u64 { 18446744073709551615 + (flag as u64) }
+machine raised(flag: bool8) -> u64 { 18446744073709551615 + (flag as u64) }
 
 machine main() -> u8 {
     transition raised(true) == 18446744073709551615 { true -> 42, _ -> 0 }

@@ -2,16 +2,16 @@
 const MAX_T: u64 = 16u64;
 data Fam [copy] { member_count: u64; }
 data RowsMeta [copy] { family: Fam; overflow_count: u64; }
-data SetRes [copy] { ok: bool; meta: RowsMeta; }
+data SetRes [copy] { ok: bool8; meta: RowsMeta; }
 data Form [copy] { term_count: u64; }
 data NormRes [copy] { form: Form; }
-data OptI64 [copy] { present: bool; value: i64; }
+data OptI64 [copy] { present: bool8; value: i64; }
 machine init_rows(fam: Fam) -> RowsMeta
     ensures result.family.member_count == fam.member_count
 {
     RowsMeta { family: fam, overflow_count: 0u64 }
 }
-machine set_rows(meta: RowsMeta, flag: bool) -> SetRes
+machine set_rows(meta: RowsMeta, flag: bool8) -> SetRes
     ensures result.meta.family.member_count == meta.family.member_count
 {
     match flag {

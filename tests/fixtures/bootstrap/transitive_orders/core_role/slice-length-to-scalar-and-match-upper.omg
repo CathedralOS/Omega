@@ -1,13 +1,13 @@
-machine match_at(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> bool terminates? {
+machine match_at(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> bool8 terminates? {
     transition lim <= buf.length && pos <= lim && lit.length <= lim - pos && lit.length <= buf.length - pos {
         true -> walk(buf, pos, lit, 0),
         _ -> false
     }
-    machine walk(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    machine walk(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool8
     requires pos <= buf.length, lit.length <= buf.length - pos terminates? {
         transition i < lit.length { true -> step(buf, pos, lit, i), _ -> true }
     }
-    machine step(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    machine step(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool8
     requires pos <= buf.length, lit.length <= buf.length - pos, i < lit.length terminates? {
         transition buf[pos + i] == lit[i] { true -> walk(buf, pos, lit, i + 1), _ -> false }
     }

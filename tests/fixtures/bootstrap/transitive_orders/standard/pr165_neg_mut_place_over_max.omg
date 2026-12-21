@@ -1,5 +1,5 @@
 const MAX_BUF: u64 = 4u64;
-public data CodeBuf { ok: bool; len: u64; bytes: [u8; 4]; }
+public data CodeBuf { ok: bool8; len: u64; bytes: [u8; 4]; }
 
 public machine bad_push_byte(buf: @mutable CodeBuf, v: u8) -> u8
     requires buf.len <= MAX_BUF

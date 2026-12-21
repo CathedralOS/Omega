@@ -1,11 +1,11 @@
 
 data State [copy] {
-    flag: bool;
+    flag: bool8;
     count: u64;
 }
 
 data Found [copy] {
-    found: bool;
+    found: bool8;
     idx: u64;
 }
 
@@ -82,7 +82,7 @@ machine find_val(s: @[u64], key: u64, idx: u64) -> Found
         true -> match s[idx] == key {
             false -> Found { found: false, idx: 0u64 },
             true -> {
-                let dup: bool = match idx + 1u64 < s.length {
+                let dup: bool8 = match idx + 1u64 < s.length {
                     true -> s[idx + 1u64] == key,
                     false -> false
                 };

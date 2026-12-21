@@ -1,4 +1,4 @@
-data Cursor { ok: bool; cursor: u64; section_end: u64; value: u8; }
+data Cursor { ok: bool8; cursor: u64; section_end: u64; value: u8; }
 machine step_byte(buf: @[u8], st: Cursor) -> Cursor
     requires st.section_end <= buf.length && st.cursor <= st.section_end
     ensures result.section_end == st.section_end && result.cursor <= result.section_end

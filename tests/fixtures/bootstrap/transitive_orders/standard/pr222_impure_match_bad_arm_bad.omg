@@ -3,11 +3,11 @@ data State [copy] {
 }
 
 data Out [copy] {
-    ok: bool;
+    ok: bool8;
     state: State;
 }
 
-machine touch_aux(aux: @mutable [u64]) -> bool {
+machine touch_aux(aux: @mutable [u64]) -> bool8 {
     match aux.length > 0u64 {
         true -> {
             aux[0u64] = 1u64;

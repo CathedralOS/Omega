@@ -37,9 +37,9 @@ public data PreparedEntriesDynamicOutcome {
 public data EvaluatorDynamicResult {
     case Failed;
     case Completed(
-        ok: bool,
-        timed_out: bool,
-        exited: bool,
+        ok: bool8,
+        timed_out: bool8,
+        exited: bool8,
         exit_code: u32,
         stdout_buffer: |stack_mod|::DynamicBuffer,
         stderr_buffer: |stack_mod|::DynamicBuffer,
@@ -48,9 +48,9 @@ public data EvaluatorDynamicResult {
 }
 
 public data EvaluatorOutcome [copy] {
-    ok: bool;
-    timed_out: bool;
-    exited: bool;
+    ok: bool8;
+    timed_out: bool8;
+    exited: bool8;
     exit_code: u32;
     stdout_len: u64;
     stderr_len: u64;
@@ -58,14 +58,14 @@ public data EvaluatorOutcome [copy] {
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
 data WriteProgress [copy] {
-    ok: bool;
-    timed_out: bool;
-    broken_pipe: bool;
+    ok: bool8;
+    timed_out: bool8;
+    broken_pipe: bool8;
     stdout_len: u64;
     stderr_len: u64;
 }
@@ -73,7 +73,7 @@ data WriteProgress [copy] {
 public machine slices_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> compare_bytes(left, right, 0)
@@ -83,7 +83,7 @@ public machine slices_equal(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index < left.length {
@@ -101,7 +101,7 @@ public machine slices_equal(
 public machine slice_ends_with(
     text: @[u8],
     suffix: @[u8]
-) -> bool
+) -> bool8
     ensures !result || text.length >= suffix.length {
     transition text.length >= suffix.length {
         false -> false,
@@ -112,7 +112,7 @@ public machine slice_ends_with(
 public machine slice_starts_with(
     text: @[u8],
     prefix: @[u8]
-) -> bool {
+) -> bool8 {
     transition text.length >= prefix.length {
         false -> false,
         true -> slices_equal(text[0..prefix.length], prefix)
@@ -134,7 +134,7 @@ public machine count_splitlines(
         data: @[u8],
         index: u64,
         lines: u64,
-        in_line: bool
+        in_line: bool8
     ) -> u64
         requires index <= data.length && lines <= index
         terminates by data.length - index {
@@ -181,7 +181,7 @@ public machine count_splitlines(
 public machine sha256_hex(
     data: @[u8],
     out_hex: @mutable [u8; 64]
-) -> bool {
+) -> bool8 {
     transition data.length <= 2305843009213693951u64 {
         false -> false,
         true -> {
@@ -239,7 +239,7 @@ public machine sha256_hex(
 public machine parse_u64_decimal(
     text: @[u8],
     out_value: @mutable u64
-) -> bool {
+) -> bool8 {
     transition text.length > 0 {
         false -> false,
         true -> step(text, 0, 0, out_value)
@@ -250,7 +250,7 @@ public machine parse_u64_decimal(
         index: u64,
         accumulated: u64,
         out_value: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires index <= text.length
         terminates by text.length - index {
         transition index < text.length {
@@ -280,7 +280,7 @@ public machine parse_u64_decimal(
         accumulated: u64,
         digit: u64,
         out_value: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires index < text.length && digit <= 9u64 && (accumulated < 1844674407370955161u64 || (accumulated == 1844674407370955161u64 && digit <= 5u64))
         terminates by text.length - index {
         let scaled: u64 = accumulated * 10u64;
@@ -446,7 +446,7 @@ public machine join_path2(
 
 public machine check_no_extra_argument(
     index: u64
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap
     crashes? Abort
@@ -555,7 +555,7 @@ public machine join_path2_dynamic(
     crashes? Abort
     reaches |vm|::OsPageMemory {
     let separator: u8 = path_separator_for(directory);
-    let needs_separator: bool = directory.length > 0 && directory[directory.length - 1] != 47u8 && directory[directory.length - 1] != 92u8;
+    let needs_separator: bool8 = directory.length > 0 && directory[directory.length - 1] != 47u8 && directory[directory.length - 1] != 92u8;
     let extra: u64 = match needs_separator {
         true -> 1,
         false -> 0
@@ -593,7 +593,7 @@ public machine join_path2_dynamic(
         state: @mutable |wire_mod|::ByteBufferState,
         directory: @[u8],
         child: @[u8],
-        needs_separator: bool,
+        needs_separator: bool8,
         separator: u8
     ) {
         let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
@@ -887,7 +887,7 @@ public machine read_file_into(
 
 public machine ensure_directory_all(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
@@ -904,7 +904,7 @@ public machine ensure_directory_all(
 public machine write_file_atomic(
     path: @[u8],
     bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -918,7 +918,7 @@ public machine write_file_atomic(
     machine do_write(
         path: @[u8],
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires path.length > 0 && path.length <= 0xFFFFFFFFFFFFFFFFu64 - 8 && |byte_obs|::no_nul(path)
         blocks?
         terminates?
@@ -929,7 +929,7 @@ public machine write_file_atomic(
             |stack_mod|::ByteArenaOutcome::Failed -> false,
             |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
                 mutable staging_arena: |stack_mod|::ByteArena = move arena;
-                let ok: bool = blocks? do_write_from_arena(@mutable staging_arena, path, bytes);
+                let ok: bool8 = blocks? do_write_from_arena(@mutable staging_arena, path, bytes);
                 |stack_mod|::release_byte_arena(move staging_arena);
                 ok
             }
@@ -940,7 +940,7 @@ public machine write_file_atomic(
         staging_arena: @mutable |stack_mod|::ByteArena,
         path: @[u8],
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         terminates?
@@ -959,7 +959,7 @@ public machine write_file_atomic(
         path: @[u8],
         staging_path: @[u8],
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         terminates?
@@ -974,7 +974,7 @@ public machine write_file_atomic(
         path: @[u8],
         staging_path: @[u8],
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path) && |byte_obs|::no_nul(staging_path)
         blocks?
         terminates?
@@ -1060,7 +1060,7 @@ public machine verify_single_source_tsv(
     label: @[u8],
     source: @[u8],
     tsv_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches |proc_auth|::StandardError {
     let line0_end: u64 = find_line_end(tsv_bytes, 0);
     let header: @[u8] = tsv_bytes[0..line0_end];
@@ -1098,7 +1098,7 @@ public machine verify_single_source_tsv(
         label: @[u8],
         source: @[u8],
         row: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardError {
         let tab1: u64 = find_tab(row, 0);
         transition tab1 < row.length {
@@ -1125,7 +1125,7 @@ public machine verify_single_source_tsv(
         lines_field: @[u8],
         bytes_field: @[u8],
         sha_field: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardError {
         mutable expected_lines: u64 = 0;
         mutable expected_bytes: u64 = 0;
@@ -1149,7 +1149,7 @@ public machine verify_single_source_tsv(
 
     machine fail_identity(
         label: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardError {
         |stderr|::ErrorConsole::write(label);
         |stderr|::ErrorConsole::write_line(": source identity changed");
@@ -1299,7 +1299,7 @@ machine load_one_tsv_row(
     impl_bytes: @[u8],
     out_next_cursor: @mutable u64,
     out_next_arena_pos: @mutable u64
-) -> bool
+) -> bool8
     requires arena_pos <= entries_arena.length && tsv_cursor < tsv_bytes.length
     blocks?
     terminates?
@@ -1342,7 +1342,7 @@ machine load_one_tsv_row(
         out_next_cursor: @mutable u64,
         out_next_arena_pos: @mutable u64,
         tab1: u64
-    ) -> bool
+    ) -> bool8
         requires arena_pos <= entries_arena.length && tab1 < row.length
         blocks?
         terminates?
@@ -1385,7 +1385,7 @@ machine load_one_tsv_row(
         out_next_arena_pos: @mutable u64,
         tab1: u64,
         tab2: u64
-    ) -> bool
+    ) -> bool8
         requires arena_pos <= entries_arena.length && tab1 < tab2 && tab2 < row.length
         blocks?
         terminates?
@@ -1430,7 +1430,7 @@ machine load_one_tsv_row(
         tab1: u64,
         tab2: u64,
         tab3: u64
-    ) -> bool
+    ) -> bool8
         requires arena_pos <= entries_arena.length && tab1 < tab2 && tab2 < tab3 && tab3 < row.length
         blocks?
         terminates?
@@ -1532,7 +1532,7 @@ public machine prepare_entry_sources_dynamic(
                                     |stack_mod|::ByteArenaOutcome::Failed -> PreparedEntriesDynamicOutcome::Failed,
                                     |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
                                         mutable entries_arena: |stack_mod|::ByteArena = move arena;
-                                        let ok: bool = blocks? prepare_into_arena(
+                                        let ok: bool8 = blocks? prepare_into_arena(
                                             label,
                                             gate_dir,
                                             impl_path,
@@ -1585,7 +1585,7 @@ public machine prepare_entry_sources_dynamic(
         entries_arena: @mutable |stack_mod|::ByteArena,
         entry_offsets: @mutable [u64],
         entry_lengths: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -1659,7 +1659,7 @@ public machine prepare_entry_sources(
     entries_arena: @mutable [u8],
     entry_offsets: @mutable [u64],
     entry_lengths: @mutable [u64]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -1678,7 +1678,7 @@ public machine prepare_entry_sources(
         entries_arena: @mutable [u8],
         entry_offsets: @mutable [u64],
         entry_lengths: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length
         blocks?
         terminates?
@@ -1696,7 +1696,7 @@ public machine prepare_entry_sources(
                     },
                     |stack_mod|::DynamicBufferOutcome::Ok { buffer as tsv_buffer } -> {
                         mutable live_tsv: |stack_mod|::DynamicBuffer = move tsv_buffer;
-                        let ok: bool = blocks? after_tsv_arena(
+                        let ok: bool8 = blocks? after_tsv_arena(
                             label,
                             gate_dir,
                             impl_path,
@@ -1725,7 +1725,7 @@ public machine prepare_entry_sources(
         entry_lengths: @mutable [u64],
         tsv_arena: @|stack_mod|::ByteArena,
         tsv_length: u64
-    ) -> bool
+    ) -> bool8
         requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length
         blocks?
         terminates?
@@ -1748,7 +1748,7 @@ public machine prepare_entry_sources(
         entry_offsets: @mutable [u64],
         entry_lengths: @mutable [u64],
         tsv_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length
         blocks?
         terminates?
@@ -1786,7 +1786,7 @@ public machine prepare_entry_sources(
         label: @[u8],
         gate_dir: @[u8],
         expected_entries: @[@[u8]]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -1796,7 +1796,7 @@ public machine prepare_entry_sources(
             |stack_mod|::DynamicBufferOutcome::Failed -> false,
             |stack_mod|::DynamicBufferOutcome::Ok { buffer as dir_buffer } -> {
                 mutable live_dir: |stack_mod|::DynamicBuffer = move dir_buffer;
-                let ok: bool = blocks? check_dir_arena(label, @live_dir.arena, live_dir.length, expected_entries);
+                let ok: bool8 = blocks? check_dir_arena(label, @live_dir.arena, live_dir.length, expected_entries);
                 |stack_mod|::release_dynamic_buffer(move live_dir);
                 ok
             }
@@ -1808,7 +1808,7 @@ public machine prepare_entry_sources(
         dir_arena: @|stack_mod|::ByteArena,
         dir_length: u64,
         expected_entries: @[@[u8]]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
@@ -1823,7 +1823,7 @@ public machine prepare_entry_sources(
         label: @[u8],
         entries_dir_path: @[u8],
         expected_entries: @[@[u8]]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
@@ -1837,7 +1837,7 @@ public machine prepare_entry_sources(
         label: @[u8],
         entries_dir: @[u8],
         expected_entries: @[@[u8]]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(entries_dir)
         blocks?
         terminates?
@@ -1851,7 +1851,7 @@ public machine prepare_entry_sources(
             |fs|::IoResult::Ok { count as total_entries } -> {
                 mutable seen_mask: u64 = 0;
                 mutable gamma_count: u64 = 0;
-                let scan_ok: bool = blocks? scan_dir_loop(entries_dir, 0, total_entries, expected_entries, @mutable seen_mask, @mutable gamma_count);
+                let scan_ok: bool8 = blocks? scan_dir_loop(entries_dir, 0, total_entries, expected_entries, @mutable seen_mask, @mutable gamma_count);
                 let expected_mask: u64 = match expected_entries.length < 64 {
                     true -> (1u64 << expected_entries.length) - 1u64,
                     false -> 0u64
@@ -1875,7 +1875,7 @@ public machine prepare_entry_sources(
         expected_entries: @[@[u8]],
         seen_mask: @mutable u64,
         gamma_count: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(entries_dir) && entry_index <= total_entries
         blocks?
         terminates?
@@ -1943,7 +1943,7 @@ public machine prepare_entry_sources(
         entry_lengths: @mutable [u64],
         tsv_bytes: @[u8],
         tsv_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length && tsv_cursor <= tsv_bytes.length
         blocks?
         terminates?
@@ -1957,7 +1957,7 @@ public machine prepare_entry_sources(
                     |stack_mod|::DynamicBufferOutcome::Failed -> false,
                     |stack_mod|::DynamicBufferOutcome::Ok { buffer as shared_buffer } -> {
                         mutable live_shared: |stack_mod|::DynamicBuffer = move shared_buffer;
-                        let ok: bool = blocks? load_impl_with_shared_arena(
+                        let ok: bool8 = blocks? load_impl_with_shared_arena(
                             label,
                             gate_dir,
                             impl_path,
@@ -1990,7 +1990,7 @@ public machine prepare_entry_sources(
         tsv_cursor: u64,
         shared_arena: @|stack_mod|::ByteArena,
         shared_length: u64
-    ) -> bool
+    ) -> bool8
         requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length && tsv_cursor <= tsv_bytes.length
         blocks?
         terminates?
@@ -2027,7 +2027,7 @@ public machine prepare_entry_sources(
         tsv_bytes: @[u8],
         tsv_cursor: u64,
         shared_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length && tsv_cursor <= tsv_bytes.length
         blocks?
         terminates?
@@ -2038,7 +2038,7 @@ public machine prepare_entry_sources(
             |stack_mod|::DynamicBufferOutcome::Failed -> false,
             |stack_mod|::DynamicBufferOutcome::Ok { buffer as impl_buffer } -> {
                 mutable live_impl: |stack_mod|::DynamicBuffer = move impl_buffer;
-                let ok: bool = blocks? load_entries_with_impl_arena(
+                let ok: bool8 = blocks? load_entries_with_impl_arena(
                     label,
                     gate_dir,
                     expected_entries,
@@ -2069,7 +2069,7 @@ public machine prepare_entry_sources(
         shared_bytes: @[u8],
         impl_arena: @|stack_mod|::ByteArena,
         impl_length: u64
-    ) -> bool
+    ) -> bool8
         requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length && tsv_cursor <= tsv_bytes.length
         blocks?
         terminates?
@@ -2110,7 +2110,7 @@ public machine prepare_entry_sources(
         impl_bytes: @[u8],
         entry_index: u64,
         arena_pos: u64
-    ) -> bool
+    ) -> bool8
         requires expected_entries.length <= entry_offsets.length
             && expected_entries.length <= entry_lengths.length
             && entry_index <= expected_entries.length
@@ -2142,7 +2142,7 @@ public machine prepare_entry_sources(
                     true -> {
                         mutable next_cursor: u64 = tsv_cursor;
                         mutable next_arena_pos: u64 = arena_pos;
-                        let loaded_ok: bool = blocks? load_one_tsv_row(
+                        let loaded_ok: bool8 = blocks? load_one_tsv_row(
                             label,
                             gate_dir,
                             expected_entries[entry_index],
@@ -2488,7 +2488,7 @@ public machine invoke_evaluator_framed(
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_available(out_pipe, stdout_buffer, out_len);
         let err_prog: DrainProgress = blocks? drain_available(err_pipe, stderr_buffer, err_len);
-        let both_ok: bool = out_prog.ok && err_prog.ok;
+        let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
             |cp|::WaitPollOutcome::Error { .. } -> EvaluatorOutcome { .. },
             |cp|::WaitPollOutcome::Exited { status } -> {
@@ -2629,15 +2629,15 @@ public machine invoke_evaluator_framed(
 }
 
 data DynamicDrainOutcome {
-    ok: bool;
+    ok: bool8;
     arena: |stack_mod|::ByteArena;
     length: u64;
 }
 
 data DynamicWriteOutcome {
-    ok: bool;
-    timed_out: bool;
-    broken_pipe: bool;
+    ok: bool8;
+    timed_out: bool8;
+    broken_pipe: bool8;
     stdout_arena: |stack_mod|::ByteArena;
     stdout_len: u64;
     stderr_arena: |stack_mod|::ByteArena;
@@ -3037,9 +3037,9 @@ public machine invoke_evaluator_framed_dynamic(
         input_pipe: |cp|::PipeWriter,
         out_pipe: @|cp|::PipeReader,
         err_pipe: @|cp|::PipeReader,
-        write_ok: bool,
-        write_timed_out: bool,
-        write_broken_pipe: bool,
+        write_ok: bool8,
+        write_timed_out: bool8,
+        write_broken_pipe: bool8,
         stdout_arena: |stack_mod|::ByteArena,
         stdout_len: u64,
         stderr_arena: |stack_mod|::ByteArena,
@@ -3318,7 +3318,7 @@ public machine invoke_evaluator_framed_dynamic(
                     arena as next_err_arena,
                     length as next_err_len
                 } = move err_prog;
-                let both_ok: bool = out_ok && err_ok;
+                let both_ok: bool8 = out_ok && err_ok;
                 let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
                 transition !both_ok || now_ticks < start_ticks || now_ticks - start_ticks >= max_ticks {
                     true -> {
@@ -3513,7 +3513,7 @@ public machine spawn_capture_stdout_dynamic(
                     arena as next_err_arena,
                     length as next_err_len
                 } = move err_prog;
-                let both_ok: bool = out_ok && err_ok;
+                let both_ok: bool8 = out_ok && err_ok;
                 let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
                 transition !both_ok || now_ticks < start_ticks || now_ticks - start_ticks >= max_ticks {
                     true -> {
@@ -3666,7 +3666,7 @@ public machine verify_and_log_case_dynamic(
     request_bytes: @[u8],
     expected_bytes: @[u8],
     timeout_secs: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -3685,7 +3685,7 @@ public machine verify_and_log_case_dynamic(
             mutable live_stderr: |stack_mod|::DynamicBuffer = move stderr_buffer;
             let stdout_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_stdout.arena.storage);
             let stderr_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_stderr.arena.storage);
-            let result_ok: bool = verify_completed_buffers(
+            let result_ok: bool8 = verify_completed_buffers(
                 label,
                 result_word,
                 name,
@@ -3715,16 +3715,16 @@ public machine verify_and_log_case_dynamic(
         request_len: u64,
         expected_bytes: @[u8],
         timeout_secs: u64,
-        ok: bool,
-        timed_out: bool,
-        exited: bool,
+        ok: bool8,
+        timed_out: bool8,
+        exited: bool8,
         exit_code: u32,
         elapsed_millis: u64,
         stdout_slice: @[u8],
         stdout_len: u64,
         stderr_slice: @[u8],
         stderr_len: u64
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
         transition timed_out {
             true -> {
@@ -3764,7 +3764,7 @@ public machine verify_and_log_case_dynamic(
         stdout_valid: @[u8],
         exit_code: u32,
         elapsed_millis: u64
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
         transition slices_equal(stdout_valid, expected_bytes) {
             false -> report_mismatch_dynamic(label, name, expected_bytes, stdout_valid, stdout_valid[0..0], exit_code, elapsed_millis),
@@ -3797,7 +3797,7 @@ public machine verify_and_log_case_dynamic(
         stderr_valid: @[u8],
         exit_code: u32,
         elapsed_millis: u64
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardError {
         |stderr|::ErrorConsole::write(label);
         |stderr|::ErrorConsole::write(" ");
@@ -3832,7 +3832,7 @@ public machine verify_and_log_case(
     timeout_secs: u64,
     stdout_buffer: @mutable [u8],
     stderr_buffer: @mutable [u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
@@ -3871,7 +3871,7 @@ public machine verify_and_log_case(
         timeout_secs: u64,
         stdout_buffer: @[u8],
         outcome: EvaluatorOutcome
-    ) -> bool
+    ) -> bool8
         requires outcome.stdout_len <= stdout_buffer.length
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
         transition slices_equal(stdout_buffer[0..outcome.stdout_len], expected_bytes) {
@@ -3909,7 +3909,7 @@ public machine verify_and_log_case(
         stdout_buffer: @[u8],
         stderr_buffer: @[u8],
         outcome: EvaluatorOutcome
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardError {
         mutable msg: [u8; 1024];
         mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
@@ -3969,7 +3969,7 @@ public machine test_gate_helpers()
     check(verify_single_source_tsv("test", "abc", tsv));
 
     machine check(
-        ok: bool
+        ok: bool8
     )
         crashes? Trap {
         transition ok {

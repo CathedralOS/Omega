@@ -1,5 +1,5 @@
 data Table {items:[u8;3];}
-        machine f(table:@Table,i:u32)->bool {
+        machine f(table:@Table,i:u32)->bool8 {
             mutable delta:u32=1;delta=2;
             i<2 && table.items[i+delta]==42
         }

@@ -3,7 +3,7 @@ data PrepStack {
     length: u64;
 }
 
-machine clear_and_check(stack: @mutable PrepStack) -> bool {
+machine clear_and_check(stack: @mutable PrepStack) -> bool8 {
     stack.length = 0u64;
     true
 }

@@ -1,5 +1,5 @@
 data Knowledge [copy] {
-    has_shared_body: bool;
+    has_shared_body: bool8;
     body_len: u64;
 }
 machine bad_unassigned(mk: @mutable Knowledge)

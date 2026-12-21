@@ -1,6 +1,6 @@
 
 data Box { idx: u64; }
-machine bump(b: @mutable Box) -> bool terminates? { b.idx = 99; true }
+machine bump(b: @mutable Box) -> bool8 terminates? { b.idx = 99; true }
 machine need_idx(src: @[u8], i: u64) -> u8 requires i < src.length terminates? { src[i] }
 
 machine bad(src: @[u8], b: @mutable Box) -> u8 terminates? {

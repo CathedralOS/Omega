@@ -94,7 +94,7 @@ machine fnv1a_bytes(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
@@ -105,7 +105,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i <= a.length
         terminates? {
         transition i < a.length {
@@ -236,7 +236,7 @@ machine write_file_from(
     path: @[u8],
     src: @[u8],
     len: u64
-) -> bool
+) -> bool8
     requires len <= src.length
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -250,7 +250,7 @@ machine write_file_from(
         path: @[u8],
         src: @[u8],
         len: u64
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path) && len <= src.length
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -258,7 +258,7 @@ machine write_file_from(
         let r: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path as + |paths|::Path);
         match r {
             |fs|::OpenResult::Ok { file } -> {
-                let ok: bool = blocks? write_loop(file, src, 0u64, len);
+                let ok: bool8 = blocks? write_loop(file, src, 0u64, len);
                 _ = blocks? |fs|::Filesystem::close(file);
                 ok
             },
@@ -271,7 +271,7 @@ machine write_file_from(
         src: @[u8],
         pos: u64,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= len && len <= src.length
         blocks?
         reaches |fs_auth|::FilesystemContentWrite
@@ -287,7 +287,7 @@ machine write_file_from(
         src: @[u8],
         pos: u64,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires pos < len && len <= src.length
         blocks?
         reaches |fs_auth|::FilesystemContentWrite
@@ -677,7 +677,7 @@ public machine main()
                             false -> out_n
                         };
                         let total_bytes: u64 in |numeric_policy|::Saturating = (raw_per_iter as + |numeric_policy|::Saturating) * (iters as + |numeric_policy|::Saturating);
-                        let wrote: bool = blocks? write_file_from(out_path, out, out_n);
+                        let wrote: bool8 = blocks? write_file_from(out_path, out, out_n);
                         mutable line: |h|::TextBuf;
                         |h|::buf_push_bytes(@mutable line, op_name(op));
                         |h|::buf_push(@mutable line, 9u8);

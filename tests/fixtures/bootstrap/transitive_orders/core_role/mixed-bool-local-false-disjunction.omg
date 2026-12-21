@@ -1,6 +1,6 @@
 data Graph { limit: u64; slots: [u8; 4]; }
 machine check_neg(g: @mutable Graph, idx: u64) -> u8 {
-    let bad: bool = g.limit == 0 || idx >= 4;
+    let bad: bool8 = g.limit == 0 || idx >= 4;
     transition bad { true -> 7, _ -> pick(g, idx) }
     machine pick(g: @mutable Graph, idx: u64) -> u8 requires idx < 4 { g.slots[idx] }
 }

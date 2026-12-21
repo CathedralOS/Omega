@@ -26,28 +26,28 @@ use {system}/virtual_memory/virtual_memory.omg;
 // `check_deployment`, `verify_load_inputs`, `selected-product.bin` encoding,
 // `--prepare-selected-constructor`, and `result.json` reporting.
 data ObserveOutcome [linear] {
-    ok: bool;
-    exited_zero: bool;
+    ok: bool8;
+    exited_zero: bool8;
     stdout_buffer: |buffer_lib|::ByteBuffer;
     stderr_buffer: |buffer_lib|::ByteBuffer;
 }
 
 data SelectedProductOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     unit_count: u64;
     body_bytes: u64;
     packet_buffer: |buffer_lib|::ByteBuffer;
 }
 
 data ConstructorPrepOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     selected_constructor_bytes: u64;
     selected_constructor_sha256: |buffer_lib|::ByteBuffer;
     delta_support_sha256: |buffer_lib|::ByteBuffer;
 }
 
 data SelectedBuildState [linear] {
-    ok: bool;
+    ok: bool8;
     seen_buffer: |buffer_lib|::ByteBuffer;
 }
 
@@ -105,7 +105,7 @@ machine write_joined_path(
     base_dir: @[u8],
     relative_path: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -118,7 +118,7 @@ machine write_joined_path(
             false
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-            let wrote: bool = blocks? write_buffer_path_contents(@full_path, contents);
+            let wrote: bool8 = blocks? write_buffer_path_contents(@full_path, contents);
             |buffer_lib|::buffer_close(move full_path);
             wrote
         }
@@ -127,7 +127,7 @@ machine write_joined_path(
     machine write_buffer_path_contents(
         path_buffer: @|buffer_lib|::ByteBuffer,
         contents: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -146,7 +146,7 @@ machine write_joined_buffer(
     base_dir: @[u8],
     relative_path: @[u8],
     contents_buffer: @|buffer_lib|::ByteBuffer
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -197,7 +197,7 @@ machine join_three_segments(
 machine rename_host_file(
     source_path: @[u8],
     destination_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |filesystem_auth|::FilesystemNamespaceMutation {
@@ -209,7 +209,7 @@ machine rename_host_file(
     machine perform_rename(
         source_path: @[u8],
         destination_path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(destination_path)
         blocks?
         terminates?
@@ -224,7 +224,7 @@ machine rename_host_file(
 machine rename_buffer_paths(
     source_buffer: @|buffer_lib|::ByteBuffer,
     destination_buffer: @|buffer_lib|::ByteBuffer
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |filesystem_auth|::FilesystemNamespaceMutation {
@@ -317,7 +317,7 @@ public machine verify_omega_reader_if_needed(
     work_dir: @[u8],
     omega_tool_path: @[u8],
     packet_slice: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -336,7 +336,7 @@ public machine verify_omega_reader_if_needed(
                     false
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as manifest_buffer } -> {
-                    let ok: bool = blocks? build_and_invoke_reader(omega_tool_path, @build_dir_buffer, @manifest_buffer, packet_slice);
+                    let ok: bool8 = blocks? build_and_invoke_reader(omega_tool_path, @build_dir_buffer, @manifest_buffer, packet_slice);
                     |buffer_lib|::buffer_close(move manifest_buffer);
                     |buffer_lib|::buffer_close(move build_dir_buffer);
                     ok
@@ -350,7 +350,7 @@ public machine verify_omega_reader_if_needed(
         build_dir_buffer: @|buffer_lib|::ByteBuffer,
         manifest_buffer: @|buffer_lib|::ByteBuffer,
         packet_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -375,7 +375,7 @@ public machine verify_omega_reader_if_needed(
                     "",
                     180u64
                 );
-                let compiled_ok: bool = build_outcome.ok && build_outcome.exited && build_outcome.exit_code == 0u32;
+                let compiled_ok: bool8 = build_outcome.ok && build_outcome.exited && build_outcome.exit_code == 0u32;
                 |process_lib|::process_run_result_close(move build_outcome);
                 transition compiled_ok {
                     false -> false,
@@ -388,7 +388,7 @@ public machine verify_omega_reader_if_needed(
     machine locate_and_run_reader(
         build_dir: @[u8],
         packet_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -400,10 +400,10 @@ public machine verify_omega_reader_if_needed(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as windows_bin } -> {
-                let found_windows: bool = blocks? check_buffer_exists(@windows_bin);
+                let found_windows: bool8 = blocks? check_buffer_exists(@windows_bin);
                 transition found_windows {
                     true -> {
-                        let ok: bool = blocks? run_drw2_at_buffer(@windows_bin, packet_slice);
+                        let ok: bool8 = blocks? run_drw2_at_buffer(@windows_bin, packet_slice);
                         |buffer_lib|::buffer_close(move windows_bin);
                         ok
                     },
@@ -415,14 +415,14 @@ public machine verify_omega_reader_if_needed(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as posix_bin } -> {
-                                let found_posix: bool = blocks? check_buffer_exists(@posix_bin);
+                                let found_posix: bool8 = blocks? check_buffer_exists(@posix_bin);
                                 transition found_posix {
                                     false -> {
                                         |buffer_lib|::buffer_close(move posix_bin);
                                         false
                                     },
                                     true -> {
-                                        let ok: bool = blocks? run_drw2_at_buffer(@posix_bin, packet_slice);
+                                        let ok: bool8 = blocks? run_drw2_at_buffer(@posix_bin, packet_slice);
                                         |buffer_lib|::buffer_close(move posix_bin);
                                         ok
                                     }
@@ -437,7 +437,7 @@ public machine verify_omega_reader_if_needed(
 
     machine check_buffer_exists(
         path_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |filesystem_auth|::FilesystemMetadataQuery {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
@@ -451,7 +451,7 @@ public machine verify_omega_reader_if_needed(
     machine run_drw2_at_buffer(
         binary_buffer: @|buffer_lib|::ByteBuffer,
         packet_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -472,7 +472,7 @@ public machine verify_omega_reader_if_needed(
                     60u64
                 );
                 let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_outcome.stdout_buffer.run);
-                let ok: bool = run_outcome.ok && run_outcome.exited && run_outcome.exit_code == 0u32 && run_outcome.stdout_buffer.length >= 12u64
+                let ok: bool8 = run_outcome.ok && run_outcome.exited && run_outcome.exit_code == 0u32 && run_outcome.stdout_buffer.length >= 12u64
                     && run_outcome.stdout_buffer.length <= out_storage.length && |buffer_lib|::bytes_equal(@out_storage[0..4], "DRW2");
                 |process_lib|::process_run_result_close(move run_outcome);
                 ok
@@ -556,7 +556,7 @@ machine normalize_crlf_tsv(
 
 machine sort_lines_buffer(
     lines_backing: @[u8],
-    deduplicate: bool
+    deduplicate: bool8
 ) -> |buffer_lib|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -642,7 +642,7 @@ machine sort_lines_buffer(
         spans_buffer: @|buffer_lib|::ByteBuffer,
         left_index: u64,
         right_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         let spans_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@spans_buffer.run);
         let spans_length: u64 = spans_buffer.length;
@@ -680,7 +680,7 @@ machine sort_lines_buffer(
         let left_second: u64 = left_offset +| 8u64;
         let right_second: u64 = right_offset +| 8u64;
         let spans_length: u64 = spans_buffer.length;
-        let in_bounds: bool = spans_length >= 16u64 && left_offset <= spans_length - 16u64 && right_offset <= spans_length - 16u64 && left_second <= spans_length - 8u64
+        let in_bounds: bool8 = spans_length >= 16u64 && left_offset <= spans_length - 16u64 && right_offset <= spans_length - 16u64 && left_second <= spans_length - 8u64
             && right_second <= spans_length - 8u64;
         transition in_bounds {
             false -> move spans_buffer,
@@ -709,7 +709,7 @@ machine sort_lines_buffer(
         transition cursor == 0u64 {
             true -> move spans_buffer,
             false -> {
-                let needs_swap: bool = span_less_than(lines_backing, @spans_buffer, cursor, cursor - 1u64);
+                let needs_swap: bool8 = span_less_than(lines_backing, @spans_buffer, cursor, cursor - 1u64);
                 transition needs_swap {
                     false -> move spans_buffer,
                     true -> shift_backward(lines_backing, swap_spans(move spans_buffer, cursor, cursor - 1u64), cursor - 1u64)
@@ -739,7 +739,7 @@ machine sort_lines_buffer(
     machine emit_sorted_lines(
         lines_backing: @[u8],
         spans_buffer: @|buffer_lib|::ByteBuffer,
-        deduplicate: bool,
+        deduplicate: bool8,
         record_count: u64
     ) -> |buffer_lib|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -755,7 +755,7 @@ machine sort_lines_buffer(
         machine emit_loop(
             lines_backing: @[u8],
             spans_slice: @[u8],
-            deduplicate: bool,
+            deduplicate: bool8,
             record_index: u64,
             record_count: u64,
             output: |buffer_lib|::ByteBuffer
@@ -769,7 +769,7 @@ machine sort_lines_buffer(
                 true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output },
                 false -> {
                     let current_line: @[u8] = read_span_slice(lines_backing, spans_slice, record_index);
-                    let skip_duplicate: bool = match deduplicate && record_index > 0u64 {
+                    let skip_duplicate: bool8 = match deduplicate && record_index > 0u64 {
                         true -> |buffer_lib|::bytes_equal(read_span_slice(lines_backing, spans_slice, record_index - 1u64), current_line),
                         false -> false
                     };
@@ -798,7 +798,7 @@ machine project_frozen_tree(
     view: |verify_lib|::PacketView,
     historical_graph: @|hosted_graph|::HostedGraph,
     frozen_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -807,7 +807,7 @@ machine project_frozen_tree(
     transition blocks? |source_lib|::host_ensure_dir_all(frozen_dir) {
         false -> false,
         true -> {
-            let units_ok: bool = blocks? project_units(packet, view, frozen_dir, 0u64, view.unit_count);
+            let units_ok: bool8 = blocks? project_units(packet, view, frozen_dir, 0u64, view.unit_count);
             match units_ok {
                 false -> false,
                 true -> blocks? project_build_sources(packet, view, historical_graph, frozen_dir, 0u64, view.build_source_count)
@@ -821,7 +821,7 @@ machine project_frozen_tree(
         frozen_dir: @[u8],
         unit_index: u64,
         unit_count: u64
-    ) -> bool
+    ) -> bool8
         requires unit_index <= unit_count
         blocks?
         terminates?
@@ -839,17 +839,17 @@ machine project_frozen_tree(
                         let body_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 8u64) as u64;
                         let path_start: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 12u64) as u64;
                         let path_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 16u64) as u64;
-                        let valid_spans: bool = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length;
+                        let valid_spans: bool8 = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length;
                         let abs_path_start: u64 = view.arena_offset +| path_start;
                         let abs_path_end: u64 = view.arena_offset +| path_end;
                         let abs_body_start: u64 = view.arena_offset +| body_start;
                         let abs_body_end: u64 = view.arena_offset +| body_end;
-                        let in_packet: bool = valid_spans && abs_path_start <= abs_path_end && abs_path_end <= packet.length && abs_body_start <= abs_body_end
+                        let in_packet: bool8 = valid_spans && abs_path_start <= abs_path_end && abs_path_end <= packet.length && abs_body_start <= abs_body_end
                             && abs_body_end <= packet.length;
                         transition in_packet {
                             false -> false,
                             true -> {
-                                let wrote: bool = blocks? write_joined_path(
+                                let wrote: bool8 = blocks? write_joined_path(
                                     frozen_dir,
                                     @packet[abs_path_start..abs_path_end],
                                     @packet[abs_body_start..abs_body_end]
@@ -873,7 +873,7 @@ machine project_frozen_tree(
         frozen_dir: @[u8],
         build_index: u64,
         build_count: u64
-    ) -> bool
+    ) -> bool8
         requires build_index <= build_count
         blocks?
         terminates?
@@ -892,12 +892,12 @@ machine project_frozen_tree(
                         let body_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 8u64) as u64;
                         let path_start: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 12u64) as u64;
                         let path_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 16u64) as u64;
-                        let valid_spans: bool = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length;
+                        let valid_spans: bool8 = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length;
                         let abs_path_start: u64 = view.arena_offset +| path_start;
                         let abs_path_end: u64 = view.arena_offset +| path_end;
                         let abs_body_start: u64 = view.arena_offset +| body_start;
                         let abs_body_end: u64 = view.arena_offset +| body_end;
-                        let in_packet: bool = valid_spans && abs_path_start <= abs_path_end && abs_path_end <= packet.length && abs_body_start <= abs_body_end
+                        let in_packet: bool8 = valid_spans && abs_path_start <= abs_path_end && abs_path_end <= packet.length && abs_body_start <= abs_body_end
                             && abs_body_end <= packet.length;
                         transition in_packet {
                             false -> false,
@@ -908,7 +908,7 @@ machine project_frozen_tree(
                                         false
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as owner_root_buffer } -> {
-                                        let wrote: bool = blocks? write_build_unit_to_root(
+                                        let wrote: bool8 = blocks? write_build_unit_to_root(
                                             frozen_dir,
                                             @owner_root_buffer,
                                             @packet[abs_path_start..abs_path_end],
@@ -933,7 +933,7 @@ machine project_frozen_tree(
         owner_root_buffer: @|buffer_lib|::ByteBuffer,
         relative_path: @[u8],
         body_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -950,7 +950,7 @@ machine project_frozen_tree(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                        let wrote: bool = blocks? write_path_buffer_exact(@full_path, body_slice);
+                        let wrote: bool8 = blocks? write_path_buffer_exact(@full_path, body_slice);
                         |buffer_lib|::buffer_close(move full_path);
                         wrote
                     }
@@ -961,7 +961,7 @@ machine project_frozen_tree(
     machine write_path_buffer_exact(
         full_path: @|buffer_lib|::ByteBuffer,
         body_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -982,9 +982,9 @@ machine observe_plan_runner(
     work_dir: @[u8],
     prefix_name: @[u8],
     library_dir: @[u8],
-    test_group_requests: bool,
-    dependency_reach: bool,
-    write_outputs: bool
+    test_group_requests: bool8,
+    dependency_reach: bool8,
+    write_outputs: bool8
 ) -> ObserveOutcome
     blocks?
     terminates?
@@ -997,7 +997,7 @@ machine observe_plan_runner(
     let tgr_res: |buffer_lib|::BufferGrowOutcome = join_with_suffix(work_dir, prefix_name, "-test-groups.tsv");
     let reach_res: |buffer_lib|::BufferGrowOutcome = join_with_suffix(work_dir, prefix_name, "-dependency-reach.tsv");
     let env_res: |buffer_lib|::BufferGrowOutcome = build_library_env(library_dir);
-    let paths_ok: bool = grow_is_ok(@build_sub_res) && grow_is_ok(@tsv_res) && grow_is_ok(@stderr_res) && grow_is_ok(@tgr_res) && grow_is_ok(@reach_res)
+    let paths_ok: bool8 = grow_is_ok(@build_sub_res) && grow_is_ok(@tsv_res) && grow_is_ok(@stderr_res) && grow_is_ok(@tgr_res) && grow_is_ok(@reach_res)
         && grow_is_ok(@env_res);
     let build_buffer: |buffer_lib|::ByteBuffer = take_grow_buffer(move build_sub_res);
     let tsv_buffer: |buffer_lib|::ByteBuffer = take_grow_buffer(move tsv_res);
@@ -1050,7 +1050,7 @@ machine observe_plan_runner(
 
     machine grow_is_ok(
         grow_result: @|buffer_lib|::BufferGrowOutcome
-    ) -> bool
+    ) -> bool8
         reaches none {
         match grow_result {
             |buffer_lib|::BufferGrowOutcome::Ok { .. } -> true,
@@ -1115,9 +1115,9 @@ machine observe_plan_runner(
         test_group_buffer: @|buffer_lib|::ByteBuffer,
         reach_buffer: @|buffer_lib|::ByteBuffer,
         environment_buffer: @|buffer_lib|::ByteBuffer,
-        test_group_requests: bool,
-        dependency_reach: bool,
-        write_outputs: bool
+        test_group_requests: bool8,
+        dependency_reach: bool8,
+        write_outputs: bool8
     ) -> ObserveOutcome
         blocks?
         terminates?
@@ -1130,7 +1130,7 @@ machine observe_plan_runner(
         let tgr_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@test_group_buffer.run);
         let reach_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reach_buffer.run);
         let env_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@environment_buffer.run);
-        let in_bounds: bool = build_dir_item_buffer.length <= build_storage.length && tsv_buffer.length <= tsv_storage.length && stderr_buffer.length <= stderr_storage.length
+        let in_bounds: bool8 = build_dir_item_buffer.length <= build_storage.length && tsv_buffer.length <= tsv_storage.length && stderr_buffer.length <= stderr_storage.length
             && test_group_buffer.length <= tgr_storage.length && reach_buffer.length <= reach_storage.length && environment_buffer.length <= env_storage.length
             && environment_buffer.length > 0u64;
         transition in_bounds {
@@ -1166,9 +1166,9 @@ machine observe_plan_runner(
         tgr_path: @[u8],
         reach_path: @[u8],
         env_slice: @[u8],
-        test_group_requests: bool,
-        dependency_reach: bool,
-        write_outputs: bool
+        test_group_requests: bool8,
+        dependency_reach: bool8,
+        write_outputs: bool8
     ) -> ObserveOutcome
         blocks?
         terminates?
@@ -1204,7 +1204,7 @@ machine observe_plan_runner(
                     stderr_buffer: move stderr_buffer
                 },
             true -> {
-                let wrote_files: bool = blocks? save_process_streams(tsv_path, stderr_path, @stdout_buffer, @stderr_buffer);
+                let wrote_files: bool8 = blocks? save_process_streams(tsv_path, stderr_path, @stdout_buffer, @stderr_buffer);
                 ObserveOutcome {
                     ok: ran_ok && wrote_files,
                     exited_zero: ran_ok && did_exit && exit_code == 0u32,
@@ -1221,8 +1221,8 @@ machine observe_plan_runner(
         build_dir_slice: @[u8],
         tgr_path: @[u8],
         reach_path: @[u8],
-        test_group_requests: bool,
-        dependency_reach: bool,
+        test_group_requests: bool8,
+        dependency_reach: bool8,
         env_entries: @[@[u8]]
     ) -> |process_lib|::ProcessRunResult
         blocks?
@@ -1330,7 +1330,7 @@ machine observe_plan_runner(
         stderr_path: @[u8],
         stdout_buffer: @|buffer_lib|::ByteBuffer,
         stderr_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1338,12 +1338,12 @@ machine observe_plan_runner(
         crashes? Abort {
         let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
         let err_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stderr_buffer.run);
-        let in_bounds: bool = stdout_buffer.length <= out_storage.length && stderr_buffer.length <= err_storage.length;
+        let in_bounds: bool8 = stdout_buffer.length <= out_storage.length && stderr_buffer.length <= err_storage.length;
         transition in_bounds {
             false -> false,
             true -> {
-                let wrote_out: bool = blocks? |git_ops|::write_host_file_exact(tsv_path, @out_storage[0..stdout_buffer.length]);
-                let wrote_err: bool = blocks? |git_ops|::write_host_file_exact(stderr_path, @err_storage[0..stderr_buffer.length]);
+                let wrote_out: bool8 = blocks? |git_ops|::write_host_file_exact(tsv_path, @out_storage[0..stdout_buffer.length]);
+                let wrote_err: bool8 = blocks? |git_ops|::write_host_file_exact(stderr_path, @err_storage[0..stderr_buffer.length]);
                 wrote_out && wrote_err
             }
         }
@@ -1497,7 +1497,7 @@ machine find_last_tab(
 
 machine sort_lines_buffer_and_close(
     input_source_buffer: |buffer_lib|::ByteBuffer,
-    deduplicate: bool
+    deduplicate: bool8
 ) -> |buffer_lib|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -1508,7 +1508,7 @@ machine sort_lines_buffer_and_close(
 
     machine sort_from_ref(
         input_source_buffer: @|buffer_lib|::ByteBuffer,
-        deduplicate: bool
+        deduplicate: bool8
     ) -> |buffer_lib|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -1631,7 +1631,7 @@ machine build_sorted_expected_edges(
                         let alias_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 12u64) as u64;
                         let abs_start: u64 = view.arena_offset +| alias_start;
                         let abs_end: u64 = view.arena_offset +| alias_end;
-                        let valid_row: bool = owner < view.package_count && target < view.package_count && alias_start < alias_end && alias_end <= view.arena_length
+                        let valid_row: bool8 = owner < view.package_count && target < view.package_count && alias_start < alias_end && alias_end <= view.arena_length
                             && abs_start <= abs_end && abs_end <= packet.length;
                         transition valid_row {
                             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move accumulated },
@@ -1692,7 +1692,7 @@ machine build_sorted_expected_edges(
 machine buffers_equal_contents(
     left_buffer: @|buffer_lib|::ByteBuffer,
     right_buffer: @|buffer_lib|::ByteBuffer
-) -> bool
+) -> bool8
     reaches none {
     let left_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@left_buffer.run);
     let right_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@right_buffer.run);
@@ -1708,20 +1708,20 @@ machine check_deployment_plan(
     view: |verify_lib|::PacketView,
     digests: @[u8],
     historical_graph: @|hosted_graph|::HostedGraph
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let edges_ok: bool = check_sorted_edges(reference_tsv, packet, view);
-    let packages_ok: bool = check_sorted_packages(reference_tsv, packet, view, historical_graph);
-    let sources_ok: bool = check_source_rows(reference_tsv, packet, view, digests, historical_graph, 0u64);
+    let edges_ok: bool8 = check_sorted_edges(reference_tsv, packet, view);
+    let packages_ok: bool8 = check_sorted_packages(reference_tsv, packet, view, historical_graph);
+    let sources_ok: bool8 = check_source_rows(reference_tsv, packet, view, digests, historical_graph, 0u64);
     edges_ok && packages_ok && sources_ok
 
     machine check_sorted_edges(
         reference_tsv: @[u8],
         packet: @[u8],
         view: |verify_lib|::PacketView
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -1744,7 +1744,7 @@ machine check_deployment_plan(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as expanded_buffer } -> {
-                        let same: bool = buffers_equal_contents(@observation_buffer, @expanded_buffer);
+                        let same: bool8 = buffers_equal_contents(@observation_buffer, @expanded_buffer);
                         |buffer_lib|::buffer_close(move observation_buffer);
                         |buffer_lib|::buffer_close(move expanded_buffer);
                         same
@@ -1758,7 +1758,7 @@ machine check_deployment_plan(
         packet: @[u8],
         view: |verify_lib|::PacketView,
         historical_graph: @|hosted_graph|::HostedGraph
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -1781,7 +1781,7 @@ machine check_deployment_plan(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as expanded_buffer } -> {
-                        let same: bool = buffers_equal_contents(@observation_buffer, @expanded_buffer);
+                        let same: bool8 = buffers_equal_contents(@observation_buffer, @expanded_buffer);
                         |buffer_lib|::buffer_close(move observation_buffer);
                         |buffer_lib|::buffer_close(move expanded_buffer);
                         same
@@ -1835,7 +1835,7 @@ machine check_deployment_plan(
                                         true -> collect_pkg_rows(packet, view, historical_graph, pkg_index + 1u64, pkg_count, move accumulated),
                                         false -> {
                                             let pkg_name: @[u8] = @packet[abs_start..abs_end];
-                                            let is_installed: bool = role == |wire_v2|::ROLE_BUNDLED || role == |wire_v2|::ROLE_PRODUCT;
+                                            let is_installed: bool8 = role == |wire_v2|::ROLE_BUNDLED || role == |wire_v2|::ROLE_PRODUCT;
                                             let root_copy_res: |buffer_lib|::BufferGrowOutcome = |hosted_graph|::hosted_graph_copy_package_root(
                                                 historical_graph,
                                                 pkg_index,
@@ -1874,7 +1874,7 @@ machine check_deployment_plan(
         machine append_package_line(
             accumulated: |buffer_lib|::ByteBuffer,
             pkg_name: @[u8],
-            is_installed: bool,
+            is_installed: bool8,
             root_item_buffer: @|buffer_lib|::ByteBuffer
         ) -> |buffer_lib|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
@@ -1930,7 +1930,7 @@ machine check_deployment_plan(
         digests: @[u8],
         historical_graph: @|hosted_graph|::HostedGraph,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= reference_tsv.length
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -1964,7 +1964,7 @@ machine check_deployment_plan(
         view: |verify_lib|::PacketView,
         digests: @[u8],
         historical_graph: @|hosted_graph|::HostedGraph
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -1980,7 +1980,7 @@ machine check_deployment_plan(
                 let entry_path_backing: @[u8] = @line[(first_tab + 1u64)..second_tab];
                 let row_digest: @[u8] = @line[((last_tab as u64) + 1u64)..line.length];
                 let norm_buffer: |buffer_lib|::ByteBuffer = normalize_source_path(entry_path_backing);
-                let row_ok: bool = check_norm_buffer(entry_path_backing, @norm_buffer, row_digest, packet, view, digests, historical_graph);
+                let row_ok: bool8 = check_norm_buffer(entry_path_backing, @norm_buffer, row_digest, packet, view, digests, historical_graph);
                 |buffer_lib|::buffer_close(move norm_buffer);
                 row_ok
             }
@@ -1995,7 +1995,7 @@ machine check_deployment_plan(
         view: |verify_lib|::PacketView,
         digests: @[u8],
         historical_graph: @|hosted_graph|::HostedGraph
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -2015,7 +2015,7 @@ machine check_deployment_plan(
         view: |verify_lib|::PacketView,
         digests: @[u8],
         historical_graph: @|hosted_graph|::HostedGraph
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -2115,7 +2115,7 @@ machine check_deployment_plan(
                                         0i64
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as root_item_buffer } -> {
-                                        let matches_path: bool = check_root_joined_equals(@root_item_buffer, @packet[abs_start..abs_end], norm_path);
+                                        let matches_path: bool8 = check_root_joined_equals(@root_item_buffer, @packet[abs_start..abs_end], norm_path);
                                         |buffer_lib|::buffer_close(move root_item_buffer);
                                         match matches_path {
                                             false ->
@@ -2148,7 +2148,7 @@ machine check_deployment_plan(
         root_item_buffer: @|buffer_lib|::ByteBuffer,
         rel_path: @[u8],
         expected_path: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -2164,7 +2164,7 @@ machine check_deployment_plan(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as joined } -> {
                         let joined_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@joined.run);
-                        let matched: bool = joined.length <= joined_storage.length && |buffer_lib|::bytes_equal(
+                        let matched: bool8 = joined.length <= joined_storage.length && |buffer_lib|::bytes_equal(
                             @joined_storage[0..joined.length],
                             expected_path
                         );
@@ -2210,7 +2210,7 @@ machine verify_load_inputs_and_imports(
     frozen_dir: @[u8],
     work_dir: @[u8],
     library_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2268,8 +2268,8 @@ machine verify_load_inputs_and_imports(
                                     false
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as dec_sorted } -> {
-                                    let wrote_imp: bool = blocks? write_joined_buffer(work_dir, "hosted-imports.sources", @imp_sorted);
-                                    let same: bool = buffers_equal_contents(@imp_sorted, @dec_sorted);
+                                    let wrote_imp: bool8 = blocks? write_joined_buffer(work_dir, "hosted-imports.sources", @imp_sorted);
+                                    let same: bool8 = buffers_equal_contents(@imp_sorted, @dec_sorted);
                                     |buffer_lib|::buffer_close(move imp_sorted);
                                     |buffer_lib|::buffer_close(move dec_sorted);
                                     wrote_imp && same
@@ -2397,7 +2397,7 @@ machine verify_load_inputs_and_imports(
         rel_path: @[u8],
         row_index: u64,
         row_count: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= row_count
         reaches none
         terminates by row_count - row_index {
@@ -2410,7 +2410,7 @@ machine verify_load_inputs_and_imports(
                     true -> {
                         let path_start: u64 = |buffer_lib|::read_u64_le(source_rows, row_offset);
                         let path_end: u64 = |buffer_lib|::read_u64_le(source_rows, row_offset + 8u64);
-                        let matched: bool = path_start <= path_end && path_end <= paths_arena.length && |buffer_lib|::bytes_equal(
+                        let matched: bool8 = path_start <= path_end && path_end <= paths_arena.length && |buffer_lib|::bytes_equal(
                             @paths_arena[path_start..path_end],
                             rel_path
                         );
@@ -2440,7 +2440,7 @@ machine verify_load_inputs_and_imports(
         terminates by reference_tsv.length - cursor {
         let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena_buffer.run);
         let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_rows_buffer.run);
-        let in_bounds: bool = paths_arena_buffer.length <= paths_storage.length && source_rows_buffer.length <= rows_storage.length;
+        let in_bounds: bool8 = paths_arena_buffer.length <= paths_storage.length && source_rows_buffer.length <= rows_storage.length;
         transition !in_bounds {
             true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move accumulated },
             false ->
@@ -2587,7 +2587,7 @@ machine verify_load_inputs_and_imports(
         imported_buffer: @|buffer_lib|::ByteBuffer,
         root_token: @[u8],
         path_token: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imported_buffer.run);
         transition imported_buffer.length <= storage.length {
@@ -2600,7 +2600,7 @@ machine verify_load_inputs_and_imports(
             root_token: @[u8],
             path_token: @[u8],
             cursor: u64
-        ) -> bool
+        ) -> bool8
             requires cursor <= bytes.length
             reaches none
             terminates by bytes.length - cursor {
@@ -2616,7 +2616,7 @@ machine verify_load_inputs_and_imports(
                     let line: @[u8] = @bytes[cursor..clean_end];
                     let after_root: u64 = root_token.length +| 1u64;
                     let expected_len: u64 = after_root +| path_token.length;
-                    let matched: bool = root_token.length < line.length && after_root <= line.length && line.length == expected_len && |buffer_lib|::bytes_starts_with(
+                    let matched: bool8 = root_token.length < line.length && after_root <= line.length && line.length == expected_len && |buffer_lib|::bytes_starts_with(
                         line,
                         root_token
                     ) && line[root_token.length] == 32u8 && |buffer_lib|::bytes_equal(@line[after_root..line.length], path_token);
@@ -2647,7 +2647,7 @@ machine verify_load_inputs_and_imports(
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as root_item_buffer } -> {
                         let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_item_buffer.run);
-                        let matched: bool = root_item_buffer.length <= root_storage.length && |buffer_lib|::bytes_equal(
+                        let matched: bool8 = root_item_buffer.length <= root_storage.length && |buffer_lib|::bytes_equal(
                             @root_storage[0..root_item_buffer.length],
                             pkg_root
                         );
@@ -2720,7 +2720,7 @@ machine verify_load_inputs_and_imports(
                                             library_dir
                                         ),
                                     false -> {
-                                        let withheld_ok: bool = blocks? test_single_withheld_file(
+                                        let withheld_ok: bool8 = blocks? test_single_withheld_file(
                                             historical_graph,
                                             root_token,
                                             path_token,
@@ -2766,7 +2766,7 @@ machine verify_load_inputs_and_imports(
         frozen_dir: @[u8],
         work_dir: @[u8],
         library_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2800,7 +2800,7 @@ machine verify_load_inputs_and_imports(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as parked_buffer } -> {
-                                let moved_aside: bool = blocks? rename_buffer_paths(@target_file_buffer, @parked_buffer);
+                                let moved_aside: bool8 = blocks? rename_buffer_paths(@target_file_buffer, @parked_buffer);
                                 transition moved_aside {
                                     false -> {
                                         |buffer_lib|::buffer_close(move target_file_buffer);
@@ -2819,9 +2819,9 @@ machine verify_load_inputs_and_imports(
                                             false,
                                             false
                                         );
-                                        let restored: bool = blocks? rename_buffer_paths(@parked_buffer, @target_file_buffer);
-                                        let missing_diag: bool = check_missing_import_diagnostic(@obs.stderr_buffer, path_token, @package_name_buffer);
-                                        let diag_ok: bool = obs.ok && !obs.exited_zero && missing_diag;
+                                        let restored: bool8 = blocks? rename_buffer_paths(@parked_buffer, @target_file_buffer);
+                                        let missing_diag: bool8 = check_missing_import_diagnostic(@obs.stderr_buffer, path_token, @package_name_buffer);
+                                        let diag_ok: bool8 = obs.ok && !obs.exited_zero && missing_diag;
                                         close_observe_outcome(move obs);
                                         |buffer_lib|::buffer_close(move target_file_buffer);
                                         |buffer_lib|::buffer_close(move parked_buffer);
@@ -2840,7 +2840,7 @@ machine verify_load_inputs_and_imports(
         stderr_buffer: @|buffer_lib|::ByteBuffer,
         relative_path: @[u8],
         package_name_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -2854,16 +2854,16 @@ machine verify_load_inputs_and_imports(
                 match |buffer_lib|::bytes_find_from(diag, "SourceImportInvalid", 0u64) {
                     |buffer_lib|::FindOutcome::Missing -> false,
                     |buffer_lib|::FindOutcome::Found { .. } -> {
-                        let direct_match: bool = contains_missing_target(diag, relative_path);
+                        let direct_match: bool8 = contains_missing_target(diag, relative_path);
                         let braced_res: |buffer_lib|::BufferGrowOutcome = build_braced_target(pkg_name, relative_path);
-                        let braced_match: bool = match move braced_res {
+                        let braced_match: bool8 = match move braced_res {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as braced_buffer } -> {
                                 let braced_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@braced_buffer.run);
-                                let matched: bool = braced_buffer.length <= braced_storage.length && contains_missing_target(
+                                let matched: bool8 = braced_buffer.length <= braced_storage.length && contains_missing_target(
                                     diag,
                                     @braced_storage[0..braced_buffer.length]
                                 );
@@ -2902,7 +2902,7 @@ machine verify_load_inputs_and_imports(
     machine contains_missing_target(
         diag: @[u8],
         target_path: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -2918,7 +2918,7 @@ machine verify_load_inputs_and_imports(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as needle_buffer } -> {
-                        let found: bool = scan_needle_buffer(diag, @needle_buffer);
+                        let found: bool8 = scan_needle_buffer(diag, @needle_buffer);
                         |buffer_lib|::buffer_close(move needle_buffer);
                         found
                     }
@@ -2929,7 +2929,7 @@ machine verify_load_inputs_and_imports(
     machine scan_needle_buffer(
         diag: @[u8],
         needle_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@needle_buffer.run);
         transition needle_buffer.length <= storage.length {
@@ -2942,7 +2942,7 @@ machine verify_load_inputs_and_imports(
         diag: @[u8],
         needle: @[u8],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= diag.length
         reaches none
         terminates by diag.length - cursor {
@@ -3005,7 +3005,7 @@ machine build_selected_product_packet(
     }
 
     machine encode_if_entry_selected(
-        marks_ok: bool,
+        marks_ok: bool8,
         packet: @[u8],
         view: |verify_lib|::PacketView,
         seen_buffer: @|buffer_lib|::ByteBuffer
@@ -3014,7 +3014,7 @@ machine build_selected_product_packet(
         crashes? Trap
         crashes? Abort {
         let seen_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@seen_buffer.run);
-        let entry_selected: bool = marks_ok && view.unit_count <= seen_storage.length && (view.entry_unit as u64) < view.unit_count && seen_storage[view.entry_unit as u64] == 1u8;
+        let entry_selected: bool8 = marks_ok && view.unit_count <= seen_storage.length && (view.entry_unit as u64) < view.unit_count && seen_storage[view.entry_unit as u64] == 1u8;
         transition entry_selected {
             false -> SelectedProductOutcome {
                     ok: false,
@@ -3031,7 +3031,7 @@ machine build_selected_product_packet(
         view: |verify_lib|::PacketView,
         pkg_index: u64,
         expected_owner: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let row_offset: u64 = view.package_offset +| (pkg_index *| |wire_v2|::PACKAGE_ROW_BYTES);
         transition row_offset <= 0xFFFFFFFFFFFFFF00u64 && packet.length >= 12u64 && row_offset <= packet.length - 12u64 {
@@ -3155,7 +3155,7 @@ machine build_selected_product_packet(
             false -> line.length
         };
         let last_tab: i64 = find_last_tab(line, line.length);
-        let parsed_ok: bool = first_tab < second_tab && second_tab < third_tab && third_tab < fourth_tab && fourth_tab <= line.length && last_tab >= 0i64
+        let parsed_ok: bool8 = first_tab < second_tab && second_tab < third_tab && third_tab < fourth_tab && fourth_tab <= line.length && last_tab >= 0i64
             && ((last_tab as u64) + 1u64) <= line.length;
         transition parsed_ok {
             false -> SelectedBuildState { ok: false, seen_buffer: move seen_buffer },
@@ -3202,9 +3202,9 @@ machine build_selected_product_packet(
             true -> {
                 let unit_ordinal: u64 = matched_index as u64;
                 let digest_offset: u64 = unit_ordinal *| 64u64;
-                let digest_matches: bool = digest_offset <= 0xFFFFFFFFFFFFFF00u64 && digests.length >= 64u64 && digest_offset <= digests.length - 64u64
+                let digest_matches: bool8 = digest_offset <= 0xFFFFFFFFFFFFFF00u64 && digests.length >= 64u64 && digest_offset <= digests.length - 64u64
                     && |buffer_lib|::bytes_equal(@digests[digest_offset..(digest_offset + 64u64)], row_digest);
-                let unvisited: bool = check_unvisited(@seen_buffer, unit_ordinal);
+                let unvisited: bool8 = check_unvisited(@seen_buffer, unit_ordinal);
                 transition digest_matches && unvisited {
                     false -> SelectedBuildState { ok: false, seen_buffer: move seen_buffer },
                     true -> {
@@ -3221,7 +3221,7 @@ machine build_selected_product_packet(
     machine check_unvisited(
         seen_buffer: @|buffer_lib|::ByteBuffer,
         unit_ordinal: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@seen_buffer.run);
         unit_ordinal < seen_buffer.length && seen_buffer.length <= storage.length && storage[unit_ordinal] == 0u8
@@ -3523,7 +3523,7 @@ machine build_selected_product_packet(
                                 let abs_path_end: u64 = view.arena_offset +| path_end;
                                 let abs_body_start: u64 = view.arena_offset +| body_start;
                                 let abs_body_end: u64 = view.arena_offset +| body_end;
-                                let valid_row: bool = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length
+                                let valid_row: bool8 = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length
                                     && abs_path_start <= abs_path_end && abs_path_end <= packet.length && abs_body_start <= abs_body_end && abs_body_end <= packet.length;
                                 transition valid_row {
                                     false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
@@ -3595,7 +3595,7 @@ machine build_selected_product_packet(
                         let abs_path_end: u64 = view.arena_offset +| path_end;
                         let abs_body_start: u64 = view.arena_offset +| body_start;
                         let abs_body_end: u64 = view.arena_offset +| body_end;
-                        let valid_row: bool = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length
+                        let valid_row: bool8 = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length
                             && abs_path_start <= abs_path_end && abs_path_end <= packet.length && abs_body_start <= abs_body_end && abs_body_end <= packet.length;
                         transition valid_row {
                             false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
@@ -3699,7 +3699,7 @@ machine pack_manifest_under_root(
 
     machine is_whitespace_byte(
         byte_value: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         byte_value == 32u8 || byte_value == 9u8 || byte_value == 13u8 || byte_value == 10u8
     }
@@ -3786,14 +3786,14 @@ machine pack_manifest_under_root(
                     false -> blocks? append_lines(source_root, manifest_dir, manifest_bytes, next_cursor, move accumulated),
                     true -> {
                         let trimmed: @[u8] = @line_slice[start_pos..end_pos];
-                        let skip_header: bool = trimmed[0] == 35u8 || |buffer_lib|::bytes_equal(trimmed, "EpsilonSourceClosureV1") || |buffer_lib|::bytes_equal(
+                        let skip_header: bool8 = trimmed[0] == 35u8 || |buffer_lib|::bytes_equal(trimmed, "EpsilonSourceClosureV1") || |buffer_lib|::bytes_equal(
                             trimmed,
                             "DeltaSourceClosureV1"
                         ) || |buffer_lib|::bytes_equal(trimmed, "GammaSourceClosureV1");
                         match skip_header {
                             true -> blocks? append_lines(source_root, manifest_dir, manifest_bytes, next_cursor, move accumulated),
                             false -> {
-                                let is_member: bool = |buffer_lib|::bytes_starts_with(trimmed, "member ");
+                                let is_member: bool8 = |buffer_lib|::bytes_starts_with(trimmed, "member ");
                                 let member_start: u64 = match is_member {
                                     true -> find_last_space(trimmed, trimmed.length),
                                     false -> 0u64
@@ -3887,7 +3887,7 @@ machine prepare_selected_constructor(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    let valid_rev: bool = blocks? |git_ops|::check_revision(repo_root, compiler_commit);
+    let valid_rev: bool8 = blocks? |git_ops|::check_revision(repo_root, compiler_commit);
     transition valid_rev {
         false ->
             ConstructorPrepOutcome {
@@ -4145,7 +4145,7 @@ machine prepare_selected_constructor(
         let entry_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry_source_buffer.run);
         let support_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@support_buffer.run);
         let roots_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@roots_buffer.run);
-        let in_bounds: bool = omega_library_buffer.length <= omega_storage.length && entry_source_buffer.length <= entry_storage.length && support_buffer.length <= support_storage.length
+        let in_bounds: bool8 = omega_library_buffer.length <= omega_storage.length && entry_source_buffer.length <= entry_storage.length && support_buffer.length <= support_storage.length
             && roots_buffer.length <= roots_storage.length;
         transition in_bounds {
             false ->
@@ -4156,9 +4156,9 @@ machine prepare_selected_constructor(
                     delta_support_sha256: open_empty_buffer()
                 },
             true -> {
-                let wrote_omega: bool = blocks? write_joined_path(work_dir, "omega.epsilon", @omega_storage[0..omega_library_buffer.length]);
+                let wrote_omega: bool8 = blocks? write_joined_path(work_dir, "omega.epsilon", @omega_storage[0..omega_library_buffer.length]);
                 let support_slice: @[u8] = @support_storage[0..support_buffer.length];
-                let wrote_support: bool = blocks? write_joined_path(work_dir, "support.bin", support_slice);
+                let wrote_support: bool8 = blocks? write_joined_path(work_dir, "support.bin", support_slice);
                 mutable support_hex: [u8; 64];
                 |sha256_stream|::sha256_hex_slice(support_slice, @mutable support_hex);
                 match |space_runs|::embed_deployment_source(
@@ -4179,9 +4179,9 @@ machine prepare_selected_constructor(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as ctor_buffer } -> {
                         let ctor_len: u64 = ctor_buffer.length;
-                        let wrote_ctor: bool = blocks? write_joined_buffer(work_dir, "selected-constructor.epsilon", @ctor_buffer);
+                        let wrote_ctor: bool8 = blocks? write_joined_buffer(work_dir, "selected-constructor.epsilon", @ctor_buffer);
                         mutable ctor_hex: [u8; 64];
-                        let hashed: bool = hash_ctor_buffer(@ctor_buffer, @mutable ctor_hex);
+                        let hashed: bool8 = hash_ctor_buffer(@ctor_buffer, @mutable ctor_hex);
                         |buffer_lib|::buffer_close(move ctor_buffer);
                         match |buffer_lib|::buffer_push_slice(open_empty_buffer(), @ctor_hex[..]) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_ctor } -> {
@@ -4223,7 +4223,7 @@ machine prepare_selected_constructor(
     machine hash_ctor_buffer(
         constructor_buffer: @|buffer_lib|::ByteBuffer,
         out_hex: @mutable [u8; 64]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@constructor_buffer.run);
         transition constructor_buffer.length <= storage.length {
@@ -4250,8 +4250,8 @@ public machine run_full_replay_workflow(
     reader_slice: @[u8],
     omega_tool_slice: @[u8],
     prep_slice: @[u8],
-    test_group_requests: bool,
-    dependency_reach: bool
+    test_group_requests: bool8,
+    dependency_reach: bool8
 ) -> i32
     blocks?
     terminates?
@@ -4259,7 +4259,7 @@ public machine run_full_replay_workflow(
     crashes? Trap
     crashes? Abort {
     let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(pkt_slice);
-    let runner_exists: bool = blocks? |source_lib|::host_path_exists(runner_slice);
+    let runner_exists: bool8 = blocks? |source_lib|::host_path_exists(runner_slice);
     transition view.valid && runner_exists {
         false -> {
             |stderr_console|::ErrorConsole::write_line("invalid deployment packet or missing --plan-runner executable");
@@ -4272,8 +4272,8 @@ public machine run_full_replay_workflow(
                     1i32
                 },
                 true -> {
-                    let wrote_product: bool = blocks? write_joined_path(out_dir, "product.bin", pkt_slice);
-                    let omega_reader_ok: bool = match reader_slice.length > 0u64 {
+                    let wrote_product: bool8 = blocks? write_joined_path(out_dir, "product.bin", pkt_slice);
+                    let omega_reader_ok: bool8 = match reader_slice.length > 0u64 {
                         true -> true,
                         false -> blocks? verify_omega_reader_if_needed(root_slice, out_dir, omega_tool_slice, pkt_slice)
                     };
@@ -4311,8 +4311,8 @@ public machine run_full_replay_workflow(
         out_dir: @[u8],
         runner_slice: @[u8],
         prep_slice: @[u8],
-        test_group_requests: bool,
-        dependency_reach: bool
+        test_group_requests: bool8,
+        dependency_reach: bool8
     ) -> i32
         blocks?
         terminates?
@@ -4323,7 +4323,7 @@ public machine run_full_replay_workflow(
         let frozen_dir_res: |buffer_lib|::BufferGrowOutcome = |framing_lib|::join_path_segment(out_dir, "frozen", open_empty_buffer());
         let inst_dir_res: |buffer_lib|::BufferGrowOutcome = |framing_lib|::join_path_segment(out_dir, "installed", open_empty_buffer());
         let lib_dir_res: |buffer_lib|::BufferGrowOutcome = join_three_segments(out_dir, "installed", "source/library");
-        let dirs_ok: bool = grow_outcome_ok(@ref_dir_res) && grow_outcome_ok(@frozen_dir_res) && grow_outcome_ok(@inst_dir_res) && grow_outcome_ok(@lib_dir_res);
+        let dirs_ok: bool8 = grow_outcome_ok(@ref_dir_res) && grow_outcome_ok(@frozen_dir_res) && grow_outcome_ok(@inst_dir_res) && grow_outcome_ok(@lib_dir_res);
         let ref_dir_buffer: |buffer_lib|::ByteBuffer = take_outcome_buffer(move ref_dir_res);
         let frozen_dir_buffer: |buffer_lib|::ByteBuffer = take_outcome_buffer(move frozen_dir_res);
         let inst_dir_buffer: |buffer_lib|::ByteBuffer = take_outcome_buffer(move inst_dir_res);
@@ -4370,7 +4370,7 @@ public machine run_full_replay_workflow(
 
     machine grow_outcome_ok(
         grow_result: @|buffer_lib|::BufferGrowOutcome
-    ) -> bool
+    ) -> bool8
         reaches none {
         match grow_result {
             |buffer_lib|::BufferGrowOutcome::Ok { .. } -> true,
@@ -4398,8 +4398,8 @@ public machine run_full_replay_workflow(
         out_dir: @[u8],
         runner_slice: @[u8],
         prep_slice: @[u8],
-        test_group_requests: bool,
-        dependency_reach: bool,
+        test_group_requests: bool8,
+        dependency_reach: bool8,
         reference_dir_buffer: @|buffer_lib|::ByteBuffer,
         frozen_dir_buffer: @|buffer_lib|::ByteBuffer,
         installed_dir_buffer: @|buffer_lib|::ByteBuffer,
@@ -4414,7 +4414,7 @@ public machine run_full_replay_workflow(
         let frozen_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@frozen_dir_buffer.run);
         let inst_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@installed_dir_buffer.run);
         let lib_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@library_dir_buffer.run);
-        let in_bounds: bool = reference_dir_buffer.length <= ref_storage.length && frozen_dir_buffer.length <= frozen_storage.length && installed_dir_buffer.length <= inst_storage.length
+        let in_bounds: bool8 = reference_dir_buffer.length <= ref_storage.length && frozen_dir_buffer.length <= frozen_storage.length && installed_dir_buffer.length <= inst_storage.length
             && library_dir_buffer.length <= lib_storage.length;
         transition in_bounds {
             false -> 1i32,
@@ -4425,9 +4425,9 @@ public machine run_full_replay_workflow(
                 let lib_dir: @[u8] = @lib_storage[0..library_dir_buffer.length];
                 let sub_src: [@[u8]; 1] = ["source"];
                 let sub_lib: [@[u8]; 1] = ["source/library"];
-                let extracted_ref: bool = blocks? |git_ops|::extract_revision_archive(root_slice, pinned_rev, ref_dir, @sub_src[..]);
-                let projected_frz: bool = blocks? project_frozen_tree(pkt_slice, view, historical_graph, frozen_dir);
-                let extracted_lib: bool = blocks? |git_ops|::extract_revision_archive(root_slice, pinned_rev, inst_dir, @sub_lib[..]);
+                let extracted_ref: bool8 = blocks? |git_ops|::extract_revision_archive(root_slice, pinned_rev, ref_dir, @sub_src[..]);
+                let projected_frz: bool8 = blocks? project_frozen_tree(pkt_slice, view, historical_graph, frozen_dir);
+                let extracted_lib: bool8 = blocks? |git_ops|::extract_revision_archive(root_slice, pinned_rev, inst_dir, @sub_lib[..]);
                 transition extracted_ref && projected_frz && extracted_lib {
                     false -> {
                         |stderr_console|::ErrorConsole::write_line("failed materializing reference, frozen, or installed trees");
@@ -4465,8 +4465,8 @@ public machine run_full_replay_workflow(
         out_dir: @[u8],
         runner_slice: @[u8],
         prep_slice: @[u8],
-        test_group_requests: bool,
-        dependency_reach: bool,
+        test_group_requests: bool8,
+        dependency_reach: bool8,
         ref_dir: @[u8],
         frozen_dir: @[u8],
         lib_dir: @[u8]
@@ -4486,7 +4486,7 @@ public machine run_full_replay_workflow(
             dependency_reach,
             true
         );
-        let ref_ok: bool = ref_obs.ok && ref_obs.exited_zero;
+        let ref_ok: bool8 = ref_obs.ok && ref_obs.exited_zero;
         transition ref_ok {
             false -> {
                 close_observe_outcome(move ref_obs);
@@ -4538,8 +4538,8 @@ public machine run_full_replay_workflow(
         out_dir: @[u8],
         runner_slice: @[u8],
         prep_slice: @[u8],
-        test_group_requests: bool,
-        dependency_reach: bool,
+        test_group_requests: bool8,
+        dependency_reach: bool8,
         frozen_dir: @[u8],
         lib_dir: @[u8],
         reference_stdout_buffer: @|buffer_lib|::ByteBuffer,
@@ -4589,7 +4589,7 @@ public machine run_full_replay_workflow(
                                     dependency_reach,
                                     true
                                 );
-                                let frz_ok: bool = frz_obs.ok && frz_obs.exited_zero;
+                                let frz_ok: bool8 = frz_obs.ok && frz_obs.exited_zero;
                                 transition frz_ok {
                                     false -> {
                                         close_observe_outcome(move frz_obs);
@@ -4632,8 +4632,8 @@ public machine run_full_replay_workflow(
         out_dir: @[u8],
         runner_slice: @[u8],
         prep_slice: @[u8],
-        test_group_requests: bool,
-        dependency_reach: bool,
+        test_group_requests: bool8,
+        dependency_reach: bool8,
         ref_tsv: @[u8],
         frozen_stdout_buffer: @|buffer_lib|::ByteBuffer,
         digests_slice: @[u8]
@@ -4650,10 +4650,10 @@ public machine run_full_replay_workflow(
                 let frz_tsv: @[u8] = @frz_storage[0..frozen_stdout_buffer.length];
                 let norm_ref_res: |buffer_lib|::BufferGrowOutcome = normalize_crlf_tsv(ref_tsv);
                 let norm_frz_res: |buffer_lib|::BufferGrowOutcome = normalize_crlf_tsv(frz_tsv);
-                let norm_ok: bool = grow_outcome_ok(@norm_ref_res) && grow_outcome_ok(@norm_frz_res);
+                let norm_ok: bool8 = grow_outcome_ok(@norm_ref_res) && grow_outcome_ok(@norm_frz_res);
                 let norm_ref_buffer: |buffer_lib|::ByteBuffer = take_outcome_buffer(move norm_ref_res);
                 let norm_frz_buffer: |buffer_lib|::ByteBuffer = take_outcome_buffer(move norm_frz_res);
-                let plans_match: bool = norm_ok && buffers_equal_contents(@norm_ref_buffer, @norm_frz_buffer);
+                let plans_match: bool8 = norm_ok && buffers_equal_contents(@norm_ref_buffer, @norm_frz_buffer);
                 |buffer_lib|::buffer_close(move norm_ref_buffer);
                 |buffer_lib|::buffer_close(move norm_frz_buffer);
                 transition plans_match {
@@ -4690,8 +4690,8 @@ public machine run_full_replay_workflow(
         out_dir: @[u8],
         runner_slice: @[u8],
         prep_slice: @[u8],
-        test_group_requests: bool,
-        dependency_reach: bool,
+        test_group_requests: bool8,
+        dependency_reach: bool8,
         frz_tsv: @[u8],
         digests_slice: @[u8]
     ) -> i32
@@ -4714,7 +4714,7 @@ public machine run_full_replay_workflow(
                 1i32
             },
             true -> {
-                let wrote_sel: bool = blocks? write_joined_buffer(out_dir, "selected-product.bin", @selected_buffer);
+                let wrote_sel: bool8 = blocks? write_joined_buffer(out_dir, "selected-product.bin", @selected_buffer);
                 let exit_code: i32 = blocks? dispatch_selected_product(
                     wrote_sel,
                     pkt_slice,
@@ -4739,7 +4739,7 @@ public machine run_full_replay_workflow(
     }
 
     machine dispatch_selected_product(
-        wrote_sel: bool,
+        wrote_sel: bool8,
         pkt_slice: @[u8],
         view: |verify_lib|::PacketView,
         root_slice: @[u8],
@@ -4748,8 +4748,8 @@ public machine run_full_replay_workflow(
         out_dir: @[u8],
         runner_slice: @[u8],
         prep_slice: @[u8],
-        test_group_requests: bool,
-        dependency_reach: bool,
+        test_group_requests: bool8,
+        dependency_reach: bool8,
         frz_tsv: @[u8],
         selected_buffer: @|buffer_lib|::ByteBuffer,
         sel_units: u64,
@@ -4790,11 +4790,11 @@ public machine run_full_replay_workflow(
         out_dir: @[u8],
         ref_file: @[u8],
         frz_file: @[u8],
-        check_reach_edges: bool,
+        check_reach_edges: bool8,
         frozen_tsv_edges: @[u8],
         out_row_count: @mutable [u64; 1],
         out_hex: @mutable [u8; 64]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -4819,7 +4819,7 @@ public machine run_full_replay_workflow(
                         false
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as frozen_contents_buffer } -> {
-                        let passed: bool = compare_tsv_pair_contents(
+                        let passed: bool8 = compare_tsv_pair_contents(
                             @reference_contents_buffer,
                             @frozen_contents_buffer,
                             check_reach_edges,
@@ -4868,11 +4868,11 @@ public machine run_full_replay_workflow(
         machine compare_tsv_pair_contents(
             reference_contents_buffer: @|buffer_lib|::ByteBuffer,
             frozen_contents_buffer: @|buffer_lib|::ByteBuffer,
-            check_reach_edges: bool,
+            check_reach_edges: bool8,
             frozen_tsv_edges: @[u8],
             out_row_count: @mutable [u64; 1],
             out_hex: @mutable [u8; 64]
-        ) -> bool
+        ) -> bool8
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
@@ -4885,13 +4885,13 @@ public machine run_full_replay_workflow(
                     let f_slice: @[u8] = @f_storage[0..frozen_contents_buffer.length];
                     let norm_ref_res: |buffer_lib|::BufferGrowOutcome = normalize_crlf_tsv(r_slice);
                     let norm_frz_res: |buffer_lib|::BufferGrowOutcome = normalize_crlf_tsv(f_slice);
-                    let norm_ok: bool = grow_outcome_ok(@norm_ref_res) && grow_outcome_ok(@norm_frz_res);
+                    let norm_ok: bool8 = grow_outcome_ok(@norm_ref_res) && grow_outcome_ok(@norm_frz_res);
                     let normalized_ref: |buffer_lib|::ByteBuffer = take_outcome_buffer(move norm_ref_res);
                     let normalized_frz: |buffer_lib|::ByteBuffer = take_outcome_buffer(move norm_frz_res);
-                    let equal_tsvs: bool = norm_ok && buffers_equal_contents(@normalized_ref, @normalized_frz);
+                    let equal_tsvs: bool8 = norm_ok && buffers_equal_contents(@normalized_ref, @normalized_frz);
                     |buffer_lib|::buffer_close(move normalized_ref);
                     |buffer_lib|::buffer_close(move normalized_frz);
-                    let edges_ok: bool = match check_reach_edges {
+                    let edges_ok: bool8 = match check_reach_edges {
                         false -> true,
                         true -> {
                             match extract_matching_sorted_lines(f_slice, "edge\t") {
@@ -4901,7 +4901,7 @@ public machine run_full_replay_workflow(
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as reach_edges_buffer } -> {
                                     let re_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reach_edges_buffer.run);
-                                    let e_match: bool = reach_edges_buffer.length <= re_storage.length && |buffer_lib|::bytes_equal(
+                                    let e_match: bool8 = reach_edges_buffer.length <= re_storage.length && |buffer_lib|::bytes_equal(
                                         @re_storage[0..reach_edges_buffer.length],
                                         frozen_tsv_edges
                                     );
@@ -4928,8 +4928,8 @@ public machine run_full_replay_workflow(
         out_dir: @[u8],
         runner_slice: @[u8],
         prep_slice: @[u8],
-        test_group_requests: bool,
-        dependency_reach: bool,
+        test_group_requests: bool8,
+        dependency_reach: bool8,
         frz_tsv: @[u8],
         sel_slice: @[u8],
         sel_units: u64,
@@ -4951,7 +4951,7 @@ public machine run_full_replay_workflow(
                 mutable tgr_hex: [u8; 64];
                 mutable reach_count: [u64; 1] = [0u64];
                 mutable reach_hex: [u8; 64];
-                let tgr_ok: bool = match test_group_requests {
+                let tgr_ok: bool8 = match test_group_requests {
                     false -> {
                         |sha256_stream|::sha256_hex_slice("", @mutable tgr_hex);
                         true
@@ -4959,7 +4959,7 @@ public machine run_full_replay_workflow(
                     true ->
                         blocks? verify_tsv_pair(out_dir, "reference-test-groups.tsv", "frozen-test-groups.tsv", false, "", @mutable tgr_count, @mutable tgr_hex)
                 };
-                let reach_ok: bool = blocks? verify_reach_edges_buffer(
+                let reach_ok: bool8 = blocks? verify_reach_edges_buffer(
                     dependency_reach,
                     out_dir,
                     @frozen_edges_buffer,
@@ -4998,12 +4998,12 @@ public machine run_full_replay_workflow(
     }
 
     machine verify_reach_edges_buffer(
-        dependency_reach: bool,
+        dependency_reach: bool8,
         out_dir: @[u8],
         frozen_edges_buffer: @|buffer_lib|::ByteBuffer,
         out_row_count: @mutable [u64; 1],
         out_hex: @mutable [u8; 64]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -5174,10 +5174,10 @@ public machine run_full_replay_workflow(
         out_dir: @[u8],
         runner_slice: @[u8],
         prep_slice: @[u8],
-        test_group_requests: bool,
+        test_group_requests: bool8,
         tgr_count: u64,
         tgr_hex: @[u8],
-        dependency_reach: bool,
+        dependency_reach: bool8,
         reach_hex: @[u8],
         frz_tsv: @[u8],
         sel_slice: @[u8],
@@ -5261,10 +5261,10 @@ public machine run_full_replay_workflow(
         sel_slice: @[u8],
         sel_units: u64,
         sel_body_bytes: u64,
-        test_group_requests: bool,
+        test_group_requests: bool8,
         tgr_count: u64,
         tgr_hex: @[u8],
-        dependency_reach: bool,
+        dependency_reach: bool8,
         reach_hex: @[u8],
         prep_slice: @[u8],
         prep_outcome: @ConstructorPrepOutcome
@@ -5278,7 +5278,7 @@ public machine run_full_replay_workflow(
         let run_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@runner_buffer.run);
         let ctor_sha_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prep_outcome.selected_constructor_sha256.run);
         let sup_sha_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prep_outcome.delta_support_sha256.run);
-        let in_bounds: bool = tree_oid_buffer.length <= oid_storage.length && runner_buffer.length <= run_storage.length && prep_outcome.selected_constructor_sha256.length <= ctor_sha_storage.length
+        let in_bounds: bool8 = tree_oid_buffer.length <= oid_storage.length && runner_buffer.length <= run_storage.length && prep_outcome.selected_constructor_sha256.length <= ctor_sha_storage.length
             && prep_outcome.delta_support_sha256.length <= sup_sha_storage.length;
         transition in_bounds {
             false -> 1i32,
@@ -5323,7 +5323,7 @@ public machine run_full_replay_workflow(
                         1i32
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
-                        let wrote_json: bool = blocks? write_joined_buffer(out_dir, "result.json", @json_buffer);
+                        let wrote_json: bool8 = blocks? write_joined_buffer(out_dir, "result.json", @json_buffer);
                         |cli_io|::stdout_write_buffer(@json_buffer);
                         |buffer_lib|::buffer_close(move json_buffer);
                         match wrote_json {
@@ -5395,7 +5395,7 @@ public machine run_full_replay_workflow(
         target: |buffer_lib|::BufferGrowOutcome,
         tsv_bytes: @[u8],
         cursor: u64,
-        first_item: bool
+        first_item: bool8
     ) -> |buffer_lib|::BufferGrowOutcome
         requires cursor <= tsv_bytes.length
         reaches |virtual_memory|::OsPageMemory
@@ -5472,10 +5472,10 @@ public machine run_full_replay_workflow(
         sel_body_bytes: u64,
         product_edges: u64,
         frz_tsv: @[u8],
-        test_group_requests: bool,
+        test_group_requests: bool8,
         tgr_count: u64,
         tgr_hex: @[u8],
-        dependency_reach: bool,
+        dependency_reach: bool8,
         reach_hex: @[u8],
         prep_slice: @[u8],
         ctor_bytes: u64,
@@ -5525,7 +5525,7 @@ public machine run_full_replay_workflow(
 
         machine append_tgr_fields(
             target: |buffer_lib|::BufferGrowOutcome,
-            enabled: bool,
+            enabled: bool8,
             tgr_count: u64,
             tgr_hex: @[u8]
         ) -> |buffer_lib|::BufferGrowOutcome
@@ -5546,7 +5546,7 @@ public machine run_full_replay_workflow(
 
         machine append_reach_fields(
             target: |buffer_lib|::BufferGrowOutcome,
-            enabled: bool,
+            enabled: bool8,
             reach_hex: @[u8]
         ) -> |buffer_lib|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory

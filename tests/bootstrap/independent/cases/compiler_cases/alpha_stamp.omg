@@ -22,7 +22,7 @@ public const HOST_LINUX_X64: u8 = 1u8;
 public const HOST_DARWIN_ARM64: u8 = 2u8;
 
 public data SeedCache [linear] {
-    loaded: bool;
+    loaded: bool8;
     host_kind: u8;
     hole_offset: u64;
     seed_bytes: |buf|::ByteBuffer;
@@ -191,7 +191,7 @@ public machine format_sha256_hex(
 public machine compute_sha256_hex(
     bytes: @[u8],
     hex_out: @mutable [u8; 64]
-) -> bool
+) -> bool8
     reaches none {
     mutable sha_state: |sha256|::Sha256;
     |sha256|::digest_slice(@mutable sha_state, bytes);
@@ -314,8 +314,8 @@ machine ensure_seed_loaded(
                                                         },
                                                     true -> {
                                                         mutable actual_hex: [u8; 64];
-                                                        let hashed: bool = compute_sha256_hex(seed_slice, @mutable actual_hex);
-                                                        let eq: bool = |buf|::bytes_equal(@actual_hex[..], expected_hex);
+                                                        let hashed: bool8 = compute_sha256_hex(seed_slice, @mutable actual_hex);
+                                                        let eq: bool8 = |buf|::bytes_equal(@actual_hex[..], expected_hex);
                                                         transition hashed && eq {
                                                             true ->
                                                                 StampOutcome::Ok {
@@ -393,15 +393,15 @@ public machine stamp_seed(
                                                 ((tape_len_u32 >> 16u32) & 255u32) as u8,
                                                 ((tape_len_u32 >> 24u32) & 255u32) as u8
                                             ];
-                                            let in_bounds: bool = hole_off <= img.length && 4u64 <= img.length - hole_off;
+                                            let in_bounds: bool8 = hole_off <= img.length && 4u64 <= img.length - hole_off;
                                             transition in_bounds {
                                                 false -> {
                                                     |buf|::buffer_close(move img);
                                                     StampOutcome::Failed { cache: move ready }
                                                 },
                                                 true -> {
-                                                    let header_ok: bool = |buf|::buffer_write_bytes_at(@mutable img, hole_off, @len_header[..]);
-                                                    let payload_ok: bool = |buf|::buffer_write_bytes_at(@mutable img, hole_off + 4u64, tape_bytes);
+                                                    let header_ok: bool8 = |buf|::buffer_write_bytes_at(@mutable img, hole_off, @len_header[..]);
+                                                    let payload_ok: bool8 = |buf|::buffer_write_bytes_at(@mutable img, hole_off + 4u64, tape_bytes);
                                                     transition header_ok && payload_ok {
                                                         false -> {
                                                             |buf|::buffer_close(move img);
@@ -409,7 +409,7 @@ public machine stamp_seed(
                                                         },
                                                         true -> {
                                                             let img_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@img.run);
-                                                            let wrote: bool = match img.length <= img_raw.length {
+                                                            let wrote: bool8 = match img.length <= img_raw.length {
                                                                 true -> blocks? |src|::write_host_file(output_path, @img_raw[0..img.length]),
                                                                 false -> false
                                                             };

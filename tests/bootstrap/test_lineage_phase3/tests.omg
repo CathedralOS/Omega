@@ -15,7 +15,7 @@ public trait LineagePhase3Tests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {
@@ -49,7 +49,7 @@ machine find_case_by_label(
             false -> {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
                 let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@list.data_buffer.run);
-                let bounds_ok: bool = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start;
+                let bounds_ok: bool8 = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start;
                 transition bounds_ok {
                     false -> empty_meta(),
                     true ->
@@ -83,7 +83,7 @@ machine find_case_by_label(
 machine keys_equal_32(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     requires left.length == 32u64 && right.length == 32u64
     reaches none {
     |byte_arena|::bytes_equal(left, right)
@@ -91,7 +91,7 @@ machine keys_equal_32(
 
 machine key_is_zero_32(
     key_slice: @[u8]
-) -> bool
+) -> bool8
     requires key_slice.length == 32u64
     reaches none {
     let zeros: [u8; 32];
@@ -102,10 +102,10 @@ machine requests_equal(
     list: @|case_table|::OcreqCaseList,
     left_meta: |case_table|::OcreqCaseMeta,
     right_meta: |case_table|::OcreqCaseMeta
-) -> bool
+) -> bool8
     reaches none {
     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@list.data_buffer.run);
-    let bounds_ok: bool = left_meta.ok && right_meta.ok && left_meta.request_start <= raw.length && left_meta.request_length <= raw.length - left_meta.request_start
+    let bounds_ok: bool8 = left_meta.ok && right_meta.ok && left_meta.request_start <= raw.length && left_meta.request_length <= raw.length - left_meta.request_start
         && right_meta.request_start <= raw.length && right_meta.request_length <= raw.length - right_meta.request_start;
     transition bounds_ok {
         false -> false,
@@ -135,11 +135,11 @@ public machine test_spec_golden_blake3_keys()
                     let expected_ssh: @[u8] = "\xf4\xbb\xd5\x57\x86\x76\x9f\xc5\xcd\x7d\xc8\x4c\xcd\xf0\x17\xdb\x1e\x7e\xe6\xce\x55\x34\x88\x37\xc1\xd0\x5e\x94\x52\x41\x92\xfa";
                     let github_meta: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "origin-github");
                     let ssh_meta: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "origin-git-ssh");
-                    let github_ok: bool = github_meta.ok && github_meta.has_expected_value == false && github_meta.has_key && keys_equal_32(
+                    let github_ok: bool8 = github_meta.ok && github_meta.has_expected_value == false && github_meta.has_key && keys_equal_32(
                         @github_meta.key[..],
                         expected_github
                     );
-                    let ssh_ok: bool = ssh_meta.ok && ssh_meta.has_expected_value == false && ssh_meta.has_key && keys_equal_32(@ssh_meta.key[..], expected_ssh);
+                    let ssh_ok: bool8 = ssh_meta.ok && ssh_meta.has_expected_value == false && ssh_meta.has_key && keys_equal_32(@ssh_meta.key[..], expected_ssh);
                     |case_table|::ocreq_case_list_close(move cases);
                     require_true(github_ok && ssh_ok);
                 }
@@ -172,7 +172,7 @@ public machine test_all_six_origins_produce_distinct_nonzero_keys()
                         "origin-bundled"
                     ];
                     mutable keys_flat: [u8; 256];
-                    let ok: bool = collect_and_verify(@cases, @labels[..], 0u64, @mutable keys_flat);
+                    let ok: bool8 = collect_and_verify(@cases, @labels[..], 0u64, @mutable keys_flat);
                     |case_table|::ocreq_case_list_close(move cases);
                     require_true(ok);
                 }
@@ -184,7 +184,7 @@ public machine test_all_six_origins_produce_distinct_nonzero_keys()
         labels: @[@[u8]],
         origin_index: u64,
         keys_flat: @mutable [u8; 256]
-    ) -> bool
+    ) -> bool8
         requires labels.length == 8u64 && origin_index <= 8u64
         terminates by 8u64 - origin_index
         reaches none {
@@ -192,7 +192,7 @@ public machine test_all_six_origins_produce_distinct_nonzero_keys()
             true -> true,
             false -> {
                 let meta: |case_table|::OcreqCaseMeta = find_case_by_label(cases, labels[origin_index]);
-                let valid: bool = meta.ok && meta.has_expected_value == false && meta.has_key && !key_is_zero_32(@meta.key[..]);
+                let valid: bool8 = meta.ok && meta.has_expected_value == false && meta.has_key && !key_is_zero_32(@meta.key[..]);
                 transition valid {
                     false -> false,
                     true -> {
@@ -212,7 +212,7 @@ public machine test_all_six_origins_produce_distinct_nonzero_keys()
         keys_flat: @[u8],
         current_index: u64,
         prior_index: u64
-    ) -> bool
+    ) -> bool8
         requires keys_flat.length == 256u64 && current_index < 8u64 && prior_index <= current_index
         terminates by current_index - prior_index
         reaches none {
@@ -253,8 +253,8 @@ public machine test_alias_and_resolution_invariance_and_ordering_cases()
                     let dup_key: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "duplicate-key-diff-resolution");
                     let phase3_first: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "phase3-before-phase4-and-phase8");
 
-                    let present: bool = res_a.ok && res_b.ok && alias_a.ok && alias_b.ok && ordered.ok && misordered.ok && dup_key.ok && phase3_first.ok;
-                    let checks_ok: bool = present && res_a.has_key && res_b.has_key && keys_equal_32(@res_a.key[..], @res_b.key[..]) && !requests_equal(
+                    let present: bool8 = res_a.ok && res_b.ok && alias_a.ok && alias_b.ok && ordered.ok && misordered.ok && dup_key.ok && phase3_first.ok;
+                    let checks_ok: bool8 = present && res_a.has_key && res_b.has_key && keys_equal_32(@res_a.key[..], @res_b.key[..]) && !requests_equal(
                         @cases,
                         res_a,
                         res_b

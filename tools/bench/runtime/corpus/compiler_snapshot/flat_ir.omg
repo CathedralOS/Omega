@@ -104,7 +104,7 @@ public const INST_ARR_FIELD_INIT: u8 = 32; // Intermediate element write of an a
 
 public machine is_data_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty > TY_DATA_BASE && ty < TY_UINT_BASE
 }
@@ -121,20 +121,20 @@ public machine data_decl_id(
 
 public machine is_uint_width(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty > TY_UINT_BASE && ty <= TY_UINT_BASE + 64
 }
 
 public machine is_sint_width(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty > TY_SINT_BASE && ty <= TY_SINT_BASE + 64
 }
 
 public machine width_int_tid(
-    is_signed: bool,
+    is_signed: bool8,
     w: u64
 ) -> u16
     terminates? {
@@ -186,7 +186,7 @@ public machine int_bit_width(
 
 public machine is_signed_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     transition ty {
         13 -> true,
@@ -199,7 +199,7 @@ public machine is_signed_type(
 
 public machine is_borrow_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     transition ty {
         7 -> true,
@@ -211,14 +211,14 @@ public machine is_borrow_type(
 
 public machine is_math_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty >= TY_PROP && ty <= TY_SQUASH
 }
 
 public machine is_math_num_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty == TY_INT || ty == TY_NAT || ty == TY_RAT
 }
@@ -226,7 +226,7 @@ public machine is_math_num_type(
 public machine is_erased_type(
     prog: @|arena|::ProgramArena,
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     transition {
         ty >= TY_PROP && ty <= TY_SQUASH -> true,
@@ -237,21 +237,21 @@ public machine is_erased_type(
 
 public machine is_qual_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128
 }
 
 public machine is_layout_storage_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256
 }
 
 public machine is_callable_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + 512
 }
@@ -268,7 +268,7 @@ public machine callable_decl_id(
 
 public machine is_witness_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty > TY_WITNESS_BASE && ty < TY_WITNESS_BASE + 256
 }
@@ -285,21 +285,21 @@ public machine witness_open_id(
 
 public machine is_reflect_desc_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty >= TY_FIELD_INFO && ty <= TY_CODE_LAYOUT
 }
 
 public machine is_ptr_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty > TY_PTR_BASE && ty < TY_OPAQUE_BASE
 }
 
 public machine is_opaque_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty > TY_OPAQUE_BASE && ty < TY_OPAQUE_BASE + 64
 }
@@ -326,7 +326,7 @@ public machine layout_storage_tid(
 
 public machine is_float_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty == TY_F32 || ty == TY_F64
 }
@@ -334,14 +334,14 @@ public machine is_float_type(
 public machine is_float_type_p(
     prog: @|arena|::ProgramArena,
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     is_float_type(strip_domains(prog, ty))
 }
 
 public machine is_simd_type(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     ty > TY_SIMD_BASE && ty < TY_SIMD_BASE + 256
 }
@@ -458,7 +458,7 @@ public machine simd_byte_size(
 
 public machine is_simd_scalar_elem(
     ty: u16
-) -> bool
+) -> bool8
     terminates? {
     simd_elem_code(ty) != 0
 }
@@ -670,7 +670,7 @@ public machine resolve_mask_cleanup(
 public machine mask_has_cleanup_domain(
     prog: @|arena|::ProgramArena,
     mask: u64
-) -> bool
+) -> bool8
     terminates? {
     transition (mask & (~7u64)) == 0 {
         true -> false,
@@ -681,7 +681,7 @@ public machine mask_has_cleanup_domain(
         prog: @|arena|::ProgramArena,
         mask: u64,
         bit: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(prog, mask, bit),
@@ -693,7 +693,7 @@ public machine mask_has_cleanup_domain(
         prog: @|arena|::ProgramArena,
         mask: u64,
         bit: u64
-    ) -> bool
+    ) -> bool8
         requires bit >= 4, bit < 64
         terminates? {
         let bmask: u64 = |arena|::bit_u64(bit as u8);
@@ -709,7 +709,7 @@ public machine has_orphaned_child(
     prog: @|arena|::ProgramArena,
     survive_mask: u64,
     rem_mask: u64
-) -> bool
+) -> bool8
     terminates? {
     transition (survive_mask & (~7u64)) == 0 || rem_mask == 0 {
         true -> false,
@@ -721,7 +721,7 @@ public machine has_orphaned_child(
         survive_mask: u64,
         rem_mask: u64,
         bit: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(prog, survive_mask, rem_mask, bit),
@@ -734,7 +734,7 @@ public machine has_orphaned_child(
         survive_mask: u64,
         rem_mask: u64,
         bit: u64
-    ) -> bool
+    ) -> bool8
         requires bit >= 4, bit < 64
         terminates? {
         let bmask: u64 = |arena|::bit_u64(bit as u8);
@@ -894,7 +894,7 @@ public machine find_in_kw_offset(
         src: @[u8],
         i: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires end <= src.length, i < 1000000000, i + 3 < end
         terminates? {
         src[i + 1] == 105 && src[i + 2] == 110 && (src[i + 3] == 32 || src[i + 3] == 9)
@@ -910,7 +910,7 @@ public machine find_in_kw_offset(
         requires start <= end, end <= src.length, i < end
         terminates? {
         let b: u8 = src[i];
-        let is_in: bool = match (b == 32 || b == 9) && depth == 0 && i > start && i < 1000000000 && i + 3 < end {
+        let is_in: bool8 = match (b == 32 || b == 9) && depth == 0 && i > start && i < 1000000000 && i + 3 < end {
             true -> check_in_bytes(src, i, end),
             _ -> false
         };
@@ -1172,10 +1172,10 @@ public const OP_STORE: u8 = 3; // dst = PlaceId, arg0 = ValId
 public const OP_ADD_TRAP: u8 = 4; // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
 public const OP_SUB_TRAP: u8 = 5; // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
 public const OP_RETURN: u8 = 6; // arg0 = ValId (0 if Unit)
-public const OP_CMP_LT: u8 = 7; // dst = ValId (bool), arg0 < arg1
-public const OP_CMP_LE: u8 = 8; // dst = ValId (bool), arg0 <= arg1
-public const OP_CMP_EQ: u8 = 9; // dst = ValId (bool), arg0 == arg1
-public const OP_CMP_NEQ: u8 = 10; // dst = ValId (bool), arg0 != arg1
+public const OP_CMP_LT: u8 = 7; // dst = ValId (bool8), arg0 < arg1
+public const OP_CMP_LE: u8 = 8; // dst = ValId (bool8), arg0 <= arg1
+public const OP_CMP_EQ: u8 = 9; // dst = ValId (bool8), arg0 == arg1
+public const OP_CMP_NEQ: u8 = 10; // dst = ValId (bool8), arg0 != arg1
 public const OP_BRANCH: u8 = 11; // arg0 = cond ValId, arg1 = true BlockId, imm = false BlockId
 public const OP_JUMP: u8 = 12; // arg0 = target BlockId
 public const OP_CALL: u8 = 13; // dst = ValId (or 0), arg0 = callee DeclId, arg1 = first_call_arg, imm = arg_count
@@ -1193,9 +1193,9 @@ public const OP_CAST: u8 = 24; // dst = ValId, arg0 = src ValId, type_id = targe
 public const OP_SELECT: u8 = 25; // dst = ValId, arg0 = cond ValId, arg1 = true ValId, imm = false ValId
 public const OP_SHL: u8 = 26; // dst = ValId, arg0 << arg1 (proves arg1_hi < carrier_bits)
 public const OP_SHR: u8 = 27; // dst = ValId, arg0 >> arg1 (proves arg1_hi < carrier_bits)
-public const OP_LOG_AND: u8 = 28; // dst = ValId (bool), arg0 && arg1
-public const OP_LOG_OR: u8 = 29; // dst = ValId (bool), arg0 || arg1
-public const OP_LOG_NOT: u8 = 30; // dst = ValId (bool), !arg0
+public const OP_LOG_AND: u8 = 28; // dst = ValId (bool8), arg0 && arg1
+public const OP_LOG_OR: u8 = 29; // dst = ValId (bool8), arg0 || arg1
+public const OP_LOG_NOT: u8 = 30; // dst = ValId (bool8), !arg0
 public const OP_DEREF_FIELD_READ: u8 = 31; // dst = ValId, arg0 = borrow PlaceId, imm = field_index
 public const OP_DEREF_FIELD_WRITE: u8 = 32; // dst = borrow PlaceId, arg0 = ValId, imm = field_index
 public const OP_ADD_WRAP: u8 = 33; // dst = ValId, wrapping add (no overflow obligation)
@@ -1213,9 +1213,9 @@ public const OP_MAKE_CASE: u8 = 44; // dst = sum PlaceId, arg0 = first_call_arg,
 public const OP_GET_TAG: u8 = 45; // dst = ValId (u8), arg0 = sum/borrow PlaceId, imm = is_deref
 public const OP_CASE_PAYLOAD: u8 = 46; // dst = ValId, arg0 = sum/borrow PlaceId, arg1 = tag, imm = byte_off
 public const OP_UNREACHABLE: u8 = 47; // Terminator: must be statically unreachable (else CHK_NON_EXHAUSTIVE)
-public const OP_ASSUME: u8 = 48; // Erased: assume bool ValId arg0 == 1
-public const OP_ASSERT_REQ: u8 = 49; // Erased: prove bool ValId arg0 == 1 (else CHK_CALL_PRECOND)
-public const OP_ASSERT_ENS: u8 = 50; // Erased: prove bool ValId arg0 == 1 (else CHK_POSTCOND)
+public const OP_ASSUME: u8 = 48; // Erased: assume bool8 ValId arg0 == 1
+public const OP_ASSERT_REQ: u8 = 49; // Erased: prove bool8 ValId arg0 == 1 (else CHK_CALL_PRECOND)
+public const OP_ASSERT_ENS: u8 = 50; // Erased: prove bool8 ValId arg0 == 1 (else CHK_POSTCOND)
 public const OP_MOVE: u8 = 51; // dst = ValId, arg0 = src PlaceId, imm = field_idx (FIELD_WHOLE = whole place)
 public const OP_BORROW_FIELD: u8 = 52; // dst = ValId, arg0 = target PlaceId, arg1 = field_idx, imm = access (1=sh, 2=mut, 3=write)
 public const OP_REBORROW: u8 = 53; // dst = ValId, arg0 = parent borrow PlaceId, arg1 = field_idx (or FIELD_WHOLE), imm = access (1/2/3)
@@ -1226,7 +1226,7 @@ public const OP_CRASH: u8 = 57; // arg0 = CRASH_TRAP (1) | CRASH_ABORT (2), arg1
 public const OP_PROCESS_EXIT: u8 = 58; // arg0 = exit_code ValId (TY_I32)
 public const OP_ADMIT_DOMAIN: u8 = 59; // dst = ValId, arg0 = src ValId, imm = added_mask, type_id = target TypeId
 public const OP_STRIP_DOMAIN: u8 = 60; // dst = ValId, arg0 = src ValId, imm = removed_mask, type_id = target TypeId
-public const OP_DOMAIN_ASSERT: u8 = 61; // INST_ERASED: arg0 = pred bool ValId, imm = domain_bit (must prove 1..=1)
+public const OP_DOMAIN_ASSERT: u8 = 61; // INST_ERASED: arg0 = pred bool8 ValId, imm = domain_bit (must prove 1..=1)
 public const OP_RANK_CAPTURE: u8 = 62; // INST_ERASED: arg0 = rank ValId, arg1 = comp_idx (0..3), imm = floor ValId (0 => const 0)
 public const OP_RANK_CHECK: u8 = 63; // INST_ERASED: arg0 = callee_decl, arg1 = first call_args idx (next rank vals), imm = (edge_id << 8) | arity
 public const OP_EMBED: u8 = 64; // INST_ERASED: dst = ValId(TY_INT), arg0 = comp_int ValId
@@ -1341,7 +1341,7 @@ public const OP_SIGNAL_COMPLETE: u8 = 172; // arg0 = sig_id (1..=15), arg1 = is_
 public const OP_SIGNAL_WAIT: u8 = 173; // arg0 = sig_id (1..=15), arg1 = 0
 public const OP_SYNC_CALLBACK: u8 = 174; // arg0 = cb_id, arg1 = require_empty_held (1=runtime callback)
 public const OP_IRQ_LOCK_USE: u8 = 175; // arg0 = lock_id (1..=15), arg1 = is_irq_handler (1=IRQ, 0=thread unmasked)
-public const OP_LOCK_TRY: u8 = 176; // dst = bool ValId (or 0), arg0 = lock_id (1..=15), arg1 = irq_masked (0/1), imm = (rank_val << 8) | worker_id
+public const OP_LOCK_TRY: u8 = 176; // dst = bool8 ValId (or 0), arg0 = lock_id (1..=15), arg1 = irq_masked (0/1), imm = (rank_val << 8) | worker_id
 
 // M19 BoundarySignature shape kinds (`wiki/spec/build/boundary_shapes.md`):
 public const BSHAPE_SCALAR: u64 = 1;
@@ -1616,7 +1616,7 @@ public machine simd_pk_shape(
 
 public machine simd_pk_is_mem(
     pk: u64
-) -> bool
+) -> bool8
     terminates? {
     pk >= 46 && pk <= 50
 }
@@ -1757,7 +1757,7 @@ public data SuspensionCrossing [copy] {
 
 public data FlatIR {
     // Lowered representation for ONE machine (reset between machines):
-    borrowed_array_params: [bool; 128]; // For these places, elem_type and field_count describe the referent array.
+    borrowed_array_params: [bool8; 128]; // For these places, elem_type and field_count describe the referent array.
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
     place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
     place_flags: [u8; 128]; // Parallel PLACE_* flags (PLACE_ERASED = 1; 0 = runtime).
@@ -1791,7 +1791,7 @@ public data FlatIR {
     has_m19_ops: u8;
     // M25 single-byte fast-path gate flag for static deadlock soundness (0 new arrays in FlatIR!):
     has_sync_ops: u8;
-    has_atomic_receiver: bool;
+    has_atomic_receiver: bool8;
     // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
     crossings: [SuspensionCrossing; 16];
     crossing_count: u8;
@@ -1813,7 +1813,7 @@ public data FlatIR {
     // Status & diagnostics:
     err_pos: u64; // Source byte offset of first lowering error when ok == false.
     err_kind: u8; // Optional CHK_* code for Pass 2 semantic refusals (e.g. CHK_ACK_MISSING).
-    ok: bool; // True only if the entire machine lowered cleanly.
+    ok: bool8; // True only if the entire machine lowered cleanly.
 }
 
 machine spans_equal_ir(
@@ -1822,7 +1822,7 @@ machine spans_equal_ir(
     a_l: u64,
     b_s: u64,
     b_l: u64
-) -> bool
+) -> bool8
     terminates? {
     transition {
         a_l != b_l -> false,
@@ -1838,7 +1838,7 @@ machine spans_equal_ir(
         src: @[u8],
         a: u64,
         b: u64
-    ) -> bool
+    ) -> bool8
         requires a < src.length, b < src.length
         terminates? {
         src[a] == src[b]
@@ -1848,7 +1848,7 @@ machine spans_equal_ir(
         src: @[u8],
         a: u64,
         b: u64
-    ) -> bool
+    ) -> bool8
         requires a < 1000000000, b < 1000000000, a + 2 <= src.length, b + 2 <= src.length
         terminates? {
         src[a] == src[b] && src[a + 1] == src[b + 1]
@@ -1858,7 +1858,7 @@ machine spans_equal_ir(
         src: @[u8],
         a: u64,
         b: u64
-    ) -> bool
+    ) -> bool8
         requires a < 1000000000, b < 1000000000, a + 3 <= src.length, b + 3 <= src.length
         terminates? {
         src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2]
@@ -1868,7 +1868,7 @@ machine spans_equal_ir(
         src: @[u8],
         a: u64,
         b: u64
-    ) -> bool
+    ) -> bool8
         requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length
         terminates? {
         src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2] && src[a + 3] == src[b + 3]
@@ -1880,7 +1880,7 @@ machine spans_equal_ir(
         b_s: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s
         terminates? {
         transition i < len {
@@ -1895,7 +1895,7 @@ machine spans_equal_ir(
         b_s: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s, i < len
         terminates? {
         transition src[a_s + i] == src[b_s + i] {
@@ -1910,7 +1910,7 @@ machine span_eq_lit_ir(
     s: u64,
     l: u64,
     lit: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     transition l == lit.length && s <= src.length && l <= src.length - s {
         true -> walk(src, s, lit, 0),
@@ -1922,7 +1922,7 @@ machine span_eq_lit_ir(
         s: u64,
         lit: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires s <= src.length, lit.length <= src.length - s
         terminates? {
         transition i < lit.length {
@@ -1936,7 +1936,7 @@ machine span_eq_lit_ir(
         s: u64,
         lit: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires s <= src.length, lit.length <= src.length - s, i < lit.length
         terminates? {
         transition src[s + i] == lit[i] {
@@ -1953,7 +1953,7 @@ public machine domain_carrier_matches(
     prog: @|arena|::ProgramArena,
     dom_carrier: u16,
     base_ty: u16
-) -> bool
+) -> bool8
     terminates? {
     transition {
         dom_carrier == 0 || dom_carrier == base_ty -> true,
@@ -1965,7 +1965,7 @@ public machine domain_carrier_matches(
         prog: @|arena|::ProgramArena,
         tid: u64,
         base_ty: u16
-    ) -> bool
+    ) -> bool8
         requires tid < 256
         terminates? {
         let k: u8 = prog.types[tid].kind;
@@ -2079,8 +2079,8 @@ public machine lookup_domain_bit(
         terminates? {
         let de: |arena|::DomainEntry = prog.domains[bit];
         let did: u64 = de.decl_id;
-        let matched: bool = did > 0 && did < 512 && dom_entry_matches(src, prog, did, de, ns, nl);
-        let exact: bool = matched && (cty == 0 || domain_carrier_matches(prog, de.carrier_ty, cty));
+        let matched: bool8 = did > 0 && did < 512 && dom_entry_matches(src, prog, did, de, ns, nl);
+        let exact: bool8 = matched && (cty == 0 || domain_carrier_matches(prog, de.carrier_ty, cty));
         let next_fb: u8 = match matched && fallback == 0 {
             true -> (bit as u8),
             _ -> fallback
@@ -2098,7 +2098,7 @@ public machine lookup_domain_bit(
         de: |arena|::DomainEntry,
         ns: u64,
         nl: u64
-    ) -> bool
+    ) -> bool8
         requires did < 512
         terminates? {
         let d: |arena|::Decl = prog.decls[did];
@@ -2116,7 +2116,7 @@ public machine lookup_domain_bit(
         dl: u64,
         ns: u64,
         nl: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition cl > 0 && cl < 1000 && ns < 1000000000 && nl < 1000000000 && nl > cl + 2 && ns + cl < src.length && ns + cl + 1 < src.length
                 && ns + cl + 2 <= src.length {
@@ -2136,7 +2136,7 @@ public machine lookup_domain_bit(
         p0: u64,
         p1: u64,
         p2: u64
-    ) -> bool
+    ) -> bool8
         requires cl < 1000, nl > cl + 2, p0 < src.length, p1 < src.length, p2 <= src.length
         terminates? {
         src[p0] == 58 && src[p1] == 58 && spans_equal_ir(src, cs, cl, ns, cl) && spans_equal_ir(src, ds, dl, p2, nl - (cl + 2))
@@ -2149,7 +2149,7 @@ machine place_matches_name(
     pid: u64,
     name_s: u64,
     name_l: u64
-) -> bool
+) -> bool8
     terminates? {
     transition pid > 0 && pid <= ir.place_count && pid < 128 {
         true -> do_m(src, ir, pid, name_s, name_l),
@@ -2162,7 +2162,7 @@ machine place_matches_name(
         pid: u64,
         name_s: u64,
         name_l: u64
-    ) -> bool
+    ) -> bool8
         requires pid < 128
         terminates? {
         let p: Place = ir.places[pid];
@@ -2357,7 +2357,7 @@ public machine reset_flat_ir(
 public machine fail_ir(
     ir: @mutable FlatIR,
     pos: u64
-) -> bool
+) -> bool8
     terminates? {
     ir.ok = false;
     ir.err_pos = pos;
@@ -2368,7 +2368,7 @@ public machine fail_ir_kind(
     ir: @mutable FlatIR,
     kind: u8,
     pos: u64
-) -> bool
+) -> bool8
     terminates? {
     ir.ok = false;
     ir.err_kind = kind;
@@ -3022,7 +3022,7 @@ public machine close_block(
     ir: @mutable FlatIR,
     term_inst: u64,
     pos: u64
-) -> bool
+) -> bool8
     terminates? {
     let bid: u64 = ir.cur_blk;
     let first: u64 = ir.cur_blk_start;
@@ -3036,7 +3036,7 @@ public machine close_block(
         bid: u64,
         first: u64,
         term_inst: u64
-    ) -> bool
+    ) -> bool8
         requires bid < 512, term_inst >= first, term_inst < 1024
         terminates? {
         ir.blocks[bid] = Block {
@@ -3054,7 +3054,7 @@ public machine patch_jump(
     ir: @mutable FlatIR,
     inst_id: u64,
     target_blk: u64
-) -> bool
+) -> bool8
     terminates? {
     transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 512 {
         true -> write_j(ir, inst_id, target_blk),
@@ -3065,7 +3065,7 @@ public machine patch_jump(
         ir: @mutable FlatIR,
         inst_id: u64,
         target_blk: u64
-    ) -> bool
+    ) -> bool8
         requires inst_id < 1024
         terminates? {
         ir.insts[inst_id].arg0 = target_blk;
@@ -3077,7 +3077,7 @@ public machine patch_branch_true(
     ir: @mutable FlatIR,
     inst_id: u64,
     target_blk: u64
-) -> bool
+) -> bool8
     terminates? {
     transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 512 {
         true -> write_bt(ir, inst_id, target_blk),
@@ -3088,7 +3088,7 @@ public machine patch_branch_true(
         ir: @mutable FlatIR,
         inst_id: u64,
         target_blk: u64
-    ) -> bool
+    ) -> bool8
         requires inst_id < 1024
         terminates? {
         ir.insts[inst_id].arg1 = target_blk;
@@ -3100,7 +3100,7 @@ public machine patch_branch_false(
     ir: @mutable FlatIR,
     inst_id: u64,
     target_blk: u64
-) -> bool
+) -> bool8
     terminates? {
     transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 512 {
         true -> write_bf(ir, inst_id, target_blk),
@@ -3111,7 +3111,7 @@ public machine patch_branch_false(
         ir: @mutable FlatIR,
         inst_id: u64,
         target_blk: u64
-    ) -> bool
+    ) -> bool8
         requires inst_id < 1024
         terminates? {
         ir.insts[inst_id].imm = target_blk;

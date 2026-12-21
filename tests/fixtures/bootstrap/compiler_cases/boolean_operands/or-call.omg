@@ -1,5 +1,5 @@
 machine main() -> u8 {
-    let active: bool = true || word();
+    let active: bool8 = true || word();
     transition active { true -> 42, _ -> 7 }
 }
 machine word() -> u32 { 300 }

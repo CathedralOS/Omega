@@ -14,11 +14,11 @@ machine main() -> u8 {
     };
 
     let pool: [u8; 8] = [1u8, 2u8, 3u8, 1u8, 2u8, 3u8, 9u8, 9u8];
-    let e1: bool = bytes_span_eq(@pool[0..8], 0u64, 3u64, 3u64, 3u64);
-    let e2: bool = bytes_span_eq(@pool[0..8], 0u64, 3u64, 5u64, 3u64);
-    let e3: bool = monotone_shrink(@pool[0..8], 0u64, 3u64, 2u64);
+    let e1: bool8 = bytes_span_eq(@pool[0..8], 0u64, 3u64, 3u64, 3u64);
+    let e2: bool8 = bytes_span_eq(@pool[0..8], 0u64, 3u64, 5u64, 3u64);
+    let e3: bool8 = monotone_shrink(@pool[0..8], 0u64, 3u64, 2u64);
 
-    let ok: bool = s1 == 3u64 && s2 == 2u64 && s3 == 2u64 &&
+    let ok: bool8 = s1 == 3u64 && s2 == 2u64 && s3 == 2u64 &&
         k1 == 4u64 && e1 && !e2 && e3;
     match ok {
         true -> 42u8,
@@ -92,7 +92,7 @@ machine need_nonempty_u8(kinds: @[u8]) -> u64
     kinds.length
 }
 
-machine scan_tail(kinds: @[u8], index: u64) -> bool
+machine scan_tail(kinds: @[u8], index: u64) -> bool8
     requires index <= kinds.length
 {
     index <= kinds.length
@@ -110,7 +110,7 @@ machine check_local_slice(stream: @Stream, start: u64, end: u64) -> u64
     }
 }
 
-machine loop_eq(pool: @[u8], a_start: u64, b_start: u64, span_len: u64, byte_index: u64) -> bool
+machine loop_eq(pool: @[u8], a_start: u64, b_start: u64, span_len: u64, byte_index: u64) -> bool8
     requires a_start <= pool.length
     requires span_len <= pool.length - a_start
     requires b_start <= pool.length
@@ -128,7 +128,7 @@ machine loop_eq(pool: @[u8], a_start: u64, b_start: u64, span_len: u64, byte_ind
     }
 }
 
-machine bytes_span_eq(pool: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool
+machine bytes_span_eq(pool: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool8
     requires a_start <= pool.length
     requires a_len <= pool.length - a_start
     requires b_start <= pool.length
@@ -140,7 +140,7 @@ machine bytes_span_eq(pool: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len
     }
 }
 
-machine monotone_shrink(pool: @[u8], start: u64, len: u64, sub_len: u64) -> bool
+machine monotone_shrink(pool: @[u8], start: u64, len: u64, sub_len: u64) -> bool8
     requires start <= pool.length
     requires len <= pool.length - start
     requires sub_len <= len

@@ -2,7 +2,7 @@ machine bad_mutated_top(
     a: @mutable [u64],
     b: @mutable [u64],
     top: @mutable u64
-) -> bool {
+) -> bool8 {
     match (a.length > 1u64) && ($top < a.length - 1u64) && (b.length > 1u64) && ($top < b.length - 1u64) {
         false -> false,
         true -> {

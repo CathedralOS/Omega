@@ -1,3 +1,3 @@
 use {lib}/limits.omg;
-machine choose(code: bool) -> u8 { transition code { |limits|::VALUE -> 42, _ -> 3 } }
+machine choose(code: bool8) -> u8 { transition code { |limits|::VALUE -> 42, _ -> 3 } }
 machine main() -> u8 { choose(true) }

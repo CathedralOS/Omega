@@ -1,5 +1,5 @@
 machine main() -> u8 { mark(true) }
 
-machine mark(v: bool) -> u8 { take(v) }
+machine mark(v: bool8) -> u8 { take(v) }
 
 machine take(b: u8) -> u8 { b }

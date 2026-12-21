@@ -245,7 +245,7 @@ public machine append_epsilon_input_view_observations(
             false -> {
                 let meta: |case_table|::ProgramCaseMeta = |case_table|::program_case_list_meta(program_cases, case_index);
                 let data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@program_cases.data_buffer.run);
-                let bounds_ok: bool = meta.ok && meta.label_start <= data_raw.length && meta.label_length <= data_raw.length - meta.label_start
+                let bounds_ok: bool8 = meta.ok && meta.label_start <= data_raw.length && meta.label_length <= data_raw.length - meta.label_start
                     && meta.source_start <= data_raw.length && meta.source_length <= data_raw.length - meta.source_start && meta.stdin_start <= data_raw.length
                     && meta.stdin_length <= data_raw.length - meta.stdin_start && meta.expected_start <= data_raw.length && meta.expected_length <= data_raw.length - meta.expected_start;
                 transition bounds_ok {
@@ -650,7 +650,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         body: @[u8],
         reason: u8,
         anchor: @[u8],
-        search_body_only: bool
+        search_body_only: bool8
     ) -> |case_table|::ObservationListStepOutcome
         requires closure_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory

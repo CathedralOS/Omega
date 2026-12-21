@@ -24,10 +24,10 @@ machine side_effect(out: @mutable [u8], value: u8) {
 
 machine emit_op(out: @mutable [u8], op: @Op) -> u8 {
     mutable code: u8 = op.code;
-    let is_trap: bool = code == OP_TRAP && op.flag == 1u8;
-    let is_shift: bool = code == OP_SHL || code == OP_ROR;
-    let is_add: bool = code == OP_ADD;
-    let ready: bool = match {
+    let is_trap: bool8 = code == OP_TRAP && op.flag == 1u8;
+    let is_shift: bool8 = code == OP_SHL || code == OP_ROR;
+    let is_add: bool8 = code == OP_ADD;
+    let ready: bool8 = match {
         is_trap -> op.flag == 1u8,
         is_shift ->
             match op.shift_amount < 64u8 {

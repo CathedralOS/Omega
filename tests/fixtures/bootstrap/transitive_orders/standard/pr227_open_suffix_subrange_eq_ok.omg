@@ -16,7 +16,7 @@ machine publish_invokes(source: @[u64], dest: @mutable [u64], idx: u64)
     }
 }
 
-machine publish_pair(pending: @mutable Pending, table: @mutable Table) -> bool {
+machine publish_pair(pending: @mutable Pending, table: @mutable Table) -> bool8 {
     let reaches: u64 = pending.handles.argument_count;
     let invokes: u64 = pending.invoke_count;
     let first: u64 = table.type_references.argument_count;

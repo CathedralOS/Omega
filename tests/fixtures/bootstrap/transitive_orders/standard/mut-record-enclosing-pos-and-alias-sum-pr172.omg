@@ -4,7 +4,7 @@ public data Header [copy] {
     next_block_id: u64;
 }
 
-machine step_header(header: @mutable Header, flag: bool) -> u64 {
+machine step_header(header: @mutable Header, flag: bool8) -> u64 {
     match header.remaining_elements == 0u64 {
         true -> 0u64,
         false -> {

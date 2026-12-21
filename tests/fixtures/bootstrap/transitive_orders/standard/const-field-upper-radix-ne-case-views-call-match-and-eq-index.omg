@@ -1,6 +1,6 @@
 
 data DfsOut [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
@@ -16,7 +16,7 @@ machine fail_out() -> DfsOut
     DfsOut { ok: false, out_len: 0u64 }
 }
 
-machine run_dfs(jobs: @[u64], flag: bool) -> DfsOut
+machine run_dfs(jobs: @[u64], flag: bool8) -> DfsOut
     ensures result.out_len <= jobs.length
 {
     match flag {
@@ -58,7 +58,7 @@ machine find_le(hi: u64) -> u64
     hi
 }
 
-machine match_call_read(items: @[u64], hi: u64, pick_zero: bool) -> u64
+machine match_call_read(items: @[u64], hi: u64, pick_zero: bool8) -> u64
     requires hi < items.length
 {
     let idx: u64 = match pick_zero {

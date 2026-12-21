@@ -8,13 +8,13 @@ machine main() -> u8 {
     let r5: u64 = count_desc_order(@nums[0..4], 5u64);
 
     let kinds: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
-    let p1: bool = check_pattern(@kinds[0..4], 0u64);
-    let p2: bool = check_nested_pattern(@kinds[0..4], 0u64);
+    let p1: bool8 = check_pattern(@kinds[0..4], 0u64);
+    let p2: bool8 = check_nested_pattern(@kinds[0..4], 0u64);
 
     let facts: [AffineFact; 2] = zero_value::<[AffineFact; 2]>();
     let pair_sum: u64 = lookup_pair(@facts[0..2], 0u64, 1u64);
 
-    let ok: bool = r1.count == 3u64 && r1t.count == 3u64 && r2 == 3u64 && r3 == 2u64 &&
+    let ok: bool8 = r1.count == 3u64 && r1t.count == 3u64 && r2 == 3u64 && r3 == 2u64 &&
         r4 == 2u64 && r5 == 4u64 && p1 && p2 && pair_sum == 0u64;
     match ok {
         true -> 42u8,
@@ -110,27 +110,27 @@ machine following(kinds: @[u8], index: u64) -> u64
     }
 }
 
-machine code_is(kinds: @[u8], index: u64, expected: u8) -> bool {
+machine code_is(kinds: @[u8], index: u64, expected: u8) -> bool8 {
     match index < kinds.length {
         true -> kinds[index] == expected,
         false -> false
     }
 }
 
-machine scan_tail(kinds: @[u8], index: u64, flag: bool) -> bool
+machine scan_tail(kinds: @[u8], index: u64, flag: bool8) -> bool8
     requires index <= kinds.length
 {
     flag && index <= kinds.length
 }
 
-machine check_pattern(kinds: @[u8], start: u64) -> bool
+machine check_pattern(kinds: @[u8], start: u64) -> bool8
     requires start <= kinds.length
 {
     let sep: u64 = following(kinds, start);
     code_is(kinds, start, 1u8) && scan_tail(kinds, following(kinds, sep), true)
 }
 
-machine check_nested_pattern(kinds: @[u8], start: u64) -> bool
+machine check_nested_pattern(kinds: @[u8], start: u64) -> bool8
     requires start <= kinds.length
 {
     code_is(kinds, start, 1u8) && scan_tail(kinds, following(kinds, following(kinds, start)), true)

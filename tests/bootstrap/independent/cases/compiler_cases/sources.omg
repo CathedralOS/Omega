@@ -11,7 +11,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 // Host source reading, repo-root discovery, path construction, and declaration
 // slicing helpers matching `compiler_cases.py`.
 public data Span [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64;
     end: u64;
 }
@@ -94,7 +94,7 @@ public machine read_host_file(
 public machine write_host_file(
     path: @[u8],
     bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -106,7 +106,7 @@ public machine write_host_file(
     machine do_write(
         path: @[u8],
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         terminates?
@@ -120,7 +120,7 @@ public machine write_host_file(
 
 public machine host_path_exists(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
     transition |byte_obs|::no_nul(path) {
@@ -130,7 +130,7 @@ public machine host_path_exists(
 
     machine check_exists(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
@@ -140,7 +140,7 @@ public machine host_path_exists(
 
 public machine host_ensure_dir(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
     transition |byte_obs|::no_nul(path) {
@@ -150,7 +150,7 @@ public machine host_ensure_dir(
 
     machine do_mkdir(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
@@ -163,7 +163,7 @@ public machine host_ensure_dir(
 
 public machine host_ensure_dir_all(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
     transition |byte_obs|::no_nul(path) {
@@ -173,7 +173,7 @@ public machine host_ensure_dir_all(
 
     machine do_mkdir_all(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
@@ -192,7 +192,7 @@ public machine join_path(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let win32_verbatim: bool = base.length >= 4u64 && base[0] == 92u8 && base[1] == 92u8 && (base[2] == 63u8 || base[2] == 46u8) && base[3] == 92u8;
+    let win32_verbatim: bool8 = base.length >= 4u64 && base[0] == 92u8 && base[1] == 92u8 && (base[2] == 63u8 || base[2] == 46u8) && base[3] == 92u8;
     let separator_byte: u8 = match win32_verbatim {
         true -> 92u8,
         false -> 47u8
@@ -206,7 +206,7 @@ public machine join_path(
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_base } -> {
                     let last: u8 = base[base.length - 1u64];
-                    let needs_sep: bool = last != 47u8 && last != 92u8 && child.length > 0u64 && child[0] != 47u8 && child[0] != 92u8;
+                    let needs_sep: bool8 = last != 47u8 && last != 92u8 && child.length > 0u64 && child[0] != 47u8 && child[0] != 92u8;
                     transition needs_sep {
                         true -> {
                             transition |buffer_lib|::buffer_push_byte(move with_base, separator_byte) {
@@ -224,7 +224,7 @@ public machine join_path(
     machine push_child(
         target: |buffer_lib|::ByteBuffer,
         child: @[u8],
-        normalize: bool
+        normalize: bool8
     ) -> |buffer_lib|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -363,7 +363,7 @@ public machine find_repo_root(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as marker_path } -> {
                         let marker_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@marker_path.run);
-                        let found: bool = match marker_path.length <= marker_storage.length {
+                        let found: bool8 = match marker_path.length <= marker_storage.length {
                             true -> blocks? host_path_exists(@marker_storage[0..marker_path.length]),
                             false -> false
                         };
@@ -445,7 +445,7 @@ public machine find_repo_root(
     machine buffers_contents_equal(
         first_buffer: @|buffer_lib|::ByteBuffer,
         second_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         reaches none {
         let first_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@first_buffer.run);
         let second_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@second_buffer.run);
@@ -473,7 +473,7 @@ public machine find_repo_root(
                 RootOutcome::Failed { buffer: move candidate }
             },
             ReadFileOutcome::Ok { buffer as cur_canon } -> {
-                let same_as_prev: bool = depth > 0u64 && buffers_contents_equal(@cur_canon, @prev_canon);
+                let same_as_prev: bool8 = depth > 0u64 && buffers_contents_equal(@cur_canon, @prev_canon);
                 |buffer_lib|::buffer_close(move prev_canon);
                 transition same_as_prev || depth == 18446744073709551615u64 {
                     true -> {
@@ -921,7 +921,7 @@ public machine push_matching_lines(
         source: @[u8],
         prefix: @[u8],
         cursor: u64,
-        wrote_any: bool,
+        wrote_any: bool8,
         output: |buffer_lib|::ByteBuffer
     ) -> |buffer_lib|::BufferGrowOutcome
         requires cursor <= source.length

@@ -1,4 +1,4 @@
-machine sum_deltas(flag: bool, base: i64, x: i64) -> i64 {
+machine sum_deltas(flag: bool8, base: i64, x: i64) -> i64 {
     let d: i64 = match flag {
         true -> x,
         false -> 0i64

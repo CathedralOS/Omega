@@ -1,5 +1,5 @@
 data Ws { a: u64; b: [u32; 64]; }
-machine touch(ws: @mutable Ws) -> bool { ws.a = 1u64; true }
+machine touch(ws: @mutable Ws) -> bool8 { ws.a = 1u64; true }
 machine zero_it(v: @mutable u64) { $v = 0u64; }
 machine impure_sc_or(ws: @mutable Ws, wl: @mutable u64) -> u64 {
     transition $wl > 0u64 && $wl <= 64u64 {
@@ -24,7 +24,7 @@ machine impure_sc_and(ws: @mutable Ws, wl: @mutable u64) -> u64 {
         }
     }
 }
-machine sibling_isolated(ws: @mutable Ws, wl: @mutable u64, branch: bool) -> u64 {
+machine sibling_isolated(ws: @mutable Ws, wl: @mutable u64, branch: bool8) -> u64 {
     transition $wl > 0u64 && $wl <= 64u64 {
         true -> match branch {
             true -> {
@@ -43,7 +43,7 @@ machine sibling_isolated(ws: @mutable Ws, wl: @mutable u64, branch: bool) -> u64
         _ -> 0u64
     }
 }
-machine nested_stmt_sibling(wl: @mutable u64, branch: bool) -> u64 {
+machine nested_stmt_sibling(wl: @mutable u64, branch: bool8) -> u64 {
     match $wl > 0u64 && $wl <= 64u64 {
         true -> match branch {
             true -> {

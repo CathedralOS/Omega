@@ -2,4 +2,4 @@
 // the initial Build forest and the joined Product declaration context.
 data Calibration { magnitude: f32; }
 
-public machine enabled() -> bool { true }
+public machine enabled() -> bool8 { true }

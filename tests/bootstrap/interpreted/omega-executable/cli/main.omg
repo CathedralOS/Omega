@@ -33,26 +33,26 @@ const CONTROLS_I: u8 = 9u8;
 const CONTROLS_J: u8 = 10u8;
 
 data EntryIdentityResult [linear] {
-    ok: bool;
+    ok: bool8;
     expected_len: u64;
     name_buffer: |byte_buffer|::ByteBuffer;
     sha_buffer: |byte_buffer|::ByteBuffer;
 }
 
 data CliConfig [linear] {
-    ok: bool;
-    compiled: bool;
-    has_expect: bool;
+    ok: bool8;
+    compiled: bool8;
+    has_expect: bool8;
     expect_value: i64;
     expect_compile: u64;
-    flag_ocreq: bool;
-    flag_diagnostic: bool;
+    flag_ocreq: bool8;
+    flag_diagnostic: bool8;
     controls_kind: u8;
-    controls_conflict: bool;
-    flag_identity: bool;
+    controls_conflict: bool8;
+    flag_identity: bool8;
     observation_seconds: u64;
     receipt_seconds: u64;
-    emit_inputs: bool;
+    emit_inputs: bool8;
     directory_path: |byte_buffer|::ByteBuffer;
     adapter_path: |byte_buffer|::ByteBuffer;
     fixed_request_path: |byte_buffer|::ByteBuffer;
@@ -112,7 +112,7 @@ machine write_stderr_line(
 
 machine entry_info(
     controls_kind: u8,
-    diagnostic: bool,
+    diagnostic: bool8,
     out_name: |byte_buffer|::ByteBuffer,
     out_sha: |byte_buffer|::ByteBuffer
 ) -> EntryIdentityResult
@@ -283,7 +283,7 @@ machine entry_info(
 machine parse_signed_i64(
     slice: @[u8],
     out_value: @mutable [i64; 1]
-) -> bool
+) -> bool8
     reaches none {
     transition slice.length == 0u64 {
         true -> false,
@@ -301,8 +301,8 @@ machine parse_signed_i64(
     machine parse_pos(
         digits: @[u8],
         out_value: @mutable [i64; 1],
-        negated: bool
-    ) -> bool
+        negated: bool8
+    ) -> bool8
         reaches none {
         transition |byte_buffer|::parse_u64(digits) {
             |byte_buffer|::ParseU64Outcome::Invalid -> false,
@@ -445,19 +445,19 @@ machine parse_cli(
         state: CliConfig
     ) -> CliConfig
         reaches none {
-        let has_dir: bool = state.directory_path.length > 0u64;
-        let has_adapter: bool = state.adapter_path.length > 0u64;
-        let has_controls: bool = state.controls_kind != CONTROLS_NONE;
-        let has_fixed: bool = state.fixed_request_path.length > 0u64;
-        let has_sha: bool = state.request_sha256.length > 0u64;
-        let has_source: bool = state.source_path.length > 0u64;
-        let controls_ok: bool = !has_controls || (!has_source && !state.has_expect && state.expect_compile == 0u64);
-        let pair_ok: bool = !(state.flag_ocreq && state.flag_diagnostic) && !(state.flag_ocreq && has_controls) && !(state.flag_diagnostic && has_controls);
-        let compiled_ok: bool = !state.compiled || has_fixed;
-        let fixed_pair_ok: bool = has_fixed == has_sha;
-        let fixed_combo_ok: bool = !has_fixed || (!has_controls && !state.flag_diagnostic && !has_source && !state.has_expect && state.expect_compile == 0u64
+        let has_dir: bool8 = state.directory_path.length > 0u64;
+        let has_adapter: bool8 = state.adapter_path.length > 0u64;
+        let has_controls: bool8 = state.controls_kind != CONTROLS_NONE;
+        let has_fixed: bool8 = state.fixed_request_path.length > 0u64;
+        let has_sha: bool8 = state.request_sha256.length > 0u64;
+        let has_source: bool8 = state.source_path.length > 0u64;
+        let controls_ok: bool8 = !has_controls || (!has_source && !state.has_expect && state.expect_compile == 0u64);
+        let pair_ok: bool8 = !(state.flag_ocreq && state.flag_diagnostic) && !(state.flag_ocreq && has_controls) && !(state.flag_diagnostic && has_controls);
+        let compiled_ok: bool8 = !state.compiled || has_fixed;
+        let fixed_pair_ok: bool8 = has_fixed == has_sha;
+        let fixed_combo_ok: bool8 = !has_fixed || (!has_controls && !state.flag_diagnostic && !has_source && !state.has_expect && state.expect_compile == 0u64
             && !state.flag_identity);
-        let valid: bool = has_dir && has_adapter && !state.controls_conflict && controls_ok && pair_ok && compiled_ok && fixed_pair_ok && fixed_combo_ok;
+        let valid: bool8 = has_dir && has_adapter && !state.controls_conflict && controls_ok && pair_ok && compiled_ok && fixed_pair_ok && fixed_combo_ok;
         transition valid {
             true -> move state,
             false -> mark_failed(move state)
@@ -943,7 +943,7 @@ machine parse_cli(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as value_buffer } -> {
                         let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@value_buffer.run);
                         mutable parsed_value: [i64; 1] = [0i64];
-                        let parsed_ok: bool = value_buffer.length <= raw.length && parse_signed_i64(@raw[0..value_buffer.length], @mutable parsed_value);
+                        let parsed_ok: bool8 = value_buffer.length <= raw.length && parse_signed_i64(@raw[0..value_buffer.length], @mutable parsed_value);
                         |byte_buffer|::buffer_close(move value_buffer);
                         match parsed_ok {
                             false -> mark_failed(move state),
@@ -1002,7 +1002,7 @@ machine parse_cli(
     machine parse_u64_flag(
         arg_index: u64,
         state: CliConfig,
-        is_obs: bool
+        is_obs: bool8
     ) -> CliConfig
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
@@ -1506,7 +1506,7 @@ machine verify_fixed_point_request(
         |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |source_lib|::ReadFileOutcome::Ok { buffer as request_buffer } -> {
             let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@request_buffer.run);
-            let valid: bool = match request_buffer.length >= 16u64 && request_buffer.length <= raw.length {
+            let valid: bool8 = match request_buffer.length >= 16u64 && request_buffer.length <= raw.length {
                 false -> false,
                 true -> validate_ocreq(@raw[0..request_buffer.length], expected_sha256_hex)
             };
@@ -1520,15 +1520,15 @@ machine verify_fixed_point_request(
     machine validate_ocreq(
         bytes: @[u8],
         expected_sha256_hex: @[u8]
-    ) -> bool
+    ) -> bool8
         requires bytes.length >= 16u64
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        let magic_ok: bool = |byte_buffer|::bytes_equal(@bytes[0..8], "OCREQ\x01\x00\x00");
+        let magic_ok: bool8 = |byte_buffer|::bytes_equal(@bytes[0..8], "OCREQ\x01\x00\x00");
         let subject_size: u64 = |byte_buffer|::read_u32_le(bytes, 8u64) as u64;
         let invocation_size: u64 = |byte_buffer|::read_u32_le(bytes, 12u64) as u64;
-        let extents_ok: bool = magic_ok && subject_size <= |ocreq|::OCREQ_SUBJECT_LIMIT && invocation_size <= |ocreq|::OCREQ_INVOCATION_LIMIT
+        let extents_ok: bool8 = magic_ok && subject_size <= |ocreq|::OCREQ_SUBJECT_LIMIT && invocation_size <= |ocreq|::OCREQ_INVOCATION_LIMIT
             && bytes.length == 16u64 + subject_size + invocation_size;
         transition extents_ok {
             false -> false,
@@ -1541,7 +1541,7 @@ machine verify_fixed_point_request(
         invocation: @[u8],
         whole_request: @[u8],
         expected_sha256_hex: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError
         crashes? Trap
         crashes? Abort {
@@ -1555,7 +1555,7 @@ machine verify_fixed_point_request(
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as canon_inv } -> {
                         let inv_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@canon_inv.run);
-                        let inv_ok: bool = canon_inv.length <= inv_raw.length && |byte_buffer|::bytes_equal(@inv_raw[0..canon_inv.length], invocation);
+                        let inv_ok: bool8 = canon_inv.length <= inv_raw.length && |byte_buffer|::bytes_equal(@inv_raw[0..canon_inv.length], invocation);
                         |byte_buffer|::buffer_close(move canon_inv);
                         match inv_ok {
                             false -> false,
@@ -1611,7 +1611,7 @@ machine run_gate(
     let source_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.source_path.run);
     let cache_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.receipt_cache_path.run);
     let emit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.emit_dir.run);
-    let bounds_ok: bool = config.directory_path.length <= dir_raw.length && config.adapter_path.length <= adapter_raw.length && config.fixed_request_path.length <= fixed_raw.length
+    let bounds_ok: bool8 = config.directory_path.length <= dir_raw.length && config.adapter_path.length <= adapter_raw.length && config.fixed_request_path.length <= fixed_raw.length
         && config.request_sha256.length <= sha_raw.length && config.source_path.length <= source_raw.length && config.receipt_cache_path.length <= cache_raw.length
         && config.emit_dir.length <= emit_raw.length;
     transition bounds_ok {
@@ -1629,7 +1629,7 @@ machine run_gate(
     }
 
     machine fail_bool_blocking(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         false
@@ -1660,7 +1660,7 @@ machine run_gate(
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as fp_path } -> {
                                 let fp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@fp_path.run);
-                                let exists: bool = fp_path.length <= fp_raw.length && blocks? |source_lib|::host_path_exists(@fp_raw[0..fp_path.length]);
+                                let exists: bool8 = fp_path.length <= fp_raw.length && blocks? |source_lib|::host_path_exists(@fp_raw[0..fp_path.length]);
                                 |byte_buffer|::buffer_close(move fp_path);
                                 match exists {
                                     true -> {
@@ -1689,8 +1689,8 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let is_controls: bool = config.controls_kind != CONTROLS_NONE;
-        let is_fixed: bool = fixed_path.length > 0u64;
+        let is_controls: bool8 = config.controls_kind != CONTROLS_NONE;
+        let is_fixed: bool8 = fixed_path.length > 0u64;
         let fixed_pre: i32 = match is_fixed {
             false -> 0i32,
             true -> blocks? check_fixed_point_ready(config, work_dir)
@@ -1737,7 +1737,7 @@ machine run_gate(
     }
 
     machine pass_bool_blocking(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         true
@@ -1745,10 +1745,10 @@ machine run_gate(
 
     machine read_expected_exit(
         repo_root: @[u8],
-        has_expect: bool,
+        has_expect: bool8,
         expect_value: i64,
         out_exit: @mutable [i64; 1]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1777,7 +1777,7 @@ machine run_gate(
                                     },
                                     true -> {
                                         let trimmed_len: u64 = trim_ws_len(@raw[0..exp_buffer.length]);
-                                        let parsed: bool = parse_signed_i64(@raw[0..trimmed_len], out_exit);
+                                        let parsed: bool8 = parse_signed_i64(@raw[0..trimmed_len], out_exit);
                                         |byte_buffer|::buffer_close(move exp_buffer);
                                         parsed
                                     }
@@ -1806,8 +1806,8 @@ machine run_gate(
 
     machine read_source_bytes(
         repo_root: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
         source_path: @[u8],
         out_buffer: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
@@ -1860,8 +1860,8 @@ machine run_gate(
         fixed_sha: @[u8],
         source_path: @[u8],
         emit_dir: @[u8],
-        is_controls: bool,
-        is_fixed: bool
+        is_controls: bool8,
+        is_fixed: bool8
     ) -> i32
         blocks?
         terminates?
@@ -1958,7 +1958,7 @@ machine run_gate(
         dir: @[u8],
         file_name: @[u8],
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1980,7 +1980,7 @@ machine run_gate(
                                 blocks? fail_bool_blocking()
                             },
                             true -> {
-                                let wrote: bool = blocks? |source_lib|::write_host_file(@raw[0..full_path.length], bytes);
+                                let wrote: bool8 = blocks? |source_lib|::write_host_file(@raw[0..full_path.length], bytes);
                                 |byte_buffer|::buffer_close(move full_path);
                                 wrote
                             }
@@ -1999,8 +1999,8 @@ machine run_gate(
         fixed_sha: @[u8],
         source_path: @[u8],
         emit_dir: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
         expected_exit: i32,
         compiler: |byte_buffer|::ByteBuffer,
         epsilon: |byte_buffer|::ByteBuffer
@@ -2063,8 +2063,8 @@ machine run_gate(
         fixed_sha: @[u8],
         source_path: @[u8],
         emit_dir: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
         expected_exit: i32,
         compiler: |byte_buffer|::ByteBuffer,
         epsilon: |byte_buffer|::ByteBuffer,
@@ -2077,7 +2077,7 @@ machine run_gate(
         crashes? Trap
         crashes? Abort {
         let delta_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@delta_compiler.run);
-        let delta_ok: bool = delta_compiler.length <= delta_raw.length && |ident|::require_identity(
+        let delta_ok: bool8 = delta_compiler.length <= delta_raw.length && |ident|::require_identity(
             "Delta compiler",
             @delta_raw[0..delta_compiler.length],
             153076u64,
@@ -2204,8 +2204,8 @@ machine run_gate(
         fixed_sha: @[u8],
         source_path: @[u8],
         emit_dir: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
         expected_exit: i32,
         compiler: |byte_buffer|::ByteBuffer,
         delta_compiler: |byte_buffer|::ByteBuffer,
@@ -2248,7 +2248,7 @@ machine run_gate(
     machine load_and_verify_entry(
         repo_root: @[u8],
         controls_kind: u8,
-        flag_diagnostic: bool
+        flag_diagnostic: bool8
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
@@ -2352,7 +2352,7 @@ machine run_gate(
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                 |source_lib|::ReadFileOutcome::Ok { buffer as entry_buffer } -> {
                                                     let ent_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@entry_buffer.run);
-                                                    let ok: bool = entry_buffer.length <= ent_raw.length && |ident|::require_identity(
+                                                    let ok: bool8 = entry_buffer.length <= ent_raw.length && |ident|::require_identity(
                                                         entry_name,
                                                         @ent_raw[0..entry_buffer.length],
                                                         expected_len,
@@ -2381,8 +2381,8 @@ machine run_gate(
         fixed_sha: @[u8],
         source_path: @[u8],
         emit_dir: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
         expected_exit: i32,
         compiler: |byte_buffer|::ByteBuffer,
         image: |byte_buffer|::ByteBuffer,
@@ -2395,7 +2395,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let request_route: bool = config.flag_ocreq || !(is_controls || config.flag_diagnostic);
+        let request_route: bool8 = config.flag_ocreq || !(is_controls || config.flag_diagnostic);
         match blocks? build_sealed_input(repo_root, is_controls, is_fixed, request_route, fixed_path, fixed_sha, source_path) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_seal } -> {
                 |byte_buffer|::buffer_close(move kept_seal);
@@ -2454,7 +2454,7 @@ machine run_gate(
         fixed_sha: @[u8],
         source_path: @[u8],
         emit_dir: @[u8],
-        is_controls: bool,
+        is_controls: bool8,
         expected_exit: i32,
         compiler: |byte_buffer|::ByteBuffer,
         delta_compiler: |byte_buffer|::ByteBuffer,
@@ -2502,7 +2502,7 @@ machine run_gate(
         fixed_sha: @[u8],
         source_path: @[u8],
         emit_dir: @[u8],
-        is_controls: bool,
+        is_controls: bool8,
         expected_exit: i32,
         compiler: |byte_buffer|::ByteBuffer,
         image: |byte_buffer|::ByteBuffer,
@@ -2557,8 +2557,8 @@ machine run_gate(
         fixed_sha: @[u8],
         source_path: @[u8],
         emit_dir: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
         expected_exit: i32,
         compiler: |byte_buffer|::ByteBuffer,
         delta_compiler: |byte_buffer|::ByteBuffer,
@@ -2673,8 +2673,8 @@ machine run_gate(
 
     machine build_ocreq_from_source(
         repo_root: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
         source_path: @[u8],
         seal_init: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
@@ -2702,9 +2702,9 @@ machine run_gate(
 
     machine build_sealed_input(
         repo_root: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
-        request_route: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
+        request_route: bool8,
         fixed_path: @[u8],
         fixed_sha: @[u8],
         source_path: @[u8]
@@ -2733,9 +2733,9 @@ machine run_gate(
         repo_root: @[u8],
         work_dir: @[u8],
         emit_dir: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
-        request_route: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
+        request_route: bool8,
         expected_exit: i32,
         customer: @|byte_buffer|::ByteBuffer,
         image: @|byte_buffer|::ByteBuffer,
@@ -2753,7 +2753,7 @@ machine run_gate(
         let delta_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@delta_compiler.run);
         let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@request.run);
         let seal_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sealed.run);
-        let bounds_ok: bool = customer.length <= cust_raw.length && image.length <= img_raw.length && delta_compiler.length <= delta_raw.length
+        let bounds_ok: bool8 = customer.length <= cust_raw.length && image.length <= img_raw.length && delta_compiler.length <= delta_raw.length
             && request.length <= req_raw.length && sealed.length <= seal_raw.length;
         transition bounds_ok {
             false -> blocks? fail_exit_blocking(),
@@ -2851,7 +2851,7 @@ machine run_gate(
                                 1i32
                             },
                             true -> {
-                                let exists: bool = blocks? |source_lib|::host_path_exists(@raw[0..eval_path.length]);
+                                let exists: bool8 = blocks? |source_lib|::host_path_exists(@raw[0..eval_path.length]);
                                 |byte_buffer|::buffer_close(move eval_path);
                                 match exists {
                                     false -> 1i32,
@@ -2889,13 +2889,13 @@ machine run_gate(
             label,
             timed_out_reason
         );
-        let ran_ok: bool = result.ok && !result.timed_out && result.exited && result.exit_code == 0u32 && result.stderr_buffer.length == 0u64;
+        let ran_ok: bool8 = result.ok && !result.timed_out && result.exited && result.exit_code == 0u32 && result.stderr_buffer.length == 0u64;
         |byte_buffer|::buffer_close(move result.stderr_buffer);
         |byte_buffer|::buffer_close(move out_stdout);
         blocks? finish_eval_blocking(ran_ok, move result.stdout_buffer)
 
         machine finish_eval_blocking(
-            ok: bool,
+            ok: bool8,
             buffer: |byte_buffer|::ByteBuffer
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
@@ -2919,7 +2919,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let has_cached: bool = match cache_path.length > 0u64 {
+        let has_cached: bool8 = match cache_path.length > 0u64 {
             false -> blocks? receipt_not_cached_blocking(),
             true -> blocks? |source_lib|::host_path_exists(cache_path)
         };
@@ -2943,7 +2943,7 @@ machine run_gate(
 
         machine finish_receipt(
             cache_path: @[u8],
-            has_cached: bool,
+            has_cached: bool8,
             loaded_or_eval: |byte_buffer|::BufferGrowOutcome
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
@@ -2955,7 +2955,7 @@ machine run_gate(
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? fail_receipt_blocking(move kept_buffer),
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as receipt_buffer } -> {
                     let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@receipt_buffer.run);
-                    let id_ok: bool = receipt_buffer.length <= rec_raw.length && |ident|::require_receipt_identity(@rec_raw[0..receipt_buffer.length]);
+                    let id_ok: bool8 = receipt_buffer.length <= rec_raw.length && |ident|::require_receipt_identity(@rec_raw[0..receipt_buffer.length]);
                     match id_ok {
                         false -> blocks? fail_receipt_blocking(move receipt_buffer),
                         true ->
@@ -2969,7 +2969,7 @@ machine run_gate(
         }
 
         machine receipt_not_cached_blocking(
-        ) -> bool
+        ) -> bool8
             blocks?
             reaches none {
             false
@@ -3068,9 +3068,9 @@ machine run_gate(
         config: @CliConfig,
         repo_root: @[u8],
         work_dir: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
-        request_route: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
+        request_route: bool8,
         expected_exit: i32,
         cust_slice: @[u8],
         img_slice: @[u8],
@@ -3111,15 +3111,15 @@ machine run_gate(
                 )
             },
             false -> {
-                let over_128: bool = is_fixed && input_total > 134217728u64;
-                let over_192: bool = is_fixed && input_total > 201326592u64;
+                let over_128: bool8 = is_fixed && input_total > 134217728u64;
+                let over_192: bool8 = is_fixed && input_total > 201326592u64;
                 match over_192 {
                     true -> {
                         write_stderr_line("Epsilon customer and request exceed the 192 MiB deployment input limit");
                         blocks? fail_exit_blocking()
                     },
                     false -> {
-                        let is_linux: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_LINUX_X64;
+                        let is_linux: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_LINUX_X64;
                         match over_128 && !is_linux {
                             true -> {
                                 write_stderr_line("Fixed-point inputs over 128 MiB require the Linux x86-64 deployment evaluator");
@@ -3184,16 +3184,16 @@ machine run_gate(
             config: @CliConfig,
             repo_root: @[u8],
             work_dir: @[u8],
-            is_controls: bool,
-            is_fixed: bool,
-            request_route: bool,
+            is_controls: bool8,
+            is_fixed: bool8,
+            request_route: bool8,
             expected_exit: i32,
             evaluator_label: @[u8],
             cust_slice: @[u8],
             img_slice: @[u8],
             seal_slice: @[u8],
             input_total: u64,
-            over_128: bool,
+            over_128: bool8,
             receipt_outcome: |byte_buffer|::BufferGrowOutcome
         ) -> i32
             blocks?
@@ -3295,9 +3295,9 @@ machine run_gate(
             config: @CliConfig,
             repo_root: @[u8],
             work_dir: @[u8],
-            is_controls: bool,
-            is_fixed: bool,
-            request_route: bool,
+            is_controls: bool8,
+            is_fixed: bool8,
+            request_route: bool8,
             expected_exit: i32,
             evaluator_label: @[u8],
             cust_slice: @[u8],
@@ -3350,7 +3350,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let is_linux: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_LINUX_X64;
+        let is_linux: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_LINUX_X64;
         transition !is_linux {
             true -> {
                 write_stderr_line("Compiled fixed-point execution requires Linux x86-64");
@@ -3608,7 +3608,7 @@ machine run_gate(
         // The route writes its failing stage to stdout and launcher errors to
         // stderr. Keep a bounded, printable tail before scratch cleanup.
         machine close_route_stream(
-            ok: bool,
+            ok: bool8,
             label: @[u8],
             buffer: |byte_buffer|::ByteBuffer
         )
@@ -3698,7 +3698,7 @@ machine run_gate(
                 "Compiled D on Linux",
                 "no compiler judgment"
             );
-            let proc_ok: bool = proc_res.ok && !proc_res.timed_out && proc_res.exited && proc_res.exit_code == 0u32 && proc_res.stderr_buffer.length == 0u64;
+            let proc_ok: bool8 = proc_res.ok && !proc_res.timed_out && proc_res.exited && proc_res.exit_code == 0u32 && proc_res.stderr_buffer.length == 0u64;
             close_route_stream(proc_ok, "Compiled route stdout: ", move proc_res.stdout_buffer);
             close_route_stream(proc_ok, "Compiled route stderr: ", move proc_res.stderr_buffer);
             transition proc_ok {
@@ -3720,7 +3720,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let pins_ok: bool = blocks? compare_files_equal(work_dir, "delta_compiler.gamma", result_dir, "delta.gamma") && blocks? compare_files_equal(
+            let pins_ok: bool8 = blocks? compare_files_equal(work_dir, "delta_compiler.gamma", result_dir, "delta.gamma") && blocks? compare_files_equal(
                 work_dir,
                 "support.bin",
                 result_dir,
@@ -3738,7 +3738,7 @@ machine run_gate(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_obs } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_obs },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as observation_buffer } -> {
                             let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@observation_buffer.run);
-                            let json_ok: bool = observation_buffer.length <= obs_raw.length && blocks? verify_result_json(
+                            let json_ok: bool8 = observation_buffer.length <= obs_raw.length && blocks? verify_result_json(
                                 result_dir,
                                 cust_slice,
                                 stdin_slice,
@@ -3758,7 +3758,7 @@ machine run_gate(
             left_name: @[u8],
             right_dir: @[u8],
             right_name: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -3779,7 +3779,7 @@ machine run_gate(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as right_buffer } -> {
                             let left_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@left_buffer.run);
                             let right_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@right_buffer.run);
-                            let eq: bool = left_buffer.length <= left_raw.length && right_buffer.length <= right_raw.length && |byte_buffer|::bytes_equal(
+                            let eq: bool8 = left_buffer.length <= left_raw.length && right_buffer.length <= right_raw.length && |byte_buffer|::bytes_equal(
                                 @left_raw[0..left_buffer.length],
                                 @right_raw[0..right_buffer.length]
                             );
@@ -3796,7 +3796,7 @@ machine run_gate(
             directory: @[u8],
             result_dir: @[u8],
             timeout_seconds: u64
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -3806,7 +3806,7 @@ machine run_gate(
             let py_args: [@[u8]; 6] = ["python3", "-c", py_code, repo_root, directory, result_dir];
             let no_env: [@[u8]; 0] = [];
             let res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process("/usr/bin/env", @py_args[..], "", @no_env[..], "", timeout_seconds);
-            let ok: bool = res.ok && !res.timed_out && res.exited && res.exit_code == 0u32 && res.stderr_buffer.length == 0u64;
+            let ok: bool8 = res.ok && !res.timed_out && res.exited && res.exit_code == 0u32 && res.stderr_buffer.length == 0u64;
             |byte_buffer|::buffer_close(move res.stdout_buffer);
             |byte_buffer|::buffer_close(move res.stderr_buffer);
             ok
@@ -3817,7 +3817,7 @@ machine run_gate(
             cust_slice: @[u8],
             stdin_slice: @[u8],
             obs_slice: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -3826,7 +3826,7 @@ machine run_gate(
             mutable cust_hex: [u8; 64];
             mutable stdin_hex: [u8; 64];
             mutable obs_hex: [u8; 64];
-            let hashes_ok: bool = |ident|::sha256_hex_slice(cust_slice, @mutable cust_hex) && |ident|::sha256_hex_slice(stdin_slice, @mutable stdin_hex)
+            let hashes_ok: bool8 = |ident|::sha256_hex_slice(cust_slice, @mutable cust_hex) && |ident|::sha256_hex_slice(stdin_slice, @mutable stdin_hex)
                 && |ident|::sha256_hex_slice(obs_slice, @mutable obs_hex);
             transition hashes_ok {
                 false -> false,
@@ -3838,7 +3838,7 @@ machine run_gate(
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
                             let json_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@json_buffer.run);
-                            let ok: bool = match json_buffer.length <= json_raw.length {
+                            let ok: bool8 = match json_buffer.length <= json_raw.length {
                                 false -> false,
                                 true -> {
                                     let json_slice: @[u8] = @json_raw[0..json_buffer.length];
@@ -3995,7 +3995,7 @@ machine run_gate(
                 label,
                 "no compiler judgment"
             );
-            let ok: bool = res.ok && !res.timed_out && res.exited && res.exit_code == 0u32 && res.stderr_buffer.length == 0u64;
+            let ok: bool8 = res.ok && !res.timed_out && res.exited && res.exit_code == 0u32 && res.stderr_buffer.length == 0u64;
             |byte_buffer|::buffer_close(move res.stderr_buffer);
             |byte_buffer|::buffer_close(move output_buffer);
             match ok {
@@ -4006,7 +4006,7 @@ machine run_gate(
 
         machine close_discard(
             res: |byte_buffer|::BufferGrowOutcome
-        ) -> bool
+        ) -> bool8
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
@@ -4210,7 +4210,7 @@ machine run_gate(
                         @receipt_raw[0..receipt_path.length],
                         "--full-input"
                     ];
-                    let steps_ok: bool = close_discard(blocks? run_step_watched(
+                    let steps_ok: bool8 = close_discard(blocks? run_step_watched(
                         @bootstrap_raw[0..bootstrap_path.length],
                         @args1[..],
                         "",
@@ -4280,9 +4280,9 @@ machine run_gate(
         config: @CliConfig,
         repo_root: @[u8],
         work_dir: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
-        request_route: bool,
+        is_controls: bool8,
+        is_fixed: bool8,
+        request_route: bool8,
         expected_exit: i32,
         evaluator_label: @[u8],
         cust_slice: @[u8],
@@ -4363,8 +4363,8 @@ machine run_gate(
         config: @CliConfig,
         repo_root: @[u8],
         work_dir: @[u8],
-        is_fixed: bool,
-        request_route: bool,
+        is_fixed: bool8,
+        request_route: bool8,
         expected_exit: i32,
         evaluator_label: @[u8],
         cust_slice: @[u8],
@@ -4510,7 +4510,7 @@ machine run_gate(
                                             },
                                             false -> {
                                                 _ = blocks? |proc_lib|::host_remove_dir_all(scratch);
-                                                let fp_ok: bool = blocks? |source_lib|::host_ensure_dir_all(scratch) && blocks? run_two_generations_and_publish(
+                                                let fp_ok: bool8 = blocks? |source_lib|::host_ensure_dir_all(scratch) && blocks? run_two_generations_and_publish(
                                                     repo_root,
                                                     scratch,
                                                     dest,
@@ -4548,7 +4548,7 @@ machine run_gate(
             img_slice: @[u8],
             evaluator_label: @[u8],
             config: @CliConfig
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -4560,7 +4560,7 @@ machine run_gate(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as omega_buffer } -> {
-                    let ok: bool = blocks? run_second_generation_and_publish(
+                    let ok: bool8 = blocks? run_second_generation_and_publish(
                         repo_root,
                         scratch,
                         dest,
@@ -4589,7 +4589,7 @@ machine run_gate(
             evaluator_label: @[u8],
             config: @CliConfig,
             omega_buffer: @|byte_buffer|::ByteBuffer
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -4606,7 +4606,7 @@ machine run_gate(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as rebuilt_buffer } -> {
-                            let pub_ok: bool = blocks? compare_and_publish_rebuilt(
+                            let pub_ok: bool8 = blocks? compare_and_publish_rebuilt(
                                 scratch,
                                 dest,
                                 request_bytes,
@@ -4637,14 +4637,14 @@ machine run_gate(
             evaluator_label: @[u8],
             config: @CliConfig,
             rebuilt_buffer: @|byte_buffer|::ByteBuffer
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
             let reb_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rebuilt_buffer.run);
-            let matches: bool = rebuilt_buffer.length <= reb_raw.length && |byte_buffer|::bytes_equal(@reb_raw[0..rebuilt_buffer.length], omega_slice);
+            let matches: bool8 = rebuilt_buffer.length <= reb_raw.length && |byte_buffer|::bytes_equal(@reb_raw[0..rebuilt_buffer.length], omega_slice);
             match matches {
                 false -> {
                     write_stderr_line("Omega fixed point differs");
@@ -4679,7 +4679,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let is_win: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+            let is_win: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
             let prog_name: @[u8] = match is_win {
                 true -> "program.exe",
                 false -> "program.run"
@@ -4743,10 +4743,10 @@ machine run_gate(
                                         label,
                                         "compiler rebuild did not finish"
                                     );
-                                    let ok: bool = proc_out.ok && !proc_out.timed_out && proc_out.exited && proc_out.exit_code == 0u32 && proc_out.stderr_buffer.length == 0u64
+                                    let ok: bool8 = proc_out.ok && !proc_out.timed_out && proc_out.exited && proc_out.exit_code == 0u32 && proc_out.stderr_buffer.length == 0u64
                                         && proc_out.stdout_buffer.length > 0u64;
                                     |byte_buffer|::buffer_close(move proc_out.stderr_buffer);
-                                    let non_refusal: bool = check_tape_non_refusal(@proc_out.stdout_buffer, ok);
+                                    let non_refusal: bool8 = check_tape_non_refusal(@proc_out.stdout_buffer, ok);
                                     match non_refusal {
                                         true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move proc_out.stdout_buffer },
                                         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move proc_out.stdout_buffer }
@@ -4759,8 +4759,8 @@ machine run_gate(
 
         machine check_tape_non_refusal(
             stdout_buffer: @|byte_buffer|::ByteBuffer,
-            ok: bool
-        ) -> bool
+            ok: bool8
+        ) -> bool8
             reaches none {
             let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdout_buffer.run);
             ok && stdout_buffer.length <= out_raw.length && !|byte_buffer|::bytes_starts_with(@out_raw[0..stdout_buffer.length], "\xffOCOUT")
@@ -4807,7 +4807,7 @@ machine run_gate(
             img_slice: @[u8],
             evaluator_label: @[u8],
             config: @CliConfig
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -4822,11 +4822,11 @@ machine run_gate(
                     let bun_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bundle_buffer.run);
                     let seed_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.alpha_seed_name.run);
                     let ssha_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.alpha_seed_sha256.run);
-                    let ok: bool = match bundle_buffer.length <= bun_raw.length && config.alpha_seed_name.length <= seed_raw.length && config.alpha_seed_sha256.length <= ssha_raw.length {
+                    let ok: bool8 = match bundle_buffer.length <= bun_raw.length && config.alpha_seed_name.length <= seed_raw.length && config.alpha_seed_sha256.length <= ssha_raw.length {
                         false -> false,
                         true -> {
                             let bundle: @[u8] = @bun_raw[0..bundle_buffer.length];
-                            let wrote_files: bool = blocks? |source_lib|::host_ensure_dir_all(bundle) && blocks? write_file_in(
+                            let wrote_files: bool8 = blocks? |source_lib|::host_ensure_dir_all(bundle) && blocks? write_file_in(
                                 bundle,
                                 "compiler.ocreq",
                                 request_bytes
@@ -4856,7 +4856,7 @@ machine run_gate(
                                         },
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as manifest_buffer } -> {
                                             let man_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@manifest_buffer.run);
-                                            let pub_ok: bool = manifest_buffer.length <= man_raw.length && blocks? write_file_in(
+                                            let pub_ok: bool8 = manifest_buffer.length <= man_raw.length && blocks? write_file_in(
                                                 bundle,
                                                 "manifest.json",
                                                 @man_raw[0..manifest_buffer.length]
@@ -5029,7 +5029,7 @@ machine run_gate(
         let host_seed_sha: @[u8] = blocks? expected_host_seed_sha256();
         let seed_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.alpha_seed_name.run);
         let ssha_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.alpha_seed_sha256.run);
-        let seed_match_ok: bool = (config.alpha_seed_name.length == 0u64 || (config.alpha_seed_name.length <= seed_raw.length && |byte_buffer|::bytes_equal(
+        let seed_match_ok: bool8 = (config.alpha_seed_name.length == 0u64 || (config.alpha_seed_name.length <= seed_raw.length && |byte_buffer|::bytes_equal(
             @seed_raw[0..config.alpha_seed_name.length],
             host_seed_name
         ))) && (config.alpha_seed_sha256.length == 0u64 || (config.alpha_seed_sha256.length <= ssha_raw.length && |byte_buffer|::bytes_equal(
@@ -5052,12 +5052,12 @@ machine run_gate(
                             },
                             |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
                                 let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buffer.run);
-                                let is_win: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+                                let is_win: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
                                 let prog_suffix: @[u8] = match is_win {
                                     true -> "program.exe",
                                     false -> "program.run"
                                 };
-                                let ok: bool = match root_buffer.length <= root_raw.length {
+                                let ok: bool8 = match root_buffer.length <= root_raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move root_buffer);
                                         blocks? fail_bool_alpha()
@@ -5077,14 +5077,14 @@ machine run_gate(
                                                     },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
                                                         let exe_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
-                                                        let ran: bool = match exe_path.length <= exe_raw.length {
+                                                        let ran: bool8 = match exe_path.length <= exe_raw.length {
                                                             false -> {
                                                                 |byte_buffer|::buffer_close(move exe_path);
                                                                 |byte_buffer|::buffer_close(move root_buffer);
                                                                 blocks? fail_bool_alpha()
                                                             },
                                                             true -> {
-                                                                let ran_inner: bool = blocks? |ocreq|::run_alpha_tape(
+                                                                let ran_inner: bool8 = blocks? |ocreq|::run_alpha_tape(
                                                                     @root_raw[0..root_buffer.length],
                                                                     tape_bytes,
                                                                     @exe_raw[0..exe_path.length],
@@ -5144,7 +5144,7 @@ machine run_gate(
         }
 
         machine fail_bool_alpha(
-        ) -> bool
+        ) -> bool8
             blocks?
             reaches none {
             false

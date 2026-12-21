@@ -3,14 +3,14 @@ data Outcome {
     case Ok(count: u64);
 }
 
-machine make_outcome(flag: bool, n: u64) -> Outcome {
+machine make_outcome(flag: bool8, n: u64) -> Outcome {
     transition flag {
         true -> Outcome::Ok { count: n },
         false -> Outcome::Err { code: 1u8 }
     }
 }
 
-machine run_match(flag: bool) -> u8 {
+machine run_match(flag: bool8) -> u8 {
     match flag {
         true -> {
             _ = make_outcome(true, 10u64);
@@ -26,7 +26,7 @@ machine run_match(flag: bool) -> u8 {
 machine main() -> u8 {
     _ = make_outcome(true, 1u64);
     _ = make_outcome(false, 2u64);
-    let ok: bool = true;
+    let ok: bool8 = true;
     match ok {
         true -> {
             _ = make_outcome(true, 3u64);

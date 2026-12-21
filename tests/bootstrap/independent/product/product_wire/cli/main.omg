@@ -22,10 +22,10 @@ const ROUTE_CONSTRUCTOR: u8 = 2u8;
 const ROUTE_OMEGA_CONSTRUCTOR: u8 = 3u8;
 
 data CliConfig {
-    ok: bool;
+    ok: bool8;
     route_kind: u8;
     timeout_seconds: u64;
-    emit_inputs: bool;
+    emit_inputs: bool8;
     output_dir: |byte_buffer|::ByteBuffer;
     runner_path: |byte_buffer|::ByteBuffer;
 }
@@ -34,7 +34,7 @@ machine write_work_file(
     work_dir: @[u8],
     file_name: @[u8],
     bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -56,7 +56,7 @@ machine write_work_file(
                             false
                         },
                         true -> {
-                            let wrote: bool = blocks? |source_lib|::write_host_file(@raw[0..path_buffer.length], bytes);
+                            let wrote: bool8 = blocks? |source_lib|::write_host_file(@raw[0..path_buffer.length], bytes);
                             |byte_buffer|::buffer_close(move path_buffer);
                             wrote
                         }
@@ -67,7 +67,7 @@ machine write_work_file(
 }
 
 machine build_two_pkg_packet(
-    with_edge: bool,
+    with_edge: bool8,
     caller_source: @[u8],
     codec_source: @[u8],
     out_caller_start: @mutable [u32; 1],
@@ -145,7 +145,7 @@ machine check_tape_and_report(
     timeout_seconds: u64,
     case_name: @[u8],
     expected_exit: i32
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -170,7 +170,7 @@ machine check_tape_and_report(
                                     false
                                 },
                                 true -> {
-                                    let wrote: bool = blocks? write_work_file(work_dir, @tape_raw[0..tape_name_buffer.length], tape_bytes);
+                                    let wrote: bool8 = blocks? write_work_file(work_dir, @tape_raw[0..tape_name_buffer.length], tape_bytes);
                                     |byte_buffer|::buffer_close(move tape_name_buffer);
                                     match wrote {
                                         false -> false,
@@ -190,13 +190,13 @@ machine check_tape_and_report(
         timeout_seconds: u64,
         case_name: @[u8],
         expected_exit: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(work_dir.length +| case_name.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } ->
@@ -237,7 +237,7 @@ machine check_tape_and_report(
         case_name: @[u8],
         expected_exit: i32,
         path_outcome: |byte_buffer|::BufferGrowOutcome
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -256,7 +256,7 @@ machine check_tape_and_report(
                         false
                     },
                     true -> {
-                        let ran: bool = blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, @raw[0..exe_path_buffer.length], expected_exit, timeout_seconds);
+                        let ran: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, @raw[0..exe_path_buffer.length], expected_exit, timeout_seconds);
                         |byte_buffer|::buffer_close(move exe_path_buffer);
                         match ran {
                             false -> false,
@@ -284,7 +284,7 @@ machine check_tape_and_report(
             |byte_buffer|::BufferOpenOutcome::Failed -> {},
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as line } -> {
                 mutable hex_digits: [u8; 64];
-                let hex_ok: bool = |stamp|::compute_sha256_hex(tape_bytes, @mutable hex_digits);
+                let hex_ok: bool8 = |stamp|::compute_sha256_hex(tape_bytes, @mutable hex_digits);
                 let step1: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_two(move line, case_name, " exited ");
                 match step1 {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::buffer_close(move kept_buffer),
@@ -344,7 +344,7 @@ machine run_raw_packet(
     let no_args: [@[u8]; 0] = [];
     let no_env: [@[u8]; 0] = [];
     let result: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(runner_path, @no_args[..], "", @no_env[..], stdin_bytes, timeout_seconds);
-    let ok: bool = result.ok && !result.timed_out && result.exited && result.exit_code == expected_status && result.stderr_buffer.length == 0u64;
+    let ok: bool8 = result.ok && !result.timed_out && result.exited && result.exit_code == expected_status && result.stderr_buffer.length == 0u64;
     |byte_buffer|::buffer_close(move result.stderr_buffer);
     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@result.stdout_buffer.run);
     match ok && result.stdout_buffer.length <= raw.length {
@@ -367,7 +367,7 @@ machine check_empty_status(
     stdin_bytes: @[u8],
     expected_status: u32,
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -389,7 +389,7 @@ machine check_empty_status(
                             false
                         },
                         true -> {
-                            let ok: bool = blocks? write_work_file(work_dir, @raw[0..file_name.length], stdin_bytes);
+                            let ok: bool8 = blocks? write_work_file(work_dir, @raw[0..file_name.length], stdin_bytes);
                             |byte_buffer|::buffer_close(move file_name);
                             match ok {
                                 false -> false,
@@ -403,7 +403,7 @@ machine check_empty_status(
                                                     false
                                                 },
                                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdout_buffer } -> {
-                                                    let empty_out: bool = stdout_buffer.length == 0u64;
+                                                    let empty_out: bool8 = stdout_buffer.length == 0u64;
                                                     |byte_buffer|::buffer_close(move stdout_buffer);
                                                     empty_out
                                                 }
@@ -422,8 +422,8 @@ machine run_build_ownership_checks(
     work_dir: @[u8],
     runner_path: @[u8],
     timeout_seconds: u64,
-    emit_only: bool
-) -> bool
+    emit_only: bool8
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -469,9 +469,9 @@ machine run_build_ownership_checks(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         wire_outcome: |byte_buffer|::BufferGrowOutcome
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -490,7 +490,7 @@ machine run_build_ownership_checks(
                         false
                     },
                     true -> {
-                        let ok: bool = blocks? dispatch_mutations(work_dir, runner_path, timeout_seconds, emit_only, @raw[0..base_wire.length]);
+                        let ok: bool8 = blocks? dispatch_mutations(work_dir, runner_path, timeout_seconds, emit_only, @raw[0..base_wire.length]);
                         |byte_buffer|::buffer_close(move base_wire);
                         ok
                     }
@@ -503,9 +503,9 @@ machine run_build_ownership_checks(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         wire_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         requires wire_slice.length >= 160u64
         blocks?
         terminates?
@@ -606,11 +606,11 @@ machine run_build_ownership_checks(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         case_name: @[u8],
         payload: @[u8],
         expected_status: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -634,7 +634,7 @@ machine run_build_ownership_checks(
                                         false
                                     },
                                     true -> {
-                                        let ok: bool = blocks? write_work_file(work_dir, @raw[0..name_buffer.length], payload);
+                                        let ok: bool8 = blocks? write_work_file(work_dir, @raw[0..name_buffer.length], payload);
                                         |byte_buffer|::buffer_close(move name_buffer);
                                         ok
                                     }
@@ -650,13 +650,13 @@ machine run_build_ownership_checks(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         case_name: @[u8],
         wire_slice: @[u8],
         word_index: u64,
         new_value: u32,
         expected_status: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -672,7 +672,7 @@ machine run_build_ownership_checks(
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as mutable_buffer } -> {
                         mutable patched: |byte_buffer|::ByteBuffer = move mutable_buffer;
-                        let wrote_word: bool = |byte_buffer|::buffer_write_u32_le_at(@mutable patched, word_index *| 4u64, new_value);
+                        let wrote_word: bool8 = |byte_buffer|::buffer_write_u32_le_at(@mutable patched, word_index *| 4u64, new_value);
                         let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@patched.run);
                         match wrote_word && patched.length <= raw.length {
                             false -> {
@@ -680,7 +680,7 @@ machine run_build_ownership_checks(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? check_one(
+                                let ok: bool8 = blocks? check_one(
                                     work_dir,
                                     runner_path,
                                     timeout_seconds,
@@ -702,11 +702,11 @@ machine run_build_ownership_checks(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         wire_slice: @[u8],
         first_path_0: u32,
         first_path_1: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -722,10 +722,10 @@ machine run_build_ownership_checks(
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as mutable_buffer } -> {
                         mutable patched: |byte_buffer|::ByteBuffer = move mutable_buffer;
-                        let wrote_0: bool = |byte_buffer|::buffer_write_u32_le_at(@mutable patched, 35u64 * 4u64, 0u32);
-                        let wrote_1: bool = |byte_buffer|::buffer_write_u32_le_at(@mutable patched, 38u64 * 4u64, first_path_0);
-                        let wrote_2: bool = |byte_buffer|::buffer_write_u32_le_at(@mutable patched, 39u64 * 4u64, first_path_1);
-                        let wrote_all: bool = wrote_0 && wrote_1 && wrote_2;
+                        let wrote_0: bool8 = |byte_buffer|::buffer_write_u32_le_at(@mutable patched, 35u64 * 4u64, 0u32);
+                        let wrote_1: bool8 = |byte_buffer|::buffer_write_u32_le_at(@mutable patched, 38u64 * 4u64, first_path_0);
+                        let wrote_2: bool8 = |byte_buffer|::buffer_write_u32_le_at(@mutable patched, 39u64 * 4u64, first_path_1);
+                        let wrote_all: bool8 = wrote_0 && wrote_1 && wrote_2;
                         let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@patched.run);
                         match wrote_all && patched.length <= raw.length {
                             false -> {
@@ -733,7 +733,7 @@ machine run_build_ownership_checks(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? check_one(
+                                let ok: bool8 = blocks? check_one(
                                     work_dir,
                                     runner_path,
                                     timeout_seconds,
@@ -1094,8 +1094,8 @@ machine run_wire_gate(
     route_kind: u8,
     runner_path: @[u8],
     timeout_seconds: u64,
-    emit_inputs: bool
-) -> bool
+    emit_inputs: bool8
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1112,8 +1112,8 @@ machine run_wire_gate(
         route_kind: u8,
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_inputs: bool
-    ) -> bool
+        emit_inputs: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1150,7 +1150,7 @@ machine run_wire_gate(
                                                 false
                                             },
                                             true -> {
-                                                let passed: bool = blocks? encode_and_execute(
+                                                let passed: bool8 = blocks? encode_and_execute(
                                                     repo_root,
                                                     work_dir,
                                                     route_kind,
@@ -1178,10 +1178,10 @@ machine run_wire_gate(
         route_kind: u8,
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_inputs: bool,
+        emit_inputs: bool8,
         caller_source: @[u8],
         codec_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1220,7 +1220,7 @@ machine run_wire_gate(
                                                 false
                                             },
                                             true -> {
-                                                let ok: bool = blocks? dispatch_with_linked(
+                                                let ok: bool8 = blocks? dispatch_with_linked(
                                                     repo_root,
                                                     work_dir,
                                                     route_kind,
@@ -1250,12 +1250,12 @@ machine run_wire_gate(
         route_kind: u8,
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_inputs: bool,
+        emit_inputs: bool8,
         linked_bytes: @[u8],
         unlinked_bytes: @[u8],
         caller_start: u32,
         codec_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1283,7 +1283,7 @@ machine run_wire_gate(
                                         false
                                     },
                                     true -> {
-                                        let step: bool = blocks? write_base_inputs_and_run(
+                                        let step: bool8 = blocks? write_base_inputs_and_run(
                                             repo_root,
                                             work_dir,
                                             route_kind,
@@ -1312,13 +1312,13 @@ machine run_wire_gate(
         route_kind: u8,
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_inputs: bool,
+        emit_inputs: bool8,
         linked_bytes: @[u8],
         unlinked_bytes: @[u8],
         trailing_bytes: @[u8],
         caller_start: u32,
         codec_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1373,7 +1373,7 @@ machine run_wire_gate(
         work_dir: @[u8],
         linked_bytes: @[u8],
         codec_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1406,7 +1406,7 @@ machine run_wire_gate(
         work_dir: @[u8],
         file_name: @[u8],
         generator_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1433,7 +1433,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let wrote: bool = blocks? write_work_file(work_dir, file_name, @raw[0..pkt_buffer.length]);
+                                let wrote: bool8 = blocks? write_work_file(work_dir, file_name, @raw[0..pkt_buffer.length]);
                                 |byte_buffer|::buffer_close(move pkt_buffer);
                                 wrote
                             }
@@ -1448,7 +1448,7 @@ machine run_wire_gate(
         work_dir: @[u8],
         linked_bytes: @[u8],
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count >= 1u64 && count <= 17u64
         blocks?
         terminates?
@@ -1486,7 +1486,7 @@ machine run_wire_gate(
                                                         false
                                                     },
                                                     true -> {
-                                                        let ok: bool = blocks? write_work_file(
+                                                        let ok: bool8 = blocks? write_work_file(
                                                             work_dir,
                                                             @raw[0..file_name.length],
                                                             @linked_bytes[0..(linked_bytes.length - count)]
@@ -1515,7 +1515,7 @@ machine run_wire_gate(
         unlinked_bytes: @[u8],
         trailing_bytes: @[u8],
         codec_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1550,7 +1550,7 @@ machine run_wire_gate(
         timeout_seconds: u64,
         case_name: @[u8],
         generator_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1575,7 +1575,7 @@ machine run_wire_gate(
                                         false
                                     },
                                     true -> {
-                                        let ok: bool = blocks? run_packet_and_check_tape(
+                                        let ok: bool8 = blocks? run_packet_and_check_tape(
                                             repo_root,
                                             work_dir,
                                             runner_path,
@@ -1602,7 +1602,7 @@ machine run_wire_gate(
         case_name: @[u8],
         packet_bytes: @[u8],
         expected_exit: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1624,7 +1624,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? check_tape_and_report(
+                                let ok: bool8 = blocks? check_tape_and_report(
                                     repo_root,
                                     work_dir,
                                     @raw[0..tape_buffer.length],
@@ -1647,7 +1647,7 @@ machine run_wire_gate(
         runner_path: @[u8],
         timeout_seconds: u64,
         linked_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1670,7 +1670,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let step: bool = blocks? check_empty_status(
+                                let step: bool8 = blocks? check_empty_status(
                                     runner_path,
                                     work_dir,
                                     "nine-bit-byte-cast",
@@ -1695,9 +1695,9 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         codec_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1718,7 +1718,7 @@ machine run_wire_gate(
         source_bytes: @[u8],
         work_dir: @[u8],
         file_name: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1740,7 +1740,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let wrote: bool = blocks? write_work_file(work_dir, file_name, @raw[0..ready.packet.length]);
+                                let wrote: bool8 = blocks? write_work_file(work_dir, file_name, @raw[0..ready.packet.length]);
                                 |wire|::encoder_close(move ready);
                                 wrote
                             }
@@ -1755,13 +1755,13 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         case_name: @[u8],
         entry_source: @[u8],
         codec_source: @[u8],
-        is_tape_case: bool,
+        is_tape_case: bool8,
         expected_code: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1784,7 +1784,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let ok: bool = match emit_only {
+                                let ok: bool8 = match emit_only {
                                     true -> blocks? write_suffixed_file(work_dir, case_name, ".stdin", @raw[0..pkt_buffer.length]),
                                     false ->
                                         match is_tape_case {
@@ -1831,7 +1831,7 @@ machine run_wire_gate(
         stem: @[u8],
         suffix: @[u8],
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1853,7 +1853,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let wrote: bool = blocks? write_work_file(work_dir, @raw[0..name_buffer.length], bytes);
+                                let wrote: bool8 = blocks? write_work_file(work_dir, @raw[0..name_buffer.length], bytes);
                                 |byte_buffer|::buffer_close(move name_buffer);
                                 wrote
                             }
@@ -1868,15 +1868,15 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         case_name: @[u8],
         base_source: @[u8],
         needle: @[u8],
         replacement: @[u8],
         codec_source: @[u8],
-        is_tape_case: bool,
+        is_tape_case: bool8,
         expected_code: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1898,7 +1898,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? encode_and_run_two_pkg(
+                                let ok: bool8 = blocks? encode_and_run_two_pkg(
                                     repo_root,
                                     work_dir,
                                     runner_path,
@@ -1924,9 +1924,9 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         codec_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1948,7 +1948,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? run_resultless_loaded(
+                                let ok: bool8 = blocks? run_resultless_loaded(
                                     repo_root,
                                     work_dir,
                                     runner_path,
@@ -1971,10 +1971,10 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         unit_caller: @[u8],
         codec_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1997,7 +1997,7 @@ machine run_wire_gate(
                             },
                             true -> {
                                 let trapped: @[u8] = @raw[0..trap_buffer.length];
-                                let ok: bool = match blocks? encode_and_run_two_pkg(
+                                let ok: bool8 = match blocks? encode_and_run_two_pkg(
                                         repo_root,
                                         work_dir,
                                         runner_path,
@@ -2136,9 +2136,9 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         codec_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2179,7 +2179,7 @@ machine run_wire_gate(
                                                 false
                                             },
                                             true -> {
-                                                let ok: bool = blocks? dispatch_service_cases(
+                                                let ok: bool8 = blocks? dispatch_service_cases(
                                                     repo_root,
                                                     work_dir,
                                                     runner_path,
@@ -2206,11 +2206,11 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         entry_source: @[u8],
         marker_source: @[u8],
         codec_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2356,13 +2356,13 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         case_name: @[u8],
         entry_source: @[u8],
         marker_source: @[u8],
         codec_source: @[u8],
         expected_code: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2427,14 +2427,14 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         case_name: @[u8],
         encoder: |wire|::PacketEncoder,
         entry_source: @[u8],
         codec_source: @[u8],
         marker_source: @[u8],
         expected_code: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2471,7 +2471,7 @@ machine run_wire_gate(
                                                 false
                                             },
                                             true -> {
-                                                let ok: bool = blocks? handle_service_packet(
+                                                let ok: bool8 = blocks? handle_service_packet(
                                                     repo_root,
                                                     work_dir,
                                                     runner_path,
@@ -2497,11 +2497,11 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         case_name: @[u8],
         packet_bytes: @[u8],
         expected_code: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2526,7 +2526,7 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         case_name: @[u8],
         entry_source: @[u8],
         needle: @[u8],
@@ -2534,7 +2534,7 @@ machine run_wire_gate(
         marker_source: @[u8],
         codec_source: @[u8],
         expected_code: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2556,7 +2556,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? run_service_raw(
+                                let ok: bool8 = blocks? run_service_raw(
                                     repo_root,
                                     work_dir,
                                     runner_path,
@@ -2582,7 +2582,7 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         case_name: @[u8],
         entry_source: @[u8],
         marker_source: @[u8],
@@ -2590,7 +2590,7 @@ machine run_wire_gate(
         replacement: @[u8],
         codec_source: @[u8],
         expected_code: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2612,7 +2612,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? run_service_raw(
+                                let ok: bool8 = blocks? run_service_raw(
                                     repo_root,
                                     work_dir,
                                     runner_path,
@@ -2638,7 +2638,7 @@ machine run_wire_gate(
         work_dir: @[u8],
         runner_path: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         case_name: @[u8],
         entry_source: @[u8],
         entry_needle: @[u8],
@@ -2648,7 +2648,7 @@ machine run_wire_gate(
         marker_rep: @[u8],
         codec_source: @[u8],
         expected_code: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2670,7 +2670,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? run_service_entry_replace(
+                                let ok: bool8 = blocks? run_service_entry_replace(
                                     repo_root,
                                     work_dir,
                                     runner_path,
@@ -2703,13 +2703,13 @@ machine run_wire_gate(
         unlinked_bytes: @[u8],
         trailing_bytes: @[u8],
         caller_start: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_evaluator: bool = route_kind == ROUTE_EVALUATOR;
+        let is_evaluator: bool8 = route_kind == ROUTE_EVALUATOR;
         transition blocks? write_generated_packet(repo_root, work_dir, "wire-byte-writer.stdin", 1u8) {
             false -> false,
             true ->
@@ -2734,14 +2734,14 @@ machine run_wire_gate(
     machine prepare_and_eval_cases(
         repo_root: @[u8],
         work_dir: @[u8],
-        is_evaluator: bool,
+        is_evaluator: bool8,
         runner_path: @[u8],
         timeout_seconds: u64,
         linked_bytes: @[u8],
         unlinked_bytes: @[u8],
         trailing_bytes: @[u8],
         caller_start: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2749,7 +2749,7 @@ machine run_wire_gate(
         crashes? Abort {
         transition is_evaluator {
             false -> {
-                let trunc_ok: bool = blocks? emit_truncations(work_dir, linked_bytes, 1u64);
+                let trunc_ok: bool8 = blocks? emit_truncations(work_dir, linked_bytes, 1u64);
                 match trunc_ok {
                     false -> false,
                     true ->
@@ -2814,7 +2814,7 @@ machine run_wire_gate(
                                                         false
                                                     },
                                                     true -> {
-                                                        let ok: bool = blocks? eval_all_named(
+                                                        let ok: bool8 = blocks? eval_all_named(
                                                             repo_root,
                                                             work_dir,
                                                             true,
@@ -2842,7 +2842,7 @@ machine run_wire_gate(
 
     machine eval_one_request(
         work_dir: @[u8],
-        is_evaluator: bool,
+        is_evaluator: bool8,
         runner_path: @[u8],
         timeout_seconds: u64,
         closure_bytes: @[u8],
@@ -2875,7 +2875,7 @@ machine run_wire_gate(
                                         blocks? fail_capture_blocking(move output_capture)
                                     },
                                     true -> {
-                                        let wrote_req: bool = blocks? write_suffixed_file(work_dir, case_name, ".eereq", @req_raw[0..req_buffer.length]);
+                                        let wrote_req: bool8 = blocks? write_suffixed_file(work_dir, case_name, ".eereq", @req_raw[0..req_buffer.length]);
                                         match wrote_req {
                                             false -> {
                                                 |byte_buffer|::buffer_close(move req_buffer);
@@ -2927,7 +2927,7 @@ machine run_wire_gate(
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as eeout_buffer } -> {
                 let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@eeout_buffer.run);
-                let wrote: bool = match eeout_buffer.length <= raw.length {
+                let wrote: bool8 = match eeout_buffer.length <= raw.length {
                     false -> false,
                     true -> blocks? write_suffixed_file(work_dir, case_name, ".eeout", @raw[0..eeout_buffer.length])
                 };
@@ -2942,7 +2942,7 @@ machine run_wire_gate(
     machine eval_positive_case(
         repo_root: @[u8],
         work_dir: @[u8],
-        is_evaluator: bool,
+        is_evaluator: bool8,
         runner_path: @[u8],
         timeout_seconds: u64,
         closure_bytes: @[u8],
@@ -2950,7 +2950,7 @@ machine run_wire_gate(
         case_name: @[u8],
         tape_label: @[u8],
         stdin_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2988,7 +2988,7 @@ machine run_wire_gate(
                                         false
                                     },
                                     true -> {
-                                        let ok: bool = blocks? check_tape_and_report(
+                                        let ok: bool8 = blocks? check_tape_and_report(
                                             repo_root,
                                             work_dir,
                                             @raw[5..eeout_buffer.length],
@@ -3008,7 +3008,7 @@ machine run_wire_gate(
 
     machine eval_expected_exact(
         work_dir: @[u8],
-        is_evaluator: bool,
+        is_evaluator: bool8,
         runner_path: @[u8],
         timeout_seconds: u64,
         closure_bytes: @[u8],
@@ -3016,7 +3016,7 @@ machine run_wire_gate(
         case_name: @[u8],
         stdin_bytes: @[u8],
         expected_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -3048,7 +3048,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let matched: bool = |byte_buffer|::bytes_equal(@raw[0..eeout_buffer.length], expected_bytes);
+                                let matched: bool8 = |byte_buffer|::bytes_equal(@raw[0..eeout_buffer.length], expected_bytes);
                                 |byte_buffer|::buffer_close(move eeout_buffer);
                                 matched
                             }
@@ -3061,7 +3061,7 @@ machine run_wire_gate(
     machine eval_all_named(
         repo_root: @[u8],
         work_dir: @[u8],
-        is_evaluator: bool,
+        is_evaluator: bool8,
         runner_path: @[u8],
         timeout_seconds: u64,
         closure_bytes: @[u8],
@@ -3070,7 +3070,7 @@ machine run_wire_gate(
         unlinked_bytes: @[u8],
         trailing_bytes: @[u8],
         caller_start: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -3136,14 +3136,14 @@ machine run_wire_gate(
     machine run_generated_eval_case(
         repo_root: @[u8],
         work_dir: @[u8],
-        is_evaluator: bool,
+        is_evaluator: bool8,
         runner_path: @[u8],
         timeout_seconds: u64,
         closure_bytes: @[u8],
         guest_bytes: @[u8],
         case_name: @[u8],
         generator_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -3169,7 +3169,7 @@ machine run_wire_gate(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? eval_positive_case(
+                                let ok: bool8 = blocks? eval_positive_case(
                                     repo_root,
                                     work_dir,
                                     is_evaluator,
@@ -3193,7 +3193,7 @@ machine run_wire_gate(
 
     machine eval_refusals_and_truncations(
         work_dir: @[u8],
-        is_evaluator: bool,
+        is_evaluator: bool8,
         runner_path: @[u8],
         timeout_seconds: u64,
         closure_bytes: @[u8],
@@ -3202,7 +3202,7 @@ machine run_wire_gate(
         unlinked_bytes: @[u8],
         trailing_bytes: @[u8],
         caller_start: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -3255,7 +3255,7 @@ machine run_wire_gate(
     }
 
     machine ok_trunc_skip(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         true
@@ -3268,7 +3268,7 @@ machine run_wire_gate(
         linked_bytes: @[u8],
         expected_bytes: @[u8],
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count >= 1u64 && count <= 17u64
         blocks?
         terminates?
@@ -3306,7 +3306,7 @@ machine run_wire_gate(
                                                         false
                                                     },
                                                     true -> {
-                                                        let ok: bool = blocks? eval_expected_exact(
+                                                        let ok: bool8 = blocks? eval_expected_exact(
                                                             work_dir,
                                                             false,
                                                             runner_path,
@@ -3364,8 +3364,8 @@ public machine main()
 
     machine close_config_blocking(
         config: CliConfig,
-        value: bool
-    ) -> bool
+        value: bool8
+    ) -> bool8
         blocks?
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -3377,14 +3377,14 @@ public machine main()
 
     machine run_validated_config(
         config: CliConfig
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let run_raw_check: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.runner_path.run);
-        let runner_ready: bool = config.emit_inputs || (config.runner_path.length <= run_raw_check.length && blocks? |source_lib|::host_path_exists(@run_raw_check[0..config.runner_path.length]));
+        let runner_ready: bool8 = config.emit_inputs || (config.runner_path.length <= run_raw_check.length && blocks? |source_lib|::host_path_exists(@run_raw_check[0..config.runner_path.length]));
         transition runner_ready {
             false -> {
                 |stderr_svc|::ErrorConsole::write_line("product_wire: runner not found");
@@ -3409,7 +3409,7 @@ public machine main()
                                         blocks? close_config_blocking(move config, false)
                                     },
                                     true -> {
-                                        let ran_ok: bool = blocks? run_wire_gate(
+                                        let ran_ok: bool8 = blocks? run_wire_gate(
                                             @root_raw[0..root_buffer.length],
                                             @out_raw[0..config.output_dir.length],
                                             config.route_kind,

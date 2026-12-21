@@ -1,5 +1,5 @@
 public data Trap {}
-machine bad(cond: bool) {
+machine bad(cond: bool8) {
     match cond { true -> {}, false -> { crash Trap; } };
 }
 machine main() -> u8 { 42u8 }

@@ -1,5 +1,5 @@
 machine main() -> u8 { 42u8 }
-machine bad(arr: @[u32], flag: bool) -> u64
+machine bad(arr: @[u32], flag: bool8) -> u64
     ensures result == arr.length
 {
     match flag {

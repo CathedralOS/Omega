@@ -34,8 +34,8 @@ public machine main()
                         false -> 2i32,
                         true -> {
                             let cmd: @[u8] = @arena_raw[span_0.start..span_0.start + span_0.length];
-                            let is_compiler: bool = |byte_buffer|::bytes_equal(cmd, "compiler");
-                            let is_program: bool = |byte_buffer|::bytes_equal(cmd, "program");
+                            let is_compiler: bool8 = |byte_buffer|::bytes_equal(cmd, "compiler");
+                            let is_program: bool8 = |byte_buffer|::bytes_equal(cmd, "program");
                             match is_compiler || is_program {
                                 false -> {
                                     |byte_buffer|::write_stderr_line("usage: composition {compiler,program}");
@@ -53,7 +53,7 @@ public machine main()
     }
 
     machine run_command(
-        is_compiler: bool
+        is_compiler: bool8
     ) -> i32
         blocks?
         terminates?
@@ -104,7 +104,7 @@ public machine main()
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> {
                         let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.run);
                         let byte_length: u64 = |byte_buffer|::min_u64(ready.length, raw.length);
-                        let ok: bool = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
+                        let ok: bool8 = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
                         |byte_buffer|::buffer_close(move ready);
                         match ok {
                             true -> 0i32,
@@ -152,7 +152,7 @@ public machine main()
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> {
                                         let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.run);
                                         let byte_length: u64 = |byte_buffer|::min_u64(ready.length, raw.length);
-                                        let ok: bool = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
+                                        let ok: bool8 = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
                                         |byte_buffer|::buffer_close(move ready);
                                         match ok {
                                             true -> 0i32,

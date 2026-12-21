@@ -1,9 +1,9 @@
-machine step(values: @mutable [u32], used: u64, write: bool) -> u8
+machine step(values: @mutable [u32], used: u64, write: bool8) -> u8
     requires used <= values.length {
     42u8
 }
 
-machine fill(values: @mutable [u32], used: u64, write: bool) -> u8
+machine fill(values: @mutable [u32], used: u64, write: bool8) -> u8
     requires used <= values.length {
     transition write && used >= values.length {
         true -> 0u8,

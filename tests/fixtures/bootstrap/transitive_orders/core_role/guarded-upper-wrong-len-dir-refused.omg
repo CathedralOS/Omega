@@ -1,4 +1,4 @@
-machine bad(a: @[u8], b: @[u8], i: u64) -> bool
+machine bad(a: @[u8], b: @[u8], i: u64) -> bool8
     requires i <= a.length && i <= b.length
 {
     transition b.length <= a.length {

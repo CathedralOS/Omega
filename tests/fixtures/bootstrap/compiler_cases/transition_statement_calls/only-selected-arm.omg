@@ -1,5 +1,5 @@
 data Record { first: u8; second: u8; }
-machine route(record: @mutable Record, first: bool) {
+machine route(record: @mutable Record, first: bool8) {
     transition first {
         true -> { write(record, 31); },
         _ -> { record.second = record.first; write(record, 42); }

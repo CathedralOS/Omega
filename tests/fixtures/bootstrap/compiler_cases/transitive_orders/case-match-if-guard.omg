@@ -3,7 +3,7 @@ data Origin [copy] {
     case Local(id: u8);
 }
 
-machine classify(origin: Origin, enabled: bool) -> u8 {
+machine classify(origin: Origin, enabled: bool8) -> u8 {
     match origin {
         Origin::Bundled { file, .. } if file == 7u8 && enabled -> 42u8,
         Origin::Bundled { file, tag } if file == 7u8 && tag == 3u8 -> 19u8,
@@ -13,7 +13,7 @@ machine classify(origin: Origin, enabled: bool) -> u8 {
     }
 }
 
-machine record_if_match(origin: Origin, enabled: bool, out: @mutable [u8])
+machine record_if_match(origin: Origin, enabled: bool8, out: @mutable [u8])
     requires out.length >= 1u64
 {
     match origin {

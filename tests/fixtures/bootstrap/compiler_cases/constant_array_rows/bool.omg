@@ -1,2 +1,2 @@
-const A: [[bool; 2]; 1] = [[false, true]];
-machine main() -> u8 { let r: [bool; 2] = A[0]; transition r[1] { true -> 42, _ -> 1 } }
+const A: [[bool8; 2]; 1] = [[false, true]];
+machine main() -> u8 { let r: [bool8; 2] = A[0]; transition r[1] { true -> 42, _ -> 1 } }

@@ -1,5 +1,5 @@
 machine need_le(a: u64, b: u64) -> u64 requires a <= b { a }
-machine bad(flag: bool, n: u64) -> u64 requires n <= 100u64 {
+machine bad(flag: bool8, n: u64) -> u64 requires n <= 100u64 {
     mutable r: u64 = n;
     let x: u64 = match flag { true -> { let k: u64 = n + 1u64; r = 0u64; k }, false -> { r } };
     match r <= 100u64 { true -> need_le(x, r + 1u64), false -> 0u64 }

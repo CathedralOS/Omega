@@ -9,7 +9,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 // `tests/bootstrap/interpreted/delta/interpreter.py`.
 
 public data DcoutFrame [copy] {
-    ok: bool;
+    ok: bool8;
     tag: u8;
     space: u8;
     code: u32;
@@ -191,7 +191,7 @@ public machine push_eeout_failure(
 public machine ocout_refusal(
     expected: u8,
     frame: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         frame.length < 40u64 || frame.length > 48u64 -> false,
         !|byte_buffer|::bytes_starts_with(frame, "\xffOCOUT\x01\x00") -> false,
@@ -216,7 +216,7 @@ machine assigned_coordinate(
     tag: u8,
     code: u32,
     space: u8
-) -> bool {
+) -> bool8 {
     transition tag {
         1u8 -> {
             transition {
@@ -241,7 +241,7 @@ machine assigned_coordinate(
 }
 
 public data CompilerRefusal [copy] {
-    ok: bool;
+    ok: bool8;
     tag: u8;
     space: u8;
     code: u32;

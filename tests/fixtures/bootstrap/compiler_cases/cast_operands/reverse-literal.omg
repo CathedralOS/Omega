@@ -1,1 +1,1 @@
-machine main() -> u8 { transition (1 as bool) { true -> 42, _ -> 0 } }
+machine main() -> u8 { transition (1 as bool8) { true -> 42, _ -> 0 } }

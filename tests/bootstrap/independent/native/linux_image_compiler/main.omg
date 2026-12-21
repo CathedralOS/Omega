@@ -26,10 +26,10 @@ const COMPILER_TIMEOUT_SECONDS: u64 = 300u64;
 const PROBE_TIMEOUT_SECONDS: u64 = 120u64;
 
 data ImageOptions [linear] {
-    valid: bool;
+    valid: bool8;
     exit_code: i32;
-    check_input_bounds: bool;
-    check_output_bounds: bool;
+    check_input_bounds: bool8;
+    check_output_bounds: bool8;
     stages_directory: |buffer_lib|::ByteBuffer;
     output_directory: |buffer_lib|::ByteBuffer;
 }
@@ -68,7 +68,7 @@ machine open_buffer_or_trap(
 
 machine is_ascii_space(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
 }
@@ -241,8 +241,8 @@ machine parse_image_options(
     machine parse_step(
         argument_index: u64,
         positional_count: u64,
-        check_input_bounds: bool,
-        check_output_bounds: bool,
+        check_input_bounds: bool8,
+        check_output_bounds: bool8,
         stages_directory: |buffer_lib|::ByteBuffer,
         output_directory: |buffer_lib|::ByteBuffer
     ) -> ImageOptions
@@ -372,7 +372,7 @@ machine join_and_read_exact(
 machine digest_file_hex(
     file_path: @[u8],
     digest_out: @mutable [u8; 64]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -403,7 +403,7 @@ machine digest_file_hex(
 machine files_byte_equal(
     first_path: @[u8],
     second_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -424,7 +424,7 @@ machine files_byte_equal(
                 |source_lib|::ReadFileOutcome::Ok { buffer as second_bytes } -> {
                     let first_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@first_bytes.run);
                     let second_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@second_bytes.run);
-                    let matched: bool = first_bytes.length == second_bytes.length && first_bytes.length <= first_storage.length && second_bytes.length <= second_storage.length
+                    let matched: bool8 = first_bytes.length == second_bytes.length && first_bytes.length <= first_storage.length && second_bytes.length <= second_storage.length
                         && |buffer_lib|::bytes_equal(@first_storage[0..first_bytes.length], @second_storage[0..second_bytes.length]);
                     |buffer_lib|::buffer_close(move second_bytes);
                     |buffer_lib|::buffer_close(move first_bytes);
@@ -440,7 +440,7 @@ machine compile_variant_executable(
     compiler_path: @[u8],
     source_bytes: @[u8],
     output_name: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -479,7 +479,7 @@ machine compile_variant_executable(
                                     false
                                 },
                                 true -> {
-                                    let ok: bool = blocks? compile_with_paths(
+                                    let ok: bool8 = blocks? compile_with_paths(
                                         compiler_path,
                                         source_bytes,
                                         @source_storage[0..source_path.length],
@@ -502,7 +502,7 @@ machine compile_variant_executable(
         source_bytes: @[u8],
         source_file_path: @[u8],
         executable_file_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -512,7 +512,7 @@ machine compile_variant_executable(
             true -> false,
             false -> {
                 let compile_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(compiler_path, source_bytes, COMPILER_TIMEOUT_SECONDS);
-                let written: bool = blocks? write_compiled_elf(executable_file_path, @compile_run);
+                let written: bool8 = blocks? write_compiled_elf(executable_file_path, @compile_run);
                 |process_lib|::process_run_result_close(move compile_run);
                 transition written {
                     false -> false,
@@ -525,14 +525,14 @@ machine compile_variant_executable(
     machine write_compiled_elf(
         executable_file_path: @[u8],
         compile_run: @|process_lib|::ProcessRunResult
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compile_run.stdout_buffer.run);
-        let compiled_ok: bool = compile_run.ok && compile_run.exited && compile_run.exit_code == 0u32 && compile_run.stderr_buffer.length == 0u64
+        let compiled_ok: bool8 = compile_run.ok && compile_run.exited && compile_run.exit_code == 0u32 && compile_run.stderr_buffer.length == 0u64
             && compile_run.stdout_buffer.length >= 4u64 && compile_run.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_equal(
             @stdout_storage[0..4],
             "\x7fELF"
@@ -729,7 +729,7 @@ machine run_input_boundaries(
         expected_status: u32,
         expected_output: @[u8],
         json_acc: |buffer_lib|::BufferGrowOutcome,
-        needs_comma: bool
+        needs_comma: bool8
     ) -> |buffer_lib|::BufferGrowOutcome
         requires limit_bytes >= 1u64 && extra_bytes <= 18446744073709551615u64 - limit_bytes
         blocks?
@@ -747,7 +747,7 @@ machine run_input_boundaries(
             PROBE_TIMEOUT_SECONDS
         );
         let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
-        let matched: bool = run_result.ok && run_result.exited && run_result.exit_code == expected_status && run_result.stderr_buffer.length == 0u64
+        let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == expected_status && run_result.stderr_buffer.length == 0u64
             && run_result.stdout_buffer.length == expected_output.length && run_result.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_equal(
             @stdout_storage[0..run_result.stdout_buffer.length],
             expected_output
@@ -890,7 +890,7 @@ machine run_input_boundaries(
         probe_source: @[u8],
         extra_spaces: u64,
         expected_status: u32,
-        compare_expected: bool,
+        compare_expected: bool8,
         expected_output: @[u8],
         json_acc: |buffer_lib|::BufferGrowOutcome
     ) -> |buffer_lib|::BufferGrowOutcome
@@ -915,7 +915,7 @@ machine run_input_boundaries(
             COMPILER_TIMEOUT_SECONDS
         );
         let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
-        let matched_body: bool = match compare_expected {
+        let matched_body: bool8 = match compare_expected {
             true ->
                 run_result.stdout_buffer.length == expected_output.length && run_result.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_equal(
                     @stdout_storage[0..run_result.stdout_buffer.length],
@@ -923,7 +923,7 @@ machine run_input_boundaries(
                 ),
             false -> run_result.stdout_buffer.length == 0u64
         };
-        let matched: bool = run_result.ok && run_result.exited && run_result.exit_code == expected_status && run_result.stderr_buffer.length == 0u64
+        let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == expected_status && run_result.stderr_buffer.length == 0u64
             && matched_body;
         |process_lib|::process_run_result_close(move run_result);
         transition !matched {
@@ -961,7 +961,7 @@ machine run_output_and_image_boundaries(
     crashes? Abort {
     let ordinary_source: @[u8] = "(def $application () Int 1)\n(def loop ((remaining Int)) Int\n  (if (eq remaining 0) (pair 0 1)\n    (let emitted Int (write 0) (loop (- remaining 1)))))\n(def main () Int (loop (+ 134217728 (read 0))))\n";
     let publisher_source_program: @[u8] = "(def $application () Int 1)\n(def loop ((remaining Int)) Int\n  (if (eq remaining 0) (pair 0 1)\n    (let emitted Int (write 0) (loop (- remaining 1)))))\n(def main () Int (loop (+ 268435456 (read 0))))\n";
-    let compiled_outputs_ok: bool = blocks? compile_variant_executable(output_directory, image_compiler, ordinary_source, "ordinary-output-control")
+    let compiled_outputs_ok: bool8 = blocks? compile_variant_executable(output_directory, image_compiler, ordinary_source, "ordinary-output-control")
         && blocks? compile_variant_executable(output_directory, stock_compiler, ordinary_source, "stock-output-control") && blocks? compile_variant_executable(
         output_directory,
         maker_compiler,
@@ -1181,7 +1181,7 @@ machine run_output_and_image_boundaries(
         expected_status: u32,
         expected_length: u64,
         json_acc: |buffer_lib|::BufferGrowOutcome,
-        needs_comma: bool
+        needs_comma: bool8
     ) -> |buffer_lib|::BufferGrowOutcome
         blocks?
         terminates?
@@ -1195,7 +1195,7 @@ machine run_output_and_image_boundaries(
             scratch_path,
             COMPILER_TIMEOUT_SECONDS
         );
-        let matched: bool = run_result.ok && run_result.exited && run_result.exit_code == expected_status && run_result.stdout_byte_count == expected_length
+        let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == expected_status && run_result.stdout_byte_count == expected_length
             && run_result.stderr_buffer.length == 0u64;
         |process_lib|::streaming_file_result_close(move run_result);
         match |byte_observation|::no_nul(scratch_path) {
@@ -1240,7 +1240,7 @@ machine run_output_and_image_boundaries(
         expected_size: u64,
         scratch_image_path: @[u8],
         json_acc: |buffer_lib|::BufferGrowOutcome,
-        needs_comma: bool
+        needs_comma: bool8
     ) -> |buffer_lib|::BufferGrowOutcome
         blocks?
         terminates?
@@ -1285,8 +1285,8 @@ machine run_output_and_image_boundaries(
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as runner_name_buffer } -> {
                                 let field_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@padded_field.run);
                                 let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@runner_name_buffer.run);
-                                let slices_valid: bool = padded_field.length <= field_storage.length && runner_name_buffer.length <= name_storage.length;
-                                let passed: bool = match slices_valid {
+                                let slices_valid: bool8 = padded_field.length <= field_storage.length && runner_name_buffer.length <= name_storage.length;
+                                let passed: bool8 = match slices_valid {
                                     false -> false,
                                     true ->
                                         blocks? compile_and_probe_image(
@@ -1371,7 +1371,7 @@ machine run_output_and_image_boundaries(
         expected_status: u32,
         expected_size: u64,
         scratch_image_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1384,7 +1384,7 @@ machine run_output_and_image_boundaries(
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as runner_source_buffer } -> {
                 let runner_source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@runner_source_buffer.run);
-                let built: bool = match runner_source_buffer.length <= runner_source_storage.length {
+                let built: bool8 = match runner_source_buffer.length <= runner_source_storage.length {
                     false -> false,
                     true ->
                         blocks? compile_variant_executable(
@@ -1405,7 +1405,7 @@ machine run_output_and_image_boundaries(
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as runner_path_buffer } -> {
                                 let runner_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@runner_path_buffer.run);
-                                let probed: bool = match runner_path_buffer.length <= runner_storage.length {
+                                let probed: bool8 = match runner_path_buffer.length <= runner_storage.length {
                                     false -> false,
                                     true ->
                                         blocks? probe_generated_elf(
@@ -1430,7 +1430,7 @@ machine run_output_and_image_boundaries(
         expected_status: u32,
         expected_size: u64,
         scratch_image_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1442,7 +1442,7 @@ machine run_output_and_image_boundaries(
             scratch_image_path,
             COMPILER_TIMEOUT_SECONDS
         );
-        let streamed_ok: bool = stream_result.ok && stream_result.exited && stream_result.exit_code == expected_status && stream_result.stdout_byte_count == expected_size
+        let streamed_ok: bool8 = stream_result.ok && stream_result.exited && stream_result.exit_code == expected_status && stream_result.stdout_byte_count == expected_size
             && stream_result.stderr_buffer.length == 0u64;
         |process_lib|::streaming_file_result_close(move stream_result);
         transition !streamed_ok {
@@ -1457,7 +1457,7 @@ machine run_output_and_image_boundaries(
                         true
                     },
                     false -> {
-                        let verified_header: bool = blocks? verify_elf_header_and_run(scratch_image_path, expected_size);
+                        let verified_header: bool8 = blocks? verify_elf_header_and_run(scratch_image_path, expected_size);
                         blocks? remove_file_if_valid(scratch_image_path);
                         verified_header
                     }
@@ -1482,7 +1482,7 @@ machine run_output_and_image_boundaries(
     machine verify_elf_header_and_run(
         image_path: @[u8],
         expected_size: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1497,7 +1497,7 @@ machine run_output_and_image_boundaries(
                         mutable header: [u8; 120];
                         let read_outcome: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable header[..], 120u64);
                         _ = blocks? |filesystem|::Filesystem::close(file);
-                        let header_valid: bool = match read_outcome {
+                        let header_valid: bool8 = match read_outcome {
                             |filesystem|::IoResult::Error { .. } -> false,
                             |filesystem|::IoResult::Ok { count } ->
                                 count >= 112u64 && count <= 120u64 && |buffer_lib|::bytes_equal(@header[0..4], "\x7fELF") && read_u64_le_at(@header[..], 96u64) == expected_size
@@ -1515,7 +1515,7 @@ machine run_output_and_image_boundaries(
                                             PROBE_TIMEOUT_SECONDS
                                         );
                                         let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_run.stdout_buffer.run);
-                                        let scalar_ok: bool = program_run.ok && program_run.exited && program_run.exit_code == 0u32 && program_run.stderr_buffer.length == 0u64
+                                        let scalar_ok: bool8 = program_run.ok && program_run.exited && program_run.exit_code == 0u32 && program_run.stderr_buffer.length == 0u64
                                             && program_run.stdout_buffer.length == 1u64 && program_run.stdout_buffer.length <= stdout_storage.length
                                             && |buffer_lib|::bytes_equal(@stdout_storage[0..1], "*");
                                         |process_lib|::process_run_result_close(move program_run);
@@ -1558,7 +1558,7 @@ machine run_linux_image_compiler(
                     let repository_root: @[u8] = @repository_storage[0..repository_buffer.length];
                     let stages_directory: @[u8] = @stages_storage[0..options.stages_directory.length];
                     let output_directory: @[u8] = @output_storage[0..options.output_directory.length];
-                    let ok: bool = blocks? drive_image_compiler(
+                    let ok: bool8 = blocks? drive_image_compiler(
                         repository_root,
                         stages_directory,
                         output_directory,
@@ -1579,9 +1579,9 @@ machine run_linux_image_compiler(
         repository_root: @[u8],
         stages_directory: @[u8],
         output_directory: @[u8],
-        check_input_bounds: bool,
-        check_output_bounds: bool
-    ) -> bool
+        check_input_bounds: bool8,
+        check_output_bounds: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1608,7 +1608,7 @@ machine run_linux_image_compiler(
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as live_source } -> {
-                                let matches_checkout: bool = stage_matches_checkouts(@stage_source_buffer, @standard_source, @live_source);
+                                let matches_checkout: bool8 = stage_matches_checkouts(@stage_source_buffer, @standard_source, @live_source);
                                 |buffer_lib|::buffer_close(move live_source);
                                 |buffer_lib|::buffer_close(move standard_source);
                                 transition !matches_checkout {
@@ -1618,7 +1618,7 @@ machine run_linux_image_compiler(
                                     },
                                     false -> {
                                         let stage_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stage_source_buffer.run);
-                                        let ok: bool = stage_source_buffer.length <= stage_storage.length && blocks? build_all_compilers(
+                                        let ok: bool8 = stage_source_buffer.length <= stage_storage.length && blocks? build_all_compilers(
                                             repository_root,
                                             stages_directory,
                                             output_directory,
@@ -1642,12 +1642,12 @@ machine run_linux_image_compiler(
         stage_source_buffer: @|buffer_lib|::ByteBuffer,
         standard_source: @|buffer_lib|::ByteBuffer,
         live_source: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         reaches none {
         let stage_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stage_source_buffer.run);
         let standard_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@standard_source.run);
         let live_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@live_source.run);
-        let valid_lengths: bool = stage_source_buffer.length <= stage_storage.length && standard_source.length <= standard_storage.length && live_source.length <= live_storage.length;
+        let valid_lengths: bool8 = stage_source_buffer.length <= stage_storage.length && standard_source.length <= standard_storage.length && live_source.length <= live_storage.length;
         valid_lengths && ((stage_source_buffer.length == standard_source.length && |buffer_lib|::bytes_equal(
             @stage_storage[0..stage_source_buffer.length],
             @standard_storage[0..standard_source.length]
@@ -1662,9 +1662,9 @@ machine run_linux_image_compiler(
         stages_directory: @[u8],
         output_directory: @[u8],
         stock_source: @[u8],
-        check_input_bounds: bool,
-        check_output_bounds: bool
-    ) -> bool
+        check_input_bounds: bool8,
+        check_output_bounds: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1691,7 +1691,7 @@ machine run_linux_image_compiler(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as gamma_one_path } -> {
-                                let generations_agree: bool = blocks? check_stage_generations(@stock_path, @gamma_zero_path, @gamma_one_path);
+                                let generations_agree: bool8 = blocks? check_stage_generations(@stock_path, @gamma_zero_path, @gamma_one_path);
                                 |buffer_lib|::buffer_close(move gamma_one_path);
                                 |buffer_lib|::buffer_close(move gamma_zero_path);
                                 transition !generations_agree {
@@ -1700,10 +1700,10 @@ machine run_linux_image_compiler(
                                         false
                                     },
                                     false -> {
-                                        let output_exists: bool = blocks? |source_lib|::host_path_exists(output_directory);
-                                        let created_output: bool = !output_exists && blocks? |source_lib|::host_ensure_dir_all(output_directory);
+                                        let output_exists: bool8 = blocks? |source_lib|::host_path_exists(output_directory);
+                                        let created_output: bool8 = !output_exists && blocks? |source_lib|::host_ensure_dir_all(output_directory);
                                         let stock_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stock_path.run);
-                                        let ok: bool = match created_output && stock_path.length <= stock_storage.length {
+                                        let ok: bool8 = match created_output && stock_path.length <= stock_storage.length {
                                             false -> false,
                                             true ->
                                                 blocks? emit_compilers_and_profile(
@@ -1731,7 +1731,7 @@ machine run_linux_image_compiler(
         stock_path: @|buffer_lib|::ByteBuffer,
         gamma_zero_path: @|buffer_lib|::ByteBuffer,
         gamma_one_path: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1740,7 +1740,7 @@ machine run_linux_image_compiler(
         let stock_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stock_path.run);
         let zero_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_zero_path.run);
         let one_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_one_path.run);
-        let paths_valid: bool = stock_path.length <= stock_storage.length && gamma_zero_path.length <= zero_storage.length && gamma_one_path.length <= one_storage.length;
+        let paths_valid: bool8 = stock_path.length <= stock_storage.length && gamma_zero_path.length <= zero_storage.length && gamma_one_path.length <= one_storage.length;
         paths_valid && blocks? files_byte_equal(@stock_storage[0..stock_path.length], @zero_storage[0..gamma_zero_path.length]) && blocks? files_byte_equal(
             @stock_storage[0..stock_path.length],
             @one_storage[0..gamma_one_path.length]
@@ -1752,15 +1752,15 @@ machine run_linux_image_compiler(
         output_directory: @[u8],
         stock_compiler: @[u8],
         stock_source: @[u8],
-        check_input_bounds: bool,
-        check_output_bounds: bool
-    ) -> bool
+        check_input_bounds: bool8,
+        check_output_bounds: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let reproduced_ok: bool = blocks? compile_variant_executable(output_directory, stock_compiler, stock_source, "stock-rebuild");
+        let reproduced_ok: bool8 = blocks? compile_variant_executable(output_directory, stock_compiler, stock_source, "stock-rebuild");
         transition !reproduced_ok {
             true -> false,
             false -> {
@@ -1771,7 +1771,7 @@ machine run_linux_image_compiler(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as reproduced_path } -> {
                         let reproduced_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reproduced_path.run);
-                        let self_equal: bool = reproduced_path.length <= reproduced_storage.length && blocks? files_byte_equal(
+                        let self_equal: bool8 = reproduced_path.length <= reproduced_storage.length && blocks? files_byte_equal(
                             @reproduced_storage[0..reproduced_path.length],
                             stock_compiler
                         );
@@ -1799,15 +1799,15 @@ machine run_linux_image_compiler(
         output_directory: @[u8],
         stock_compiler: @[u8],
         stock_source: @[u8],
-        check_input_bounds: bool,
-        check_output_bounds: bool
-    ) -> bool
+        check_input_bounds: bool8,
+        check_output_bounds: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let base_ok: bool = count_substring_occurrences(stock_source, "(def e_output_base () Int 536870912)") == 1u64 && count_substring_occurrences(
+        let base_ok: bool8 = count_substring_occurrences(stock_source, "(def e_output_base () Int 536870912)") == 1u64 && count_substring_occurrences(
             stock_source,
             "(def e_pair_heap_base () Int 805306368)"
         ) == 1u64 && count_substring_occurrences(stock_source, "(def i_input_capacity () Int 137363456)") == 1u64;
@@ -1848,7 +1848,7 @@ machine run_linux_image_compiler(
                                         false
                                     },
                                     true -> {
-                                        let ok: bool = blocks? compile_suite_variants(
+                                        let ok: bool8 = blocks? compile_suite_variants(
                                             output_directory,
                                             stock_compiler,
                                             stock_source,
@@ -1876,9 +1876,9 @@ machine run_linux_image_compiler(
         stock_source: @[u8],
         maker_source: @[u8],
         image_source: @[u8],
-        check_input_bounds: bool,
-        check_output_bounds: bool
-    ) -> bool
+        check_input_bounds: bool8,
+        check_output_bounds: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1908,7 +1908,7 @@ machine run_linux_image_compiler(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? build_verify_and_report(
+                                let ok: bool8 = blocks? build_verify_and_report(
                                     output_directory,
                                     stock_compiler,
                                     stock_source,
@@ -1938,15 +1938,15 @@ machine run_linux_image_compiler(
         image_source: @[u8],
         deployment_builder_source: @[u8],
         deployment_image_source: @[u8],
-        check_input_bounds: bool,
-        check_output_bounds: bool
-    ) -> bool
+        check_input_bounds: bool8,
+        check_output_bounds: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let built_compilers: bool = blocks? compile_variant_executable(output_directory, stock_compiler, maker_source, "publisher-builder") && blocks? compile_variant_executable(
+        let built_compilers: bool8 = blocks? compile_variant_executable(output_directory, stock_compiler, maker_source, "publisher-builder") && blocks? compile_variant_executable(
             output_directory,
             stock_compiler,
             deployment_builder_source,
@@ -1977,7 +1977,7 @@ machine run_linux_image_compiler(
                                         false
                                     },
                                     true -> {
-                                        let ok: bool = blocks? compile_final_stage_and_checks(
+                                        let ok: bool8 = blocks? compile_final_stage_and_checks(
                                             output_directory,
                                             stock_compiler,
                                             @maker_storage[0..maker_path.length],
@@ -2009,16 +2009,16 @@ machine run_linux_image_compiler(
         stock_source: @[u8],
         image_source: @[u8],
         deployment_image_source: @[u8],
-        check_input_bounds: bool,
-        check_output_bounds: bool
-    ) -> bool
+        check_input_bounds: bool8,
+        check_output_bounds: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let scalar_source: @[u8] = "(def main () Int 42)";
-        let final_built: bool = blocks? compile_variant_executable(output_directory, maker_path, image_source, "gamma-image-compiler") && blocks? compile_variant_executable(
+        let final_built: bool8 = blocks? compile_variant_executable(output_directory, maker_path, image_source, "gamma-image-compiler") && blocks? compile_variant_executable(
             output_directory,
             maker_path,
             image_source,
@@ -2077,10 +2077,10 @@ machine run_linux_image_compiler(
                                                         let original_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@original_path.run);
                                                         let candidate_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@candidate_path.run);
                                                         let deployment_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@deployment_path.run);
-                                                        let valid: bool = compiler_path.length <= compiler_storage.length && repeat_path.length <= repeat_storage.length
+                                                        let valid: bool8 = compiler_path.length <= compiler_storage.length && repeat_path.length <= repeat_storage.length
                                                             && original_path.length <= original_storage.length && candidate_path.length <= candidate_storage.length
                                                             && deployment_path.length <= deployment_storage.length;
-                                                        let ok: bool = match valid {
+                                                        let ok: bool8 = match valid {
                                                             false -> false,
                                                             true ->
                                                                 blocks? finalize_controls_and_json(
@@ -2133,15 +2133,15 @@ machine run_linux_image_compiler(
         original_path: @[u8],
         candidate_path: @[u8],
         deployment_path: @[u8],
-        check_input_bounds: bool,
-        check_output_bounds: bool
-    ) -> bool
+        check_input_bounds: bool8,
+        check_output_bounds: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let verified_compilers: bool = blocks? files_byte_equal(compiler_path, repeat_path) && blocks? compile_variant_executable(
+        let verified_compilers: bool8 = blocks? files_byte_equal(compiler_path, repeat_path) && blocks? compile_variant_executable(
             output_directory,
             compiler_path,
             scalar_source,
@@ -2152,7 +2152,7 @@ machine run_linux_image_compiler(
             false -> {
                 let candidate_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(candidate_path, "", PROBE_TIMEOUT_SECONDS);
                 let candidate_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@candidate_run.stdout_buffer.run);
-                let scalar_ok: bool = candidate_run.ok && candidate_run.exited && candidate_run.exit_code == 0u32 && candidate_run.stderr_buffer.length == 0u64
+                let scalar_ok: bool8 = candidate_run.ok && candidate_run.exited && candidate_run.exit_code == 0u32 && candidate_run.stderr_buffer.length == 0u64
                     && candidate_run.stdout_buffer.length == 1u64 && candidate_run.stdout_buffer.length <= candidate_storage.length && |buffer_lib|::bytes_equal(
                     @candidate_storage[0..1],
                     "*"
@@ -2177,7 +2177,7 @@ machine run_linux_image_compiler(
                                 mutable compiler_hex: [u8; 64];
                                 mutable candidate_hex: [u8; 64];
                                 _ = |stamp_lib|::compute_sha256_hex(stock_source, @mutable source_hex);
-                                let digests_ok: bool = blocks? digest_file_hex(deployment_path, @mutable deployment_hex) && blocks? digest_file_hex(
+                                let digests_ok: bool8 = blocks? digest_file_hex(deployment_path, @mutable deployment_hex) && blocks? digest_file_hex(
                                     builder_path,
                                     @mutable builder_hex
                                 ) && blocks? digest_file_hex(stock_compiler, @mutable stock_hex) && blocks? digest_file_hex(maker_path, @mutable maker_hex)
@@ -2261,7 +2261,7 @@ machine run_linux_image_compiler(
                                                 false
                                             },
                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
-                                                let wrote_json: bool = blocks? write_profile_json(output_directory, @json_buffer);
+                                                let wrote_json: bool8 = blocks? write_profile_json(output_directory, @json_buffer);
                                                 |buffer_lib|::buffer_close(move json_buffer);
                                                 wrote_json
                                             }
@@ -2277,7 +2277,7 @@ machine run_linux_image_compiler(
     }
 
     machine append_optional_input_controls(
-        enabled: bool,
+        enabled: bool8,
         output_directory: @[u8],
         compiler_path: @[u8],
         deployment_path: @[u8],
@@ -2301,7 +2301,7 @@ machine run_linux_image_compiler(
     }
 
     machine append_optional_output_controls(
-        enabled: bool,
+        enabled: bool8,
         output_directory: @[u8],
         stock_compiler: @[u8],
         maker_path: @[u8],
@@ -2340,7 +2340,7 @@ machine run_linux_image_compiler(
     machine write_profile_json(
         output_directory: @[u8],
         json_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -2358,7 +2358,7 @@ machine run_linux_image_compiler(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as profile_path } -> {
                         let profile_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@profile_path.run);
-                        let wrote: bool = match profile_path.length <= profile_storage.length {
+                        let wrote: bool8 = match profile_path.length <= profile_storage.length {
                             false -> false,
                             true -> blocks? |source_lib|::write_host_file(@profile_storage[0..profile_path.length], json_slice)
                         };

@@ -76,7 +76,7 @@ machine bridge_match_count(count: u64, idx: u64, match_count: u64) -> u64
     }
 }
 
-machine check_sorted(blocks: @[u64], i: u64) -> bool
+machine check_sorted(blocks: @[u64], i: u64) -> bool8
     requires blocks.length > 1u64 && i <= blocks.length - 1u64
     terminates by blocks.length - 1u64 - i
 {
@@ -90,7 +90,7 @@ machine check_sorted(blocks: @[u64], i: u64) -> bool
     }
 }
 
-machine check_sorted_shift2(blocks: @[u64], i: u64) -> bool
+machine check_sorted_shift2(blocks: @[u64], i: u64) -> bool8
     requires i + 2u64 <= blocks.length
     terminates by blocks.length - 2u64 - i
 {
@@ -119,7 +119,7 @@ machine main() -> u8 {
     let d64: u64 = 18446744073709551615u64 *| 1u64;
     let e64: u64 = 18446744073709551615u64 *| 2u64;
     let f64: u64 = 18446744073709551615u64 *| 0u64;
-    let mul_ok: bool = a8 == 255u8 && b8 == 120u8 && c8 == 0u8 &&
+    let mul_ok: bool8 = a8 == 255u8 && b8 == 120u8 && c8 == 0u8 &&
         a16 == 65535u16 && b16 == 30000u16 &&
         a32 == 4294967295u32 && b32 == 4000000000u32 && c32 == 0u32 &&
         a64 == 18446744073709551615u64 && b64 == 56000000u64 &&
@@ -138,9 +138,9 @@ machine main() -> u8 {
 
     let sorted: [u64; 4] = [2u64, 5u64, 9u64, 12u64];
     let unsorted: [u64; 4] = [2u64, 9u64, 5u64, 12u64];
-    let s1: bool = check_sorted(sorted[0u64..4u64], 0u64);
-    let s2: bool = !check_sorted(unsorted[0u64..4u64], 0u64);
-    let s3: bool = check_sorted_shift2(sorted[0u64..4u64], 0u64);
+    let s1: bool8 = check_sorted(sorted[0u64..4u64], 0u64);
+    let s2: bool8 = !check_sorted(unsorted[0u64..4u64], 0u64);
+    let s3: bool8 = check_sorted_shift2(sorted[0u64..4u64], 0u64);
 
     match mul_ok && ch1 == 66u8 && ch2 == 65u8 && len1 == 3u64 && offs[0u64] == 7u64 &&
         v2 == 9u64 && br == 1u64 && s1 && s2 && s3 {

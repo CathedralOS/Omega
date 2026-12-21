@@ -4,7 +4,7 @@ data DfsState [copy] {
     remaining: u64;
 }
 
-machine discover(state: DfsState, inc: bool) -> DfsState
+machine discover(state: DfsState, inc: bool8) -> DfsState
     ensures result.remaining <= state.remaining
 {
     match inc {
@@ -13,7 +13,7 @@ machine discover(state: DfsState, inc: bool) -> DfsState
     }
 }
 
-machine visit_edge(state: DfsState, flag: bool) -> DfsState
+machine visit_edge(state: DfsState, flag: bool8) -> DfsState
     ensures result.remaining <= state.remaining
 {
     match flag {

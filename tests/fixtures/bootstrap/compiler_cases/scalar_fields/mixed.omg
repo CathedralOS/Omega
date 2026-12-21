@@ -1,4 +1,4 @@
-data Cell { flag: bool; value: u8; wide: u64; }
+data Cell { flag: bool8; value: u8; wide: u64; }
 
 machine main() -> u8 {
     mutable cell: Cell;

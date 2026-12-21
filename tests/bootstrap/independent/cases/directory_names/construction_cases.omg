@@ -228,7 +228,7 @@ public machine populate_construction(
         case_name: @[u8],
         main_src: @[u8],
         ans_src: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32,
         coord_unit: u64,
         coord_off: u64
@@ -295,8 +295,8 @@ public machine populate_construction(
         caller: @[u8],
         helper: @[u8],
         decl: @[u8],
-        with_edge: bool,
-        is_exit: bool,
+        with_edge: bool8,
+        is_exit: bool8,
         code: i32,
         coord_unit: u64,
         coord_off: u64
@@ -340,7 +340,7 @@ public machine populate_construction(
             caller: @[u8],
             helper: @[u8],
             decl: @[u8],
-            is_exit: bool,
+            is_exit: bool8,
             code: i32,
             coord_unit: u64,
             coord_off: u64
@@ -381,7 +381,7 @@ public machine populate_construction(
         case_name: @[u8],
         depth: u64,
         entry: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
@@ -450,7 +450,7 @@ public machine populate_construction(
             encoder: |wire|::PacketEncoder,
             case_name: @[u8],
             entry: @[u8],
-            is_exit: bool,
+            is_exit: bool8,
             code: i32,
             err_off: u64
         ) -> |run|::StoreAndEncoderOutcome
@@ -480,7 +480,7 @@ public machine populate_construction(
         case_name: @[u8],
         caller: @[u8],
         index_lit: @[u8],
-        is_exit: bool
+        is_exit: bool8
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -567,7 +567,7 @@ public machine populate_construction(
             encoder: |wire|::PacketEncoder,
             case_name: @[u8],
             caller: @[u8],
-            is_exit: bool,
+            is_exit: bool8,
             large_len: u64
         ) -> |run|::StoreAndEncoderOutcome
             reaches |vm|::OsPageMemory
@@ -597,7 +597,7 @@ public machine populate_construction(
     machine add_roots_case(
         state: |run|::StoreAndEncoderOutcome,
         case_name: @[u8],
-        with_unused_trait: bool
+        with_unused_trait: bool8
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -1072,7 +1072,7 @@ public machine populate_construction(
         case_name: @[u8],
         provider: @[u8],
         import_count: u64,
-        unterminated_tail: bool
+        unterminated_tail: bool8
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -1123,8 +1123,8 @@ public machine populate_construction(
             encoder: |wire|::PacketEncoder,
             case_name: @[u8],
             provider: @[u8],
-            is_exit: bool,
-            unterminated_tail: bool
+            is_exit: bool8,
+            unterminated_tail: bool8
         ) -> |run|::StoreAndEncoderOutcome
             reaches |vm|::OsPageMemory
             crashes? Trap

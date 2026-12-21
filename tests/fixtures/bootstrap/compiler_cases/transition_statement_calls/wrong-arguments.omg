@@ -1,4 +1,4 @@
-machine consume(value: bool) {}
+machine consume(value: bool8) {}
 machine main() -> u8 {
     transition true { true -> 42, _ -> { consume(4); 7 } }
 }

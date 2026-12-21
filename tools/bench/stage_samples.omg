@@ -13,7 +13,7 @@ machine same_label(
     left_len: u64,
     right: @[u8],
     right_len: u64
-) -> bool
+) -> bool8
     terminates? {
     transition left_len == right_len && left_len <= left.length && right_len <= right.length {
         true -> |text|::bytes_eq(@left[0..left_len], @right[0..right_len]),
@@ -24,7 +24,7 @@ machine same_label(
 machine same_work(
     a: @|tsv|::StageRow,
     b: @|tsv|::StageRow
-) -> bool
+) -> bool8
     terminates? {
     a.measurements == b.measurements && a.has_input == b.has_input && a.input_units == b.input_units && a.has_output == b.has_output && a.output_units == b.output_units
         && same_label(@a.scope[..], a.scope_len, @b.scope[..], b.scope_len) && same_label(@a.stage[..], a.stage_len, @b.stage[..], b.stage_len)
@@ -39,7 +39,7 @@ machine same_work(
 machine same_counters(
     a: @|tsv|::WorkCounters,
     b: @|tsv|::WorkCounters
-) -> bool
+) -> bool8
     terminates? {
     a.present == b.present && a.kernel_verifications == b.kernel_verifications && a.join_prepares == b.join_prepares && a.join_plan_discards == b.join_plan_discards
         && a.result_summary_evals == b.result_summary_evals && a.compile_time_judgments == b.compile_time_judgments && a.lowered_machines == b.lowered_machines
@@ -53,7 +53,7 @@ public machine record(
     sample: @|tsv|::TimingsProfile,
     k: u64,
     times: @mutable StageSamples
-) -> bool
+) -> bool8
     requires k < 16
     terminates? {
     transition reference.row_count == sample.row_count && sample.row_count <= |tsv|::MAX_STAGE_ROWS && same_counters(@reference.counters, @sample.counters) {
@@ -71,7 +71,7 @@ public machine record(
         k: u64,
         times: @mutable StageSamples,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires k < 16 && i <= |tsv|::MAX_STAGE_ROWS
         terminates? {
         transition i < sample.row_count && i < |tsv|::MAX_STAGE_ROWS {

@@ -48,8 +48,8 @@ public data DeploymentEncoder [linear] {
     entry_unit: u32;
     entry_start: u32;
     entry_end: u32;
-    entry_configured: bool;
-    build_sources_attached: bool;
+    entry_configured: bool8;
+    build_sources_attached: bool8;
 }
 
 public data EncoderOpenResult {
@@ -63,27 +63,27 @@ public data EncoderStepResult {
 }
 
 public data SourceLocation [copy] {
-    valid: bool;
-    is_build: bool;
+    valid: bool8;
+    is_build: bool8;
     ordinal: u32;
     byte_in_file: u64;
     line_number: u64;
     byte_column: u64;
-    end_of_file: bool;
+    end_of_file: bool8;
     wire_offset: u64;
 }
 
 public data ArenaBounds [copy] {
-    valid: bool;
+    valid: bool8;
     start_offset: u64;
     end_offset: u64;
 }
 
 public data EpsilonOutcome [copy] {
-    has_header: bool;
-    frame_ok: bool;
+    has_header: bool8;
+    frame_ok: bool8;
     exit_code: i32;
-    has_source_offset: bool;
+    has_source_offset: bool8;
     source_offset: u32;
     tape_start: u64;
     tape_end: u64;
@@ -998,7 +998,7 @@ public machine encoder_build_source_supplier(
 public machine encoder_build_source_path_is_canonical(
     encoder: @DeploymentEncoder,
     build_source_index: u64
-) -> bool
+) -> bool8
     reaches none {
     let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
     let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.strings_arena.run);
@@ -1026,7 +1026,7 @@ public machine encoder_build_source_path_equals(
     encoder: @DeploymentEncoder,
     build_source_index: u64,
     expected_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
     let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.strings_arena.run);
@@ -1054,7 +1054,7 @@ public machine encoder_build_source_same_path(
     encoder: @DeploymentEncoder,
     first_index: u64,
     second_index: u64
-) -> bool
+) -> bool8
     reaches none {
     let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
     let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.strings_arena.run);
@@ -1132,7 +1132,7 @@ public machine encoder_build_source_data_span(
 
 public machine is_canonical_relative_path(
     path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition path.length == 0u64 {
         true -> false,
@@ -1143,7 +1143,7 @@ public machine is_canonical_relative_path(
         path: @[u8],
         cursor: u64,
         segment_start: u64
-    ) -> bool
+    ) -> bool8
         requires segment_start <= cursor && cursor <= path.length
         reaches none
         terminates by path.length - cursor {
@@ -1151,7 +1151,7 @@ public machine is_canonical_relative_path(
             true -> valid_segment(@path[segment_start..cursor]),
             false -> {
                 let current_byte: u8 = path[cursor];
-                let bad_char: bool = current_byte == 92u8 || current_byte == 0u8;
+                let bad_char: bool8 = current_byte == 92u8 || current_byte == 0u8;
                 transition bad_char {
                     true -> false,
                     false -> check_slash(path, cursor, segment_start, current_byte)
@@ -1165,14 +1165,14 @@ public machine is_canonical_relative_path(
         cursor: u64,
         segment_start: u64,
         current_byte: u8
-    ) -> bool
+    ) -> bool8
         requires segment_start <= cursor && cursor < path.length
         reaches none
         terminates by path.length - cursor {
         transition current_byte == 47u8 {
             false -> scan_segment(path, cursor + 1u64, segment_start),
             true -> {
-                let segment_ok: bool = valid_segment(@path[segment_start..cursor]);
+                let segment_ok: bool8 = valid_segment(@path[segment_start..cursor]);
                 transition segment_ok {
                     false -> false,
                     true -> scan_segment(path, cursor + 1u64, cursor + 1u64)
@@ -1183,10 +1183,10 @@ public machine is_canonical_relative_path(
 
     machine valid_segment(
         segment: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
-        let is_dot: bool = |buffer_lib|::bytes_equal(segment, ".");
-        let is_dotdot: bool = |buffer_lib|::bytes_equal(segment, "..");
+        let is_dot: bool8 = |buffer_lib|::bytes_equal(segment, ".");
+        let is_dotdot: bool8 = |buffer_lib|::bytes_equal(segment, "..");
         transition segment.length == 0u64 {
             true -> false,
             false -> !(is_dot || is_dotdot)
@@ -1197,10 +1197,10 @@ public machine is_canonical_relative_path(
 public machine is_owned_directory(
     package_root: @[u8],
     relative_dir: @[u8],
-    has_build_omg: bool
-) -> bool
+    has_build_omg: bool8
+) -> bool8
     reaches none {
-    let is_build_dir: bool = |buffer_lib|::bytes_equal(relative_dir, "build");
+    let is_build_dir: bool8 = |buffer_lib|::bytes_equal(relative_dir, "build");
     transition is_build_dir {
         true -> false,
         false -> {
@@ -1220,12 +1220,12 @@ public machine is_owned_directory(
         package_root: @[u8],
         relative_dir: @[u8],
         dir_name: @[u8],
-        has_build_omg: bool
-    ) -> bool
+        has_build_omg: bool8
+    ) -> bool8
         reaches none {
-        let is_git_dir: bool = |buffer_lib|::bytes_equal(dir_name, ".git");
-        let is_core_pkg: bool = |buffer_lib|::bytes_equal(package_root, "source/library/core");
-        let is_defaults_dir: bool = |buffer_lib|::bytes_equal(relative_dir, "defaults");
+        let is_git_dir: bool8 = |buffer_lib|::bytes_equal(dir_name, ".git");
+        let is_core_pkg: bool8 = |buffer_lib|::bytes_equal(package_root, "source/library/core");
+        let is_defaults_dir: bool8 = |buffer_lib|::bytes_equal(relative_dir, "defaults");
         transition is_git_dir {
             true -> false,
             false -> {
@@ -1241,13 +1241,13 @@ public machine is_owned_directory(
 public machine is_required_build_file(
     package_root: @[u8],
     relative_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
-    let is_build_omg: bool = |buffer_lib|::bytes_equal(relative_path, "build.omg");
-    let is_core_root: bool = |buffer_lib|::bytes_equal(package_root, "source/library/core");
-    let is_core_default: bool = |buffer_lib|::bytes_equal(relative_path, "defaults/build.omg");
-    let is_app_root: bool = |buffer_lib|::bytes_equal(package_root, "source/application");
-    let is_product_omg: bool = |buffer_lib|::bytes_equal(relative_path, "product.omg");
+    let is_build_omg: bool8 = |buffer_lib|::bytes_equal(relative_path, "build.omg");
+    let is_core_root: bool8 = |buffer_lib|::bytes_equal(package_root, "source/library/core");
+    let is_core_default: bool8 = |buffer_lib|::bytes_equal(relative_path, "defaults/build.omg");
+    let is_app_root: bool8 = |buffer_lib|::bytes_equal(package_root, "source/application");
+    let is_product_omg: bool8 = |buffer_lib|::bytes_equal(relative_path, "product.omg");
     is_build_omg || (is_core_root && is_core_default) || (is_app_root && is_product_omg)
 }
 
@@ -1264,7 +1264,7 @@ public machine map_product_role(
 
 public machine encoder_validate_build_sources(
     encoder: @DeploymentEncoder
-) -> bool
+) -> bool8
     reaches none {
     let package_count: u64 = encoder_package_count(encoder);
     let build_source_count: u64 = encoder_build_source_count(encoder);
@@ -1273,8 +1273,8 @@ public machine encoder_validate_build_sources(
         false -> false,
         true -> {
             let unique_core_package: u64 = find_unique_core_package(encoder, package_count, 0u64, 0u64, 0u64);
-            let sources_ok: bool = validate_all_sources(encoder, package_count, build_source_count, 0u64);
-            let entries_ok: bool = validate_all_entries(encoder, package_count, build_source_count, unique_core_package, 0u64);
+            let sources_ok: bool8 = validate_all_sources(encoder, package_count, build_source_count, 0u64);
+            let entries_ok: bool8 = validate_all_entries(encoder, package_count, build_source_count, unique_core_package, 0u64);
             sources_ok && entries_ok
         }
     }
@@ -1311,7 +1311,7 @@ public machine encoder_validate_build_sources(
         target_supplier: u32,
         target_source_index: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= limit_index
         reaches none
         terminates by limit_index - scan_index {
@@ -1319,7 +1319,7 @@ public machine encoder_validate_build_sources(
             true -> false,
             false -> {
                 let supplier: u32 = encoder_build_source_supplier(encoder, scan_index);
-                let same_path: bool = encoder_build_source_same_path(encoder, scan_index, target_source_index);
+                let same_path: bool8 = encoder_build_source_same_path(encoder, scan_index, target_source_index);
                 transition supplier == target_supplier && same_path {
                     true -> true,
                     false -> has_build_source_path_dup(encoder, limit_index, target_supplier, target_source_index, scan_index + 1u64)
@@ -1333,7 +1333,7 @@ public machine encoder_validate_build_sources(
         build_source_count: u64,
         target_supplier: u32,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= build_source_count
         reaches none
         terminates by build_source_count - scan_index {
@@ -1341,7 +1341,7 @@ public machine encoder_validate_build_sources(
             true -> false,
             false -> {
                 let supplier: u32 = encoder_build_source_supplier(encoder, scan_index);
-                let is_build_path: bool = encoder_build_source_path_equals(encoder, scan_index, "build.omg");
+                let is_build_path: bool8 = encoder_build_source_path_equals(encoder, scan_index, "build.omg");
                 transition supplier == target_supplier && is_build_path {
                     true -> true,
                     false -> has_own_build_omg(encoder, build_source_count, target_supplier, scan_index + 1u64)
@@ -1355,7 +1355,7 @@ public machine encoder_validate_build_sources(
         package_count: u64,
         build_source_count: u64,
         source_index: u64
-    ) -> bool
+    ) -> bool8
         requires source_index <= build_source_count
         reaches none
         terminates by build_source_count - source_index {
@@ -1363,11 +1363,11 @@ public machine encoder_validate_build_sources(
             true -> true,
             false -> {
                 let supplier: u32 = encoder_build_source_supplier(encoder, source_index);
-                let path_ok: bool = encoder_build_source_path_is_canonical(encoder, source_index);
+                let path_ok: bool8 = encoder_build_source_path_is_canonical(encoder, source_index);
                 transition (supplier as u64) < package_count && path_ok {
                     false -> false,
                     true -> {
-                        let dup: bool = has_build_source_path_dup(encoder, source_index, supplier, source_index, 0u64);
+                        let dup: bool8 = has_build_source_path_dup(encoder, source_index, supplier, source_index, 0u64);
                         transition dup {
                             true -> false,
                             false -> validate_all_sources(encoder, package_count, build_source_count, source_index + 1u64)
@@ -1384,7 +1384,7 @@ public machine encoder_validate_build_sources(
         build_source_count: u64,
         unique_core_package: u64,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= package_count
         reaches none
         terminates by package_count - entry_index {
@@ -1405,11 +1405,11 @@ public machine encoder_validate_build_sources(
                             false -> false,
                             true -> {
                                 let supplier: u64 = encoder_build_source_supplier(encoder, build_source_index) as u64;
-                                let path_is_build: bool = encoder_build_source_path_equals(encoder, build_source_index, "build.omg");
-                                let path_is_default: bool = encoder_build_source_path_equals(encoder, build_source_index, "defaults/build.omg");
-                                let requester_has_build: bool = has_own_build_omg(encoder, build_source_count, requester as u32, 0u64);
-                                let own_build: bool = supplier == requester && path_is_build;
-                                let valid_default: bool = unique_core_package != 0xFFFFFFFFFFFFFFFFu64 && supplier == unique_core_package && path_is_default
+                                let path_is_build: bool8 = encoder_build_source_path_equals(encoder, build_source_index, "build.omg");
+                                let path_is_default: bool8 = encoder_build_source_path_equals(encoder, build_source_index, "defaults/build.omg");
+                                let requester_has_build: bool8 = has_own_build_omg(encoder, build_source_count, requester as u32, 0u64);
+                                let own_build: bool8 = supplier == requester && path_is_build;
+                                let valid_default: bool8 = unique_core_package != 0xFFFFFFFFFFFFFFFFu64 && supplier == unique_core_package && path_is_default
                                     && !requester_has_build;
                                 transition own_build || valid_default {
                                     false -> false,
@@ -1427,7 +1427,7 @@ public machine encoder_validate_build_sources(
 public machine encoder_encode(
     encoder: DeploymentEncoder,
     purpose: u32,
-    skip_build_validation: bool
+    skip_build_validation: bool8
 ) -> EncoderStepResult
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -1452,7 +1452,7 @@ public machine encoder_encode(
                     transition skip_build_validation {
                         true -> finalize_packet(move encoder, purpose, package_count, edge_count, unit_count, build_source_count),
                         false -> {
-                            let valid_build: bool = encoder_validate_build_sources(@encoder);
+                            let valid_build: bool8 = encoder_validate_build_sources(@encoder);
                             transition valid_build {
                                 false -> EncoderStepResult::Failed { encoder: move encoder },
                                 true -> finalize_packet(move encoder, purpose, package_count, edge_count, unit_count, build_source_count)
@@ -1651,7 +1651,7 @@ public machine encoder_encode(
 
     machine append_header_tail_and_sections(
         packet: |buffer_lib|::ByteBuffer,
-        attach_build_count: bool,
+        attach_build_count: bool8,
         build_source_count: u32,
         pkg_slice: @[u8],
         edge_slice: @[u8],
@@ -1760,8 +1760,8 @@ public machine decode_epsilon_observation(
                                 tape_end: obs_length
                             },
                         false -> {
-                            let is_diag_code: bool = exit_code == 1i32 || exit_code == 2i32 || exit_code == 3i32;
-                            let has_offset: bool = is_diag_code && obs_length == 9u64;
+                            let is_diag_code: bool8 = exit_code == 1i32 || exit_code == 2i32 || exit_code == 3i32;
+                            let has_offset: bool8 = is_diag_code && obs_length == 9u64;
                             transition has_offset {
                                 false ->
                                     EpsilonOutcome {
@@ -1796,7 +1796,7 @@ public machine locate_arena_offset_in_span(
     packet_bytes: @[u8],
     arena_offset: u32,
     ordinal: u32,
-    is_build: bool,
+    is_build: bool8,
     span_start: u64,
     span_end: u64
 ) -> SourceLocation

@@ -43,7 +43,7 @@ public data ValueBinding [copy] {
 
 public data VisibleOverloads [copy] {
     first: u64 in Trapping;
-    public_only: bool;
+    public_only: bool8;
 }
 
 public data BytePredicate [copy] {

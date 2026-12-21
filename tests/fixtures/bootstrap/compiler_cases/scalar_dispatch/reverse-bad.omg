@@ -3,4 +3,4 @@ machine main() -> u8 {
     let y: u8 = flag() as u8;
     42
 }
-machine flag() -> bool { true }
+machine flag() -> bool8 { true }

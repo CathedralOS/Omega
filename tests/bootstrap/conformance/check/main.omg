@@ -36,10 +36,10 @@ data EpsilonProfile [copy] {
 }
 
 data CliConfig {
-    has_rung: bool;
+    has_rung: bool8;
     rung: Rung;
     profile: EpsilonProfile;
-    has_timeout: bool;
+    has_timeout: bool8;
     timeout_secs: u64;
     evaluator_path: [u8; 4096];
     evaluator_len: u64;
@@ -78,22 +78,22 @@ data ReadOutcome [copy] {
 }
 
 data CaptureOutcome [copy] {
-    ok: bool;
-    timed_out: bool;
+    ok: bool8;
+    timed_out: bool8;
     exit_code: u32;
     stdout_len: u64;
     stderr_len: u64;
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
 machine parse_u64_decimal(
     text: @[u8],
     out_val: @mutable [u64; 1]
-) -> bool
+) -> bool8
     reaches none {
     transition text.length == 0u64 {
         true -> false,
@@ -105,7 +105,7 @@ machine parse_u64_decimal(
         index: u64,
         acc: u64,
         out_val: @mutable [u64; 1]
-    ) -> bool
+    ) -> bool8
         requires index <= text.length
         reaches none
         terminates by text.length - index {
@@ -148,7 +148,7 @@ machine join_path(
     transition dir.length == 0u64 || dir.length > 2000u64 || rel.length > 2000u64 || destination.length < 4096u64 {
         true -> 0u64,
         false -> {
-            let need_sep: bool = dir[dir.length - 1u64] != 47u8 && dir[dir.length - 1u64] != 92u8;
+            let need_sep: bool8 = dir[dir.length - 1u64] != 47u8 && dir[dir.length - 1u64] != 92u8;
             let dir_end: u64 = |vec|::append_slice(destination, 0u64, dir);
             let sep_end: u64 = match need_sep {
                 true -> |vec|::append_u8(destination, dir_end, 47u8),
@@ -161,7 +161,7 @@ machine join_path(
 
 machine file_exists(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -172,7 +172,7 @@ machine file_exists(
 
     machine try_open(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -256,7 +256,7 @@ machine read_entire_into(
 
 machine resolve_conformance_dir(
     cfg: @mutable CliConfig
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -280,7 +280,7 @@ machine resolve_conformance_dir(
     machine probe(
         cfg: @mutable CliConfig,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -308,7 +308,7 @@ machine resolve_conformance_dir(
 
 machine parse_cli(
     cfg: @mutable CliConfig
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -319,7 +319,7 @@ machine parse_cli(
                 false -> false,
                 true -> {
                     let sub: @[u8] = @arg_buf[0..length];
-                    let rung_ok: bool = match |vec|::bytes_eq(sub, "gamma") {
+                    let rung_ok: bool8 = match |vec|::bytes_eq(sub, "gamma") {
                         true -> {
                             cfg.has_rung = true;
                             cfg.rung = Rung::Gamma;
@@ -356,7 +356,7 @@ machine parse_cli(
     machine walk(
         cfg: @mutable CliConfig,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -395,7 +395,7 @@ machine parse_cli(
     machine read_timeout(
         cfg: @mutable CliConfig,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -429,11 +429,11 @@ machine parse_cli(
     machine read_profile(
         cfg: @mutable CliConfig,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let is_eps: bool = match cfg.rung {
+        let is_eps: bool8 = match cfg.rung {
             Rung::Epsilon -> true,
             _ -> false
         };
@@ -447,7 +447,7 @@ machine parse_cli(
                             false -> false,
                             true -> {
                                 let profile_name: @[u8] = @val_buf[0..length];
-                                let ok: bool = match |vec|::bytes_eq(profile_name, "language") {
+                                let ok: bool8 = match |vec|::bytes_eq(profile_name, "language") {
                                     true -> {
                                         cfg.profile = EpsilonProfile::Language;
                                         true
@@ -491,7 +491,7 @@ machine parse_cli(
     machine read_conf_dir(
         cfg: @mutable CliConfig,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -514,7 +514,7 @@ machine parse_cli(
         cfg: @mutable CliConfig,
         index: u64,
         arg: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -562,11 +562,11 @@ machine parse_cli(
 
     machine finish(
         cfg: @mutable CliConfig
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let args_ok: bool = match cfg.rung {
+        let args_ok: bool8 = match cfg.rung {
             Rung::Gamma -> cfg.evaluator_len > 0u64,
             Rung::Epsilon -> cfg.evaluator_len > 0u64 && cfg.closure_len > 0u64,
             Rung::Omega -> cfg.cmd_count >= 1u64
@@ -587,7 +587,7 @@ machine run_child(
     executable: @[u8],
     args: @[@[u8]],
     stdin_bytes: @[u8],
-    has_timeout: bool,
+    has_timeout: bool8,
     timeout_secs: u64,
     stdout_buf: @mutable [u8],
     stderr_buf: @mutable [u8]
@@ -627,7 +627,7 @@ machine run_child(
         pipe: @|cp|::PipeWriter,
         bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= bytes.length
         blocks?
         terminates? {
@@ -655,7 +655,7 @@ machine run_child(
     machine drive(
         child: |cp|::SpawnedChild,
         stdin_bytes: @[u8],
-        has_timeout: bool,
+        has_timeout: bool8,
         timeout_secs: u64,
         stdout_buf: @mutable [u8],
         stderr_buf: @mutable [u8]
@@ -669,7 +669,7 @@ machine run_child(
             stdout as out_pipe,
             stderr as err_pipe
         } = move child;
-        let write_ok: bool = match stdin_bytes.length > 0u64 {
+        let write_ok: bool8 = match stdin_bytes.length > 0u64 {
             true -> blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64),
             false -> true
         };
@@ -705,7 +705,7 @@ machine run_child(
         stderr_buf: @mutable [u8],
         out_len: u64,
         err_len: u64,
-        has_timeout: bool,
+        has_timeout: bool8,
         start_ticks: u64,
         max_ticks: u64
     ) -> CaptureOutcome
@@ -716,7 +716,7 @@ machine run_child(
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
-        let both_ok: bool = out_prog.ok && err_prog.ok;
+        let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
             |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome {
                     ok: false,
@@ -755,7 +755,7 @@ machine run_child(
                 },
             |cp|::WaitPollOutcome::Running { child as live } -> {
                 let now: u64 = |time_host|::TimeHost::monotonic_ticks();
-                let expired: bool = has_timeout && (now < start_ticks || now - start_ticks >= max_ticks);
+                let expired: bool8 = has_timeout && (now < start_ticks || now - start_ticks >= max_ticks);
                 transition !both_ok || expired {
                     true -> {
                         _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
@@ -853,7 +853,7 @@ machine observe_case(
     mutable out_buf: [u8; 8192];
     mutable err_buf: [u8; 8192];
     let cap: CaptureOutcome = blocks? run_child(executable, args, payload, cfg.has_timeout, cfg.timeout_secs, @mutable out_buf[..], @mutable err_buf[..]);
-    let ok: bool = cap.ok && cap.exit_code == expected_exit && cap.stderr_len == 0u64 && cap.stdout_len <= out_buf.length && |vec|::bytes_eq(
+    let ok: bool8 = cap.ok && cap.exit_code == expected_exit && cap.stderr_len == 0u64 && cap.stdout_len <= out_buf.length && |vec|::bytes_eq(
         @out_buf[0..cap.stdout_len],
         expected_out
     );

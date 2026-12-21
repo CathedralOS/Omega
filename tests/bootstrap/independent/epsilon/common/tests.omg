@@ -16,7 +16,7 @@ public trait EpsilonCommonTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -47,7 +47,7 @@ public machine test_alpha_sparse_words()
     let tape: @[u8] = "\x01\x01\xf8\xff\xff\xff\x1f\x00\x00\x00\x0a\x02\x01\x12\x02\x01\x02\x2a\x00\x00\x00\x00\x00\x00\x00\x0b\x01\x02\x01\x03\xff\xff\x00\x00\x00\x00\x00\x00\x01\x04\x41\x42\x00\x00\x00\x00\x00\x00\x0b\x03\x04\x0a\x05\x03\x12\x05\x01\x03\x00\x00\x01\x00\x00\x00\x00\x00\x0a\x05\x03\x12\x05\x0a\x02\x01\x00\x02";
     let result: |alpha|::AlphaObserveOutcome = |alpha|::observe_alpha_tape(tape, "");
     let bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@result.stdout.run);
-    let ok: bool = result.ok && !result.trapped && result.exit_code == 42u32 && result.stdout.length == 3u64 && bytes.length >= 3u64 && |bytes_mod|::bytes_equal(
+    let ok: bool8 = result.ok && !result.trapped && result.exit_code == 42u32 && result.stdout.length == 3u64 && bytes.length >= 3u64 && |bytes_mod|::bytes_equal(
         @bytes[0..3],
         "\x00AB"
     );
@@ -63,7 +63,7 @@ public machine test_alpha_word_crossing_memory_end_traps()
     crashes? Abort {
     let tape: @[u8] = "\x01\x01\xf9\xff\xff\xff\x1f\x00\x00\x00\x0a\x02\x01\x00\x02";
     let result: |alpha|::AlphaObserveOutcome = |alpha|::observe_alpha_tape(tape, "");
-    let ok: bool = result.ok && result.trapped && result.exit_code == 132u32 && result.stdout.length == 0u64;
+    let ok: bool8 = result.ok && result.trapped && result.exit_code == 132u32 && result.stdout.length == 0u64;
     |alpha|::release_alpha_outcome(move result);
     require_true(ok);
 }
@@ -85,7 +85,7 @@ public machine test_bytes_and_sha256()
     require_true(|bytes_mod|::compute_sha256_hex("abc", @mutable hex_abc));
     require_true(|bytes_mod|::bytes_equal(@hex_abc[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
 
-    mutable parsed_ok: bool = false;
+    mutable parsed_ok: bool8 = false;
     let parsed: u64 = match |bytes_mod|::parse_u64_decimal("1464") {
         |bytes_mod|::ParseU64Outcome::Ok { value } -> {
             parsed_ok = true;
@@ -105,19 +105,19 @@ public machine test_decode_module_and_manifest_row()
     terminates?
     reaches none
     crashes? Trap {
-    let pure_ok: bool = match |composition_mod|::decode_module("compiled\n(def main () Int 0)") {
+    let pure_ok: bool8 = match |composition_mod|::decode_module("compiled\n(def main () Int 0)") {
         |composition_mod|::DecodeModuleOutcome::Ok { module_start, runtime } -> module_start == 9u64 && runtime == |composition_mod|::RUNTIME_PURE,
         _ -> false
     };
     require_true(pure_ok);
 
-    let storage_ok: bool = match |composition_mod|::decode_module("compiled-storage\n(def x () Int 1)") {
+    let storage_ok: bool8 = match |composition_mod|::decode_module("compiled-storage\n(def x () Int 1)") {
         |composition_mod|::DecodeModuleOutcome::Ok { module_start, runtime } -> module_start == 17u64 && runtime == |composition_mod|::RUNTIME_STORAGE,
         _ -> false
     };
     require_true(storage_ok);
 
-    let refused_ok: bool = match |composition_mod|::decode_module("rejected 18 42") {
+    let refused_ok: bool8 = match |composition_mod|::decode_module("rejected 18 42") {
         |composition_mod|::DecodeModuleOutcome::Refused { is_rejected } -> is_rejected,
         _ -> false
     };

@@ -1,4 +1,4 @@
-machine select(enabled: bool, left: bool) -> u8 {
+machine select(enabled: bool8, left: bool8) -> u8 {
     transition enabled {
         true -> {
             let result: u8 = match left {

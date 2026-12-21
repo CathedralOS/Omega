@@ -1,2 +1,2 @@
 machine main() -> u8 { !flag() as u8 }
-machine flag() -> bool { false }
+machine flag() -> bool8 { false }

@@ -2,4 +2,4 @@ machine main() -> u8 { take(flag()) }
 
 machine take(value: u32) -> u8 { 42 }
 
-machine flag() -> bool { true }
+machine flag() -> bool8 { true }

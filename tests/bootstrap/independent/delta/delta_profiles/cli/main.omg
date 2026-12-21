@@ -17,7 +17,7 @@ use {epsilon_bootstrap_common}/process.omg as process_mod;
 const MIB: u64 = 1048576u64;
 
 data SupportInventory [linear] {
-    ok: bool;
+    ok: bool8;
     support: |bytes_mod|::ByteBuffer;
     adapter: |bytes_mod|::ByteBuffer;
     construction: |bytes_mod|::ByteBuffer;
@@ -28,7 +28,7 @@ data SupportInventory [linear] {
 }
 
 data ReceiptAndProgramOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     receipt: |bytes_mod|::ByteBuffer;
 }
 
@@ -191,7 +191,7 @@ machine run_expect(
     expected_stdout: @[u8],
     timeout_milliseconds: u64,
     label: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -201,7 +201,7 @@ machine run_expect(
     let result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(program_path, @no_args[..], stdin_bytes, timeout_milliseconds);
     let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@result.stdout.run);
     let out_length: u64 = |bytes_mod|::min_u64(result.stdout.length, out_raw.length);
-    let passed: bool = result.ok && !result.timed_out && result.exit_code == expected_status && result.stderr.length == 0u64 && out_length == expected_stdout.length
+    let passed: bool8 = result.ok && !result.timed_out && result.exit_code == expected_status && result.stderr.length == 0u64 && out_length == expected_stdout.length
         && |bytes_mod|::bytes_equal(@out_raw[0..out_length], expected_stdout);
     |process_mod|::release_process_result(move result);
     match passed {
@@ -319,7 +319,7 @@ machine build_and_keep_receipt(
                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as binary_buf } -> {
                                                     let bin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@binary_buf.run);
                                                     let bin_length: u64 = |bytes_mod|::min_u64(binary_buf.length, bin_raw.length);
-                                                    let wrote: bool = blocks? |process_mod|::make_executable_file(
+                                                    let wrote: bool8 = blocks? |process_mod|::make_executable_file(
                                                         output_binary,
                                                         @bin_raw[0..bin_length],
                                                         host_kind
@@ -693,7 +693,7 @@ machine load_support_inventory(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as member_buf } -> {
                         let m_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@member_buf.run);
                         let m_length: u64 = |bytes_mod|::min_u64(member_buf.length, m_raw.length);
-                        let valid_member: bool = |composition_mod|::verify_member_bytes(@m_raw[0..m_length], expected_size, expected_digest);
+                        let valid_member: bool8 = |composition_mod|::verify_member_bytes(@m_raw[0..m_length], expected_size, expected_digest);
                         match valid_member {
                             false -> {
                                 |bytes_mod|::buffer_close(move member_buf);
@@ -858,18 +858,18 @@ machine read_repo_relative(
 machine check_header_mutations(
     delta_path: @[u8],
     timeout_milliseconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
     crashes? Trap
     crashes? Abort {
     let frame: [u8; 16] = encode_header_frame(1u32, 0u32);
-    let truncated_ok: bool = blocks? check_truncated_loop(delta_path, @frame[..], timeout_milliseconds, 0u64);
+    let truncated_ok: bool8 = blocks? check_truncated_loop(delta_path, @frame[..], timeout_milliseconds, 0u64);
     transition truncated_ok {
         false -> false,
         true -> {
-            let flipped_ok: bool = blocks? check_identity_flip_loop(delta_path, @frame[..], timeout_milliseconds, 0u64);
+            let flipped_ok: bool8 = blocks? check_identity_flip_loop(delta_path, @frame[..], timeout_milliseconds, 0u64);
             transition flipped_ok {
                 false -> false,
                 true -> {
@@ -877,7 +877,7 @@ machine check_header_mutations(
                     broken[2] = broken[2] ^ 1u8;
                     broken[5] = broken[5] ^ 1u8;
                     let expected_first: [u8; 40] = encode_failure_frame(1u8, 4u8, 1u32, 2u64, 0u64, 0u64);
-                    let first_ok: bool = blocks? run_expect(
+                    let first_ok: bool8 = blocks? run_expect(
                         delta_path,
                         @broken[..],
                         1u32,
@@ -902,7 +902,7 @@ machine check_header_mutations(
         frame: @[u8],
         timeout_milliseconds: u64,
         end_offset: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -912,7 +912,7 @@ machine check_header_mutations(
             true -> true,
             false -> {
                 let expected: [u8; 40] = encode_failure_frame(1u8, 4u8, 1u32, end_offset, 0u64, 0u64);
-                let step_ok: bool = blocks? run_expect(delta_path, @frame[0..end_offset], 1u32, @expected[..], timeout_milliseconds, "truncated header");
+                let step_ok: bool8 = blocks? run_expect(delta_path, @frame[0..end_offset], 1u32, @expected[..], timeout_milliseconds, "truncated header");
                 transition step_ok {
                     false -> false,
                     true -> blocks? check_truncated_loop(delta_path, frame, timeout_milliseconds, end_offset + 1u64)
@@ -926,7 +926,7 @@ machine check_header_mutations(
         frame: @[u8],
         timeout_milliseconds: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -938,7 +938,7 @@ machine check_header_mutations(
                 mutable broken: [u8; 16] = encode_header_frame(1u32, 0u32);
                 broken[offset] = broken[offset] ^ 1u8;
                 let expected: [u8; 40] = encode_failure_frame(1u8, 4u8, 1u32, offset, 0u64, 0u64);
-                let step_ok: bool = blocks? run_expect(delta_path, @broken[..], 1u32, @expected[..], timeout_milliseconds, "changed identity byte");
+                let step_ok: bool8 = blocks? run_expect(delta_path, @broken[..], 1u32, @expected[..], timeout_milliseconds, "changed identity byte");
                 transition step_ok {
                     false -> false,
                     true -> blocks? check_identity_flip_loop(delta_path, frame, timeout_milliseconds, offset + 1u64)
@@ -956,7 +956,7 @@ machine check_records_and_ropes(
     support: @[u8],
     host_kind: u8,
     timeout_milliseconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -966,7 +966,7 @@ machine check_records_and_ropes(
     let unused_source: @[u8] = "(data Byte (ByteValue Int))\n(def main ((s Bytes)) Bytes (match (ByteValue (/ 1 0)) ((ByteValue unused) s)))";
     let nominal_source: @[u8] = "(data Left (L Int))\n(data Right (R Int))\n(def accept ((x Left)) Int (match x ((L n) n)))\n(def main ((s Bytes)) Bytes (bytes_single (accept (R 42))))";
 
-    let records_ok: bool = blocks? build_and_run_case(
+    let records_ok: bool8 = blocks? build_and_run_case(
         delta_path,
         gamma_path,
         work_dir,
@@ -984,7 +984,7 @@ machine check_records_and_ropes(
     transition records_ok {
         false -> false,
         true -> {
-            let unused_ok: bool = blocks? build_and_run_case(
+            let unused_ok: bool8 = blocks? build_and_run_case(
                 delta_path,
                 gamma_path,
                 work_dir,
@@ -1002,7 +1002,7 @@ machine check_records_and_ropes(
             transition unused_ok {
                 false -> false,
                 true -> {
-                    let nominal_ok: bool = blocks? expect_delta_failure(
+                    let nominal_ok: bool8 = blocks? expect_delta_failure(
                         delta_path,
                         support,
                         1u32,
@@ -1044,7 +1044,7 @@ machine check_records_and_ropes(
         host_kind: u8,
         timeout_milliseconds: u64,
         label: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1059,7 +1059,7 @@ machine check_records_and_ropes(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as bin_path } -> {
-                        let ran: bool = blocks? run_binary_case(
+                        let ran: bool8 = blocks? run_binary_case(
                             @bin_path,
                             delta_path,
                             gamma_path,
@@ -1093,7 +1093,7 @@ machine check_records_and_ropes(
         host_kind: u8,
         timeout_milliseconds: u64,
         label: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1113,7 +1113,7 @@ machine check_records_and_ropes(
         );
         let ReceiptAndProgramOutcome { ok as built, receipt } = move outcome;
         |bytes_mod|::buffer_close(move receipt);
-        let ran: bool = match built {
+        let ran: bool8 = match built {
             false -> false,
             true -> blocks? run_expect(@bin_raw[0..bin_length], stdin_bytes, expected_status, expected_stdout, timeout_milliseconds, label)
         };
@@ -1129,7 +1129,7 @@ machine check_records_and_ropes(
         support: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1146,7 +1146,7 @@ machine check_records_and_ropes(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as rope_buf } -> {
                         let rope_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@rope_buf.run);
                         let rope_length: u64 = |bytes_mod|::min_u64(rope_buf.length, rope_raw.length);
-                        let ok1: bool = blocks? check_rope_profile(
+                        let ok1: bool8 = blocks? check_rope_profile(
                             delta_path,
                             gamma_path,
                             work_dir,
@@ -1157,7 +1157,7 @@ machine check_records_and_ropes(
                             host_kind,
                             timeout_milliseconds
                         );
-                        let ok2: bool = match ok1 {
+                        let ok2: bool8 = match ok1 {
                             false -> false,
                             true ->
                                 blocks? check_rope_profile(
@@ -1189,7 +1189,7 @@ machine check_records_and_ropes(
         wrapped: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1204,7 +1204,7 @@ machine check_records_and_ropes(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as bin_path } -> {
-                        let passed: bool = blocks? run_rope_case(@bin_path, delta_path, gamma_path, support, profile, wrapped, host_kind, timeout_milliseconds);
+                        let passed: bool8 = blocks? run_rope_case(@bin_path, delta_path, gamma_path, support, profile, wrapped, host_kind, timeout_milliseconds);
                         |bytes_mod|::buffer_close(move bin_path);
                         passed
                     }
@@ -1221,7 +1221,7 @@ machine check_records_and_ropes(
         wrapped: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1241,7 +1241,7 @@ machine check_records_and_ropes(
         );
         let ReceiptAndProgramOutcome { ok as built, receipt } = move outcome;
         |bytes_mod|::buffer_close(move receipt);
-        let passed: bool = match built {
+        let passed: bool8 = match built {
             false -> false,
             true ->
                 match blocks? check_z_doublings(@bin_raw[0..bin_length], 8u64, timeout_milliseconds) {
@@ -1257,7 +1257,7 @@ machine check_records_and_ropes(
         program_path: @[u8],
         doublings: u64,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -1293,7 +1293,7 @@ machine check_records_and_ropes(
                                                 let in_length: u64 = |bytes_mod|::min_u64(input_buf.length, in_raw.length);
                                                 let exp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@expected_buf.run);
                                                 let exp_length: u64 = |bytes_mod|::min_u64(expected_buf.length, exp_raw.length);
-                                                let ok: bool = blocks? run_expect(
+                                                let ok: bool8 = blocks? run_expect(
                                                     program_path,
                                                     @in_raw[0..in_length],
                                                     0u32,
@@ -1322,7 +1322,7 @@ machine expect_delta_failure(
     expected_frame: [u8; 40],
     timeout_milliseconds: u64,
     label: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -1339,7 +1339,7 @@ machine expect_delta_failure(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_req } -> {
                     let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready_req.run);
                     let req_length: u64 = |bytes_mod|::min_u64(ready_req.length, req_raw.length);
-                    let ok: bool = blocks? run_expect(delta_path, @req_raw[0..req_length], 1u32, @expected_frame[..], timeout_milliseconds, label);
+                    let ok: bool8 = blocks? run_expect(delta_path, @req_raw[0..req_length], 1u32, @expected_frame[..], timeout_milliseconds, label);
                     |bytes_mod|::buffer_close(move ready_req);
                     ok
                 }
@@ -1465,11 +1465,11 @@ machine check_identity_profile(
 
         let exact_hdr: [u8; 16] = encode_header_frame(profile, source_limit as u32);
         let exact_exp: [u8; 40] = encode_failure_frame(1u8, 4u8, 1u32, 16u64, 0u64, 0u64);
-        let exact_ok: bool = blocks? run_expect(delta_path, @exact_hdr[..], 1u32, @exact_exp[..], timeout_milliseconds, "exact source limit");
+        let exact_ok: bool8 = blocks? run_expect(delta_path, @exact_hdr[..], 1u32, @exact_exp[..], timeout_milliseconds, "exact source limit");
 
         let over_hdr: [u8; 16] = encode_header_frame(profile, (source_limit + 1u64) as u32);
         let over_exp: [u8; 40] = encode_failure_frame_u64(2u8, 4u8, 1u32, 12u64, source_limit, source_limit + 1u64);
-        let over_ok: bool = match exact_ok {
+        let over_ok: bool8 = match exact_ok {
             false -> false,
             true -> blocks? run_expect(delta_path, @over_hdr[..], 2u32, @over_exp[..], timeout_milliseconds, "source limit + 1")
         };
@@ -1477,7 +1477,7 @@ machine check_identity_profile(
             |bytes_mod|::FindOutcome::Found { offset } -> offset,
             |bytes_mod|::FindOutcome::Missing -> 0u64
         };
-        let schema_ok: bool = match over_ok {
+        let schema_ok: bool8 = match over_ok {
             false -> false,
             true ->
                 blocks? expect_delta_failure(
@@ -1490,7 +1490,7 @@ machine check_identity_profile(
                     "Bytes entry schema"
                 )
         };
-        let custody_ok: bool = match schema_ok {
+        let custody_ok: bool8 = match schema_ok {
             false -> false,
             true -> blocks? check_broken_custody(delta_path, source, support, profile, last_member_length, timeout_milliseconds)
         };
@@ -1560,7 +1560,7 @@ machine check_identity_profile(
             timeout_milliseconds
         );
         let ReceiptAndProgramOutcome { ok as built, receipt } = move built_res;
-        let payload_ok: bool = match built {
+        let payload_ok: bool8 = match built {
             false -> false,
             true -> blocks? check_identity_binary(@bin_raw[0..bin_length], input_limit, timeout_milliseconds)
         };
@@ -1575,7 +1575,7 @@ machine check_identity_profile(
         profile: u32,
         last_member_length: u64,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -1602,7 +1602,7 @@ machine check_identity_profile(
                                         let sup_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@broken_sup.run);
                                         let sup_length: u64 = |bytes_mod|::min_u64(broken_sup.length, sup_raw.length);
                                         let coord: u64 = 16u64 +| source.length +| (support.length - last_member_length);
-                                        let ok: bool = blocks? expect_delta_failure(
+                                        let ok: bool8 = blocks? expect_delta_failure(
                                             delta_path,
                                             @sup_raw[0..sup_length],
                                             profile,
@@ -1624,7 +1624,7 @@ machine check_identity_profile(
         program_path: @[u8],
         input_limit: u64,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -1639,8 +1639,8 @@ machine check_identity_profile(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as payload_buf } -> {
-                        let exact_ok: bool = blocks? check_exact_match(program_path, @payload_buf, timeout_milliseconds);
-                        let over_ok: bool = match exact_ok {
+                        let exact_ok: bool8 = blocks? check_exact_match(program_path, @payload_buf, timeout_milliseconds);
+                        let over_ok: bool8 = match exact_ok {
                             false -> {
                                 |bytes_mod|::buffer_close(move payload_buf);
                                 false
@@ -1654,7 +1654,7 @@ machine check_identity_profile(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as over_buf } -> {
                                         let over_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@over_buf.run);
                                         let over_length: u64 = |bytes_mod|::min_u64(over_buf.length, over_raw.length);
-                                        let res: bool = blocks? run_expect(
+                                        let res: bool8 = blocks? run_expect(
                                             program_path,
                                             @over_raw[0..over_length],
                                             253u32,
@@ -1680,7 +1680,7 @@ machine check_identity_profile(
         program_path: @[u8],
         payload_buf: @|bytes_mod|::ByteBuffer,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -1699,7 +1699,7 @@ machine check_legacy_and_adapter_diff(
     receipt_1: @[u8],
     receipt_2: @[u8],
     timeout_milliseconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -1708,7 +1708,7 @@ machine check_legacy_and_adapter_diff(
     let source: @[u8] = "(def main ((s Bytes)) Bytes (bytes_concat (bytes_empty) s))\n";
     let unknown_hdr: [u8; 16] = encode_header_frame(3u32, 4294967295u32);
     let unknown_exp: [u8; 40] = encode_failure_frame(1u8, 4u8, 2u32, 8u64, 0u64, 0u64);
-    let unknown_ok: bool = blocks? run_expect(delta_path, @unknown_hdr[..], 1u32, @unknown_exp[..], timeout_milliseconds, "unknown ID before provision");
+    let unknown_ok: bool8 = blocks? run_expect(delta_path, @unknown_hdr[..], 1u32, @unknown_exp[..], timeout_milliseconds, "unknown ID before provision");
     transition unknown_ok && inventory.first_three_length <= support.length {
         false -> false,
         true -> {
@@ -1725,7 +1725,7 @@ machine check_legacy_and_adapter_diff(
                             let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@old_req_buf.run);
                             let req_length: u64 = |bytes_mod|::min_u64(old_req_buf.length, req_raw.length);
                             mutable req_digest: [u8; 64];
-                            let req_digest_ok: bool = |bytes_mod|::compute_sha256_hex(@req_raw[0..req_length], @mutable req_digest) && |bytes_mod|::bytes_equal(
+                            let req_digest_ok: bool8 = |bytes_mod|::compute_sha256_hex(@req_raw[0..req_length], @mutable req_digest) && |bytes_mod|::bytes_equal(
                                 @req_digest[..],
                                 "ca979a67b0321234af726bf80b7992f799151b0a3597e9c43527a41fba8f4581"
                             );
@@ -1768,7 +1768,7 @@ machine check_legacy_and_adapter_diff(
                                                                     let old_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@old_rec.run);
                                                                     let old_length: u64 = |bytes_mod|::min_u64(old_rec.length, old_raw.length);
                                                                     mutable rec_digest: [u8; 64];
-                                                                    let legacy_ok: bool = |bytes_mod|::compute_sha256_hex(
+                                                                    let legacy_ok: bool8 = |bytes_mod|::compute_sha256_hex(
                                                                         @old_raw[0..old_length],
                                                                         @mutable rec_digest
                                                                     ) && |bytes_mod|::bytes_equal(
@@ -1812,13 +1812,13 @@ machine check_legacy_and_adapter_diff(
         receipt_1: @[u8],
         receipt_2: @[u8],
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        let p2_old_ok: bool = blocks? expect_delta_failure(
+        let p2_old_ok: bool8 = blocks? expect_delta_failure(
             delta_path,
             old_support,
             2u32,
@@ -1827,7 +1827,7 @@ machine check_legacy_and_adapter_diff(
             timeout_milliseconds,
             "profile 2 requires its adapter"
         );
-        let partial_1_ok: bool = match p2_old_ok && old_support.length > 0u64 {
+        let partial_1_ok: bool8 = match p2_old_ok && old_support.length > 0u64 {
             false -> false,
             true ->
                 blocks? expect_delta_failure(
@@ -1840,11 +1840,11 @@ machine check_legacy_and_adapter_diff(
                     "partial trailer old[:-1]"
                 )
         };
-        let partial_2_ok: bool = match partial_1_ok {
+        let partial_2_ok: bool8 = match partial_1_ok {
             false -> false,
             true -> blocks? check_old_plus_x(delta_path, source, old_support, timeout_milliseconds)
         };
-        let partial_3_ok: bool = match partial_2_ok && support.length > 0u64 {
+        let partial_3_ok: bool8 = match partial_2_ok && support.length > 0u64 {
             false -> false,
             true ->
                 blocks? expect_delta_failure(
@@ -1857,7 +1857,7 @@ machine check_legacy_and_adapter_diff(
                     "partial trailer support[:-1]"
                 )
         };
-        let legacy_broken_ok: bool = match partial_3_ok {
+        let legacy_broken_ok: bool8 = match partial_3_ok {
             false -> false,
             true ->
                 blocks? check_broken_legacy_custody(
@@ -1869,7 +1869,7 @@ machine check_legacy_and_adapter_diff(
                     timeout_milliseconds
                 )
         };
-        let extra_ok: bool = match legacy_broken_ok {
+        let extra_ok: bool8 = match legacy_broken_ok {
             false -> false,
             true -> blocks? check_extra_byte(delta_path, source, support, timeout_milliseconds)
         };
@@ -1884,7 +1884,7 @@ machine check_legacy_and_adapter_diff(
         source: @[u8],
         old_support: @[u8],
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -1907,7 +1907,7 @@ machine check_legacy_and_adapter_diff(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as t_ready } -> {
                                 let t_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@t_ready.run);
                                 let t_length: u64 = |bytes_mod|::min_u64(t_ready.length, t_raw.length);
-                                let ok: bool = blocks? expect_delta_failure(
+                                let ok: bool8 = blocks? expect_delta_failure(
                                     delta_path,
                                     @t_raw[0..t_length],
                                     1u32,
@@ -1931,7 +1931,7 @@ machine check_legacy_and_adapter_diff(
         first_member_length: u64,
         second_member_length: u64,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -1958,7 +1958,7 @@ machine check_legacy_and_adapter_diff(
                                         let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@b_ready.run);
                                         let b_length: u64 = |bytes_mod|::min_u64(b_ready.length, b_raw.length);
                                         let coord: u64 = 16u64 +| source.length +| first_member_length +| second_member_length;
-                                        let ok: bool = blocks? expect_delta_failure(
+                                        let ok: bool8 = blocks? expect_delta_failure(
                                             delta_path,
                                             @b_raw[0..b_length],
                                             1u32,
@@ -1981,7 +1981,7 @@ machine check_legacy_and_adapter_diff(
         source: @[u8],
         support: @[u8],
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -2006,7 +2006,7 @@ machine check_legacy_and_adapter_diff(
                                 let extra_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@extra_req.run);
                                 let extra_length: u64 = |bytes_mod|::min_u64(extra_req.length, extra_raw.length);
                                 let expected: [u8; 40] = encode_failure_frame(1u8, 4u8, 1u32, full_length, 0u64, 0u64);
-                                let ok: bool = blocks? run_expect(
+                                let ok: bool8 = blocks? run_expect(
                                     delta_path,
                                     @extra_raw[0..extra_length],
                                     1u32,
@@ -2027,7 +2027,7 @@ machine check_legacy_and_adapter_diff(
         inventory: @SupportInventory,
         receipt_1: @[u8],
         receipt_2: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -2050,7 +2050,7 @@ machine check_legacy_and_adapter_diff(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as replaced } -> {
                                 let rep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@replaced.run);
                                 let rep_length: u64 = |bytes_mod|::min_u64(replaced.length, rep_raw.length);
-                                let matches: bool = |bytes_mod|::bytes_equal(@rep_raw[0..rep_length], receipt_2);
+                                let matches: bool8 = |bytes_mod|::bytes_equal(@rep_raw[0..rep_length], receipt_2);
                                 |bytes_mod|::buffer_close(move replaced);
                                 matches
                             }
@@ -2065,17 +2065,17 @@ machine check_repeat_extents(
     gamma_path: @[u8],
     work_dir: @[u8],
     support: @[u8],
-    full_output: bool,
+    full_output: bool8,
     host_kind: u8,
     timeout_milliseconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     let source: @[u8] = "(def twice ((s Bytes)) Bytes (bytes_concat s s))\n(def main ((s Bytes)) Bytes (bytes_concat (twice (twice (twice (twice s)))) (if (eq (bytes_get s 0) 0) (bytes_empty) (bytes_single (bytes_get s 0)))))\n";
-    let ok1: bool = blocks? check_repeat_profile(
+    let ok1: bool8 = blocks? check_repeat_profile(
         delta_path,
         gamma_path,
         work_dir,
@@ -2115,10 +2115,10 @@ machine check_repeat_extents(
         source: @[u8],
         profile: u32,
         output_limit: u64,
-        verify_full: bool,
+        verify_full: bool8,
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2133,7 +2133,7 @@ machine check_repeat_extents(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as bin_path } -> {
-                        let ran_ok: bool = blocks? run_repeat_case(
+                        let ran_ok: bool8 = blocks? run_repeat_case(
                             @bin_path,
                             delta_path,
                             gamma_path,
@@ -2160,10 +2160,10 @@ machine check_repeat_extents(
         source: @[u8],
         profile: u32,
         output_limit: u64,
-        verify_full: bool,
+        verify_full: bool8,
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2183,10 +2183,10 @@ machine check_repeat_extents(
         );
         let ReceiptAndProgramOutcome { ok as built, receipt } = move outcome;
         |bytes_mod|::buffer_close(move receipt);
-        let ran_ok: bool = match built {
+        let ran_ok: bool8 = match built {
             false -> false,
             true -> {
-                let small_ok: bool = blocks? run_expect(
+                let small_ok: bool8 = blocks? run_expect(
                     @bin_raw[0..bin_length],
                     "abc",
                     0u32,
@@ -2207,9 +2207,9 @@ machine check_repeat_extents(
     machine check_repeat_extents_io(
         program_path: @[u8],
         output_limit: u64,
-        verify_full: bool,
+        verify_full: bool8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -2225,7 +2225,7 @@ machine check_repeat_extents(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as payload_buf } -> {
-                        let over_ok: bool = blocks? check_repeat_payload_buf(program_path, @payload_buf, output_limit, verify_full, timeout_milliseconds);
+                        let over_ok: bool8 = blocks? check_repeat_payload_buf(program_path, @payload_buf, output_limit, verify_full, timeout_milliseconds);
                         |bytes_mod|::buffer_close(move payload_buf);
                         over_ok
                     }
@@ -2237,9 +2237,9 @@ machine check_repeat_extents(
         program_path: @[u8],
         payload_buf: @|bytes_mod|::ByteBuffer,
         output_limit: u64,
-        verify_full: bool,
+        verify_full: bool8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -2247,7 +2247,7 @@ machine check_repeat_extents(
         crashes? Abort {
         let pay_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@payload_buf.run);
         let pay_length: u64 = |bytes_mod|::min_u64(payload_buf.length, pay_raw.length);
-        let full_ok: bool = match !verify_full {
+        let full_ok: bool8 = match !verify_full {
             true -> true,
             false -> blocks? verify_exact_output_limit(program_path, @pay_raw[0..pay_length], output_limit, timeout_milliseconds)
         };
@@ -2271,7 +2271,7 @@ machine check_repeat_extents(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as over_ready } -> {
                                         let over_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@over_ready.run);
                                         let over_length: u64 = |bytes_mod|::min_u64(over_ready.length, over_raw.length);
-                                        let res: bool = blocks? run_expect(
+                                        let res: bool8 = blocks? run_expect(
                                             program_path,
                                             @over_raw[0..over_length],
                                             254u32,
@@ -2293,7 +2293,7 @@ machine check_repeat_extents(
         payload: @[u8],
         output_limit: u64,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -2303,8 +2303,8 @@ machine check_repeat_extents(
         let result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(program_path, @no_args[..], payload, timeout_milliseconds);
         let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@result.stdout.run);
         let out_length: u64 = |bytes_mod|::min_u64(result.stdout.length, out_raw.length);
-        let header_ok: bool = result.ok && !result.timed_out && result.exit_code == 0u32 && result.stderr.length == 0u64 && out_length == output_limit;
-        let chunks_ok: bool = match header_ok {
+        let header_ok: bool8 = result.ok && !result.timed_out && result.exit_code == 0u32 && result.stderr.length == 0u64 && out_length == output_limit;
+        let chunks_ok: bool8 = match header_ok {
             false -> false,
             true -> verify_chunks(@out_raw[0..out_length], payload, 0u64)
         };
@@ -2316,7 +2316,7 @@ machine check_repeat_extents(
         stdout_bytes: @[u8],
         payload: @[u8],
         chunk_index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition chunk_index >= 16u64 {
@@ -2346,9 +2346,9 @@ machine run_all_checks(
     repo_root: @[u8],
     delta_path: @[u8],
     gamma_path: @[u8],
-    full_output: bool,
+    full_output: bool8,
     timeout_milliseconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2379,7 +2379,7 @@ machine run_all_checks(
                             let work_length: u64 = |bytes_mod|::min_u64(work_dir_buf.length, work_raw.length);
                             let sup_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@inventory.support.run);
                             let sup_length: u64 = |bytes_mod|::min_u64(inventory.support.length, sup_raw.length);
-                            let ok_suite: bool = blocks? execute_suite_with_inventory(
+                            let ok_suite: bool8 = blocks? execute_suite_with_inventory(
                                 repo_root,
                                 delta_path,
                                 gamma_path,
@@ -2406,17 +2406,17 @@ machine run_all_checks(
         work_dir: @[u8],
         support: @[u8],
         inventory: @SupportInventory,
-        full_output: bool,
+        full_output: bool8,
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let headers_ok: bool = blocks? check_header_mutations(delta_path, timeout_milliseconds);
-        let records_ok: bool = match headers_ok {
+        let headers_ok: bool8 = blocks? check_header_mutations(delta_path, timeout_milliseconds);
+        let records_ok: bool8 = match headers_ok {
             false -> false,
             true -> blocks? check_records_and_ropes(repo_root, delta_path, gamma_path, work_dir, support, host_kind, timeout_milliseconds)
         };
@@ -2461,7 +2461,7 @@ machine run_all_checks(
                         let r1_length: u64 = |bytes_mod|::min_u64(receipt_1.length, r1_raw.length);
                         let r2_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@receipt_2.run);
                         let r2_length: u64 = |bytes_mod|::min_u64(receipt_2.length, r2_raw.length);
-                        let legacy_ok: bool = match id2_ok {
+                        let legacy_ok: bool8 = match id2_ok {
                             false -> false,
                             true ->
                                 blocks? check_legacy_and_adapter_diff(
@@ -2498,12 +2498,12 @@ public machine main()
             |proc_exit|::ProcessExit::exit_process(1i32);
         },
         |bytes_mod|::ArgListOutcome::Ok { list as args } -> {
-            mutable full_output: bool = false;
+            mutable full_output: bool8 = false;
             mutable timeout_milliseconds: u64 = 0u64;
             mutable positional_1: u64 = 0u64;
             mutable positional_2: u64 = 0u64;
             mutable positional_count: u64 = 0u64;
-            let parse_ok: bool = parse_arguments_loop(
+            let parse_ok: bool8 = parse_arguments_loop(
                 @args,
                 0u64,
                 @mutable full_output,
@@ -2522,9 +2522,9 @@ public machine main()
                     let span_delta: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, positional_1);
                     let span_gamma: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, positional_2);
                     let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@args.arena.run);
-                    let valid_spans: bool = span_delta.valid && span_delta.start <= arena_raw.length && span_delta.length <= arena_raw.length - span_delta.start
+                    let valid_spans: bool8 = span_delta.valid && span_delta.start <= arena_raw.length && span_delta.length <= arena_raw.length - span_delta.start
                         && span_gamma.valid && span_gamma.start <= arena_raw.length && span_gamma.length <= arena_raw.length - span_gamma.start;
-                    let ok_suite: bool = match valid_spans {
+                    let ok_suite: bool8 = match valid_spans {
                         false -> false,
                         true -> {
                             let delta_path: @[u8] = @arena_raw[span_delta.start..span_delta.start + span_delta.length];
@@ -2540,7 +2540,7 @@ public machine main()
                                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
                                             let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@root_buf.run);
                                             let root_length: u64 = |bytes_mod|::min_u64(root_buf.length, root_raw.length);
-                                            let ran: bool = blocks? run_all_checks(
+                                            let ran: bool8 = blocks? run_all_checks(
                                                 @root_raw[0..root_length],
                                                 delta_path,
                                                 gamma_path,
@@ -2570,12 +2570,12 @@ public machine main()
     machine parse_arguments_loop(
         args: @|bytes_mod|::ArgList,
         arg_index: u64,
-        full_output: @mutable bool,
+        full_output: @mutable bool8,
         timeout_milliseconds: @mutable u64,
         positional_1: @mutable u64,
         positional_2: @mutable u64,
         positional_count: @mutable u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition arg_index >= args.count {

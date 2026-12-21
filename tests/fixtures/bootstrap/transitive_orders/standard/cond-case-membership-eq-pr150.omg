@@ -3,7 +3,7 @@ data Layout [copy] {
     case Reuse;
 }
 
-machine page_plan(count: u64, layout: Layout, retained: @[bool]) -> u64
+machine page_plan(count: u64, layout: Layout, retained: @[bool8]) -> u64
     requires !(layout in Layout::Reuse) || retained.length == count
 {
     match layout in Layout::Reuse {
@@ -13,7 +13,7 @@ machine page_plan(count: u64, layout: Layout, retained: @[bool]) -> u64
 }
 
 public machine main() -> u8 {
-    let flags: [bool; 2] = [true, false];
+    let flags: [bool8; 2] = [true, false];
     let a: u64 = page_plan(40u64, Layout::Shared, @flags[0..0]);
     let b: u64 = page_plan(2u64, Layout::Reuse, @flags[..]);
     match a == 40u64 && b == 2u64 { true -> 42u8, _ -> 1u8 }

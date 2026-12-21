@@ -15,7 +15,7 @@ machine collect_lt(idx: u64, head: @[u32]) -> u32
         false -> head[idx]
     }
 }
-machine dispatch(count: u64, idx: u64, head: @[u32]) -> bool {
+machine dispatch(count: u64, idx: u64, head: @[u32]) -> bool8 {
     let a: u32 = match (head.length == 0u64 || count <= head.length) {
         false -> 0u32,
         true -> collect_le(count, head)

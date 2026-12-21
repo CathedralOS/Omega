@@ -5,7 +5,7 @@ public machine main() -> u8 reaches none {
     let hello: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8];
     let with_nul: [u8; 3] = [97u8, 0u8, 98u8];
     let empty: [u8; 1] = [0u8];
-    let ok_ascii: bool = |bp|::pred_holds_for(|bp|::PRED_VALID_UTF8, @hello[0..5]) &&
+    let ok_ascii: bool8 = |bp|::pred_holds_for(|bp|::PRED_VALID_UTF8, @hello[0..5]) &&
         |bp|::pred_holds_for(|bp|::PRED_ASCII_ONLY, @hello[0..5]) &&
         |bp|::pred_holds_for(|bp|::PRED_NO_NUL, @hello[0..5]) &&
         !|bp|::pred_holds_for(|bp|::PRED_NO_NUL, @with_nul[0..3]) &&
@@ -17,13 +17,13 @@ public machine main() -> u8 reaches none {
     let bad_overlong: [u8; 2] = [0xC0u8, 0xAFu8];
     let bad_surr: [u8; 3] = [0xEDu8, 0xA0u8, 0x80u8];
     let bad_trunc: [u8; 2] = [0xE2u8, 0x82u8];
-    let ok_u: bool = |bp|::pred_is_valid_utf8(@utf8_2[0..2]) &&
+    let ok_u: bool8 = |bp|::pred_is_valid_utf8(@utf8_2[0..2]) &&
         |bp|::pred_is_valid_utf8(@utf8_3[0..3]) &&
         |bp|::pred_is_valid_utf8(@utf8_4[0..4]) &&
         !|bp|::pred_is_valid_utf8(@bad_overlong[0..2]) &&
         !|bp|::pred_is_valid_utf8(@bad_surr[0..3]) &&
         !|bp|::pred_is_valid_utf8(@bad_trunc[0..2]);
-    let ok_meta: bool = |bp|::pred_is_concat_preserving(|bp|::PRED_VALID_UTF8) &&
+    let ok_meta: bool8 = |bp|::pred_is_concat_preserving(|bp|::PRED_VALID_UTF8) &&
         |bp|::pred_is_subslice_preserving(|bp|::PRED_NO_NUL) &&
         |bp|::pred_implies(|bp|::PRED_ASCII_ONLY, |bp|::PRED_VALID_UTF8) &&
         |bp|::pred_in_mask(|bp|::pred_mask_bit(|bp|::PRED_NO_NUL), |bp|::PRED_NO_NUL);

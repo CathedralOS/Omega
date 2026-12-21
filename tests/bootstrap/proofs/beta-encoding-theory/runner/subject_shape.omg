@@ -95,7 +95,7 @@ public machine run_subject_shape(
     )
         reaches |proc_auth|::StandardOutput {
         mutable hex: [u8; 64];
-        let ok_sha: bool = |gate_mod|::sha256_hex(bytes, @mutable hex);
+        let ok_sha: bool8 = |gate_mod|::sha256_hex(bytes, @mutable hex);
         |console|::Console::write("subject shape: ");
         |console|::Console::write(path);
         |console|::Console::write(" bytes=");
@@ -173,7 +173,7 @@ public machine run_subject_shape(
         defs: @[u8],
         source_bytes: @[u8],
         tape_bytes: @[u8],
-        corrupt: bool,
+        corrupt: bool8,
         arena: |stack_mod|::TertiaryByteArena
     ) -> |stack_mod|::TertiaryByteArenaOutcome
         requires source_bytes.length >= 1 && tape_bytes.length >= 1
@@ -183,8 +183,8 @@ public machine run_subject_shape(
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
         mutable live_arena: |stack_mod|::TertiaryByteArena = move arena;
-        mutable need_grow: bool = false;
-        let ok: bool = blocks? run_one(eval_path, checker, defs, source_bytes, tape_bytes, corrupt, @mutable live_arena, @mutable need_grow);
+        mutable need_grow: bool8 = false;
+        let ok: bool8 = blocks? run_one(eval_path, checker, defs, source_bytes, tape_bytes, corrupt, @mutable live_arena, @mutable need_grow);
         match ok {
             true -> |stack_mod|::TertiaryByteArenaOutcome::Ok { arena: move live_arena },
             false ->
@@ -222,10 +222,10 @@ public machine run_subject_shape(
         defs: @[u8],
         source_bytes: @[u8],
         tape_bytes: @[u8],
-        corrupt: bool,
+        corrupt: bool8,
         tertiary_arena: @mutable |stack_mod|::TertiaryByteArena,
-        need_grow: @mutable bool
-    ) -> bool
+        need_grow: @mutable bool8
+    ) -> bool8
         requires source_bytes.length >= 1 && tape_bytes.length >= 1
         blocks?
         terminates?
@@ -371,7 +371,7 @@ public machine run_subject_shape(
         buffer: @mutable [u8],
         state: @mutable |wire_mod|::ByteBufferState,
         raw: @[u8],
-        flip_first: bool,
+        flip_first: bool8,
         offset: u64,
         term_count: @mutable u64
     ) -> u32 {
@@ -381,7 +381,7 @@ public machine run_subject_shape(
             buffer: @mutable [u8],
             state: @mutable |wire_mod|::ByteBufferState,
             raw: @[u8],
-            flip_first: bool,
+            flip_first: bool8,
             offset: u64,
             term_count: @mutable u64,
             remaining: u64,

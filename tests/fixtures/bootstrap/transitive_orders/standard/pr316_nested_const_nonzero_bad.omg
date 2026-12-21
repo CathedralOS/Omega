@@ -4,7 +4,7 @@ data Inner [copy] {
 
 data Outer [copy] {
     reach: Inner;
-    ok: bool;
+    ok: bool8;
 }
 
 machine nested_err() -> Outer
@@ -15,7 +15,7 @@ machine nested_err() -> Outer
     }
 }
 
-machine nested_bad(out: @mutable [u64], flag: bool) -> Outer
+machine nested_bad(out: @mutable [u64], flag: bool8) -> Outer
     ensures result.reach.count <= out.length {
     match flag {
         false -> nested_err(),

@@ -29,7 +29,7 @@ public data ArgList {
 }
 
 public data ParsedU64 [copy] {
-    ok: bool; // False on non-digit input, empty string, or u64 overflow.
+    ok: bool8; // False on non-digit input, empty string, or u64 overflow.
     value: u64; // Parsed value (or caller's `default_val` when argument index is absent).
 }
 

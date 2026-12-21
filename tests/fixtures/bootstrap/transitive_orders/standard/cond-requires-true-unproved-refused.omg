@@ -1,4 +1,4 @@
-machine callee(bytes: @[u8], found: bool, pos: u64) -> u8 requires !found || pos < bytes.length {
+machine callee(bytes: @[u8], found: bool8, pos: u64) -> u8 requires !found || pos < bytes.length {
     match found { true -> bytes[pos], false -> 0u8 }
 }
 machine bad(bytes: @[u8], pos: u64) -> u8 {

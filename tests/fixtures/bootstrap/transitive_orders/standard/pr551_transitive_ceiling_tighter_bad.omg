@@ -1,4 +1,4 @@
-machine increment_count_if(base: u64, add: bool) -> u64
+machine increment_count_if(base: u64, add: bool8) -> u64
     requires base < 18446744073709551614u64
     ensures result <= base + 1u64 {
     transition add {

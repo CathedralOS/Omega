@@ -1,5 +1,5 @@
 machine replace(value: @mutable u64) -> i32 {
-    let first: bool = $value != 0u64;
+    let first: bool8 = $value != 0u64;
     $value = 0u64;
     transition first { true -> 1i32, _ -> 7i32 }
 }

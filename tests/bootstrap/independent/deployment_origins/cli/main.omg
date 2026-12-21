@@ -21,10 +21,10 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Native CLI verifier for deployment packet provenance against a repository
 // working tree or committed Git revision (`deployment_origins.py` replacement).
 data OriginOptions [linear] {
-    valid: bool;
-    show_help: bool;
+    valid: bool8;
+    show_help: bool8;
     positional_count: u64;
-    use_omega: bool;
+    use_omega: bool8;
     packet_path: |buffer_lib|::ByteBuffer;
     repo_root: |buffer_lib|::ByteBuffer;
     revision: |buffer_lib|::ByteBuffer;
@@ -214,8 +214,8 @@ machine main()
             },
             true -> {
                 let flag: @[u8] = @flag_storage[0..flag_len];
-                let is_help: bool = |buffer_lib|::bytes_equal(flag, "--help") || |buffer_lib|::bytes_equal(flag, "-h");
-                let is_omega: bool = |buffer_lib|::bytes_equal(flag, "--omega");
+                let is_help: bool8 = |buffer_lib|::bytes_equal(flag, "--help") || |buffer_lib|::bytes_equal(flag, "-h");
+                let is_omega: bool8 = |buffer_lib|::bytes_equal(flag, "--omega");
                 transition is_help {
                     true -> {
                         |buffer_lib|::buffer_close(move flag_buffer);
@@ -228,7 +228,7 @@ machine main()
                                 parse_loop(table, arg_count, index + 1u64, set_omega_flag(move options))
                             },
                             false -> {
-                                let is_flag: bool = flag.length > 0u64 && flag[0] == 45u8;
+                                let is_flag: bool8 = flag.length > 0u64 && flag[0] == 45u8;
                                 transition is_flag {
                                     false -> {
                                         let updated: OriginOptions = apply_positional(move options, flag);
@@ -239,7 +239,7 @@ machine main()
                                         }
                                     },
                                     true -> {
-                                        let has_value: bool = index + 1u64 < arg_count;
+                                        let has_value: bool8 = index + 1u64 < arg_count;
                                         transition has_value {
                                             false -> {
                                                 |buffer_lib|::buffer_close(move flag_buffer);
@@ -777,7 +777,7 @@ machine main()
             },
             |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
                 let imports_override_res: |source_lib|::ReadFileOutcome = blocks? load_optional_imports(@options.imports_path);
-                let has_imports_override: bool = options.imports_path.length > 0u64;
+                let has_imports_override: bool8 = options.imports_path.length > 0u64;
                 let exit_code: i32 = match move imports_override_res {
                     |source_lib|::ReadFileOutcome::Failed { buffer as kept_imp } -> {
                         |buffer_lib|::buffer_close(move kept_imp);
@@ -846,7 +846,7 @@ machine main()
         packet_buffer: @|buffer_lib|::ByteBuffer,
         root_buffer: @|buffer_lib|::ByteBuffer,
         options: @OriginOptions,
-        has_imports_override: bool,
+        has_imports_override: bool8,
         imports_buffer: @|buffer_lib|::ByteBuffer
     ) -> i32
         blocks?
@@ -862,7 +862,7 @@ machine main()
         let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.output_path.run);
         let emb_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.embedding_path.run);
         let reader_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.reader_path.run);
-        let bounds_ok: bool = packet_buffer.length <= pkt_storage.length && root_buffer.length <= root_storage.length && options.revision.length <= rev_storage.length
+        let bounds_ok: bool8 = packet_buffer.length <= pkt_storage.length && root_buffer.length <= root_storage.length && options.revision.length <= rev_storage.length
             && imports_buffer.length <= imp_storage.length && options.roots_nul.length <= roots_storage.length && options.output_path.length <= out_storage.length
             && options.embedding_path.length <= emb_storage.length && options.reader_path.length <= reader_storage.length;
         transition bounds_ok {
@@ -876,7 +876,7 @@ machine main()
                 let out_slice: @[u8] = @out_storage[0..options.output_path.length];
                 let emb_slice: @[u8] = @emb_storage[0..options.embedding_path.length];
                 let reader_slice: @[u8] = @reader_storage[0..options.reader_path.length];
-                let reader_ok: bool = match reader_slice.length > 0u64 {
+                let reader_ok: bool8 = match reader_slice.length > 0u64 {
                     true -> blocks? check_reader_drw2(reader_slice, pkt_slice),
                     false ->
                         match options.use_omega {
@@ -912,7 +912,7 @@ machine main()
     machine build_and_check_omega_reader(
         root_slice: @[u8],
         pkt_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -952,11 +952,11 @@ machine main()
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as build_dir_buffer } -> {
                                 let build_dir_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_dir_buffer.run);
-                                let ok: bool = match build_dir_buffer.length <= build_dir_backing.length && |byte_obs|::no_nul(@build_dir_backing[0..build_dir_buffer.length]) {
+                                let ok: bool8 = match build_dir_buffer.length <= build_dir_backing.length && |byte_obs|::no_nul(@build_dir_backing[0..build_dir_buffer.length]) {
                                     false -> false,
                                     true -> {
                                         let build_dir_slice: @[u8] = @build_dir_backing[0..build_dir_buffer.length];
-                                        let did_ok: bool = blocks? run_omega_build_and_reader(root_slice, build_dir_slice, pkt_slice);
+                                        let did_ok: bool8 = blocks? run_omega_build_and_reader(root_slice, build_dir_slice, pkt_slice);
                                         _ = blocks? |process_lib|::remove_directory_tree_if_exists(build_dir_slice);
                                         did_ok
                                     }
@@ -1027,7 +1027,7 @@ machine main()
         root_slice: @[u8],
         build_dir_slice: @[u8],
         pkt_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1051,7 +1051,7 @@ machine main()
                 let omega_tool_buffer: |buffer_lib|::ByteBuffer = blocks? select_omega_tool_buffer(move omega_exe_res, move omega_posix_res);
                 let project_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@project_path_buffer.run);
                 let omega_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omega_tool_buffer.run);
-                let built_ok: bool = match project_path_buffer.length <= project_backing.length && omega_tool_buffer.length <= omega_backing.length {
+                let built_ok: bool8 = match project_path_buffer.length <= project_backing.length && omega_tool_buffer.length <= omega_backing.length {
                     false -> false,
                     true ->
                         blocks? invoke_omega_build(
@@ -1143,7 +1143,7 @@ machine main()
             omega_exe: @[u8],
             build_dir_slice: @[u8],
             project_path: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1165,7 +1165,7 @@ machine main()
                 project_path
             ];
             let build_res: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_process(omega_exe, @args[..], ".", @empty_list[0..0], "", 120u64);
-            let ok: bool = build_res.ok && build_res.exited && build_res.exit_code == 0u32;
+            let ok: bool8 = build_res.ok && build_res.exited && build_res.exit_code == 0u32;
             |process_lib|::process_run_result_close(move build_res);
             ok
         }
@@ -1173,7 +1173,7 @@ machine main()
         machine run_built_reader_program(
             build_dir_slice: @[u8],
             pkt_slice: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1219,7 +1219,7 @@ machine main()
         machine run_posix_reader_program(
             build_dir_slice: @[u8],
             pkt_slice: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1232,7 +1232,7 @@ machine main()
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as reader_posix_path_buffer } -> {
                     let posix_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reader_posix_path_buffer.run);
-                    let ok: bool = match reader_posix_path_buffer.length <= posix_backing.length {
+                    let ok: bool8 = match reader_posix_path_buffer.length <= posix_backing.length {
                         true -> blocks? check_reader_drw2(@posix_backing[0..reader_posix_path_buffer.length], pkt_slice),
                         false -> false
                     };
@@ -1246,7 +1246,7 @@ machine main()
     machine check_reader_drw2(
         reader_path: @[u8],
         pkt_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1265,7 +1265,7 @@ machine main()
         let out_len: u64 = run_res.stdout_buffer.length;
         let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(pkt_slice);
         let expected_rows: u64 = view.unit_count +| view.build_source_count;
-        let ok: bool = view.valid && run_res.ok && run_res.exited && run_res.exit_code == 0u32 && out_len >= 12u64 && out_len <= output_backing.length
+        let ok: bool8 = view.valid && run_res.ok && run_res.exited && run_res.exit_code == 0u32 && out_len >= 12u64 && out_len <= output_backing.length
             && verify_drw2_stdout(@output_backing[0..out_len], pkt_slice, @view, expected_rows);
         |process_lib|::process_run_result_close(move run_res);
         ok
@@ -1275,10 +1275,10 @@ machine main()
             pkt_slice: @[u8],
             view: @|verify_lib|::PacketView,
             expected_rows: u64
-        ) -> bool
+        ) -> bool8
             requires drw2.length >= 12u64
             reaches none {
-            let magic_ok: bool = |buffer_lib|::bytes_equal(@drw2[0..4], "DRW2");
+            let magic_ok: bool8 = |buffer_lib|::bytes_equal(@drw2[0..4], "DRW2");
             let pkg_count: u64 = |buffer_lib|::read_u32_le(drw2, 4u64) as u64;
             let arena_size: u64 = |buffer_lib|::read_u32_le(drw2, 8u64) as u64;
             let expected_len: u64 = 12u64 +| (expected_rows *| 20u64);
@@ -1303,7 +1303,7 @@ machine main()
             row_index: u64,
             row_count: u64,
             drw2_base: u64
-        ) -> bool
+        ) -> bool8
             requires row_index <= row_count
             reaches none
             terminates by row_count - row_index {
@@ -1333,7 +1333,7 @@ machine main()
         roots_nul: @[u8],
         out_path: @[u8],
         emb_path: @[u8],
-        has_imports_override: bool,
+        has_imports_override: bool8,
         imp_slice: @[u8]
     ) -> i32
         blocks?
@@ -1341,7 +1341,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let rev_ok: bool = blocks? |git_ops|::check_revision(root_slice, rev_slice);
+        let rev_ok: bool8 = blocks? |git_ops|::check_revision(root_slice, rev_slice);
         transition rev_ok {
             false -> {
                 |stderr_console|::ErrorConsole::write_line("deployment revision must be a resolved commit OID");
@@ -1365,11 +1365,11 @@ machine main()
                     },
                     true -> {
                         |buffer_lib|::buffer_close(move detail);
-                        let wrote_out: bool = match out_path.length > 0u64 {
+                        let wrote_out: bool8 = match out_path.length > 0u64 {
                             true -> blocks? |git_ops|::write_host_file_exact(out_path, roots_nul),
                             false -> true
                         };
-                        let wrote_emb: bool = match wrote_out && emb_path.length > 0u64 {
+                        let wrote_emb: bool8 = match wrote_out && emb_path.length > 0u64 {
                             false -> wrote_out,
                             true -> blocks? emit_embedded_constructor(root_slice, pkt_slice, roots_nul, emb_path)
                         };
@@ -1394,7 +1394,7 @@ machine main()
         pkt_slice: @[u8],
         roots_nul: @[u8],
         emb_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1430,13 +1430,13 @@ machine main()
                                     move ent_init
                                 );
                                 |buffer_lib|::buffer_close(move entry_path_buffer);
-                                let ok: bool = match move ent_res {
+                                let ok: bool8 = match move ent_res {
                                     |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                                         |buffer_lib|::buffer_close(move kept);
                                         false
                                     },
                                     |source_lib|::ReadFileOutcome::Ok { buffer as entry_source_buffer } -> {
-                                        let emb_res_ok: bool = blocks? embed_and_write(@library_buffer, @entry_source_buffer, pkt_slice, roots_nul, emb_path);
+                                        let emb_res_ok: bool8 = blocks? embed_and_write(@library_buffer, @entry_source_buffer, pkt_slice, roots_nul, emb_path);
                                         |buffer_lib|::buffer_close(move entry_source_buffer);
                                         emb_res_ok
                                     }
@@ -1457,7 +1457,7 @@ machine main()
         pkt_slice: @[u8],
         roots_nul: @[u8],
         emb_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1482,7 +1482,7 @@ machine main()
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as embedding_buffer } -> {
                         let embr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@embedding_buffer.run);
-                        let w_ok: bool = match embedding_buffer.length <= embr.length {
+                        let w_ok: bool8 = match embedding_buffer.length <= embr.length {
                             true -> blocks? |git_ops|::write_host_file_exact(emb_path, @embr[0..embedding_buffer.length]),
                             false -> false
                         };
@@ -1498,7 +1498,7 @@ machine main()
         pkt_slice: @[u8],
         root_slice: @[u8],
         rev_slice: @[u8],
-        has_imports_override: bool,
+        has_imports_override: bool8,
         imp_slice: @[u8]
     ) -> i32
         blocks?

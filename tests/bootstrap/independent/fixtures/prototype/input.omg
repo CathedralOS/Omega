@@ -6,7 +6,7 @@ data ConstructionInput {
     entry_name_start: u32;
     entry_name_end: u32;
     buffer_length: u32;
-    has_build_sources: bool;
+    has_build_sources: bool8;
     build_unit_count: u32;
     // Three Product tables (3776), up to 64 two-word Build entry selections,
     // and up to 512 five-word Build source rows.

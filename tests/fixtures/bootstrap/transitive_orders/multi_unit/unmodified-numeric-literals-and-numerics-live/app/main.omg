@@ -14,7 +14,7 @@ public machine main() -> u8 terminates? {
     let b_neg: |nl|::OptU64 = |nl|::int_lit_bits_u64(v_neg);
     mutable out: [u8; 64];
     let sp: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(p_hex.literal, @mutable out[0..64]);
-    let sp_ok: bool = sp.ok && sp.next_pos == 4u64 && out[0] == 48u8 && out[1] == 120u8 && out[2] == 50u8 && out[3] == 97u8;
+    let sp_ok: bool8 = sp.ok && sp.next_pos == 4u64 && out[0] == 48u8 && out[1] == 120u8 && out[2] == 50u8 && out[3] == 97u8;
     mutable fout: [u8; 64];
     let fl: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize("3_1.4f64", @mutable fout[0..64]);
     mutable nout: [u8; 64];

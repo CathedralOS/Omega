@@ -1,6 +1,6 @@
 
 data Box { count: u64; }
-machine clear_box(b: @mutable Box) -> bool terminates? { b.count = 0; true }
+machine clear_box(b: @mutable Box) -> bool8 terminates? { b.count = 0; true }
 machine need_pos(n: u64) -> u8 requires n >= 1 terminates? { 42 }
 
 machine bad(b: @mutable Box) -> u8 terminates? {

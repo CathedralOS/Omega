@@ -1,9 +1,9 @@
-machine read(bytes: @[u8], found: bool, index: u64) -> u8
+machine read(bytes: @[u8], found: bool8, index: u64) -> u8
     requires !found || index < bytes.length {
     match found { true -> bytes[index], false -> 0 }
 }
 
-machine forward(bytes: @[u8], found: bool, index: u64, middle: u64) -> u8
+machine forward(bytes: @[u8], found: bool8, index: u64, middle: u64) -> u8
     requires !found || index <= middle, middle <= bytes.length {
     read(bytes, found, index)
 }

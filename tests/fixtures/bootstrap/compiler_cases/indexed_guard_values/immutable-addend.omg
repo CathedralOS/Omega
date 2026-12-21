@@ -1,5 +1,5 @@
 data Table {items:[u8;3];}
-        machine f(table:@Table,i:u32)->bool {
+        machine f(table:@Table,i:u32)->bool8 {
             let first:u32=1;let one:u32=first;
             i<2 && table.items[i+one]==42
         }

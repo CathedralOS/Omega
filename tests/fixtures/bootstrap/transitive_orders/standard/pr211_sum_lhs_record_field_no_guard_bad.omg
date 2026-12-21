@@ -2,7 +2,7 @@ data Decl {
     alternative_count: u64;
     alternatives: [u8; 8];
 }
-machine bad_unguarded(declaration: @Decl, idx: u64) -> bool
+machine bad_unguarded(declaration: @Decl, idx: u64) -> bool8
     requires declaration.alternative_count <= 8u64
     requires idx <= declaration.alternative_count
     terminates by declaration.alternative_count - idx {

@@ -1,29 +1,29 @@
 
 public data ExactInteger [copy] {
-    negative: bool;
+    negative: bool8;
     magnitude: u64 in Wrapping;
 }
 public machine exact_integer_negate(value: ExactInteger) -> ExactInteger {
     ExactInteger { negative: !value.negative && value.magnitude > 0, magnitude: value.magnitude }
 }
-public machine exact_integer_at_most(left: ExactInteger, right: ExactInteger) -> bool {
+public machine exact_integer_at_most(left: ExactInteger, right: ExactInteger) -> bool8 {
     transition left.negative == right.negative {
         true -> same_sign(left, right),
         _ -> opposite(left.negative)
     }
 
-    machine same_sign(left: ExactInteger, right: ExactInteger) -> bool {
+    machine same_sign(left: ExactInteger, right: ExactInteger) -> bool8 {
         transition left.negative {
             true -> ordered(right.magnitude, left.magnitude),
             _ -> ordered(left.magnitude, right.magnitude)
         }
     }
 
-    machine ordered(lower: u64 in Wrapping, upper: u64 in Wrapping) -> bool {
+    machine ordered(lower: u64 in Wrapping, upper: u64 in Wrapping) -> bool8 {
         lower <= upper
     }
 
-    machine opposite(left_negative: bool) -> bool {
+    machine opposite(left_negative: bool8) -> bool8 {
         left_negative
     }
 }

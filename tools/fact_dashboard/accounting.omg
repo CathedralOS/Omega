@@ -86,8 +86,8 @@ public data AccountingTable {
 
 public data BoundaryRollup {
     compiler_impl: u8; // `COMPILER_RUST` or `COMPILER_OMEGA`; part of rollup key with `stage_boundary`.
-    has_corpus_rows: bool;
-    has_architectural_rows: bool;
+    has_corpus_rows: bool8;
+    has_architectural_rows: bool8;
     stage_boundary: [u8; 48];
     stage_boundary_length: u64;
     row_count: u64;
@@ -143,7 +143,7 @@ public data ScopeTotals {
 public data EvaluationOutcome [copy] {
     error_code: u32; // `ERROR_NONE` on success; first fatal parse/rollup/render error otherwise.
     error_line: u64; // 1-based TSV line number for parse errors; 0 for post-parse errors.
-    strict_passed: bool;
+    strict_passed: bool8;
     strict_failed_boundaries: u64;
     total_unexplained_loss: u64;
     total_invalidated_reused: u64;
@@ -159,7 +159,7 @@ public data ColumnSpan [copy] {
 public data SplitLine {
     spans: [ColumnSpan; 28];
     column_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data DashboardState {
@@ -223,7 +223,7 @@ public machine dispositions_balance(
     discharged: u64,
     retained_as_provenance: u64,
     unexplained_loss: u64
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     transition preserved <= facts_in {
@@ -238,7 +238,7 @@ public machine dispositions_balance(
         discharged: u64,
         retained_as_provenance: u64,
         unexplained_loss: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         transition translated <= remaining {
@@ -253,7 +253,7 @@ public machine dispositions_balance(
         discharged: u64,
         retained_as_provenance: u64,
         unexplained_loss: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         transition legitimately_invalidated <= remaining {
@@ -267,7 +267,7 @@ public machine dispositions_balance(
         discharged: u64,
         retained_as_provenance: u64,
         unexplained_loss: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         transition discharged <= remaining {
@@ -280,7 +280,7 @@ public machine dispositions_balance(
         remaining: u64,
         retained_as_provenance: u64,
         unexplained_loss: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         transition retained_as_provenance <= remaining {
@@ -310,7 +310,7 @@ public machine evaluate_gate_status(
 ) -> u8
     reaches none
     terminates? {
-    let has_strict_failure: bool = unexplained_loss > 0 || invalidated_reused_count > 0 || silent_substitution_count > 0 || undetected_mutations_count > 0;
+    let has_strict_failure: bool8 = unexplained_loss > 0 || invalidated_reused_count > 0 || silent_substitution_count > 0 || undetected_mutations_count > 0;
     transition has_strict_failure {
         true -> GATE_FAIL,
         false ->
@@ -340,7 +340,7 @@ public machine evaluate_gate_status(
     ) -> u8
         reaches none
         terminates? {
-        let has_open_gap: bool = unresolved_cases > 0 || unsupported_cases > 0 || avoidable_rediscovery_count > 0 || inventoried_families_accounted < inventoried_families_total
+        let has_open_gap: bool8 = unresolved_cases > 0 || unsupported_cases > 0 || avoidable_rediscovery_count > 0 || inventoried_families_accounted < inventoried_families_total
             || rust_omega_qualified_agreed < rust_omega_qualified_total || (facts_in == 0 && inapplicable_cases == 0);
         match has_open_gap {
             true -> GATE_OPEN,
@@ -390,7 +390,7 @@ public machine error_description(
 
 machine is_valid_identifier(
     identifier: @[u8]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     transition identifier.length > 0 && identifier.length <= MAX_IDENTIFIER_LENGTH {
@@ -401,7 +401,7 @@ machine is_valid_identifier(
     machine check_bytes(
         identifier: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= identifier.length
         reaches none
         terminates? {
@@ -414,14 +414,14 @@ machine is_valid_identifier(
     machine check_step(
         identifier: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index < identifier.length
         reaches none
         terminates? {
         let character: u8 = identifier[byte_index];
         // Printable ASCII `33..=126` excluding `|` (`124`) and `` ` `` (`96`) so
         // identifiers cannot break Markdown table cells or inline code spans.
-        let allowed_character: bool = character >= 33 && character <= 126 && character != 124 && character != 96;
+        let allowed_character: bool8 = character >= 33 && character <= 126 && character != 124 && character != 96;
         transition allowed_character {
             true -> check_bytes(identifier, byte_index + 1),
             false -> false
@@ -517,7 +517,7 @@ machine expected_header_name(
 
 machine validate_column_header(
     line_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     mutable split_line: SplitLine;
@@ -531,7 +531,7 @@ machine validate_column_header(
         line_bytes: @[u8],
         split_line: @SplitLine,
         column_index: u64
-    ) -> bool
+    ) -> bool8
         requires column_index <= EXPECTED_COLUMN_COUNT
         reaches none
         terminates? {
@@ -545,7 +545,7 @@ machine validate_column_header(
         line_bytes: @[u8],
         split_line: @SplitLine,
         column_index: u64
-    ) -> bool
+    ) -> bool8
         requires column_index < EXPECTED_COLUMN_COUNT
         reaches none
         terminates? {
@@ -562,7 +562,7 @@ machine validate_column_header(
         column_index: u64,
         start_offset: u64,
         end_offset: u64
-    ) -> bool
+    ) -> bool8
         requires column_index < EXPECTED_COLUMN_COUNT && start_offset <= end_offset && end_offset <= line_bytes.length
         reaches none
         terminates? {
@@ -814,10 +814,10 @@ machine parse_data_row(
         let proof_searches: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 26);
         let proof_verifications: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 27);
 
-        let first_half_valid: bool = families_total.valid && families_accounted.valid && facts_in.valid && preserved.valid && translated.valid
+        let first_half_valid: bool8 = families_total.valid && families_accounted.valid && facts_in.valid && preserved.valid && translated.valid
             && legitimately_invalidated.valid && discharged.valid && retained_as_provenance.valid && unexplained_loss.valid && avoidable_rediscovery.valid
             && invalidated_reused.valid && silent_substitution.valid;
-        let second_half_valid: bool = undetected_mutations.valid && qualified_total.valid && qualified_agreed.valid && supported_cases.valid && unsupported_cases.valid
+        let second_half_valid: bool8 = undetected_mutations.valid && qualified_total.valid && qualified_agreed.valid && supported_cases.valid && unsupported_cases.valid
             && unresolved_cases.valid && inapplicable_cases.valid && wall_ms.valid && peak_rss_kib.valid && artifact_bytes.valid && proof_searches.valid
             && proof_verifications.valid;
 
@@ -880,7 +880,7 @@ machine parse_data_row(
     ) -> u32
         reaches none
         terminates? {
-        let balanced: bool = dispositions_balance(
+        let balanced: bool8 = dispositions_balance(
             row.facts_in,
             row.preserved,
             row.translated,
@@ -1037,8 +1037,8 @@ public machine parse_accounting_tsv(
         input_bytes: @[u8],
         offset: u64,
         line_number: u64,
-        seen_magic: bool,
-        seen_header: bool,
+        seen_magic: bool8,
+        seen_header: bool8,
         table: @mutable AccountingTable,
         error_line_out: @mutable u64
     ) -> u32
@@ -1052,8 +1052,8 @@ public machine parse_accounting_tsv(
     }
 
     machine finalize_parse(
-        seen_magic: bool,
-        seen_header: bool,
+        seen_magic: bool8,
+        seen_header: bool8,
         table: @AccountingTable,
         line_number: u64,
         error_line_out: @mutable u64
@@ -1070,7 +1070,7 @@ public machine parse_accounting_tsv(
     }
 
     machine check_seen_header(
-        seen_header: bool,
+        seen_header: bool8,
         table: @AccountingTable,
         line_number: u64,
         error_line_out: @mutable u64
@@ -1106,8 +1106,8 @@ public machine parse_accounting_tsv(
         input_bytes: @[u8],
         offset: u64,
         line_number: u64,
-        seen_magic: bool,
-        seen_header: bool,
+        seen_magic: bool8,
+        seen_header: bool8,
         table: @mutable AccountingTable,
         error_line_out: @mutable u64
     ) -> u32
@@ -1151,7 +1151,7 @@ public machine parse_accounting_tsv(
         input_bytes: @[u8],
         next_offset: u64,
         line_number: u64,
-        seen_header: bool,
+        seen_header: bool8,
         line_slice: @[u8],
         table: @mutable AccountingTable,
         error_line_out: @mutable u64
@@ -1169,7 +1169,7 @@ public machine parse_accounting_tsv(
         input_bytes: @[u8],
         next_offset: u64,
         line_number: u64,
-        seen_header: bool,
+        seen_header: bool8,
         line_slice: @[u8],
         table: @mutable AccountingTable,
         error_line_out: @mutable u64
@@ -1190,7 +1190,7 @@ public machine parse_accounting_tsv(
         input_bytes: @[u8],
         next_offset: u64,
         line_number: u64,
-        seen_header: bool,
+        seen_header: bool8,
         line_slice: @[u8],
         table: @mutable AccountingTable,
         error_line_out: @mutable u64
@@ -1283,7 +1283,7 @@ public machine parse_accounting_tsv(
 machine checked_accumulate(
     target: @mutable u64,
     delta: u64
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     let sum: |text_buffer|::CheckedUnsigned = |text_buffer|::checked_add_u64($target, delta);
@@ -1299,7 +1299,7 @@ machine checked_accumulate(
 machine rollup_matches_row(
     rollup: @BoundaryRollup,
     row: @AccountingRow
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     transition rollup.compiler_impl == row.compiler_impl && rollup.stage_boundary_length == row.stage_boundary_length {
@@ -1311,7 +1311,7 @@ machine rollup_matches_row(
         rollup: @BoundaryRollup,
         row: @AccountingRow,
         boundary_length: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         transition boundary_length <= MAX_IDENTIFIER_LENGTH {
@@ -1378,7 +1378,7 @@ machine initialize_rollup_from_row(
 machine merge_row_into_rollup(
     rollup: @mutable BoundaryRollup,
     row: @AccountingRow
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     match row.coverage_scope == SCOPE_CORPUS {
@@ -1389,7 +1389,7 @@ machine merge_row_into_rollup(
             rollup.has_architectural_rows = true;
         }
     };
-    let first_ok: bool = checked_accumulate(@mutable rollup.row_count, 1) && checked_accumulate(
+    let first_ok: bool8 = checked_accumulate(@mutable rollup.row_count, 1) && checked_accumulate(
         @mutable rollup.inventoried_families_total,
         row.inventoried_families_total
     ) && checked_accumulate(@mutable rollup.inventoried_families_accounted, row.inventoried_families_accounted) && checked_accumulate(
@@ -1405,7 +1405,7 @@ machine merge_row_into_rollup(
         @mutable rollup.avoidable_rediscovery_count,
         row.avoidable_rediscovery_count
     ) && checked_accumulate(@mutable rollup.invalidated_reused_count, row.invalidated_reused_count);
-    let second_ok: bool = checked_accumulate(@mutable rollup.silent_substitution_count, row.silent_substitution_count) && checked_accumulate(
+    let second_ok: bool8 = checked_accumulate(@mutable rollup.silent_substitution_count, row.silent_substitution_count) && checked_accumulate(
         @mutable rollup.undetected_mutations_count,
         row.undetected_mutations_count
     ) && checked_accumulate(@mutable rollup.rust_omega_qualified_total, row.rust_omega_qualified_total) && checked_accumulate(
@@ -1549,7 +1549,7 @@ public machine compute_strict_outcome(
     let total_rollups: u64 = rollups.rollup_count;
     transition total_rollups <= MAX_BOUNDARY_ROLLUPS {
         true -> {
-            let overflow_free: bool = sum_rollups(
+            let overflow_free: bool8 = sum_rollups(
                 rollups,
                 0,
                 total_rollups,
@@ -1606,7 +1606,7 @@ public machine compute_strict_outcome(
         total_invalidated_reused: @mutable u64,
         total_silent_substitution: @mutable u64,
         total_undetected_mutations: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index <= total_rollups
         reaches none
         terminates? {
@@ -1635,7 +1635,7 @@ public machine compute_strict_outcome(
         total_invalidated_reused: @mutable u64,
         total_silent_substitution: @mutable u64,
         total_undetected_mutations: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index < total_rollups
         reaches none
         terminates? {
@@ -1643,14 +1643,14 @@ public machine compute_strict_outcome(
         let invalidated_reused: u64 = rollups.rollups[rollup_index].invalidated_reused_count;
         let silent_substitution: u64 = rollups.rollups[rollup_index].silent_substitution_count;
         let undetected_mutations: u64 = rollups.rollups[rollup_index].undetected_mutations_count;
-        let strict_failed: bool = unexplained > 0 || invalidated_reused > 0 || silent_substitution > 0 || undetected_mutations > 0;
+        let strict_failed: bool8 = unexplained > 0 || invalidated_reused > 0 || silent_substitution > 0 || undetected_mutations > 0;
         match strict_failed {
             true -> {
                 $failed_boundaries = |text_buffer|::saturating_inc_u64($failed_boundaries);
             },
             false -> {}
         };
-        let added_ok: bool = checked_accumulate(total_unexplained, unexplained) && checked_accumulate(total_invalidated_reused, invalidated_reused)
+        let added_ok: bool8 = checked_accumulate(total_unexplained, unexplained) && checked_accumulate(total_invalidated_reused, invalidated_reused)
             && checked_accumulate(total_silent_substitution, silent_substitution) && checked_accumulate(total_undetected_mutations, undetected_mutations);
         transition added_ok {
             true ->
@@ -1676,7 +1676,7 @@ machine accumulate_scope_totals(
     filter_compiler: u8,
     filter_scope: u8,
     totals: @mutable ScopeTotals
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     reset_scope_totals(totals);
@@ -1693,7 +1693,7 @@ machine accumulate_scope_totals(
         filter_compiler: u8,
         filter_scope: u8,
         totals: @mutable ScopeTotals
-    ) -> bool
+    ) -> bool8
         requires total_rows <= MAX_ACCOUNTING_ROWS && row_index <= total_rows
         reaches none
         terminates? {
@@ -1710,12 +1710,12 @@ machine accumulate_scope_totals(
         filter_compiler: u8,
         filter_scope: u8,
         totals: @mutable ScopeTotals
-    ) -> bool
+    ) -> bool8
         requires total_rows <= MAX_ACCOUNTING_ROWS && row_index < total_rows
         reaches none
         terminates? {
-        let compiler_matches: bool = filter_compiler == 0 || table.rows[row_index].compiler_impl == filter_compiler;
-        let scope_matches: bool = filter_scope == 0 || table.rows[row_index].coverage_scope == filter_scope;
+        let compiler_matches: bool8 = filter_compiler == 0 || table.rows[row_index].compiler_impl == filter_compiler;
+        let scope_matches: bool8 = filter_scope == 0 || table.rows[row_index].coverage_scope == filter_scope;
         transition compiler_matches && scope_matches {
             true -> add_row(@table.rows[row_index], table, row_index, total_rows, filter_compiler, filter_scope, totals),
             false -> walk_rows(table, row_index + 1, total_rows, filter_compiler, filter_scope, totals)
@@ -1730,11 +1730,11 @@ machine accumulate_scope_totals(
         filter_compiler: u8,
         filter_scope: u8,
         totals: @mutable ScopeTotals
-    ) -> bool
+    ) -> bool8
         requires total_rows <= MAX_ACCOUNTING_ROWS && row_index < total_rows
         reaches none
         terminates? {
-        let ok_first: bool = checked_accumulate(@mutable totals.row_count, 1) && checked_accumulate(
+        let ok_first: bool8 = checked_accumulate(@mutable totals.row_count, 1) && checked_accumulate(
             @mutable totals.inventoried_families_total,
             row.inventoried_families_total
         ) && checked_accumulate(@mutable totals.inventoried_families_accounted, row.inventoried_families_accounted) && checked_accumulate(
@@ -1747,7 +1747,7 @@ machine accumulate_scope_totals(
             @mutable totals.silent_substitution_count,
             row.silent_substitution_count
         );
-        let ok_second: bool = checked_accumulate(@mutable totals.undetected_mutations_count, row.undetected_mutations_count) && checked_accumulate(
+        let ok_second: bool8 = checked_accumulate(@mutable totals.undetected_mutations_count, row.undetected_mutations_count) && checked_accumulate(
             @mutable totals.rust_omega_qualified_total,
             row.rust_omega_qualified_total
         ) && checked_accumulate(@mutable totals.rust_omega_qualified_agreed, row.rust_omega_qualified_agreed) && checked_accumulate(
@@ -1789,7 +1789,7 @@ machine push_rollup_scope(
 
     machine emit_single_scope(
         report_buffer: @mutable |text_buffer|::ReportBuffer,
-        is_architectural: bool
+        is_architectural: bool8
     )
         reaches none
         terminates? {
@@ -2158,7 +2158,7 @@ public machine render_markdown_dashboard(
         mutable omega_architectural: ScopeTotals;
         mutable all_totals: ScopeTotals;
 
-        let sums_valid: bool = accumulate_scope_totals(table, COMPILER_RUST, SCOPE_CORPUS, @mutable rust_corpus) && accumulate_scope_totals(
+        let sums_valid: bool8 = accumulate_scope_totals(table, COMPILER_RUST, SCOPE_CORPUS, @mutable rust_corpus) && accumulate_scope_totals(
             table,
             COMPILER_RUST,
             SCOPE_ARCHITECTURAL,
@@ -2219,7 +2219,7 @@ public machine render_markdown_dashboard(
 
 public machine process_accounting_input(
     input_bytes: @[u8],
-    render_report: bool,
+    render_report: bool8,
     state: @mutable DashboardState
 )
     reaches none
@@ -2243,7 +2243,7 @@ public machine process_accounting_input(
     }
 
     machine run_rollup_and_render(
-        render_report: bool,
+        render_report: bool8,
         state: @mutable DashboardState
     )
         reaches none
@@ -2267,7 +2267,7 @@ public machine process_accounting_input(
     }
 
     machine evaluate_and_maybe_render(
-        render_report: bool,
+        render_report: bool8,
         state: @mutable DashboardState
     )
         reaches none
@@ -2283,7 +2283,7 @@ public machine process_accounting_input(
     // Validate all five cohort rollups even when `render_report` is false
     // (`--check-only`) so aggregation overflows fail identically in both modes.
     machine validate_global_totals_and_render(
-        render_report: bool,
+        render_report: bool8,
         state: @mutable DashboardState
     )
         reaches none
@@ -2300,7 +2300,7 @@ public machine process_accounting_input(
 
     machine validate_scope_totals(
         table: @AccountingTable
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         mutable rust_corpus: ScopeTotals;
@@ -2323,7 +2323,7 @@ public machine process_accounting_input(
     }
 
     machine maybe_render_dashboard(
-        render_report: bool,
+        render_report: bool8,
         state: @mutable DashboardState
     )
         reaches none

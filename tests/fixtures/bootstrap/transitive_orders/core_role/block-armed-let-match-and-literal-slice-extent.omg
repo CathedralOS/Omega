@@ -4,8 +4,8 @@ requires p <= buf.length, p <= 2560, 64 <= buf.length - p terminates? {
     let off: u64 = p + 63;
     buf[off]
 }
-machine run(flag: bool, s: @mutable State, buf: @[u8], p: u64) -> u8 terminates? {
-    let ok: bool = match flag {
+machine run(flag: bool8, s: @mutable State, buf: @[u8], p: u64) -> u8 terminates? {
+    let ok: bool8 = match flag {
         true -> { s.a = 1; true },
         _ -> {
             s.a = 2;

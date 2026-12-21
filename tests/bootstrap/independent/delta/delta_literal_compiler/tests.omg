@@ -10,7 +10,7 @@ public trait DeltaLiteralCompilerUnitTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

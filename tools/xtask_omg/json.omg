@@ -5,7 +5,7 @@ use bytes.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public data JsonSpan [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     end: u64;
 }
@@ -192,7 +192,7 @@ machine encode_codepoint_utf8(
     codepoint: u64,
     output: @mutable [u8],
     out_len: @mutable u64
-) -> bool
+) -> bool8
     requires output.length >= 4u64
     ensures $out_len <= 4u64
     reaches none {
@@ -244,7 +244,7 @@ machine decode_unicode_escape_utf8(
     output: @mutable [u8],
     out_len: @mutable u64,
     out_next_pos: @mutable u64
-) -> bool
+) -> bool8
     requires after_u <= end_pos && end_pos <= raw_quoted.length && output.length >= 4u64
     ensures $out_len <= 4u64 && $out_next_pos >= after_u && $out_next_pos <= end_pos
     reaches none {
@@ -285,7 +285,7 @@ public machine decode_json_string_to_slice(
     raw_quoted: @[u8],
     dest: @mutable [u8],
     out_length: @mutable u64
-) -> bool
+) -> bool8
     reaches none {
     $out_length = 0u64;
     transition raw_quoted.length >= 2u64 && raw_quoted[0] == 34u8 && raw_quoted[raw_quoted.length - 1u64] == 34u8 {
@@ -299,7 +299,7 @@ public machine decode_json_string_to_slice(
         end_pos: u64,
         dest: @mutable [u8],
         written: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires position <= end_pos && end_pos <= raw_quoted.length
         reaches none
         terminates by end_pos - position {
@@ -380,7 +380,7 @@ public machine decode_json_string_to_slice(
 public machine is_json_string_equal(
     raw_quoted: @[u8],
     expected: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition raw_quoted.length >= 2u64 && raw_quoted[0] == 34u8 && raw_quoted[raw_quoted.length - 1u64] == 34u8 {
         false -> false,
@@ -393,7 +393,7 @@ public machine is_json_string_equal(
         end_pos: u64,
         expected: @[u8],
         exp_index: u64
-    ) -> bool
+    ) -> bool8
         requires position <= end_pos && end_pos <= raw_quoted.length && exp_index <= expected.length
         reaches none
         terminates by end_pos - position {
@@ -523,7 +523,7 @@ public machine find_object_field_raw(
 machine json_string_ends_with(
     raw_quoted: @[u8],
     suffix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition raw_quoted.length >= 2u64 && raw_quoted[0] == 34u8 && raw_quoted[raw_quoted.length - 1u64] == 34u8 {
         false -> false,
@@ -546,7 +546,7 @@ machine json_string_ends_with(
         position: u64,
         end_pos: u64,
         total_length: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires position <= end_pos && end_pos <= raw_quoted.length
         reaches none
         terminates by end_pos - position {
@@ -611,7 +611,7 @@ machine json_string_ends_with(
         decoded_offset: u64,
         target_start: u64,
         suffix: @[u8]
-    ) -> bool
+    ) -> bool8
         requires chunk_length <= chunk.length && chunk_index <= chunk_length
         reaches none
         terminates by chunk_length - chunk_index {
@@ -640,7 +640,7 @@ machine json_string_ends_with(
         decoded_offset: u64,
         target_start: u64,
         suffix: @[u8]
-    ) -> bool
+    ) -> bool8
         requires position <= end_pos && end_pos <= raw_quoted.length
         reaches none
         terminates by end_pos - position {
@@ -736,7 +736,7 @@ public machine find_array_string_by_suffix_span(
                     true -> JsonSpan { found: false, start: 0u64, end: 0u64 },
                     false -> {
                         let item_end: u64 = scan_json_value_end(text, item_start);
-                        let matched: bool = match item_end > item_start && text[item_start] == 34u8 {
+                        let matched: bool8 = match item_end > item_start && text[item_start] == 34u8 {
                             false -> false,
                             true -> json_string_ends_with(@text[item_start..item_end], suffix)
                         };
@@ -880,7 +880,7 @@ public machine append_json_string_field(
     depth: u64,
     key: @[u8],
     value: @[u8],
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort
@@ -900,7 +900,7 @@ public machine append_json_u64_field(
     depth: u64,
     key: @[u8],
     value: u64,
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort
@@ -920,7 +920,7 @@ public machine append_json_i64_field(
     depth: u64,
     key: @[u8],
     value: i64,
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort
@@ -939,8 +939,8 @@ public machine append_json_bool_field(
     buffer: |bytes|::DynamicBytes,
     depth: u64,
     key: @[u8],
-    value: bool,
-    trailing_comma: bool
+    value: bool8,
+    trailing_comma: bool8
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort
@@ -963,7 +963,7 @@ public machine append_json_null_field(
     buffer: |bytes|::DynamicBytes,
     depth: u64,
     key: @[u8],
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort
@@ -983,7 +983,7 @@ public machine append_json_string_array_field(
     depth: u64,
     key: @[u8],
     items: @[@[u8]],
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort
@@ -1058,7 +1058,7 @@ public machine append_json_string_array_field(
 
 public machine append_field_end(
     buffer: |bytes|::DynamicBytes,
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort
@@ -1071,14 +1071,14 @@ public machine append_field_end(
 }
 
 public data JsonArrayStep [copy] {
-    found: bool;
+    found: bool8;
     item_start: u64;
     item_end: u64;
     next_position: u64;
 }
 
 public data JsonObjectEntryStep [copy] {
-    found: bool;
+    found: bool8;
     key_start: u64;
     key_end: u64;
     value_start: u64;
@@ -1087,18 +1087,18 @@ public data JsonObjectEntryStep [copy] {
 }
 
 public data JsonOptionalU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data JsonOptionalI64 [copy] {
-    found: bool;
+    found: bool8;
     value: i64;
 }
 
 public data JsonOptionalBool [copy] {
-    found: bool;
-    value: bool;
+    found: bool8;
+    value: bool8;
 }
 
 public data JsonStringFieldOutcome {
@@ -1532,9 +1532,9 @@ public machine append_json_nullable_string_field(
     buffer: |bytes|::DynamicBytes,
     depth: u64,
     key: @[u8],
-    present: bool,
+    present: bool8,
     value: @[u8],
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort

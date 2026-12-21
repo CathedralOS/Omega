@@ -4,7 +4,7 @@ machine need_len_16(buf: @[u8]) -> u64
 {
     0u64
 }
-machine bad(buf: @[u8], flag: bool) -> u64 {
+machine bad(buf: @[u8], flag: bool8) -> u64 {
     match flag || buf.length < 16u64 {
         true -> 0u64,
         false -> need_len_16(buf)

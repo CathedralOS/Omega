@@ -8,7 +8,7 @@ machine step_sum(d: u32, r: u32) -> u32
         false -> step_sum(d + 1u32, r - 1u32)
     }
 }
-machine scan_neq(stack: @[u32], cursor: u64, len: u64, target: u32) -> bool
+machine scan_neq(stack: @[u32], cursor: u64, len: u64, target: u32) -> bool8
     requires len <= stack.length && cursor <= len
     terminates by len - cursor
 {
@@ -75,7 +75,7 @@ machine main() -> u8 {
     mutable st: [u32; 4];
     st[0u64] = 9u32;
     st[1u64] = 77u32;
-    let found: bool = scan_neq(@st[..], 0u64, 2u64, 77u32);
+    let found: bool8 = scan_neq(@st[..], 0u64, 2u64, 77u32);
     let b: u8 = second_byte("XY");
     mutable w: [u32; 2];
     let w0: u32 = write_first_alias(@mutable w[..], 9u32);

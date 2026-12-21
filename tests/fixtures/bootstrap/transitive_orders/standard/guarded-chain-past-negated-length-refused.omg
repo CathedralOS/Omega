@@ -1,4 +1,4 @@
-machine bad(text: @[u8]) -> bool {
+machine bad(text: @[u8]) -> bool8 {
     match {
         text.length < 2u64 -> false,
         text[2u64] == 48u8 -> true,

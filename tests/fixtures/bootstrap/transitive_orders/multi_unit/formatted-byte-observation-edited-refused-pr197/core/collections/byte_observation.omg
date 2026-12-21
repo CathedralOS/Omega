@@ -3,22 +3,22 @@
 // the observed bytes and grant no ownership of the source slice.
 public machine valid_utf8<'input>(
     bytes: @'input [u8]
-) -> bool
+) -> bool8
     reaches none;
 
 public machine no_nul<'input>(
     bytes: @'input [u8]
-) -> bool
+) -> bool8
     reaches none;
 
 public machine ascii_only<'input>(
     bytes: @'input [u8]
-) -> bool
+) -> bool8
     reaches none;
 
 public machine non_empty<'input>(
     bytes: @'input [u8]
-) -> bool
+) -> bool8
     reaches none;
 
 // Checked unaligned little-endian 32-bit and 64-bit word loads and stores over

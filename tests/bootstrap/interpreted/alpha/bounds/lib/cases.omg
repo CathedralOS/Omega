@@ -12,9 +12,9 @@ public const CASE_CAP: u64 = 1024u64;
 public data BoundsCaseMeta [copy] {
     header_len: u64;
     total_len: u64;
-    has_declared_override: bool;
+    has_declared_override: bool8;
     declared_len: u32;
-    expect_trap: bool;
+    expect_trap: bool8;
     expected_status: u32;
     expected_out_len: u64;
 }
@@ -238,7 +238,7 @@ machine opcode_instruction_bytes(
 
 machine opcode_success_on_exact(
     opcode: u64
-) -> bool
+) -> bool8
     reaches none {
     opcode == 0u64 || opcode == 12u64 || opcode == 13u64 || opcode == 14u64 || opcode == 15u64 || opcode == 16u64 || opcode == 19u64 || opcode == 20u64
 }
@@ -301,7 +301,7 @@ machine setup_base_header(
 public machine build_base_case(
     index: u64,
     case_buf: @mutable BoundsCaseBuf
-) -> bool
+) -> bool8
     reaches none {
     setup_base_header(case_buf);
     transition index < 42u64 {
@@ -331,9 +331,9 @@ public machine build_base_case(
 
     machine build_opcode_boundary_case(
         opcode: u64,
-        adjacent: bool,
+        adjacent: bool8,
         case_buf: @mutable BoundsCaseBuf
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition opcode <= 20u64 {
             false -> false,
@@ -392,7 +392,7 @@ public machine build_base_case(
     machine build_fetch_case(
         which: u64,
         case_buf: @mutable BoundsCaseBuf
-    ) -> bool
+    ) -> bool8
         reaches none {
         let target: u64 = match which {
             0u64 -> {
@@ -420,7 +420,7 @@ public machine build_base_case(
     machine build_base_case_tier_two(
         index: u64,
         case_buf: @mutable BoundsCaseBuf
-    ) -> bool
+    ) -> bool8
         requires index >= 46u64
         reaches none {
         transition index < 50u64 {
@@ -459,7 +459,7 @@ public machine build_base_case(
     machine build_data_trap_case(
         sub: u64,
         case_buf: @mutable BoundsCaseBuf
-    ) -> bool
+    ) -> bool8
         reaches none {
         // 0..2: opcode 8 (M, -1, -4); 3..5: opcode 9 (M, -1, -4);
         // 6..9: opcode 10 (M-7, M, -1, -4); 10..13: opcode 11 (M-7, M, -1, -4)
@@ -529,7 +529,7 @@ public machine build_base_case(
     machine build_base_case_tier_three(
         index: u64,
         case_buf: @mutable BoundsCaseBuf
-    ) -> bool
+    ) -> bool8
         reaches none {
         match index {
             64u64 -> build_data_exact(1u64, 9u8, 8u8, 0x41u64, "data-1-exact", case_buf),
@@ -631,7 +631,7 @@ public machine build_base_case(
         value: u64,
         label: @[u8],
         case_buf: @mutable BoundsCaseBuf
-    ) -> bool
+    ) -> bool8
         requires width <= MEMORY_SIZE
         reaches none {
         set_name(case_buf, label);
@@ -663,7 +663,7 @@ public machine build_base_case(
         first: u64,
         expected_val: u64,
         case_buf: @mutable BoundsCaseBuf
-    ) -> bool
+    ) -> bool8
         reaches none {
         set_name(case_buf, label);
         let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
@@ -707,7 +707,7 @@ public machine build_base_case(
 public machine build_stack_case(
     index: u64,
     case_buf: @mutable BoundsCaseBuf
-) -> bool
+) -> bool8
     reaches none {
     setup_base_header(case_buf);
     let loc: u64 = STACK_ORIGIN + 4096u64;
@@ -739,11 +739,11 @@ public machine build_stack_case(
     }
 
     machine build_call_stack(
-        adjacent: bool,
+        adjacent: bool8,
         label: @[u8],
         case_buf: @mutable BoundsCaseBuf,
         loc: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         set_name(case_buf, label);
         mutable loop_buf: [u8; 32];
@@ -776,10 +776,10 @@ public machine build_stack_case(
     }
 
     machine build_ret_stack(
-        adjacent: bool,
+        adjacent: bool8,
         label: @[u8],
         case_buf: @mutable BoundsCaseBuf
-    ) -> bool
+    ) -> bool8
         reaches none {
         set_name(case_buf, label);
         let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);

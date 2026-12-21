@@ -1,5 +1,5 @@
 machine main() -> u8 { 42u8 }
-machine bad(s: @[u8], idx: u64) -> bool
+machine bad(s: @[u8], idx: u64) -> bool8
     requires s.length <= 1000u64 && idx <= s.length
     terminates by s.length - idx
 {

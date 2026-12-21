@@ -37,13 +37,13 @@ machine use_capped(rows: @[PageRow]) -> u64
     scan_capped(rows, 0u64, 0u64)
 }
 
-machine has_slot(occ: @[bool], s: u64, e: u64) -> bool
+machine has_slot(occ: @[bool8], s: u64, e: u64) -> bool8
     requires s <= e && e <= occ.length
 {
     s < e
 }
 
-machine check_widened_order(n: u64, occ: @[bool], raw: u32) -> u8
+machine check_widened_order(n: u64, occ: @[bool8], raw: u32) -> u8
     requires n <= 64u64 && occ.length == n
 {
     match raw >= 1u32 && ((raw - 1u32) as u64) < n {
@@ -58,7 +58,7 @@ machine check_widened_order(n: u64, occ: @[bool], raw: u32) -> u8
     }
 }
 
-machine sum_rows_exact(rows: @[PageRow], idx: u64, acc: u64, expected: u64) -> bool
+machine sum_rows_exact(rows: @[PageRow], idx: u64, acc: u64, expected: u64) -> bool8
     requires idx <= rows.length && acc <= expected
     terminates by rows.length - idx
 {
@@ -97,9 +97,9 @@ machine count_span_by_ref(span: @SpanInfo, off: u32, acc: u32) -> u32
 machine main() -> u8 {
     let rows: [PageRow; 3] = [PageRow { live: 10u64 }, PageRow { live: 20u64 }, PageRow { live: 12u64 }];
     let cap: u64 = use_capped(@rows[..]);
-    let occ: [bool; 4] = [false, false, false, false];
+    let occ: [bool8; 4] = [false, false, false, false];
     let ord: u8 = check_widened_order(4u64, @occ[..], 2u32);
-    let exact: bool = sum_rows_exact(@rows[..], 0u64, 0u64, 42u64);
+    let exact: bool8 = sum_rows_exact(@rows[..], 0u64, 0u64, 42u64);
     let span: SpanInfo = SpanInfo { head: SpanHead { a: 1u32, b: 2u32 }, count: 5u32 };
     let v1: u32 = count_span_by_val(span, 0u32, 0u32);
     let v2: u32 = count_span_by_ref(@span, 0u32, 0u32);

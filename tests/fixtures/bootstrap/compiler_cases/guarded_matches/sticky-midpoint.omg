@@ -1,4 +1,4 @@
-machine round(high:u64, low:u64, sticky:bool)->u8 {
+machine round(high:u64, low:u64, sticky:bool8)->u8 {
         transition { _ -> match (high > 9223372036854775808u64) ||
             (high == 9223372036854775808u64 && (low != 0 || sticky)) {
                 true -> 42, _ -> 7

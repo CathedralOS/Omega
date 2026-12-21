@@ -15,7 +15,7 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data CorpusProgramOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     source: |byte_buffer|::ByteBuffer;
     driver: |byte_buffer|::ByteBuffer;
 }
@@ -33,7 +33,7 @@ public machine release_corpus_program_outcome(
 
 public machine file_exists(
     file_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
     transition |byte_obs|::no_nul(file_path) {
@@ -79,7 +79,7 @@ public machine write_work_file(
     work_dir: @[u8],
     file_name: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -96,7 +96,7 @@ public machine write_work_file(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buf } -> {
                     let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buf.run);
                     let path_length: u64 = |byte_buffer|::min_u64(path_buf.length, path_raw.length);
-                    let wrote: bool = blocks? |byte_buffer|::write_file_exact(@path_raw[0..path_length], contents);
+                    let wrote: bool8 = blocks? |byte_buffer|::write_file_exact(@path_raw[0..path_length], contents);
                     |byte_buffer|::buffer_close(move path_buf);
                     wrote
                 }
@@ -120,7 +120,7 @@ public machine run_simple_process(
 
 public machine scanner_definitions(
     repo_root: @[u8],
-    is_public: bool,
+    is_public: bool8,
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
@@ -148,7 +148,7 @@ public machine scanner_definitions(
 
     machine load_rest(
         repo_root: @[u8],
-        is_public: bool,
+        is_public: bool8,
         rep_buf: @|byte_buffer|::ByteBuffer,
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
@@ -203,7 +203,7 @@ public machine scanner_definitions(
 
     machine append_impl(
         repo_root: @[u8],
-        is_public: bool,
+        is_public: bool8,
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
@@ -258,7 +258,7 @@ public machine scanner_definitions(
 
     machine join_impl_parts(
         repo_root: @[u8],
-        is_public: bool,
+        is_public: bool8,
         lex_buf: @|byte_buffer|::ByteBuffer,
         scan_buf: @|byte_buffer|::ByteBuffer,
         output: |byte_buffer|::ByteBuffer
@@ -383,7 +383,7 @@ public machine scanner_definitions(
 
 public machine build_scan_source(
     repo_root: @[u8],
-    is_public: bool,
+    is_public: bool8,
     public_entry_rel: @[u8],
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
@@ -578,7 +578,7 @@ public machine build_punctuation_payload_and_expected(
 
     machine append_one(
         spelling: @[u8],
-        wrapped: bool,
+        wrapped: bool8,
         req: |byte_buffer|::ByteBuffer,
         exp: |byte_buffer|::ByteBuffer
     ) -> |batch_mod|::BatchOutcome
@@ -648,7 +648,7 @@ public machine build_punctuation_payload_and_expected(
     machine push_wrapped_text(
         req: |byte_buffer|::ByteBuffer,
         spelling: @[u8],
-        wrapped: bool
+        wrapped: bool8
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -837,7 +837,7 @@ public machine run_corpus_suite(
     gamma_exe: @[u8],
     support: @[u8],
     host_kind: u8
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -867,13 +867,13 @@ public machine run_corpus_suite(
         support: @[u8],
         host_kind: u8,
         built_prog: CorpusProgramOutcome
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ok: bool = match built_prog.ok {
+        let ok: bool8 = match built_prog.ok {
             false -> false,
             true ->
                 blocks? compile_and_exercise_corpus(
@@ -902,7 +902,7 @@ public machine run_corpus_suite(
         host_kind: u8,
         source_buf: @|byte_buffer|::ByteBuffer,
         driver_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -930,7 +930,7 @@ public machine run_corpus_suite(
                 let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
                 let obs_length: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
                 let obs_slice: @[u8] = @obs_raw[0..obs_length];
-                let ok: bool = match |composition_mod|::decode_module(obs_slice) {
+                let ok: bool8 = match |composition_mod|::decode_module(obs_slice) {
                     |composition_mod|::DecodeModuleOutcome::Ok { module_start, runtime } ->
                         match runtime == |composition_mod|::RUNTIME_STORAGE && module_start <= obs_slice.length {
                             false -> false,
@@ -966,7 +966,7 @@ public machine run_corpus_suite(
         driver_delta: @[u8],
         runtime: u8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -983,7 +983,7 @@ public machine run_corpus_suite(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as target_buf } -> {
                         let t_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@target_buf.run);
                         let t_length: u64 = |byte_buffer|::min_u64(target_buf.length, t_raw.length);
-                        let ok: bool = blocks? build_corpus_image_and_scan(repo_root, work_dir, delta_exe, gamma_exe, support, @t_raw[0..t_length], host_kind);
+                        let ok: bool8 = blocks? build_corpus_image_and_scan(repo_root, work_dir, delta_exe, gamma_exe, support, @t_raw[0..t_length], host_kind);
                         |byte_buffer|::buffer_close(move target_buf);
                         ok
                     }
@@ -999,7 +999,7 @@ public machine run_corpus_suite(
         support: @[u8],
         target_delta: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1017,8 +1017,8 @@ public machine run_corpus_suite(
                         let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
                         let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                         let exe_slice: @[u8] = @ep_raw[0..ep_length];
-                        let built: bool = blocks? |process_mod|::build_delta_native(delta_exe, gamma_exe, support, target_delta, 1u32, exe_slice, host_kind);
-                        let ok: bool = match built {
+                        let built: bool8 = blocks? |process_mod|::build_delta_native(delta_exe, gamma_exe, support, target_delta, 1u32, exe_slice, host_kind);
+                        let ok: bool8 = match built {
                             false -> false,
                             true -> blocks? verify_traps_and_corpus_trees(repo_root, exe_slice)
                         };
@@ -1032,22 +1032,22 @@ public machine run_corpus_suite(
     machine verify_traps_and_corpus_trees(
         repo_root: @[u8],
         corpus_exe: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let trap0: bool = blocks? check_trap_input(corpus_exe, "if /*");
-        let trap1: bool = match trap0 {
+        let trap0: bool8 = blocks? check_trap_input(corpus_exe, "if /*");
+        let trap1: bool8 = match trap0 {
             false -> false,
             true -> blocks? check_trap_input(corpus_exe, "if \"\\q\"")
         };
-        let trap2: bool = match trap1 {
+        let trap2: bool8 = match trap1 {
             false -> false,
             true -> blocks? check_trap_input(corpus_exe, "if //\xff")
         };
-        let app_ok: bool = match trap2 {
+        let app_ok: bool8 = match trap2 {
             false -> false,
             true -> blocks? walk_and_scan_subdir(repo_root, "source/application", corpus_exe)
         };
@@ -1060,7 +1060,7 @@ public machine run_corpus_suite(
     machine check_trap_input(
         corpus_exe: @[u8],
         payload: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1070,7 +1070,7 @@ public machine run_corpus_suite(
         let run_res: |process_mod|::ProcessResult = blocks? run_simple_process(corpus_exe, payload, 0u64);
         let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@run_res.stdout.run);
         let o_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, o_raw.length);
-        let matched: bool = run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected_trap[..]);
+        let matched: bool8 = run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected_trap[..]);
         |process_mod|::release_process_result(move run_res);
         matched
     }
@@ -1079,7 +1079,7 @@ public machine run_corpus_suite(
         repo_root: @[u8],
         relative_dir: @[u8],
         corpus_exe: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1096,7 +1096,7 @@ public machine run_corpus_suite(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_dir } -> {
                         let d_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_dir.run);
                         let d_length: u64 = |byte_buffer|::min_u64(full_dir.length, d_raw.length);
-                        let walked: bool = blocks? walk_dir_queue(@d_raw[0..d_length], corpus_exe);
+                        let walked: bool8 = blocks? walk_dir_queue(@d_raw[0..d_length], corpus_exe);
                         |byte_buffer|::buffer_close(move full_dir);
                         walked
                     }
@@ -1126,7 +1126,7 @@ public machine run_corpus_suite(
     machine walk_dir_queue(
         initial_dir: @[u8],
         corpus_exe: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1142,7 +1142,7 @@ public machine run_corpus_suite(
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as work_queue } -> {
                         mutable seen_files: u64 = 0u64;
-                        let ok: bool = blocks? step_work_queue(move work_queue, 0u64, corpus_exe, @mutable seen_files);
+                        let ok: bool8 = blocks? step_work_queue(move work_queue, 0u64, corpus_exe, @mutable seen_files);
                         ok && seen_files > 0u64
                     }
                 }
@@ -1154,7 +1154,7 @@ public machine run_corpus_suite(
         cursor: u64,
         corpus_exe: @[u8],
         seen_files: @mutable u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1220,7 +1220,7 @@ public machine run_corpus_suite(
         next_cursor: u64,
         corpus_exe: @[u8],
         seen_files: @mutable u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1291,7 +1291,7 @@ public machine run_corpus_suite(
             |fs|::DirEntryResult::Ok { entry } -> {
                 let entry_name_length: u64 = |byte_buffer|::min_u64(entry.name_len, 765u64);
                 let entry_name: @[u8] = @entry.name[0..entry_name_length];
-                let skip_dot: bool = |byte_buffer|::bytes_equal(entry_name, ".") || |byte_buffer|::bytes_equal(entry_name, "..");
+                let skip_dot: bool8 = |byte_buffer|::bytes_equal(entry_name, ".") || |byte_buffer|::bytes_equal(entry_name, "..");
                 match skip_dot {
                     true -> blocks? scan_entries(directory, cursor, move work_queue, corpus_exe, seen_files),
                     false ->
@@ -1308,8 +1308,8 @@ public machine run_corpus_suite(
     machine handle_dir_entry(
         directory: @[u8],
         entry_name: @[u8],
-        is_dir: bool,
-        is_file: bool,
+        is_dir: bool8,
+        is_file: bool8,
         work_queue: |byte_buffer|::ByteBuffer,
         corpus_exe: @[u8],
         seen_files: @mutable u64
@@ -1319,7 +1319,7 @@ public machine run_corpus_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let should_scan: bool = is_dir || (is_file && |byte_buffer|::bytes_ends_with(entry_name, ".omg"));
+        let should_scan: bool8 = is_dir || (is_file && |byte_buffer|::bytes_ends_with(entry_name, ".omg"));
         transition should_scan {
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move work_queue },
             true ->
@@ -1339,7 +1339,7 @@ public machine run_corpus_suite(
     }
 
     machine process_child_entry(
-        is_dir: bool,
+        is_dir: bool8,
         child_path: |byte_buffer|::ByteBuffer,
         work_queue: |byte_buffer|::ByteBuffer,
         corpus_exe: @[u8],
@@ -1385,7 +1385,7 @@ public machine run_corpus_suite(
         crashes? Abort {
         let cp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@child_path.run);
         let cp_length: u64 = |byte_buffer|::min_u64(child_path.length, cp_raw.length);
-        let file_ok: bool = blocks? check_corpus_file(@cp_raw[0..cp_length], corpus_exe, seen_files);
+        let file_ok: bool8 = blocks? check_corpus_file(@cp_raw[0..cp_length], corpus_exe, seen_files);
         |byte_buffer|::buffer_close(move child_path);
         transition file_ok {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move work_queue },
@@ -1397,7 +1397,7 @@ public machine run_corpus_suite(
         file_path: @[u8],
         corpus_exe: @[u8],
         seen_files: @mutable u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1419,7 +1419,7 @@ public machine run_corpus_suite(
                         let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@run_res.stdout.run);
                         let o_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, o_raw.length);
                         let expected_42: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
-                        let matched: bool = run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected_42[..]);
+                        let matched: bool8 = run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected_42[..]);
                         |process_mod|::release_process_result(move run_res);
                         $seen_files = $seen_files +| 1u64;
                         matched

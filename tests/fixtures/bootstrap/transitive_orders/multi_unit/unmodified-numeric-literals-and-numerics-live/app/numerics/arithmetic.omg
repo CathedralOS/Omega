@@ -14,7 +14,7 @@ const NAME_TRAPPING: [u8; 8] = "Trapping";
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
         _ -> false
@@ -24,7 +24,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= a.length && a.length == b.length
         terminates by a.length - byte_index {
         transition byte_index < a.length {
@@ -69,7 +69,7 @@ public machine arith_operator_suffix_byte(
 
 public machine arith_is_valid(
     domain: u8
-) -> bool {
+) -> bool8 {
     domain >= ARITH_EXACT && domain <= ARITH_TRAPPING
 }
 

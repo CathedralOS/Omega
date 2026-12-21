@@ -1,12 +1,12 @@
-machine is_ws(c: u8) -> bool terminates? {
+machine is_ws(c: u8) -> bool8 terminates? {
     c == 32 || c == 9 || c == 10 || c == 13
 }
 
-machine is_ident_start(c: u8) -> bool terminates? {
+machine is_ident_start(c: u8) -> bool8 terminates? {
     (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
 }
 
-machine is_ident_cont(c: u8) -> bool terminates? {
+machine is_ident_cont(c: u8) -> bool8 terminates? {
     is_ident_start(c) || (c >= 48 && c <= 57)
 }
 

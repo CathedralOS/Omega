@@ -25,7 +25,7 @@ use {omega}/language/core/memory/run.omg as run_mod;
 public const ARGV_BUDGET: u64 = 24000u64;
 
 public data ChunkBatchBounds [copy] {
-    valid: bool;
+    valid: bool8;
     chunk_count: u64;
     max_arg_count: u64;
     max_byte_size: u64;
@@ -34,7 +34,7 @@ public data ChunkBatchBounds [copy] {
 
 public machine validate_chunk_arg_utf8_no_nul(
     argument: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |byte_obs|::no_nul(argument) && |byte_obs|::valid_utf8(argument)
 }
@@ -89,7 +89,7 @@ public machine compute_chunk_batch_bounds(
         arguments: @[@[u8]],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= arguments.length && index == arguments.length - remaining
         reaches none
         terminates by remaining {
@@ -196,7 +196,7 @@ public machine compute_chunk_batch_bounds(
             false -> {
                 let path: @[u8] = files[file_index];
                 let cost: u64 = path.length +| 1u64;
-                let fits_single: bool = validate_chunk_arg_utf8_no_nul(path) && (prefix_bytes +| cost <= ARGV_BUDGET) && (prefix_count +| 1u64 <= |console_process|::CONSOLE_MAX_ARGS);
+                let fits_single: bool8 = validate_chunk_arg_utf8_no_nul(path) && (prefix_bytes +| cost <= ARGV_BUDGET) && (prefix_count +| 1u64 <= |console_process|::CONSOLE_MAX_ARGS);
                 match fits_single {
                     false -> ChunkBatchBounds {
                             valid: false,
@@ -206,7 +206,7 @@ public machine compute_chunk_batch_bounds(
                             covered_files: 0u64
                         },
                     true -> {
-                        let need_flush: bool = (cur_args > prefix_count) && ((cur_bytes +| cost > ARGV_BUDGET) || (cur_args +| 1u64 > |console_process|::CONSOLE_MAX_ARGS));
+                        let need_flush: bool8 = (cur_args > prefix_count) && ((cur_bytes +| cost > ARGV_BUDGET) || (cur_args +| 1u64 > |console_process|::CONSOLE_MAX_ARGS));
                         let next_chunks: u64 = match need_flush {
                             true -> chunks +| 1u64,
                             false -> chunks
@@ -286,7 +286,7 @@ public machine compute_chunk_batch_bounds(
 machine normalized_path_starts_with_dir(
     full_path: @[u8],
     directory: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let dir_end: u64 = strip_trailing_separator_length(directory);
     let dir_trimmed: @[u8] = @directory[0..dir_end];
@@ -330,7 +330,7 @@ machine normalized_path_starts_with_dir(
         prefix: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= prefix.length && index == prefix.length - remaining && prefix.length <= full_path.length
         reaches none
         terminates by remaining {
@@ -361,7 +361,7 @@ machine normalized_path_starts_with_dir(
 machine normalized_path_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -373,7 +373,7 @@ machine normalized_path_equal(
         right: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= left.length && index == left.length - remaining && left.length == right.length
         reaches none
         terminates by remaining {
@@ -406,7 +406,7 @@ machine count_path_components(
     machine step(
         path: @[u8],
         index: u64,
-        was_sep: bool,
+        was_sep: bool8,
         count: u64
     ) -> u64
         requires index <= path.length
@@ -415,7 +415,7 @@ machine count_path_components(
         transition index >= path.length {
             true -> count,
             false -> {
-                let is_sep: bool = |bytes|::is_path_separator(path[index]);
+                let is_sep: bool8 = |bytes|::is_path_separator(path[index]);
                 let next_count: u64 = match !is_sep && was_sep {
                     true -> count +| 1u64,
                     false -> count
@@ -487,7 +487,7 @@ machine split_nul_into_list(
 }
 
 data RunRustfmtResult {
-    succeeded: bool;
+    succeeded: bool8;
     exit_code: u32;
     stdout: |bytes|::DynamicBytes;
 }
@@ -498,7 +498,7 @@ data PackChunkAcc {
 }
 
 data SpawnedQueueOutcome [copy] {
-    started: bool;
+    started: bool8;
     handle: u64;
     job_handle: u64;
 }
@@ -525,7 +525,7 @@ machine all_utf8_no_nul_slice(
     arguments: @[@[u8]],
     index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= arguments.length && index == arguments.length - remaining
     reaches none
     terminates by remaining {
@@ -542,8 +542,8 @@ machine all_utf8_no_nul_slice(
 machine run_rustfmt_process(
     repository_root: @[u8],
     arguments: @[@[u8]],
-    verbose: bool,
-    capture_stdout: bool,
+    verbose: bool8,
+    capture_stdout: bool8,
     out_buffer: |bytes|::DynamicBytes
 ) -> RunRustfmtResult
     blocks?
@@ -578,7 +578,7 @@ machine run_rustfmt_process(
                         move out_buffer,
                         move err_buffer
                     );
-                    let succeeded: bool = output.succeeded && !output.stdout_truncated;
+                    let succeeded: bool8 = output.succeeded && !output.stdout_truncated;
                     let code: u32 = output.exit_code;
                     let |execution|::CommandOutput {
                         succeeded as _,
@@ -645,7 +645,7 @@ machine fetch_cargo_metadata(
                 move out_buffer,
                 move err_buffer
             );
-            let succeeded: bool = output.succeeded && !output.stdout_truncated && !output.spawn_failed;
+            let succeeded: bool8 = output.succeeded && !output.stdout_truncated && !output.spawn_failed;
             let |execution|::CommandOutput {
                 succeeded as _,
                 spawn_failed as _,
@@ -681,8 +681,8 @@ machine fetch_cargo_metadata(
 machine run_full_workspace(
     repository_root: @[u8],
     metadata_json: @[u8],
-    check: bool,
-    verbose: bool,
+    check: bool8,
+    verbose: bool8,
     passthrough: @|slist|::DynamicStringList
 ) -> i32
     blocks?
@@ -908,7 +908,7 @@ machine run_full_workspace(
     machine is_member_package(
         pkg_json: @[u8],
         members: @|slist|::DynamicStringList
-    ) -> bool
+    ) -> bool8
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
@@ -919,7 +919,7 @@ machine run_full_workspace(
                     |json|::JsonStringFieldOutcome::Found { buffer as ready_id } -> {
                         let slice_raw_bytes_6: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_id.run);
                         let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(ready_id.length, slice_raw_bytes_6.length)];
-                        let matched: bool = |slist|::list_contains(members, slice_bytes_6);
+                        let matched: bool8 = |slist|::list_contains(members, slice_bytes_6);
                         |bytes|::buffer_release(move ready_id);
                         matched
                     },
@@ -941,8 +941,8 @@ machine run_full_workspace(
         members: @|slist|::DynamicStringList,
         editions: @|slist|::DynamicStringList,
         edition_index: u64,
-        check: bool,
-        verbose: bool,
+        check: bool8,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList,
         lanes: u64,
         failures: u64
@@ -1060,14 +1060,14 @@ machine run_full_workspace(
                     true -> {
                         let target_json: @[u8] = @targets_json[elem.item_start..elem.item_end];
                         let next_elem: |json|::JsonArrayStep = |json|::json_array_element_at(targets_json, elem.next_position);
-                        let ed_match: bool = match |bytes|::buffer_allocate(64u64) {
+                        let ed_match: bool8 = match |bytes|::buffer_allocate(64u64) {
                             |bytes|::BufferCreateOutcome::Failed -> false,
                             |bytes|::BufferCreateOutcome::Ok { buffer as ed_buffer } ->
                                 match |json|::parse_object_string_field_to_buffer(target_json, "edition", move ed_buffer) {
                                     |json|::JsonStringFieldOutcome::Found { buffer as ready_ed } -> {
                                         let slice_raw_bytes_8: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_ed.run);
                                         let slice_bytes_8: @[u8] = @slice_raw_bytes_8[0..|bytes|::min_u64(ready_ed.length, slice_raw_bytes_8.length)];
-                                        let matched_ed: bool = |bytes|::slice_equal(slice_bytes_8, edition);
+                                        let matched_ed: bool8 = |bytes|::slice_equal(slice_bytes_8, edition);
                                         |bytes|::buffer_release(move ready_ed);
                                         matched_ed
                                     },
@@ -1123,8 +1123,8 @@ machine run_full_workspace(
         repository_root: @[u8],
         edition: @[u8],
         files: @|slist|::DynamicStringList,
-        check: bool,
-        verbose: bool,
+        check: bool8,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList,
         lanes: u64
     ) -> u64
@@ -1191,14 +1191,14 @@ machine run_full_workspace(
         machine run_lanes(
             repository_root: @[u8],
             edition: @[u8],
-            check: bool,
+            check: bool8,
             passthrough: @|slist|::DynamicStringList,
             prefix_count: u64,
             prefix_bytes: u64,
             files: @|slist|::DynamicStringList,
             lanes: u64,
             lane: u64,
-            verbose: bool,
+            verbose: bool8,
             failures: u64
         ) -> u64
             requires prefix_count <= 127u64 && lanes >= 1u64 && lane <= lanes
@@ -1231,7 +1231,7 @@ machine run_full_workspace(
 
             machine collect_all_lanes(
                 edition: @[u8],
-                check: bool,
+                check: bool8,
                 passthrough: @|slist|::DynamicStringList,
                 prefix_count: u64,
                 prefix_bytes: u64,
@@ -1284,7 +1284,7 @@ machine run_full_workspace(
 
             machine collect_one_lane(
                 edition: @[u8],
-                check: bool,
+                check: bool8,
                 passthrough: @|slist|::DynamicStringList,
                 chunk_file_indices: @mutable [u64; 127],
                 prefix_count: u64,
@@ -1326,7 +1326,7 @@ machine run_full_workspace(
                         let list_item_span: |slist|::StringSpanRange = |slist|::list_span(files, file_index, list_full_text.length);
                         let file_path: @[u8] = @list_full_text[list_item_span.start..list_item_span.end];
                         let argument_cost: u64 = file_path.length +| 1u64;
-                        let valid_single: bool = validate_chunk_arg_utf8_no_nul(file_path) && (prefix_bytes +| argument_cost <= ARGV_BUDGET) && (prefix_count +| 1u64 <= |console_process|::CONSOLE_MAX_ARGS);
+                        let valid_single: bool8 = validate_chunk_arg_utf8_no_nul(file_path) && (prefix_bytes +| argument_cost <= ARGV_BUDGET) && (prefix_count +| 1u64 <= |console_process|::CONSOLE_MAX_ARGS);
                         match valid_single {
                             false -> {
                                 |stderr|::ErrorConsole::write("fmt: oversized or invalid path argument: ");
@@ -1349,7 +1349,7 @@ machine run_full_workspace(
                             },
                             true -> {
                                 let current_arg_count: u64 = prefix_count +| current_file_count;
-                                let need_flush: bool = (current_file_count > 0u64) && ((current_bytes +| argument_cost > ARGV_BUDGET) || (current_arg_count >= |console_process|::CONSOLE_MAX_ARGS)
+                                let need_flush: bool8 = (current_file_count > 0u64) && ((current_bytes +| argument_cost > ARGV_BUDGET) || (current_arg_count >= |console_process|::CONSOLE_MAX_ARGS)
                                     || (current_arg_count >= 127u64));
                                 let after_flush: PackChunkAcc = match need_flush {
                                     false -> PackChunkAcc { chunks: move chunk_blobs, failures: failures },
@@ -1408,7 +1408,7 @@ machine run_full_workspace(
 
             machine record_packed_chunk(
                 edition: @[u8],
-                check: bool,
+                check: bool8,
                 passthrough: @|slist|::DynamicStringList,
                 files: @|slist|::DynamicStringList,
                 chunk_file_indices: @[u64],
@@ -1509,7 +1509,7 @@ machine run_full_workspace(
                 repository_root: @[u8],
                 chunk_blobs: @|slist|::DynamicStringList,
                 lanes: u64,
-                verbose: bool
+                verbose: bool8
             ) -> u64
                 requires lanes >= 1u64
                 blocks?
@@ -1603,7 +1603,7 @@ machine run_full_workspace(
                 machine wait_one_queued_child(
                     queue_buffer: @|bytes|::DynamicBytes,
                     slot_index: u64
-                ) -> bool
+                ) -> bool8
                     blocks?
                     reaches none {
                     let raw_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@queue_buffer.run);
@@ -1687,7 +1687,7 @@ machine run_full_workspace(
                     head_slot: u64,
                     tail_slot: u64,
                     running_count: u64,
-                    verbose: bool,
+                    verbose: bool8,
                     failures: u64
                 ) -> u64
                     requires remaining_chunks <= chunk_blobs.count
@@ -1735,7 +1735,7 @@ machine run_full_workspace(
                                     let argument_list: |slist|::DynamicStringList = unpack_blob_items(blob_slice, 0u64, move empty_list);
                                     let argument_count: u64 = argument_list.count;
                                     mutable spawn_arena: |slist|::SpawnArgArena;
-                                    let arena_ok: bool = |slist|::spawn_arena_from_list(@argument_list, @mutable spawn_arena);
+                                    let arena_ok: bool8 = |slist|::spawn_arena_from_list(@argument_list, @mutable spawn_arena);
                                     |slist|::list_release(move argument_list);
                                     match arena_ok && argument_count <= |console_process|::CONSOLE_MAX_ARGS {
                                         false -> SpawnedQueueOutcome { started: false, handle: 0u64, job_handle: 0u64 },
@@ -2057,7 +2057,7 @@ machine run_full_workspace(
             machine pack_edition_args(
                 destination: |slist|::DynamicStringList,
                 edition: @[u8],
-                check: bool,
+                check: bool8,
                 passthrough: @|slist|::DynamicStringList,
                 passthrough_text: @[u8],
                 files: @|slist|::DynamicStringList,
@@ -2093,7 +2093,7 @@ machine run_changed_check(
     repository_root: @[u8],
     metadata_json: @[u8],
     base_rev: @[u8],
-    verbose: bool,
+    verbose: bool8,
     passthrough: @|slist|::DynamicStringList
 ) -> i32
     blocks?
@@ -2152,7 +2152,7 @@ machine run_changed_check(
         ws_root: @[u8],
         metadata_json: @[u8],
         base_rev: @[u8],
-        verbose: bool,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList
     ) -> u64
         blocks?
@@ -2259,7 +2259,7 @@ machine run_changed_check(
         ancestor: @[u8],
         tracked_nul: @[u8],
         untracked_nul: @[u8],
-        verbose: bool,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList
     ) -> u64
         blocks?
@@ -2355,7 +2355,7 @@ machine run_changed_check(
             ancestor: @[u8],
             tr_list: @|slist|::DynamicStringList,
             un_list: @|slist|::DynamicStringList,
-            verbose: bool,
+            verbose: bool8,
             passthrough: @|slist|::DynamicStringList
         ) -> u64
             blocks?
@@ -2430,9 +2430,9 @@ machine run_changed_check(
         ancestor: @[u8],
         items: @|slist|::DynamicStringList,
         index: u64,
-        is_tracked: bool,
+        is_tracked: bool8,
         skip_set: @|slist|::DynamicStringList,
-        verbose: bool,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList,
         failures: u64
     ) -> u64
@@ -2450,7 +2450,7 @@ machine run_changed_check(
                 let slist_item_view_11: @[u8] = @slist_full_text_11[slist_item_span_11.start..slist_item_span_11.end];
                 let rel: @[u8] = slist_item_view_11;
                 // If an untracked file also appeared in tracked, avoid double checking.
-                let skip_dup: bool = !is_tracked && |slist|::list_contains(skip_set, rel);
+                let skip_dup: bool8 = !is_tracked && |slist|::list_contains(skip_set, rel);
                 let item_fail: u64 = match skip_dup {
                     true -> 0u64,
                     false -> blocks? check_single_rust_file(ws_root, pkgs_json, members, ancestor, rel, is_tracked, verbose, passthrough)
@@ -2478,8 +2478,8 @@ machine run_changed_check(
         members: @|slist|::DynamicStringList,
         ancestor: @[u8],
         relative: @[u8],
-        is_tracked: bool,
-        verbose: bool,
+        is_tracked: bool8,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList
     ) -> u64
         blocks?
@@ -2487,7 +2487,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         transition !validate_chunk_arg_utf8_no_nul(relative) {
             true -> {
                 |stderr|::ErrorConsole::write("fmt: non-UTF-8 Rust path: ");
@@ -2533,8 +2533,8 @@ machine run_changed_check(
         ancestor: @[u8],
         relative: @[u8],
         full_path: @[u8],
-        is_tracked: bool,
-        verbose: bool,
+        is_tracked: bool8,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList
     ) -> u64
         blocks?
@@ -2661,7 +2661,7 @@ machine run_changed_check(
     machine is_member_pkg_id(
         pkg_json: @[u8],
         members: @|slist|::DynamicStringList
-    ) -> bool
+    ) -> bool8
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
@@ -2672,7 +2672,7 @@ machine run_changed_check(
                     |json|::JsonStringFieldOutcome::Found { buffer as ready_id } -> {
                         let buffer_bytes_15: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_id.run);
                         let buffer_slice_15: @[u8] = @buffer_bytes_15[0..|bytes|::min_u64(ready_id.length, buffer_bytes_15.length)];
-                        let matched: bool = |slist|::list_contains(members, buffer_slice_15);
+                        let matched: bool8 = |slist|::list_contains(members, buffer_slice_15);
                         |bytes|::buffer_release(move ready_id);
                         matched
                     },
@@ -2693,9 +2693,9 @@ machine run_changed_check(
         ancestor: @[u8],
         relative: @[u8],
         full_path: @[u8],
-        is_tracked: bool,
+        is_tracked: bool8,
         pkg_json: @[u8],
-        verbose: bool,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList,
         editions: |slist|::DynamicStringList
     ) -> u64
@@ -2734,8 +2734,8 @@ machine run_changed_check(
             ancestor: @[u8],
             relative: @[u8],
             full_path: @[u8],
-            is_tracked: bool,
-            verbose: bool,
+            is_tracked: bool8,
+            verbose: bool8,
             passthrough: @|slist|::DynamicStringList,
             editions: |slist|::DynamicStringList
         ) -> u64
@@ -2765,9 +2765,9 @@ machine run_changed_check(
             ancestor: @[u8],
             relative: @[u8],
             full_path: @[u8],
-            is_tracked: bool,
+            is_tracked: bool8,
             pkg_json: @[u8],
-            verbose: bool,
+            verbose: bool8,
             passthrough: @|slist|::DynamicStringList,
             after_targets: |slist|::DynamicStringList
         ) -> u64
@@ -2825,15 +2825,15 @@ machine run_changed_check(
             ancestor: @[u8],
             relative: @[u8],
             full_path: @[u8],
-            is_tracked: bool,
+            is_tracked: bool8,
             pkg_json: @[u8],
-            verbose: bool,
+            verbose: bool8,
             passthrough: @|slist|::DynamicStringList,
             targets_json: @[u8],
             elem: |json|::JsonArrayStep,
-            has_nearest: bool,
+            has_nearest: bool8,
             best_components: u64,
-            best_exact: bool,
+            best_exact: bool8,
             editions: |slist|::DynamicStringList
         ) -> u64
             blocks?
@@ -2912,8 +2912,8 @@ machine run_changed_check(
                                     let span_bounds_18: |bytes|::ByteSpan = |bytes|::path_parent_span(span_src_18);
                                     let span_slice_18: @[u8] = @span_src_18[span_bounds_18.start..span_bounds_18.end];
                                     let dir_slice: @[u8] = span_slice_18;
-                                    let matched: bool = normalized_path_starts_with_dir(full_path, dir_slice);
-                                    let is_exact: bool = match matched {
+                                    let matched: bool8 = normalized_path_starts_with_dir(full_path, dir_slice);
+                                    let is_exact: bool8 = match matched {
                                         true -> normalized_path_equal(src_slice, full_path),
                                         false -> false
                                     };
@@ -2942,8 +2942,8 @@ machine run_changed_check(
                                             ),
                                         true -> {
                                             let cmp: i32 = compare_depth(is_exact, comp_count, best_exact, best_components);
-                                            let better_or_first: bool = !has_nearest || cmp > 0i32;
-                                            let equal_depth: bool = has_nearest && cmp == 0i32;
+                                            let better_or_first: bool8 = !has_nearest || cmp > 0i32;
+                                            let equal_depth: bool8 = has_nearest && cmp == 0i32;
                                             match better_or_first {
                                                 true -> {
                                                     mutable next_editions: |slist|::DynamicStringList = move editions;
@@ -3015,9 +3015,9 @@ machine run_changed_check(
         }
 
         machine compare_depth(
-            exact_left: bool,
+            exact_left: bool8,
             comp_left: u64,
-            exact_right: bool,
+            exact_right: bool8,
             comp_right: u64
         ) -> i32
             reaches none {
@@ -3044,16 +3044,16 @@ machine run_changed_check(
             ancestor: @[u8],
             relative: @[u8],
             full_path: @[u8],
-            is_tracked: bool,
+            is_tracked: bool8,
             pkg_json: @[u8],
-            verbose: bool,
+            verbose: bool8,
             passthrough: @|slist|::DynamicStringList,
             targets_json: @[u8],
             target_json: @[u8],
             next_elem: |json|::JsonArrayStep,
-            has_nearest: bool,
+            has_nearest: bool8,
             best_components: u64,
-            best_exact: bool,
+            best_exact: bool8,
             list: |slist|::DynamicStringList
         ) -> u64
             blocks?
@@ -3173,9 +3173,9 @@ machine run_changed_check(
         ancestor: @[u8],
         relative: @[u8],
         full_path: @[u8],
-        is_tracked: bool,
+        is_tracked: bool8,
         editions: @|slist|::DynamicStringList,
-        verbose: bool,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList
     ) -> u64
         blocks?
@@ -3340,7 +3340,7 @@ machine run_changed_check(
         ranges: @|changed|::DynamicRangeList,
         editions: @|slist|::DynamicStringList,
         edition_index: u64,
-        verbose: bool,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList,
         failures: u64
     ) -> u64
@@ -3368,7 +3368,7 @@ machine run_changed_check(
         full_path: @[u8],
         ranges: @|changed|::DynamicRangeList,
         edition: @[u8],
-        verbose: bool,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList
     ) -> u64
         blocks?
@@ -3394,7 +3394,7 @@ machine run_changed_check(
                 };
                 let packed_args: |slist|::DynamicStringList = pack_single_args(move packed_init, edition, passthrough, full_pass_text, full_path);
                 mutable spawn_arena: |slist|::SpawnArgArena;
-                let arena_ok: bool = |slist|::spawn_arena_from_list(@packed_args, @mutable spawn_arena);
+                let arena_ok: bool8 = |slist|::spawn_arena_from_list(@packed_args, @mutable spawn_arena);
                 |slist|::list_release(move packed_args);
                 transition arena_ok {
                     false -> 1u64,
@@ -3538,7 +3538,7 @@ machine run_changed_check(
                                     true,
                                     move out_storage
                                 );
-                                let ok: bool = rustfmt_result.succeeded;
+                                let ok: bool8 = rustfmt_result.succeeded;
                                 let code: u32 = rustfmt_result.exit_code;
                                 let RunRustfmtResult { succeeded as _, exit_code as _, stdout as captured_out } = move rustfmt_result;
                                 let fail_cnt: u64 = match ok {
@@ -3627,7 +3627,7 @@ machine run_changed_check(
     machine check_changed_omega_files(
         ws_root: @[u8],
         base_rev: @[u8],
-        verbose: bool
+        verbose: bool8
     ) -> u64
         blocks?
         terminates?
@@ -3723,7 +3723,7 @@ machine run_changed_check(
         ws_root: @[u8],
         tracked_nul: @[u8],
         untracked_nul: @[u8],
-        verbose: bool
+        verbose: bool8
     ) -> u64
         blocks?
         terminates?
@@ -3779,7 +3779,7 @@ machine run_changed_check(
         omega_bin: @[u8],
         paths: @|slist|::DynamicStringList,
         index: u64,
-        verbose: bool,
+        verbose: bool8,
         failures: u64
     ) -> u64
         blocks?
@@ -3808,14 +3808,14 @@ machine run_changed_check(
         ws_root: @[u8],
         omega_bin: @[u8],
         relative: @[u8],
-        verbose: bool
+        verbose: bool8
     ) -> u64
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         transition |bytes|::buffer_allocate(1024u64) {
             |bytes|::BufferCreateOutcome::Failed -> 1u64,
             |bytes|::BufferCreateOutcome::Ok { buffer as pbuf } ->
@@ -3875,8 +3875,8 @@ machine run_changed_check(
                                                             move ob,
                                                             move effort_env_buffer
                                                         );
-                                                        let ok: bool = run_res.succeeded;
-                                                        let tool_err: bool = run_res.spawn_failed || run_res.timed_out || (run_res.exit_code > 1u32);
+                                                        let ok: bool8 = run_res.succeeded;
+                                                        let tool_err: bool8 = run_res.spawn_failed || run_res.timed_out || (run_res.exit_code > 1u32);
                                                         let |execution|::CommandOutput {
                                                             succeeded as _,
                                                             spawn_failed as _,
@@ -3946,11 +3946,11 @@ public machine run_cli(
     crashes? Trap
     crashes? Abort
     reaches |core_wait|::WaitWake + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    mutable check: bool = false;
-    mutable verbose: bool = false;
-    mutable has_base: bool = false;
+    mutable check: bool8 = false;
+    mutable verbose: bool8 = false;
+    mutable has_base: bool8 = false;
     mutable base_index: u64 = 0u64;
-    mutable has_repo: bool = false;
+    mutable has_repo: bool8 = false;
     mutable repo_index: u64 = 0u64;
     let init_pass: |slist|::DynamicStringList = match |slist|::list_allocate() {
         |slist|::StringListCreateOutcome::Failed -> {
@@ -4005,11 +4005,11 @@ public machine run_cli(
 
     machine dispatch_with_repo(
         repo_path: @[u8],
-        check: bool,
-        has_base: bool,
+        check: bool8,
+        has_base: bool8,
         base_index: u64,
         arguments: @|slist|::DynamicStringList,
-        verbose: bool,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList
     ) -> i32
         blocks?
@@ -4032,11 +4032,11 @@ public machine run_cli(
     machine parse_args(
         arguments: @|slist|::DynamicStringList,
         index: u64,
-        check: @mutable bool,
-        verbose: @mutable bool,
-        has_base: @mutable bool,
+        check: @mutable bool8,
+        verbose: @mutable bool8,
+        has_base: @mutable bool8,
         base_index: @mutable u64,
-        has_repo: @mutable bool,
+        has_repo: @mutable bool8,
         repo_index: @mutable u64,
         passthrough: |slist|::DynamicStringList
     ) -> ParseArgsOutcome
@@ -4185,10 +4185,10 @@ public machine run_cli(
 
     machine execute_fmt(
         repository_root: @[u8],
-        check: bool,
-        has_base: bool,
+        check: bool8,
+        has_base: bool8,
         base_rev: @[u8],
-        verbose: bool,
+        verbose: bool8,
         passthrough: @|slist|::DynamicStringList
     ) -> i32
         blocks?

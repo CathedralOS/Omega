@@ -96,7 +96,7 @@ machine transfer_page_prefix(
     destination_slice: @mutable [u8],
     source_buffer: @PageBuffer,
     used_len: u64
-) -> bool
+) -> bool8
     reaches none {
     let source_slice: @[u8] = |run|::Run::as_slice::<u8 in ByteStorage, u8>(@source_buffer.storage);
     transition used_len <= source_slice.length && used_len <= destination_slice.length {
@@ -130,7 +130,7 @@ machine grow_page_buffer(
                 },
                 BufferAllocResult::Ready { buffer as fresh } -> {
                     mutable new_buf: PageBuffer = move fresh;
-                    let copied: bool = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable new_buf.storage), @old_buf, used_len);
+                    let copied: bool8 = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
                     transition copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },
@@ -400,7 +400,7 @@ machine read_arg_len(
 
 machine check_no_extra_arg(
     index: u64
-) -> bool
+) -> bool8
     reaches |proc_auth|::ProcessArguments {
     mutable extra_buf: [u8; 64];
     match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable extra_buf[..]) {
@@ -417,7 +417,7 @@ public machine main()
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     mutable tape_path_buf: [u8; 4096];
     let tape_path_len: u64 = read_arg_len(1u64, @mutable tape_path_buf);
-    let no_extra: bool = check_no_extra_arg(2u64);
+    let no_extra: bool8 = check_no_extra_arg(2u64);
 
     transition tape_path_len > 0u64 && tape_path_len <= 4096u64 && no_extra {
         false -> {
@@ -488,7 +488,7 @@ public machine main()
     machine flush_output(
         pool: @VmPool,
         out_len: u64
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput {
         let safe_out: u64 = match out_len <= pool.out_buf.length {
             true -> out_len,
@@ -519,7 +519,7 @@ public machine main()
                     |alpha_vm|::VmOutcome::Trapped { output_len } -> output_len,
                     |alpha_vm|::VmOutcome::MemoryExhausted { output_len } -> output_len
                 };
-                let write_ok: bool = match out_len == 0u64 {
+                let write_ok: bool8 = match out_len == 0u64 {
                     true -> true,
                     false -> flush_output(@slots[0], out_len)
                 };

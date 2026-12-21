@@ -1,4 +1,4 @@
-machine first(enabled: bool, bytes: @[u8]) -> u8
+machine first(enabled: bool8, bytes: @[u8]) -> u8
     requires !enabled || bytes.length > 0u64 {
     match enabled {
         true -> bytes[0u64],

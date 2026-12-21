@@ -1,7 +1,7 @@
 
 machine bad_pick(
     nodes: @[u64],
-    swap: bool,
+    swap: bool8,
     left_root: u32,
     bad_root: u32
 ) -> u64 {

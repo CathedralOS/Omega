@@ -50,7 +50,7 @@ public machine scalar_control_argument(
 
 public machine scalar_control_is_trap(
     control_index: u64
-) -> bool
+) -> bool8
     reaches none {
     transition control_index {
         0u64 -> false,

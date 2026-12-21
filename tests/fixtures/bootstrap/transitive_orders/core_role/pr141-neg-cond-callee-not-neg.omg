@@ -1,4 +1,4 @@
-data Env [copy] { complete: bool; s0: u64; s1: u64; }
+data Env [copy] { complete: bool8; s0: u64; s1: u64; }
 machine make_ok() -> Env
     ensures result.complete
 { Env { complete: true, s0: 5u64, s1: 2u64 } }

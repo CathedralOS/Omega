@@ -1,4 +1,4 @@
-data Lookup [copy] { found: bool; position: u64; }
+data Lookup [copy] { found: bool8; position: u64; }
 machine bad(count: u64, target: u64) -> Lookup ensures !result.found || result.position < count {
     match target > 0u64 && target - 1u64 <= count { true -> Lookup { found: true, position: target - 1u64 }, false -> Lookup { found: false, position: 0u64 } }
 }

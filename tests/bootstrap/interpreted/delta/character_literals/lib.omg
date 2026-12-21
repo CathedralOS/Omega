@@ -99,7 +99,7 @@ machine push_balanced_tree(
     buffer: |byte_buffer|::ByteBuffer,
     start_index: u64,
     end_index: u64,
-    use_quoted: bool
+    use_quoted: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
     requires start_index < end_index && end_index <= EXPECTED_CHAR_BYTES_LEN
     reaches |vm|::OsPageMemory
@@ -171,7 +171,7 @@ machine push_balanced_tree(
         phases: [u8; 16],
         depth: u64,
         fuel: u64,
-        use_quoted: bool
+        use_quoted: bool8
     ) -> |byte_buffer|::BufferGrowOutcome
         requires depth <= 16u64
         terminates by fuel
@@ -295,7 +295,7 @@ machine push_balanced_tree(
 }
 
 machine build_program(
-    use_quoted: bool,
+    use_quoted: bool8,
     buffer: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory

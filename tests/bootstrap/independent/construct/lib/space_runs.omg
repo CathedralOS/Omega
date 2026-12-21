@@ -29,7 +29,7 @@ public machine epsilon_literal_into_slice(
     data: @[u8],
     destination: @mutable [u8],
     written_out: @mutable [u64; 1]
-) -> bool
+) -> bool8
     reaches none {
     let destination_capacity: u64 = destination.length;
     transition destination_capacity < 2u64 {
@@ -47,7 +47,7 @@ public machine epsilon_literal_into_slice(
         offset: u64,
         destination_capacity: u64,
         written_out: @mutable [u64; 1]
-    ) -> bool
+    ) -> bool8
         requires index <= data.length && destination_capacity == destination.length
         reaches none
         terminates by data.length - index {
@@ -64,7 +64,7 @@ public machine epsilon_literal_into_slice(
             },
             false -> {
                 let current_byte: u8 = data [index];
-                let printable: bool = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
+                let printable: bool8 = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
                 transition printable {
                     true -> {
                         transition offset < destination_capacity {
@@ -119,7 +119,7 @@ public machine epsilon_literal(
             true -> |buffer_lib|::buffer_push_byte(move buffer, 34u8),
             false -> {
                 let current_byte: u8 = data [index];
-                let printable: bool = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
+                let printable: bool8 = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
                 transition printable {
                     true ->
                         match |buffer_lib|::buffer_push_byte(move buffer, current_byte) {
@@ -207,7 +207,7 @@ public machine pack_space_runs(
         packet: @[u8],
         first_pos: u64,
         second_pos: u64
-    ) -> bool
+    ) -> bool8
         requires packet.length >= 6u64 && first_pos <= packet.length - 6u64 && second_pos <= packet.length - 6u64
         reaches none {
         packet[first_pos] == packet[second_pos] && packet[first_pos + 1u64] == packet[second_pos + 1u64] && packet[first_pos + 2u64] == packet[second_pos + 2u64]
@@ -467,7 +467,7 @@ public machine pack_space_runs(
         candidate: u64,
         start: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         requires candidate <= packet.length && length <= packet.length - candidate && start <= packet.length && length <= packet.length - start
         reaches none {
         check_step(packet, candidate, start, 0u64, length)
@@ -478,7 +478,7 @@ public machine pack_space_runs(
             start: u64,
             offset: u64,
             length: u64
-        ) -> bool
+        ) -> bool8
             requires offset <= length
                 && candidate <= packet.length
                 && length <= packet.length - candidate
@@ -611,7 +611,7 @@ public machine pack_space_runs(
         transition start == packet.length {
             true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output },
             false -> {
-                let need_prune: bool = start >= expire && start >= SPACE_RUN_WINDOW;
+                let need_prune: bool8 = start >= expire && start >= SPACE_RUN_WINDOW;
                 let active_epoch: u32 = match need_prune {
                     true ->
                         match epoch == 0xFFFFFFFFu32 {
@@ -673,7 +673,7 @@ public machine pack_space_runs(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let is_four_spaces: bool = packet.length >= 4u64 && start <= packet.length - 4u64 && packet[start] == 32u8 && packet[start + 1u64] == 32u8
+        let is_four_spaces: bool8 = packet.length >= 4u64 && start <= packet.length - 4u64 && packet[start] == 32u8 && packet[start + 1u64] == 32u8
             && packet[start + 2u64] == 32u8 && packet[start + 3u64] == 32u8;
         transition is_four_spaces {
             true -> {
@@ -901,10 +901,10 @@ public machine embed_deployment_source(
 public machine specialize_deployment_constructor(
     embedded_source: @[u8],
     plan_target: @[u8],
-    has_plan_target: bool,
+    has_plan_target: bool8,
     probe_target: @[u8],
-    has_probe_target: bool,
-    pack_spaces: bool,
+    has_probe_target: bool8,
+    pack_spaces: bool8,
     plan_tail_bytes: @[u8],
     output: |buffer_lib|::ByteBuffer
 ) -> |buffer_lib|::BufferGrowOutcome
@@ -942,10 +942,10 @@ public machine specialize_deployment_constructor(
         embedded_source: @[u8],
         hook: @[u8],
         plan_target: @[u8],
-        has_plan_target: bool,
+        has_plan_target: bool8,
         probe_target: @[u8],
-        has_probe_target: bool,
-        pack_spaces: bool,
+        has_probe_target: bool8,
+        pack_spaces: bool8,
         plan_tail_bytes: @[u8],
         output: |buffer_lib|::ByteBuffer
     ) -> |buffer_lib|::BufferGrowOutcome
@@ -994,7 +994,7 @@ public machine specialize_deployment_constructor(
         hook: @[u8],
         prefix: @[u8],
         target_bytes: @[u8],
-        has_plan_target: bool,
+        has_plan_target: bool8,
         plan_tail_bytes: @[u8],
         output: |buffer_lib|::ByteBuffer
     ) -> |buffer_lib|::BufferGrowOutcome
@@ -1058,7 +1058,7 @@ public machine specialize_deployment_constructor(
         embedded_source: @[u8],
         hook: @[u8],
         replacement_call: @[u8],
-        has_plan_target: bool,
+        has_plan_target: bool8,
         plan_tail_bytes: @[u8],
         output: |buffer_lib|::ByteBuffer
     ) -> |buffer_lib|::BufferGrowOutcome

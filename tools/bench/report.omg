@@ -10,7 +10,7 @@ public const OUTCOME_TIMED_OUT: u64 = 3;
 public const OUTCOME_STAGE_WORK_CHANGED: u64 = 4;
 
 public data WorkloadMeasurement [copy] {
-    ok: bool; // True only when warmup, Pass 1, and Pass 2 all succeeded without stage drift.
+    ok: bool8; // True only when warmup, Pass 1, and Pass 2 all succeeded without stage drift.
     runs: u64; // Pass-1 uninstrumented sample count.
     stage_runs: u64; // Pass-2 `--timings-tsv` sample count.
     warmup: u64; // Discarded warmup count before Pass 1.
@@ -361,7 +361,7 @@ public machine push_pct_col(
 public machine render_workload_screen(
     name: @[u8],
     target: @[u8],
-    ms_only: bool,
+    ms_only: bool8,
     meas: @WorkloadMeasurement,
     profile: @|tsv|::TimingsProfile,
     buf: @mutable |text|::TextBuf
@@ -459,7 +459,7 @@ public machine render_workload_screen(
     }
 
     machine render_table(
-        ms_only: bool,
+        ms_only: bool8,
         profile: @|tsv|::TimingsProfile,
         buf: @mutable |text|::TextBuf
     )
@@ -477,7 +477,7 @@ public machine render_workload_screen(
     }
 
     machine walk_rows(
-        ms_only: bool,
+        ms_only: bool8,
         profile: @|tsv|::TimingsProfile,
         i: u64,
         buf: @mutable |text|::TextBuf
@@ -491,7 +491,7 @@ public machine render_workload_screen(
     }
 
     machine step_row(
-        ms_only: bool,
+        ms_only: bool8,
         profile: @|tsv|::TimingsProfile,
         i: u64,
         buf: @mutable |text|::TextBuf
@@ -510,7 +510,7 @@ public machine render_workload_screen(
     }
 
     machine emit_row(
-        ms_only: bool,
+        ms_only: bool8,
         profile: @|tsv|::TimingsProfile,
         row: @|tsv|::StageRow,
         slen: u64,
@@ -549,7 +549,7 @@ public machine render_workload_screen(
     }
 
     machine emit_rate_col(
-        ms_only: bool,
+        ms_only: bool8,
         row: @|tsv|::StageRow,
         buf: @mutable |text|::TextBuf
     )
@@ -833,7 +833,7 @@ machine row_matches_stage(
     tlen: u64,
     scope: @[u8],
     stage: @[u8]
-) -> bool
+) -> bool8
     requires slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
     terminates? {
     |text|::bytes_eq(@row.scope[0..slen], scope) && |text|::bytes_eq(@row.stage[0..tlen], stage)
@@ -937,7 +937,7 @@ machine find_stage_us(
 public machine exceeds_fivefold(
     later: u64,
     earlier: u64
-) -> bool
+) -> bool8
     terminates? {
     earlier > 0 && later > 0 && (later - 1) / 5 >= earlier
 }
@@ -1043,10 +1043,10 @@ public machine render_scaling_summary(
         |text|::buf_push_bytes(buf, " | ");
         // Flag > 5.0x superlinear jumps when baseline duration is >= 0.5 ms (500 us)
         // AND the scaled duration is >= 5.0 ms (5000 us) to avoid sub-5ms jitter false positives.
-        let jump_1: bool = t1 >= 500 && exceeds_fivefold(t4, t1);
-        let jump_2: bool = t4 >= 500 && exceeds_fivefold(t16, t4);
-        let bad_1: bool = jump_1 && t4 >= 5000;
-        let bad_2: bool = jump_2 && t16 >= 5000;
+        let jump_1: bool8 = t1 >= 500 && exceeds_fivefold(t4, t1);
+        let jump_2: bool8 = t4 >= 500 && exceeds_fivefold(t16, t4);
+        let bad_1: bool8 = jump_1 && t4 >= 5000;
+        let bad_2: bool8 = jump_2 && t16 >= 5000;
         match bad_1 || bad_2 {
             true -> |text|::buf_push_bytes(buf, "SUPERLINEAR (>5.0x)"),
             false ->
@@ -1061,7 +1061,7 @@ public machine render_scaling_summary(
     machine push_ratio_col(
         buf: @mutable |text|::TextBuf,
         tenths: u64,
-        valid: bool,
+        valid: bool8,
         width: u64
     )
         requires width >= 1

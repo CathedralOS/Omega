@@ -113,7 +113,7 @@ machine populate_nested_parameters(
             transition unit_idx < 64u64 {
                 false -> |wire|::EncodeOutcome::Ok { encoder: move encoder },
                 true -> {
-                    let is_last_bad: bool = mode == 1u64 && unit_idx == 63u64;
+                    let is_last_bad: bool8 = mode == 1u64 && unit_idx == 63u64;
                     match |buf|::buffer_open(4096u64) {
                         |buf|::BufferOpenOutcome::Failed -> |wire|::EncodeOutcome::Failed { encoder: move encoder },
                         |buf|::BufferOpenOutcome::Ok { buffer as s_init } ->
@@ -172,7 +172,7 @@ machine populate_nested_parameters(
             machine build_group_src(
                 output: |buf|::ByteBuffer,
                 unit_idx: u64,
-                is_last_bad: bool
+                is_last_bad: bool8
             ) -> |buf|::BufferGrowOutcome
                 reaches |vm|::OsPageMemory
                 crashes? Trap
@@ -194,7 +194,7 @@ machine populate_nested_parameters(
             machine push_states(
                 output: |buf|::ByteBuffer,
                 st_idx: u64,
-                is_last_bad: bool
+                is_last_bad: bool8
             ) -> |buf|::BufferGrowOutcome
                 requires st_idx <= 16u64
                 terminates by 16u64 - st_idx
@@ -731,7 +731,7 @@ machine populate_private_arrivals(
         let op1: |src|::Span = |src|::declaration_span(syntax_defs, "public machine static_integer_is_valid(");
         let op2: |src|::Span = |src|::declaration_span(syntax_defs, "public machine same_type_form(");
         let op3: |src|::Span = |src|::declaration_span(syntax_defs, "public machine syntax_trees_integer_literal(");
-        let ok: bool = suf_sp.ok && suf_sp.start <= suf_sp.end && suf_sp.end <= numeric_defs.length && op1.ok && op1.start <= op1.end && op1.end <= syntax_defs.length
+        let ok: bool8 = suf_sp.ok && suf_sp.start <= suf_sp.end && suf_sp.end <= numeric_defs.length && op1.ok && op1.start <= op1.end && op1.end <= syntax_defs.length
             && op2.ok && op2.start <= op2.end && op2.end <= syntax_defs.length && op3.ok && op3.start <= op3.end && op3.end <= syntax_defs.length;
         transition ok {
             false ->
@@ -1001,7 +1001,7 @@ machine populate_slice_successors(
                                 |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
                             },
                             |buf|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                                match |buf|::buffer_push_two(move s1, right, ";let equal:bool=same_path(@left") {
+                                match |buf|::buffer_push_two(move s1, right, ";let equal:bool8=same_path(@left") {
                                     |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                         |buf|::buffer_close(move kept_buffer);
                                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }

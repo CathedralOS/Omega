@@ -3,7 +3,7 @@ data Tag [copy] {
     case B;
 }
 data Pair [copy] {
-    ok: bool;
+    ok: bool8;
     lo: u64;
     hi: u64;
 }

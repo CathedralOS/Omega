@@ -35,21 +35,21 @@ data ReadBytesOutcome {
 }
 
 data CliConfig {
-    normalize_macho: bool;
+    normalize_macho: bool8;
     norm_paths: [[u8; 4096]; 4];
     norm_lens: [u64; 4];
     norm_count: u64;
     container_path: [u8; 4096];
     container_len: u64;
-    has_format: bool;
+    has_format: bool8;
     format: |container_parser|::ContainerFormat;
-    has_hole_off: bool;
+    has_hole_off: bool8;
     hole_off: u64;
-    has_hole_size: bool;
+    has_hole_size: bool8;
     hole_size: u64;
-    has_max_tape: bool;
+    has_max_tape: bool8;
     max_tape: u64;
-    stamped: bool;
+    stamped: bool8;
     tape_path: [u8; 4096];
     tape_len: u64;
     pristine_path: [u8; 4096];
@@ -110,7 +110,7 @@ machine transfer_page_prefix(
     destination_slice: @mutable [u8],
     source_buffer: @PageBuffer,
     used_len: u64
-) -> bool
+) -> bool8
     reaches none {
     let source_slice: @[u8] = |run|::Run::as_slice::<u8 in FileStorage, u8>(@source_buffer.storage);
     transition used_len <= source_slice.length && used_len <= destination_slice.length {
@@ -144,7 +144,7 @@ machine grow_page_buffer(
                 },
                 BufferAllocResult::Ready { buffer as fresh } -> {
                     mutable new_buf: PageBuffer = move fresh;
-                    let copied: bool = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in FileStorage, u8>(@mutable new_buf.storage), @old_buf, used_len);
+                    let copied: bool8 = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in FileStorage, u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
                     transition copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },
@@ -289,7 +289,7 @@ machine read_entire_file(
 machine write_entire_file(
     path: @[u8],
     data: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -301,7 +301,7 @@ machine write_entire_file(
     machine do_write(
         path: @[u8],
         data: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         terminates?
@@ -316,7 +316,7 @@ machine write_entire_file(
 machine slice_eq(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -327,7 +327,7 @@ machine slice_eq(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length, index <= left.length
         reaches none
         terminates by left.length - index {
@@ -345,7 +345,7 @@ machine slice_eq(
 machine parse_u64_decimal(
     text: @[u8],
     out_val: @mutable [u64; 1]
-) -> bool
+) -> bool8
     reaches none {
     transition text.length > 0u64 {
         false -> false,
@@ -357,7 +357,7 @@ machine parse_u64_decimal(
         index: u64,
         acc: u64,
         out_val: @mutable [u64; 1]
-    ) -> bool
+    ) -> bool8
         requires index <= text.length
         reaches none
         terminates by text.length - index {
@@ -447,7 +447,7 @@ machine copy_path_4096(
 
 machine parse_cli(
     slots: @mutable [CliConfig]
-) -> bool
+) -> bool8
     requires slots.length >= 1u64
     terminates?
     reaches |proc_auth|::ProcessArguments {
@@ -456,7 +456,7 @@ machine parse_cli(
     machine walk(
         slots: @mutable [CliConfig],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires slots.length >= 1u64
         terminates?
         reaches |proc_auth|::ProcessArguments {
@@ -477,7 +477,7 @@ machine parse_cli(
         slots: @mutable [CliConfig],
         index: u64,
         arg: @[u8]
-    ) -> bool
+    ) -> bool8
         requires slots.length >= 1u64
         terminates?
         reaches |proc_auth|::ProcessArguments {
@@ -524,7 +524,7 @@ machine parse_cli(
     machine read_format(
         slots: @mutable [CliConfig],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires slots.length >= 1u64
         terminates?
         reaches |proc_auth|::ProcessArguments {
@@ -569,7 +569,7 @@ machine parse_cli(
     machine read_hole_off(
         slots: @mutable [CliConfig],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires slots.length >= 1u64
         terminates?
         reaches |proc_auth|::ProcessArguments {
@@ -598,7 +598,7 @@ machine parse_cli(
     machine read_hole_size(
         slots: @mutable [CliConfig],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires slots.length >= 1u64
         terminates?
         reaches |proc_auth|::ProcessArguments {
@@ -627,7 +627,7 @@ machine parse_cli(
     machine read_max_tape(
         slots: @mutable [CliConfig],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires slots.length >= 1u64
         terminates?
         reaches |proc_auth|::ProcessArguments {
@@ -656,7 +656,7 @@ machine parse_cli(
     machine read_tape_path(
         slots: @mutable [CliConfig],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires slots.length >= 1u64
         terminates?
         reaches |proc_auth|::ProcessArguments {
@@ -679,7 +679,7 @@ machine parse_cli(
     machine read_pristine_path(
         slots: @mutable [CliConfig],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires slots.length >= 1u64
         terminates?
         reaches |proc_auth|::ProcessArguments {
@@ -703,7 +703,7 @@ machine parse_cli(
         slots: @mutable [CliConfig],
         index: u64,
         arg: @[u8]
-    ) -> bool
+    ) -> bool8
         requires slots.length >= 1u64
         terminates?
         reaches |proc_auth|::ProcessArguments {
@@ -740,7 +740,7 @@ machine parse_cli(
 
     machine finish_validate(
         slots: @[CliConfig]
-    ) -> bool
+    ) -> bool8
         requires slots.length >= 1u64
         reaches none {
         match slots[0].normalize_macho {
@@ -752,7 +752,7 @@ machine parse_cli(
 
 machine normalize_file(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -765,8 +765,8 @@ machine normalize_file(
         },
         ReadBytesOutcome::Loaded { buffer as owned, length } -> {
             mutable buf: PageBuffer = move owned;
-            let norm_ok: bool = run_norm(@mutable buf, length);
-            let write_ok: bool = match norm_ok {
+            let norm_ok: bool8 = run_norm(@mutable buf, length);
+            let write_ok: bool8 = match norm_ok {
                 false -> false,
                 true -> blocks? write_norm(@buf, length, path)
             };
@@ -778,7 +778,7 @@ machine normalize_file(
     machine run_norm(
         buf: @mutable PageBuffer,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in FileStorage, u8>(@mutable buf.storage);
         let safe_len: u64 = match length <= slice.length {
@@ -792,7 +792,7 @@ machine normalize_file(
         buf: @PageBuffer,
         length: u64,
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -833,10 +833,10 @@ machine invoke_validate(
     cfg: @CliConfig,
     container_buf: @PageBuffer,
     container_len: u64,
-    has_tape: bool,
+    has_tape: bool8,
     tape_buf: @PageBuffer,
     tape_len: u64,
-    has_pristine: bool,
+    has_pristine: bool8,
     pristine_buf: @PageBuffer,
     pristine_len: u64
 ) -> |container_parser|::CheckOutcome
@@ -945,7 +945,7 @@ machine execute_validate(
         },
         ReadBytesOutcome::Loaded { buffer as c_owned, length as container_len } -> {
             mutable c_buf: PageBuffer = move c_owned;
-            let has_tape: bool = cfg.tape_len > 0u64;
+            let has_tape: bool8 = cfg.tape_len > 0u64;
             match has_tape {
                 false -> {
                     match allocate_page_buffer(4096u64) {
@@ -980,7 +980,7 @@ machine execute_validate(
         cfg: @CliConfig,
         c_owned: PageBuffer,
         container_len: u64,
-        has_tape: bool,
+        has_tape: bool8,
         t_owned: PageBuffer,
         tape_len: u64
     ) -> i32
@@ -991,7 +991,7 @@ machine execute_validate(
         crashes? Abort {
         mutable c_buf: PageBuffer = move c_owned;
         mutable t_buf: PageBuffer = move t_owned;
-        let has_pristine: bool = cfg.pristine_len > 0u64;
+        let has_pristine: bool8 = cfg.pristine_len > 0u64;
         match has_pristine {
             false -> {
                 match allocate_page_buffer(4096u64) {
@@ -1028,10 +1028,10 @@ machine execute_validate(
         cfg: @CliConfig,
         c_owned: PageBuffer,
         container_len: u64,
-        has_tape: bool,
+        has_tape: bool8,
         t_owned: PageBuffer,
         tape_len: u64,
-        has_pristine: bool,
+        has_pristine: bool8,
         p_owned: PageBuffer,
         pristine_len: u64
     ) -> i32
@@ -1075,7 +1075,7 @@ machine run_parsed(
 
 machine parse_into_storage(
     storage: @mutable |run|::Run<CliConfig in CliConfig::Storage, CliConfig> in |run|::Run::Live<CliConfig in CliConfig::Storage, CliConfig>
-) -> bool
+) -> bool8
     terminates?
     reaches |proc_auth|::ProcessArguments {
     let slots: @mutable [CliConfig] = |run|::Run::as_mut_slice::<CliConfig in CliConfig::Storage, CliConfig>(storage);

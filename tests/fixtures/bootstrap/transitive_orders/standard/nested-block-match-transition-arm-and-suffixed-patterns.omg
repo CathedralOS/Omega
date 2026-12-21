@@ -1,5 +1,5 @@
 
-machine nested_else_chain(a: bool, b: bool, x: u64, y: u64) -> u64
+machine nested_else_chain(a: bool8, b: bool8, x: u64, y: u64) -> u64
 requires x <= 100, y <= 100 terminates? {
     match a {
         true -> 1u64,
@@ -16,7 +16,7 @@ requires x <= 100, y <= 100 terminates? {
     }
 }
 
-machine nested_true_chain(a: bool, b: bool, x: u64) -> u64
+machine nested_true_chain(a: bool8, b: bool8, x: u64) -> u64
 requires x <= 100 terminates? {
     match a {
         true -> match b {
@@ -45,7 +45,7 @@ requires i <= src.length, pos <= out.length terminates? {
     }
 }
 
-machine trans_plain_match_plus(flag: bool, inner: bool) -> u64 terminates? {
+machine trans_plain_match_plus(flag: bool8, inner: bool8) -> u64 terminates? {
     transition flag {
         true -> match inner {
             true -> 10u64,

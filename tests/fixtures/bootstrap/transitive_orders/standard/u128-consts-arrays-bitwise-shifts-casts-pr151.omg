@@ -24,10 +24,10 @@ machine checked_mul_u64(a: u64, b: u64) -> u64 {
 
 public machine main() -> u8 {
     let bit76: u128 = 1u128 << 76u128;
-    let hi_ok: bool = (OPT_BITS[3u64] == bit76) && ((OPT_ALL_MASK & bit76) == bit76) && ((bit76 >> 76u128) == 1u128);
-    let bit_ok: bool = ((OPT_BITS[1u64] | OPT_BITS[2u64]) ^ OPT_BITS[1u64]) == OPT_BITS[2u64];
-    let add_ok: bool = (checked_add_u64(20u64, 22u64) == 42u64) && (checked_add_u64(18446744073709551615u64, 1u64) == 0u64);
-    let mul_ok: bool = (checked_mul_u64(6u64, 7u64) == 42u64) && (checked_mul_u64(4294967296u64, 4294967296u64) == 0u64);
+    let hi_ok: bool8 = (OPT_BITS[3u64] == bit76) && ((OPT_ALL_MASK & bit76) == bit76) && ((bit76 >> 76u128) == 1u128);
+    let bit_ok: bool8 = ((OPT_BITS[1u64] | OPT_BITS[2u64]) ^ OPT_BITS[1u64]) == OPT_BITS[2u64];
+    let add_ok: bool8 = (checked_add_u64(20u64, 22u64) == 42u64) && (checked_add_u64(18446744073709551615u64, 1u64) == 0u64);
+    let mul_ok: bool8 = (checked_mul_u64(6u64, 7u64) == 42u64) && (checked_mul_u64(4294967296u64, 4294967296u64) == 0u64);
     match hi_ok && bit_ok && add_ok && mul_ok {
         true -> 42u8,
         _ -> 1u8

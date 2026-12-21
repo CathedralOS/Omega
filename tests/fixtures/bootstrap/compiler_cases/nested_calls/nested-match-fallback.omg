@@ -1,4 +1,4 @@
-machine same(a:u8, b:u8)->bool {a == b}
+machine same(a:u8, b:u8)->bool8 {a == b}
         machine main()->u8 {
             let command:u8 = match same(0, 1) || same(0, 2) {
                 true -> 41,

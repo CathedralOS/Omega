@@ -1,4 +1,4 @@
-// A checked carrier ID also distinguishes bool, Unit and qualified words.
+// A checked carrier ID also distinguishes bool8, Unit and qualified words.
 // The subword tag keeps every unsigned width distinct from those existing IDs.
 machine omega_unsigned_width(kind: i32) -> i32 {
     transition (kind > 1024) && (kind < 1056) {

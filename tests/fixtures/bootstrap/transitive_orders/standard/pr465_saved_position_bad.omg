@@ -4,7 +4,7 @@ machine advance(output: @mutable [u8], position: u64) -> u64
     ensures result == position + 4u64 {
     position + 4u64
 }
-machine write(output: @mutable [u8], optional: bool, position: u64) -> u64 {
+machine write(output: @mutable [u8], optional: bool8, position: u64) -> u64 {
     let start: u64 = saved(position);
     match output.length >= 16u64 && start <= output.length - 11u64 {
         false -> 0u64,

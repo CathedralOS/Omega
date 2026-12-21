@@ -76,7 +76,7 @@ machine dedup_like(raw_count: u64) -> Pair
     }
 }
 
-machine check_local_struct_slice(out: @[u64], flag: bool) -> u64 {
+machine check_local_struct_slice(out: @[u64], flag: bool8) -> u64 {
     let init_res: Pair = match flag {
         true -> match out.length > 0u64 {
             true -> Pair { count: 1u64 },

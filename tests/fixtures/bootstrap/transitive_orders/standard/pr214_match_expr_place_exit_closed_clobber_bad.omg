@@ -15,7 +15,7 @@ machine insert_into(arr: @mutable [u64], counts: @mutable Counts) -> u8
         _ -> 1u8
     }
 }
-machine bad_closed(arr: @mutable [u64], counts: @mutable Counts, flag: bool, y: u8) -> u8
+machine bad_closed(arr: @mutable [u64], counts: @mutable Counts, flag: bool8, y: u8) -> u8
     requires counts.int_count <= arr.length
     ensures counts.int_count <= arr.length {
     match flag {

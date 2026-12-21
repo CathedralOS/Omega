@@ -1,10 +1,10 @@
 data C { value: u8; }
 data M [copy] { case Empty; case P(a:u8,b:u8,z:u8); }
 machine stamp(c:@mutable C,n:u8)->u8 { let prior:u8=c.value;c.value=n;prior }
-machine check(s:M)->bool {
+machine check(s:M)->bool8 {
     transition s {M::P{a,b,z}->fields(a,b,z),_->miss()}
-    machine fields(a:u8,b:u8,z:u8)->bool {a==7 && b==0 && z==0}
-    machine miss()->bool {false}
+    machine fields(a:u8,b:u8,z:u8)->bool8 {a==7 && b==0 && z==0}
+    machine miss()->bool8 {false}
 }
 machine main()->u8 {
     mutable c:C;

@@ -211,7 +211,7 @@ public machine build_subject_and_eval(
     omega_exe: @[u8],
     label: @[u8],
     subject_bytes: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -266,7 +266,7 @@ public machine eval_single_named_pkg(
     role: u32,
     snap_count: u32,
     snap_entries: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -385,7 +385,7 @@ public machine eval_two_named_anon_root(
     edge0_alias: @[u8],
     edge1_scope: u32,
     edge1_alias: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -455,7 +455,7 @@ public machine eval_two_named_anon_root(
         edge1_scope: u32,
         edge1_alias: @[u8],
         lin_buf: @|bytes_mod|::ByteBuffer,
-        has_expected_exit: bool,
+        has_expected_exit: bool8,
         expected_guest_exit: u32,
         host_kind: u8,
         reports_json: |bytes_mod|::ByteBuffer,
@@ -604,7 +604,7 @@ public machine eval_two_named_sorted(
     edge0_alias: @[u8],
     edge1_scope: u32,
     edge1_alias: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -667,7 +667,7 @@ public machine eval_two_named_sorted_with_tags(
     edge0_alias: @[u8],
     edge1_scope: u32,
     edge1_alias: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -759,7 +759,7 @@ public machine eval_two_named_sorted_with_tags(
         edge0_alias: @[u8],
         edge1_scope: u32,
         edge1_alias: @[u8],
-        has_expected_exit: bool,
+        has_expected_exit: bool8,
         expected_guest_exit: u32,
         host_kind: u8,
         reports_json: |bytes_mod|::ByteBuffer,
@@ -782,7 +782,7 @@ public machine eval_two_named_sorted_with_tags(
                 match |ocreq_mod|::blake3_package_key(dep_name, dl_slice, @mutable dep_key) {
                     false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
                     true -> {
-                        let app_first: bool = |ocreq_mod|::compare_digest_32(@app_key[..], @dep_key[..]) <= 0i32;
+                        let app_first: bool8 = |ocreq_mod|::compare_digest_32(@app_key[..], @dep_key[..]) <= 0i32;
                         match |bytes_mod|::buffer_open(app_snap_entries.length +| dep_snap_entries.length +| 1024u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as sub_init } ->
@@ -836,7 +836,7 @@ public machine eval_two_named_sorted_with_tags(
     }
 
     machine build_sorted_pair(
-        app_first: bool,
+        app_first: bool8,
         app_build_tag: u32,
         app_name: @[u8],
         app_lin: @[u8],
@@ -956,7 +956,7 @@ public machine eval_single_anon_pkg(
     role: u32,
     snap_count: u32,
     snap_entries: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,

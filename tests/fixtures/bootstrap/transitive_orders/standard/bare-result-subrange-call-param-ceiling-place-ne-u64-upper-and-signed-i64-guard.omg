@@ -44,7 +44,7 @@ machine clamp_from_const(pos: u64, raw_limit: u64) -> u64
     clamp_walk(start, limit)
 }
 
-machine match_four(buf: @[u8; 32], s: u64) -> bool {
+machine match_four(buf: @[u8; 32], s: u64) -> bool8 {
     match s <= BUF_MAX - 4u64 {
         true -> buf[s] == 65u8 && buf[s + 1u64] == 66u8 && buf[s + 2u64] == 67u8 && buf[s + 3u64] == 68u8,
         _ -> false
@@ -116,7 +116,7 @@ machine main() -> u8 {
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    let m4: bool = match_four(@buf, 0u64);
+    let m4: bool8 = match_four(@buf, 0u64);
     let ne: u8 = check_ne_ceiling(@buf, 5u64, 3u64);
     let a1: i64 = checked_add_i64(100i64, 23i64);
     let a2: i64 = checked_add_i64(-100i64, -23i64);

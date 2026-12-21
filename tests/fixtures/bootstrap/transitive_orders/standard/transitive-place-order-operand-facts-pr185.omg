@@ -1,6 +1,6 @@
 
 data Prog { instruction_count: u64; }
-machine bump(p: @mutable Prog) -> bool {
+machine bump(p: @mutable Prog) -> bool8 {
     p.instruction_count = 45u64;
     true
 }

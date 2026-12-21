@@ -78,13 +78,13 @@ public WindowsHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         let process_handle: u64 = WindowsHostCeilingIo::get_current_process();
         mutable affinity_mask: u64 = 0u64;
         mutable system_mask: u64 = 0u64;
-        let affinity_ok: bool = WindowsHostCeilingIo::get_process_affinity_mask(process_handle, @mutable affinity_mask, @mutable system_mask) != 0i32;
+        let affinity_ok: bool8 = WindowsHostCeilingIo::get_process_affinity_mask(process_handle, @mutable affinity_mask, @mutable system_mask) != 0i32;
         let cpus: u64 = count_set_bits(affinity_mask);
-        let idle_class: bool = WindowsHostCeilingIo::get_priority_class(process_handle) == IDLE_PRIORITY_CLASS;
+        let idle_class: bool8 = WindowsHostCeilingIo::get_priority_class(process_handle) == IDLE_PRIORITY_CLASS;
         mutable in_job_flag: i32 = 0i32;
-        let in_job: bool = (WindowsHostCeilingIo::is_process_in_job(process_handle, 0u64, @mutable in_job_flag) != 0i32) && (in_job_flag != 0i32);
+        let in_job: bool8 = (WindowsHostCeilingIo::is_process_in_job(process_handle, 0u64, @mutable in_job_flag) != 0i32) && (in_job_flag != 0i32);
         mutable job_limits: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-        let query_ok: bool = in_job && (WindowsHostCeilingIo::query_information_job_object(
+        let query_ok: bool8 = in_job && (WindowsHostCeilingIo::query_information_job_object(
             0u64,
             JOB_OBJECT_BASIC_LIMIT_INFORMATION_CLASS,
             @mutable job_limits,
@@ -92,7 +92,7 @@ public WindowsHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
             0u64
         ) != 0i32);
         let limit_flags: u32 = (job_limits[2] & 4294967295u64) as u32;
-        let has_job_affinity: bool = query_ok && ((limit_flags & JOB_OBJECT_LIMIT_AFFINITY) != 0u32);
+        let has_job_affinity: bool8 = query_ok && ((limit_flags & JOB_OBJECT_LIMIT_AFFINITY) != 0u32);
         let job_affinity_mask: u64 = job_limits[6];
 
         |host_ceiling|::HostCeilingObservation {

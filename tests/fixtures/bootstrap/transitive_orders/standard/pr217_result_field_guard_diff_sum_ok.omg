@@ -2,7 +2,7 @@ data Buf [copy] {
     place_count: u64;
 }
 data Found [copy] {
-    found: bool;
+    found: bool8;
     place_index: u64;
 }
 machine mid_of(output: @Buf, low_index: u64, remaining_span: u64) -> Found

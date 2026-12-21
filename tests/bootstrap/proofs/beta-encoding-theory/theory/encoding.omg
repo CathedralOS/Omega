@@ -146,7 +146,7 @@ public const R_EXHAUSTED: u32 = 360;
 public const R_SUCCESS: u32 = 361;
 
 public data TheoryCatalog {
-    overflow: bool;
+    overflow: bool8;
     sort_count: u32;
     ctor_count: u64;
     ctor_arg_used: u64;
@@ -1041,7 +1041,7 @@ machine build_emit_count_overflow(
 machine build_emit_count_body(
     catalog: @mutable TheoryCatalog,
     function_index: u64,
-    is_word: bool
+    is_word: bool8
 ) {
     let clause_idx: u64 = begin_clause(catalog, function_index, WORDVALUE);
     let emitted_value: u32 = row_var(catalog, clause_idx, 1u32);

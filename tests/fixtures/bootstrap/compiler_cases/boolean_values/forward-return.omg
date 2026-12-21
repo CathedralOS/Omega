@@ -1,5 +1,5 @@
-machine first() -> bool { second() }
+machine first() -> bool8 { second() }
 
-machine second() -> bool { true }
+machine second() -> bool8 { true }
 
 machine main() -> u8 { transition first() { true -> 42, _ -> 0 } }

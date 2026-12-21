@@ -30,7 +30,7 @@ machine find_owner_span(
     owner_name: @[u8],
     start_out: @mutable u64,
     end_out: @mutable u64
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -91,7 +91,7 @@ machine find_case_span(
     case_name: @[u8],
     start_out: @mutable u64,
     end_out: @mutable u64
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -122,7 +122,7 @@ machine find_case_span(
         case_name: @[u8],
         start_out: @mutable u64,
         end_out: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires block_start <= prefix_slice.length
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -241,7 +241,7 @@ machine verify_lexer_diagnostic(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -256,7 +256,7 @@ machine verify_lexer_diagnostic(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as scan_buf } -> {
-                    let ok: bool = blocks? build_diagnostic_source_and_run(
+                    let ok: bool8 = blocks? build_diagnostic_source_and_run(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -287,7 +287,7 @@ machine verify_lexer_diagnostic(
         host_kind: u8,
         console_boundary: @[u8],
         scan_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -311,7 +311,7 @@ machine verify_lexer_diagnostic(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                                        let ok: bool = blocks? compile_and_exercise_diag(
+                                        let ok: bool8 = blocks? compile_and_exercise_diag(
                                             repo_root,
                                             work_dir,
                                             delta_exe,
@@ -369,7 +369,7 @@ machine verify_lexer_diagnostic(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -390,7 +390,7 @@ machine verify_lexer_diagnostic(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as entry_buf } -> {
-                                let ok: bool = blocks? run_with_diag_entry(
+                                let ok: bool8 = blocks? run_with_diag_entry(
                                     repo_root,
                                     work_dir,
                                     delta_exe,
@@ -476,7 +476,7 @@ machine verify_lexer_diagnostic(
         host_kind: u8,
         diag_source: @[u8],
         entry_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -507,7 +507,7 @@ machine verify_lexer_diagnostic(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? verify_diag_cases_and_twins(work_dir, evaluator_exe, closure, compiler_exe, diag_source, @exe_buf);
+                        let ok: bool8 = blocks? verify_diag_cases_and_twins(work_dir, evaluator_exe, closure, compiler_exe, diag_source, @exe_buf);
                         |byte_buffer|::buffer_close(move exe_buf);
                         ok
                     }
@@ -522,7 +522,7 @@ machine verify_lexer_diagnostic(
         compiler_exe: @[u8],
         diag_source: @[u8],
         exe_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -535,8 +535,8 @@ machine verify_lexer_diagnostic(
         mutable kw_end: u64 = 0u64;
         mutable id_start: u64 = 0u64;
         mutable id_end: u64 = 0u64;
-        let found_kw: bool = find_case_span(diag_source, "OmegaTokenKind", "Keyword", @mutable kw_start, @mutable kw_end);
-        let found_id: bool = find_case_span(diag_source, "OmegaTokenKind", "Identifier", @mutable id_start, @mutable id_end);
+        let found_kw: bool8 = find_case_span(diag_source, "OmegaTokenKind", "Keyword", @mutable kw_start, @mutable kw_end);
+        let found_id: bool8 = find_case_span(diag_source, "OmegaTokenKind", "Identifier", @mutable id_start, @mutable id_end);
         transition found_kw && found_id {
             false -> false,
             true -> {
@@ -560,8 +560,8 @@ machine verify_lexer_diagnostic(
                     ((id_end >> 16u64) & 255u64) as u8,
                     ((id_end >> 24u64) & 255u64) as u8
                 ];
-                let fixed_ok: bool = blocks? check_diag_fixed_cases(work_dir, diag_exe, evaluator_exe, closure, diag_source, @kw_bytes[..], @id_bytes[..]);
-                let keywords_ok: bool = match fixed_ok {
+                let fixed_ok: bool8 = blocks? check_diag_fixed_cases(work_dir, diag_exe, evaluator_exe, closure, diag_source, @kw_bytes[..], @id_bytes[..]);
+                let keywords_ok: bool8 = match fixed_ok {
                     false -> false,
                     true -> blocks? check_all_keyword_cases(work_dir, diag_exe, evaluator_exe, closure, diag_source, @kw_bytes[..])
                 };
@@ -581,7 +581,7 @@ machine verify_lexer_diagnostic(
         diag_source: @[u8],
         kw_bytes: @[u8],
         id_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -590,7 +590,7 @@ machine verify_lexer_diagnostic(
         let bounds_in: [u8; 1] = [255u8];
         let bounds_exp: [u8; 2] = [1u8, 6u8];
         let exit_42: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
-        let ok0: bool = blocks? check_diag_case(
+        let ok0: bool8 = blocks? check_diag_case(
             work_dir,
             diag_exe,
             evaluator_exe,
@@ -602,7 +602,7 @@ machine verify_lexer_diagnostic(
             kw_bytes,
             ""
         );
-        let ok1: bool = match ok0 {
+        let ok1: bool8 = match ok0 {
             false -> false,
             true ->
                 blocks? check_diag_case(
@@ -618,7 +618,7 @@ machine verify_lexer_diagnostic(
                     id_bytes
                 )
         };
-        let ok2: bool = match ok1 {
+        let ok2: bool8 = match ok1 {
             false -> false,
             true ->
                 blocks? check_diag_case(
@@ -634,7 +634,7 @@ machine verify_lexer_diagnostic(
                     id_bytes
                 )
         };
-        let ok3: bool = match ok2 {
+        let ok3: bool8 = match ok2 {
             false -> false,
             true ->
                 blocks? check_diag_case(
@@ -675,7 +675,7 @@ machine verify_lexer_diagnostic(
         closure: @[u8],
         diag_source: @[u8],
         kw_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -718,7 +718,7 @@ machine verify_lexer_diagnostic(
         block_prefix: @[u8],
         cursor: u64,
         kw_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires cursor <= block_prefix.length
         blocks?
         terminates?
@@ -741,7 +741,7 @@ machine verify_lexer_diagnostic(
                                     true -> {
                                         let case_end: u64 = semi_offset + 1u64;
                                         let case_name: @[u8] = @block_prefix[name_start..semi_offset];
-                                        let checked: bool = blocks? run_one_keyword_case(
+                                        let checked: bool8 = blocks? run_one_keyword_case(
                                             work_dir,
                                             diag_exe,
                                             evaluator_exe,
@@ -788,7 +788,7 @@ machine verify_lexer_diagnostic(
         case_start: u32,
         case_end: u32,
         kw_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -813,7 +813,7 @@ machine verify_lexer_diagnostic(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as word_buf } -> {
-                        let ok: bool = blocks? build_ref_name_and_check(
+                        let ok: bool8 = blocks? build_ref_name_and_check(
                             work_dir,
                             diag_exe,
                             evaluator_exe,
@@ -839,7 +839,7 @@ machine verify_lexer_diagnostic(
         word_buf: @|byte_buffer|::ByteBuffer,
         kw_bytes: @[u8],
         case_span: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -888,7 +888,7 @@ machine verify_lexer_diagnostic(
                                                         let reference_limit: u64 = |byte_buffer|::min_u64(reference_buffer.length, reference_bytes.length);
                                                         let observation_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@observation_buffer.run);
                                                         let observation_limit: u64 = |byte_buffer|::min_u64(observation_buffer.length, observation_bytes.length);
-                                                        let checked: bool = blocks? check_diag_case(
+                                                        let checked: bool8 = blocks? check_diag_case(
                                                             work_dir,
                                                             diag_exe,
                                                             evaluator_exe,
@@ -923,13 +923,13 @@ machine verify_lexer_diagnostic(
         expected_head: @[u8],
         kw_bytes: @[u8],
         observed_cases: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ref_ok: bool = blocks? |helpers|::check_reference_equal(work_dir, evaluator_exe, closure, diag_source, word, reference_name, expected_head);
+        let ref_ok: bool8 = blocks? |helpers|::check_reference_equal(work_dir, evaluator_exe, closure, diag_source, word, reference_name, expected_head);
         transition ref_ok {
             false -> false,
             true ->
@@ -942,7 +942,7 @@ machine verify_lexer_diagnostic(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as out_buf } -> {
-                                let matched: bool = verify_diag_prefix_and_size(@out_buf, expected_head, kw_bytes, observed_cases);
+                                let matched: bool8 = verify_diag_prefix_and_size(@out_buf, expected_head, kw_bytes, observed_cases);
                                 |byte_buffer|::buffer_close(move out_buf);
                                 matched
                             }
@@ -956,7 +956,7 @@ machine verify_lexer_diagnostic(
         expected_head: @[u8],
         kw_bytes: @[u8],
         observed_cases: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -967,7 +967,7 @@ machine verify_lexer_diagnostic(
             false -> false,
             true -> {
                 let tail_bytes: u64 = output.length - expected_head.length;
-                let valid_len: bool = tail_bytes == 8u64 || tail_bytes == 16u64 || tail_bytes == 24u64;
+                let valid_len: bool8 = tail_bytes == 8u64 || tail_bytes == 16u64 || tail_bytes == 24u64;
                 transition valid_len {
                     false -> false,
                     true ->
@@ -994,7 +994,7 @@ machine verify_lexer_diagnostic(
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
                                                         let q_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buf.run);
                                                         let q_limit: u64 = |byte_buffer|::min_u64(req_buf.length, q_raw.length);
-                                                        let starts_ok: bool = |byte_buffer|::bytes_starts_with(output, @q_raw[0..q_limit]);
+                                                        let starts_ok: bool8 = |byte_buffer|::bytes_starts_with(output, @q_raw[0..q_limit]);
                                                         |byte_buffer|::buffer_close(move req_buf);
                                                         starts_ok
                                                     }
@@ -1013,13 +1013,13 @@ machine verify_lexer_diagnostic(
         evaluator_exe: @[u8],
         closure: @[u8],
         diag_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ok0: bool = blocks? check_diag_replace_rejection(
+        let ok0: bool8 = blocks? check_diag_replace_rejection(
             work_dir,
             compiler_exe,
             evaluator_exe,
@@ -1031,7 +1031,7 @@ machine verify_lexer_diagnostic(
             5u8,
             "lexer-invalid-string"
         );
-        let ok1: bool = match ok0 {
+        let ok1: bool8 = match ok0 {
             false -> false,
             true ->
                 blocks? check_diag_replace_rejection(
@@ -1076,7 +1076,7 @@ machine verify_lexer_diagnostic(
         site_in_orig: @[u8],
         reason_code: u8,
         reference_name: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1114,7 +1114,7 @@ machine verify_lexer_diagnostic(
                                                         let invalid_slice: @[u8] = @inv_raw[0..inv_limit];
                                                         transition |byte_buffer|::bytes_equal(needle, site_in_orig) {
                                                             true -> {
-                                                                let checked: bool = blocks? dispatch_search_slice(
+                                                                let checked: bool8 = blocks? dispatch_search_slice(
                                                                     work_dir,
                                                                     compiler_exe,
                                                                     evaluator_exe,
@@ -1130,7 +1130,7 @@ machine verify_lexer_diagnostic(
                                                                 checked
                                                             },
                                                             false -> {
-                                                                let checked: bool = blocks? dispatch_search_slice(
+                                                                let checked: bool8 = blocks? dispatch_search_slice(
                                                                     work_dir,
                                                                     compiler_exe,
                                                                     evaluator_exe,
@@ -1166,7 +1166,7 @@ machine verify_lexer_diagnostic(
         site_in_orig: @[u8],
         reason_code: u8,
         reference_name: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1210,7 +1210,7 @@ machine verify_lexer_diagnostic(
         site_target: @[u8],
         reason_code: u8,
         reference_name: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1244,7 +1244,7 @@ machine verify_digit_scanner(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1259,7 +1259,7 @@ machine verify_digit_scanner(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as scan_buf } -> {
-                    let ok: bool = blocks? build_digits_source_and_run(
+                    let ok: bool8 = blocks? build_digits_source_and_run(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -1290,7 +1290,7 @@ machine verify_digit_scanner(
         host_kind: u8,
         console_boundary: @[u8],
         scan_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1319,7 +1319,7 @@ machine verify_digit_scanner(
                                         match o_punct {
                                             |byte_buffer|::FindOutcome::Missing -> false,
                                             |byte_buffer|::FindOutcome::Found { offset as punct_start } -> {
-                                                let valid_spans: bool = rej_offset <= lexer.length && emit_start <= span_start && span_start <= lexer.length
+                                                let valid_spans: bool8 = rej_offset <= lexer.length && emit_start <= span_start && span_start <= lexer.length
                                                     && digits_start <= punct_start && punct_start <= lexer.length;
                                                 transition valid_spans {
                                                     false -> false,
@@ -1340,7 +1340,7 @@ machine verify_digit_scanner(
                                                                         false
                                                                     },
                                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as digits_src_buf } -> {
-                                                                        let ok: bool = blocks? run_digits_suite(
+                                                                        let ok: bool8 = blocks? run_digits_suite(
                                                                             repo_root,
                                                                             work_dir,
                                                                             delta_exe,
@@ -1420,7 +1420,7 @@ machine verify_digit_scanner(
         compiler_exe: @[u8],
         host_kind: u8,
         digits_src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1443,7 +1443,7 @@ machine verify_digit_scanner(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as entry_buf } -> {
-                                let ok: bool = blocks? compile_and_check_digits(
+                                let ok: bool8 = blocks? compile_and_check_digits(
                                     repo_root,
                                     work_dir,
                                     delta_exe,
@@ -1511,7 +1511,7 @@ machine verify_digit_scanner(
         host_kind: u8,
         digits_source: @[u8],
         entry_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1542,7 +1542,7 @@ machine verify_digit_scanner(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? check_digits_vectors(work_dir, evaluator_exe, closure, compiler_exe, digits_source, @exe_buf);
+                        let ok: bool8 = blocks? check_digits_vectors(work_dir, evaluator_exe, closure, compiler_exe, digits_source, @exe_buf);
                         |byte_buffer|::buffer_close(move exe_buf);
                         ok
                     }
@@ -1557,7 +1557,7 @@ machine verify_digit_scanner(
         compiler_exe: @[u8],
         digits_source: @[u8],
         exe_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1567,7 +1567,7 @@ machine verify_digit_scanner(
         let limit: u64 = |byte_buffer|::min_u64(exe_buf.length, raw.length);
         let target_exe: @[u8] = @raw[0..limit];
         let exit_42: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
-        let src_ok: bool = blocks? |helpers|::check_compiled_and_reference(
+        let src_ok: bool8 = blocks? |helpers|::check_compiled_and_reference(
             work_dir,
             target_exe,
             evaluator_exe,
@@ -1577,7 +1577,7 @@ machine verify_digit_scanner(
             "lexer-digits-source",
             @exit_42[..]
         );
-        let invalid_ok: bool = match src_ok {
+        let invalid_ok: bool8 = match src_ok {
             false -> false,
             true -> blocks? check_digits_wrong_owner(work_dir, compiler_exe, evaluator_exe, closure, digits_source)
         };
@@ -1593,7 +1593,7 @@ machine verify_digit_scanner(
         evaluator_exe: @[u8],
         closure: @[u8],
         digits_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1633,7 +1633,7 @@ machine verify_digit_scanner(
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as inv_buf } -> {
                                                         let iraw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@inv_buf.run);
                                                         let ilim: u64 = |byte_buffer|::min_u64(inv_buf.length, iraw.length);
-                                                        let checked: bool = blocks? |helpers|::check_rejection_pair(
+                                                        let checked: bool8 = blocks? |helpers|::check_rejection_pair(
                                                             work_dir,
                                                             compiler_exe,
                                                             evaluator_exe,
@@ -1657,7 +1657,7 @@ machine verify_digit_scanner(
     machine check_target_interface_cases(
         target_exe: @[u8],
         digits_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1675,7 +1675,7 @@ machine verify_digit_scanner(
         mutable dec_end: u64 = 0u64;
         mutable obin_start: u64 = 0u64;
         mutable obin_end: u64 = 0u64;
-        let found_owners: bool = find_owner_span(digits_source, "OmegaNumericBase", @mutable num_start, @mutable num_end) && find_owner_span(
+        let found_owners: bool8 = find_owner_span(digits_source, "OmegaNumericBase", @mutable num_start, @mutable num_end) && find_owner_span(
             digits_source,
             "OtherBase",
             @mutable other_start,
@@ -1743,48 +1743,48 @@ machine verify_digit_scanner(
                             0u8
                         ];
                         let zero_one: [u8; 2] = [0u8, 1u8];
-                        let ok0: bool = blocks? check_span_probe(target_exe, 0u8, bin_start, bin_end, @zero_one[0..1]);
-                        let ok1: bool = match ok0 {
+                        let ok0: bool8 = blocks? check_span_probe(target_exe, 0u8, bin_start, bin_end, @zero_one[0..1]);
+                        let ok1: bool8 = match ok0 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 0u8, oct_start, oct_end, @zero_one[1..2])
                         };
-                        let ok2: bool = match ok1 {
+                        let ok2: bool8 = match ok1 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 0u8, dec_start, dec_end, @zero_one[1..2])
                         };
-                        let ok3: bool = match ok2 {
+                        let ok3: bool8 = match ok2 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 1u8, num_start, num_end, @zero_one[0..1])
                         };
-                        let ok4: bool = match ok3 {
+                        let ok4: bool8 = match ok3 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 0u8, obin_start, obin_end, @internal_frame[..])
                         };
-                        let ok5: bool = match ok4 {
+                        let ok5: bool8 = match ok4 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 1u8, other_start, other_end, @internal_frame[..])
                         };
-                        let ok6: bool = match ok5 && bin_end >= 1u64 {
+                        let ok6: bool8 = match ok5 && bin_end >= 1u64 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 0u8, bin_start, bin_end - 1u64, @internal_frame[..])
                         };
-                        let ok7: bool = match ok6 {
+                        let ok7: bool8 = match ok6 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 0u8, bin_start +| 1u64, bin_end, @internal_frame[..])
                         };
-                        let ok8: bool = match ok7 {
+                        let ok8: bool8 = match ok7 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 2u8, bin_start, bin_end, @internal_frame[..])
                         };
-                        let ok9: bool = match ok8 {
+                        let ok9: bool8 = match ok8 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 3u8, bin_start, bin_end, @internal_frame[..])
                         };
-                        let ok10: bool = match ok9 {
+                        let ok10: bool8 = match ok9 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 4u8, num_start, num_end, @internal_frame[..])
                         };
-                        let ok11: bool = match ok10 {
+                        let ok11: bool8 = match ok10 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 5u8, num_start, num_end, @internal_frame[..])
                         };
@@ -1803,7 +1803,7 @@ machine verify_digit_scanner(
         span_start: u64,
         span_end: u64,
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1835,7 +1835,7 @@ machine verify_literal_bytes_and_runs(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1850,7 +1850,7 @@ machine verify_literal_bytes_and_runs(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as fix_buf } -> {
-                    let ok: bool = blocks? run_literal_cases_with_fixture(
+                    let ok: bool8 = blocks? run_literal_cases_with_fixture(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -1881,7 +1881,7 @@ machine verify_literal_bytes_and_runs(
         host_kind: u8,
         console_boundary: @[u8],
         fix_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1893,7 +1893,7 @@ machine verify_literal_bytes_and_runs(
         transition |byte_buffer|::bytes_count(fixture, "\"test bytes\"") == 1u64 {
             false -> false,
             true -> {
-                let ok_256: bool = blocks? verify_256_octets_case(
+                let ok_256: bool8 = blocks? verify_256_octets_case(
                     repo_root,
                     work_dir,
                     delta_exe,
@@ -1906,7 +1906,7 @@ machine verify_literal_bytes_and_runs(
                     console_boundary,
                     fixture
                 );
-                let ok_mixed: bool = match ok_256 {
+                let ok_mixed: bool8 = match ok_256 {
                     false -> false,
                     true ->
                         blocks? verify_mixed_literal_case(
@@ -2025,7 +2025,7 @@ machine verify_literal_bytes_and_runs(
         host_kind: u8,
         console_boundary: @[u8],
         fixture: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2052,7 +2052,7 @@ machine verify_literal_bytes_and_runs(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as quoted_buf } -> {
-                                        let ok: bool = blocks? run_with_encoded_octets(
+                                        let ok: bool8 = blocks? run_with_encoded_octets(
                                             repo_root,
                                             work_dir,
                                             delta_exe,
@@ -2088,7 +2088,7 @@ machine verify_literal_bytes_and_runs(
         console_boundary: @[u8],
         fixture: @[u8],
         quoted_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2105,7 +2105,7 @@ machine verify_literal_bytes_and_runs(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                        let ok: bool = blocks? compile_and_check_octets_output(
+                        let ok: bool8 = blocks? compile_and_check_octets_output(
                             repo_root,
                             work_dir,
                             delta_exe,
@@ -2135,7 +2135,7 @@ machine verify_literal_bytes_and_runs(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2157,7 +2157,7 @@ machine verify_literal_bytes_and_runs(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as exp_buf } -> {
-                                let ok: bool = blocks? compile_and_compare_storage(
+                                let ok: bool8 = blocks? compile_and_compare_storage(
                                     repo_root,
                                     work_dir,
                                     delta_exe,
@@ -2192,7 +2192,7 @@ machine verify_literal_bytes_and_runs(
         host_kind: u8,
         console_boundary: @[u8],
         fixture: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2245,7 +2245,7 @@ machine verify_literal_bytes_and_runs(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                        let ok: bool = blocks? compile_and_compare_storage_slice(
+                        let ok: bool8 = blocks? compile_and_compare_storage_slice(
                             repo_root,
                             work_dir,
                             delta_exe,
@@ -2281,7 +2281,7 @@ machine verify_literal_bytes_and_runs(
         artifact_name: @[u8],
         reference_name: @[u8],
         exp_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2320,7 +2320,7 @@ machine verify_literal_bytes_and_runs(
         artifact_name: @[u8],
         reference_name: @[u8],
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2354,7 +2354,7 @@ machine verify_literal_bytes_and_runs(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
                         let x_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_buf.run);
                         let x_limit: u64 = |byte_buffer|::min_u64(exe_buf.length, x_raw.length);
-                        let ok: bool = blocks? |helpers|::check_compiled_and_reference(
+                        let ok: bool8 = blocks? |helpers|::check_compiled_and_reference(
                             work_dir,
                             @x_raw[0..x_limit],
                             evaluator_exe,
@@ -2394,7 +2394,7 @@ machine verify_literal_bytes_and_runs(
         compiler_exe: @[u8],
         console_boundary: @[u8],
         fixture: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2409,7 +2409,7 @@ machine verify_literal_bytes_and_runs(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as run_buf } -> {
-                        let ok: bool = blocks? check_both_256k_spellings(compiler_exe, console_boundary, fixture, @run_buf);
+                        let ok: bool8 = blocks? check_both_256k_spellings(compiler_exe, console_boundary, fixture, @run_buf);
                         |byte_buffer|::buffer_close(move run_buf);
                         ok
                     }
@@ -2422,7 +2422,7 @@ machine verify_literal_bytes_and_runs(
         console_boundary: @[u8],
         fixture: @[u8],
         run_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2434,7 +2434,7 @@ machine verify_literal_bytes_and_runs(
         transition run_slice.length >= 131073u64 {
             false -> false,
             true -> {
-                let ok_plain: bool = blocks? check_single_256k_run(compiler_exe, console_boundary, fixture, run_slice, run_slice);
+                let ok_plain: bool8 = blocks? check_single_256k_run(compiler_exe, console_boundary, fixture, run_slice, run_slice);
                 transition ok_plain {
                     false -> false,
                     true ->
@@ -2461,7 +2461,7 @@ machine verify_literal_bytes_and_runs(
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as esc_buf } -> {
                                                         let er: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@esc_buf.run);
                                                         let el: u64 = |byte_buffer|::min_u64(esc_buf.length, er.length);
-                                                        let ok_esc: bool = blocks? check_single_256k_run(
+                                                        let ok_esc: bool8 = blocks? check_single_256k_run(
                                                             compiler_exe,
                                                             console_boundary,
                                                             fixture,
@@ -2486,7 +2486,7 @@ machine verify_literal_bytes_and_runs(
         fixture: @[u8],
         spelling: @[u8],
         expected_run: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2501,7 +2501,7 @@ machine verify_literal_bytes_and_runs(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                        let ok: bool = blocks? compile_and_check_run_needle(compiler_exe, @src_buf, expected_run);
+                        let ok: bool8 = blocks? compile_and_check_run_needle(compiler_exe, @src_buf, expected_run);
                         |byte_buffer|::buffer_close(move src_buf);
                         ok
                     }
@@ -2513,7 +2513,7 @@ machine verify_literal_bytes_and_runs(
         compiler_exe: @[u8],
         src_buf: @|byte_buffer|::ByteBuffer,
         expected_run: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2530,7 +2530,7 @@ machine verify_literal_bytes_and_runs(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as obs_buf } -> {
-                        let matched: bool = verify_generated_run_occurrence(@obs_buf, expected_run);
+                        let matched: bool8 = verify_generated_run_occurrence(@obs_buf, expected_run);
                         |byte_buffer|::buffer_close(move obs_buf);
                         matched
                     }
@@ -2541,7 +2541,7 @@ machine verify_literal_bytes_and_runs(
     machine verify_generated_run_occurrence(
         obs_buf: @|byte_buffer|::ByteBuffer,
         expected_run: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -2576,7 +2576,7 @@ machine verify_literal_bytes_and_runs(
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as q_run_buf } -> {
                                                         let q_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@q_run_buf.run);
                                                         let q_lim: u64 = |byte_buffer|::min_u64(q_run_buf.length, q_raw.length);
-                                                        let count_ok: bool = |byte_buffer|::bytes_count(
+                                                        let count_ok: bool8 = |byte_buffer|::bytes_count(
                                                             @obs_slice[module_start..obs_slice.length],
                                                             @q_raw[0..q_lim]
                                                         ) == 1u64;
@@ -2605,7 +2605,7 @@ machine verify_compiler_signature(
     support: @[u8],
     compiler_exe: @[u8],
     host_kind: u8
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2620,7 +2620,7 @@ machine verify_compiler_signature(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as lib_buf } -> {
-                    let ok: bool = blocks? build_sig_source_and_verify(
+                    let ok: bool8 = blocks? build_sig_source_and_verify(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -2651,7 +2651,7 @@ machine verify_compiler_signature(
         compiler_exe: @[u8],
         host_kind: u8,
         lib_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2659,7 +2659,7 @@ machine verify_compiler_signature(
         crashes? Abort {
         let l_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lib_buf.run);
         let l_limit: u64 = |byte_buffer|::min_u64(lib_buf.length, l_raw.length);
-        let wrote_lib: bool = blocks? |helpers|::write_suffixed_file(work_dir, "omega-compiler", ".epsilon", @l_raw[0..l_limit]);
+        let wrote_lib: bool8 = blocks? |helpers|::write_suffixed_file(work_dir, "omega-compiler", ".epsilon", @l_raw[0..l_limit]);
         transition wrote_lib {
             false -> false,
             true ->
@@ -2672,7 +2672,7 @@ machine verify_compiler_signature(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as sig_src_buf } -> {
-                                let ok: bool = blocks? run_signature_program(
+                                let ok: bool8 = blocks? run_signature_program(
                                     repo_root,
                                     work_dir,
                                     delta_exe,
@@ -2705,7 +2705,7 @@ machine verify_compiler_signature(
         compiler_exe: @[u8],
         host_kind: u8,
         sig_src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2740,7 +2740,7 @@ machine verify_compiler_signature(
                         let expected_sig: [u8; 8] = [0u8, 42u8, 0u8, 0u8, 0u8, 1u8, 2u8, 0u8];
                         let x_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_buf.run);
                         let x_limit: u64 = |byte_buffer|::min_u64(exe_buf.length, x_raw.length);
-                        let main_ok: bool = blocks? |helpers|::check_compiled_and_reference(
+                        let main_ok: bool8 = blocks? |helpers|::check_compiled_and_reference(
                             work_dir,
                             @x_raw[0..x_limit],
                             evaluator_exe,
@@ -2782,13 +2782,13 @@ public machine verify_lexing_and_signature_customers(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let diag_ok: bool = blocks? verify_lexer_diagnostic(
+    let diag_ok: bool8 = blocks? verify_lexer_diagnostic(
         repo_root,
         work_dir,
         delta_exe,
@@ -2800,12 +2800,12 @@ public machine verify_lexing_and_signature_customers(
         host_kind,
         console_boundary
     );
-    let digits_ok: bool = match diag_ok {
+    let digits_ok: bool8 = match diag_ok {
         false -> false,
         true ->
             blocks? verify_digit_scanner(repo_root, work_dir, delta_exe, gamma_exe, evaluator_exe, closure, support, compiler_exe, host_kind, console_boundary)
     };
-    let lit_ok: bool = match digits_ok {
+    let lit_ok: bool8 = match digits_ok {
         false -> false,
         true ->
             blocks? verify_literal_bytes_and_runs(

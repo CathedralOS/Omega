@@ -1,5 +1,5 @@
 
-machine bytes_eq(data: @[u8], off: u64, lit: @[u8], idx: u64) -> bool
+machine bytes_eq(data: @[u8], off: u64, lit: @[u8], idx: u64) -> bool8
     requires off <= data.length
     requires lit.length <= data.length - off
     requires idx <= lit.length
@@ -14,7 +14,7 @@ machine bytes_eq(data: @[u8], off: u64, lit: @[u8], idx: u64) -> bool
     }
 }
 
-machine bad_suffix(path: @[u8]) -> bool {
+machine bad_suffix(path: @[u8]) -> bool8 {
     let suffix: [u8; 8] = [47u8, 109u8, 111u8, 100u8, 46u8, 111u8, 109u8, 103u8];
     match path.length < 16u64 {
         true -> false,

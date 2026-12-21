@@ -1,14 +1,14 @@
 
-machine is_ok(b: u8) -> bool {
+machine is_ok(b: u8) -> bool8 {
     (b & 192u8) == 128u8
 }
 
-machine check_pair(bytes: @[u8], p1: u64, end: u64, b1: u8) -> bool
+machine check_pair(bytes: @[u8], p1: u64, end: u64, b1: u8) -> bool8
     requires p1 < end && end <= bytes.length
     terminates?
 {
     let p2: u64 = p1 + 1;
-    let b1_ok: bool = is_ok(b1);
+    let b1_ok: bool8 = is_ok(b1);
     match b1_ok && p2 < end {
         true ->
             match is_ok(bytes[p2]) {
@@ -32,7 +32,7 @@ machine sum_in_cap(start: u64, len: u64) -> u64 {
     }
 }
 
-machine count_step(limit: u64, i: u64, nl: u64, flag: bool) -> u64
+machine count_step(limit: u64, i: u64, nl: u64, flag: bool8) -> u64
     requires i <= limit && nl <= i
 {
     transition i < limit {
@@ -48,7 +48,7 @@ machine count_step(limit: u64, i: u64, nl: u64, flag: bool) -> u64
 machine main() -> u8 terminates? {
     mutable buf: [u8; 3];
     buf[0] = 128u8; buf[1] = 128u8; buf[2] = 128u8;
-    let ok: bool = check_pair(@buf[0..3], 0, 3, 128u8);
+    let ok: bool8 = check_pair(@buf[0..3], 0, 3, 128u8);
     let s: u64 = sum_in_cap(30, 12);
     let c: u64 = count_step(10, 4, 2, true);
     match ok && s == 42 && c == 3 {

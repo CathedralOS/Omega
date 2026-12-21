@@ -4,7 +4,7 @@
 // conformances each, four generic `[copy]` containers (`Pair`, `Triple`, and
 // `Ring8`/`Ring16` with `count <= N` invariants), and policy-parameterized
 // fold machines (`fold_ring8`, `fold_ring16`). `main` exercises nested generic
-// containers (`Ring8<Pair<u64, u32>>`, `Ring16<Triple<bool, u64, u32>>`),
+// containers (`Ring8<Pair<u64, u32>>`, `Ring16<Triple<bool8, u64, u32>>`),
 // polymorphic tuple swaps/rotations, and all 18 `(container x MixPolicy x
 // StepPolicy)` monomorphizations (2 x 3 x 3).
 
@@ -281,11 +281,11 @@ public machine main()
     mutable rp: Ring8<Pair<u64, u32>>;
     ring8_push::<Pair<u64, u32>>(@mutable rp, back1);
 
-    let t1: Triple<u64, u32, bool> = Triple { a: 50, b: 6, c: true };
-    let t2: Triple<u32, bool, u64> = triple_rotate::<u64, u32, bool>(t1);
-    let t3: Triple<bool, u64, u32> = triple_rotate::<u32, bool, u64>(t2);
-    mutable rt: Ring16<Triple<bool, u64, u32>>;
-    ring16_push::<Triple<bool, u64, u32>>(@mutable rt, t3);
+    let t1: Triple<u64, u32, bool8> = Triple { a: 50, b: 6, c: true };
+    let t2: Triple<u32, bool8, u64> = triple_rotate::<u64, u32, bool8>(t1);
+    let t3: Triple<bool8, u64, u32> = triple_rotate::<u32, bool8, u64>(t2);
+    mutable rt: Ring16<Triple<bool8, u64, u32>>;
+    ring16_push::<Triple<bool8, u64, u32>>(@mutable rt, t3);
 
     // 18 distinct (container x MixPolicy x StepPolicy) monomorphizations.
     let m1: u64 = fold_ring8::<AddModPolicy, LinearStep>(@r8, 1);
@@ -310,5 +310,5 @@ public machine main()
 
     let s1: u64 = m1 + m2 + m3 + m4 + m5 + m6 + m7 + m8 + m9;
     let s2: u64 = n1 + n2 + n3 + n4 + n5 + n6 + n7 + n8 + n9;
-    let _ok: bool = (s1 + s2 + (back1.first % 1000) + (t3.b % 1000)) > 0;
+    let _ok: bool8 = (s1 + s2 + (back1.first % 1000) + (t3.b % 1000)) > 0;
 }

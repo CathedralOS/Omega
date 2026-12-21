@@ -1,6 +1,6 @@
 data Prop { cases_left: [u8; 8]; }
 machine main() -> u8 { 42u8 }
-machine clear_and_false(p: @mutable Prop, i: u64) -> bool
+machine clear_and_false(p: @mutable Prop, i: u64) -> bool8
     requires i < 8u64
 {
     p.cases_left[i] = 0u8;

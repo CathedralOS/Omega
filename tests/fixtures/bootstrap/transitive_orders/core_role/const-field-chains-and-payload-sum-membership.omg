@@ -1,7 +1,7 @@
 
 data Inner [copy] {
     token: u32;
-    flag: bool;
+    flag: bool8;
 }
 data Outer [copy] {
     inner: Inner;
@@ -33,16 +33,16 @@ machine shadowed() -> u8 reaches none {
 machine main() -> u8 reaches none {
     let tok: u32 = CFG.inner.token;
     let id: u64 = CFG.id;
-    let flag: bool = CFG.inner.flag;
+    let flag: bool8 = CFG.inner.flag;
     let copied_inner: Inner = CFG.inner;
     let copied_bytes: [u8; 4] = CFG.bytes;
     let alt_tok: u32 = Outer::ALT.inner.token;
     let sh: u8 = shadowed();
     let k1: AccessKind = AccessKind::ByteRead { source: 11u32 };
     let k2: AccessKind = AccessKind::Barrier;
-    let m1: bool = k1 in AccessKind::ByteRead;
-    let m2: bool = !(k1 in AccessKind::ByteWrite);
-    let m3: bool = k2 in AccessKind::Barrier && !(k2 in AccessKind::ByteRead);
+    let m1: bool8 = k1 in AccessKind::ByteRead;
+    let m2: bool8 = !(k1 in AccessKind::ByteWrite);
+    let m3: bool8 = k2 in AccessKind::Barrier && !(k2 in AccessKind::ByteRead);
     match tok == 40u32 && id == 2u64 && flag && copied_inner.token == 40u32 &&
         copied_bytes[3] == 4u8 && alt_tok == 7u32 && sh == 42u8 && m1 && m2 && m3 {
         true -> 42u8,

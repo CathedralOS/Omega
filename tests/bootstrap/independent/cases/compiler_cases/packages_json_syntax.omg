@@ -13,10 +13,10 @@ public data PackageJsonRecord [copy] {
     name_start: u64;
     name_len: u64;
     role: u32;
-    has_root: bool;
+    has_root: bool8;
     root_start: u64;
     root_len: u64;
-    has_entry: bool;
+    has_entry: bool8;
     entry_start: u64;
     entry_len: u64;
     uses_first: u64;
@@ -50,7 +50,7 @@ public data ParseOpenOutcome {
 }
 
 data TokenCursor {
-    ok: bool;
+    ok: bool8;
     pos: u64;
     start: u64;
     len: u64;
@@ -59,7 +59,7 @@ data TokenCursor {
 }
 
 public data JsonCursor {
-    ok: bool;
+    ok: bool8;
     pos: u64;
     parsed: ParsedPackagesJson;
 }
@@ -69,13 +69,13 @@ data UseEdgeState [copy] {
     pkg_len: u64;
     alias_start: u64;
     alias_len: u64;
-    saw_pkg: bool;
-    saw_alias: bool;
+    saw_pkg: bool8;
+    saw_alias: bool8;
 }
 
 public machine is_valid_package_name(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition name.length == 0u64 || |buf|::bytes_equal(name, ".") || |buf|::bytes_equal(name, "..") {
         true -> false,
@@ -85,7 +85,7 @@ public machine is_valid_package_name(
     machine scan_bytes(
         bytes: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= bytes.length
         terminates by bytes.length - index
         reaches none {
@@ -104,7 +104,7 @@ public machine is_valid_package_name(
 
 public machine is_ascii_nonempty(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition bytes.length == 0u64 {
         true -> false,
@@ -114,7 +114,7 @@ public machine is_ascii_nonempty(
     machine scan_ascii(
         bytes: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= bytes.length
         terminates by bytes.length - index
         reaches none {
@@ -133,14 +133,14 @@ public machine is_ascii_nonempty(
 
 public machine is_valid_relative_subpath(
     path: @[u8],
-    require_nonempty: bool
-) -> bool
+    require_nonempty: bool8
+) -> bool8
     reaches none {
     transition path.length == 0u64 {
         true -> !require_nonempty,
         false -> {
-            let leading_sep: bool = path[0] == 47u8 || path[0] == 92u8;
-            let drive_prefix: bool = path.length >= 2u64 && path[1] == 58u8;
+            let leading_sep: bool8 = path[0] == 47u8 || path[0] == 92u8;
+            let drive_prefix: bool8 = path.length >= 2u64 && path[1] == 58u8;
             transition leading_sep || drive_prefix {
                 true -> false,
                 false -> scan_segments(path, 0u64, 0u64)
@@ -152,7 +152,7 @@ public machine is_valid_relative_subpath(
         path: @[u8],
         index: u64,
         segment_start: u64
-    ) -> bool
+    ) -> bool8
         requires segment_start <= index && index <= path.length
         terminates by path.length - index
         reaches none {
@@ -928,12 +928,12 @@ public machine parse_all_packages(
                                     false -> JsonCursor { ok: false, pos: value_pos, parsed: move parsed_step1 },
                                     true -> {
                                         let key_slice: @[u8] = @strs_raw[key_start..key_start + key_len];
-                                        let is_name: bool = |buf|::bytes_equal(key_slice, "name");
-                                        let is_role: bool = |buf|::bytes_equal(key_slice, "role");
-                                        let is_root: bool = |buf|::bytes_equal(key_slice, "root");
-                                        let is_entry: bool = |buf|::bytes_equal(key_slice, "entry");
-                                        let is_uses: bool = |buf|::bytes_equal(key_slice, "uses");
-                                        let is_files: bool = |buf|::bytes_equal(key_slice, "files");
+                                        let is_name: bool8 = |buf|::bytes_equal(key_slice, "name");
+                                        let is_role: bool8 = |buf|::bytes_equal(key_slice, "role");
+                                        let is_root: bool8 = |buf|::bytes_equal(key_slice, "root");
+                                        let is_entry: bool8 = |buf|::bytes_equal(key_slice, "entry");
+                                        let is_uses: bool8 = |buf|::bytes_equal(key_slice, "uses");
+                                        let is_files: bool8 = |buf|::bytes_equal(key_slice, "files");
                                         transition is_name {
                                             true -> {
                                                 let {
@@ -976,7 +976,7 @@ public machine parse_all_packages(
                                                             strs as str_buf
                                                         } = move parsed_step1;
                                                         let token: TokenCursor = parse_json_u64(json, value_pos, move str_buf);
-                                                        let role_ok: bool = token.ok && token.number_value <= 4294967295u64;
+                                                        let role_ok: bool8 = token.ok && token.number_value <= 4294967295u64;
                                                         record.role = |convert|::narrow_u64_to_u32_wrapping(token.number_value);
                                                         let {
                                                             ok as _,
@@ -1116,7 +1116,7 @@ public machine parse_all_packages(
         machine finish_pkg_field(
             json: @[u8],
             record: @mutable PackageJsonRecord,
-            value_ok: bool,
+            value_ok: bool8,
             after_value: u64,
             parsed: ParsedPackagesJson
         ) -> JsonCursor
@@ -1228,7 +1228,7 @@ public machine parse_all_packages(
         machine finish_use_item(
             json: @[u8],
             record: @mutable PackageJsonRecord,
-            item_ok: bool,
+            item_ok: bool8,
             after_item: u64,
             parsed: ParsedPackagesJson
         ) -> JsonCursor
@@ -1386,9 +1386,9 @@ public machine parse_all_packages(
                                             },
                                         true -> {
                                             let key_slice: @[u8] = @raw_strs[key_start..key_start + key_len];
-                                            let is_package_key: bool = |buf|::bytes_equal(key_slice, "package");
-                                            let is_as_key: bool = |buf|::bytes_equal(key_slice, "as");
-                                            let matched: bool = match is_package_key {
+                                            let is_package_key: bool8 = |buf|::bytes_equal(key_slice, "package");
+                                            let is_as_key: bool8 = |buf|::bytes_equal(key_slice, "as");
+                                            let matched: bool8 = match is_package_key {
                                                 true -> {
                                                     edge_state.pkg_start = value_start;
                                                     edge_state.pkg_len = value_len;
@@ -1580,7 +1580,7 @@ public machine find_pkg_index(
 
 public machine validate_parsed_packages(
     parsed: @ParsedPackagesJson
-) -> bool
+) -> bool8
     reaches none {
     let pkg_count: u64 = parsed_record_count(parsed);
     let uses_total: u64 = parsed_uses_count(parsed);
@@ -1598,7 +1598,7 @@ public machine validate_parsed_packages(
         pkg_count: u64,
         uses_total: u64,
         files_total: u64
-    ) -> bool
+    ) -> bool8
         requires pkg_index <= pkg_count
         terminates by pkg_count - pkg_index
         reaches none {
@@ -1606,15 +1606,15 @@ public machine validate_parsed_packages(
             false -> true,
             true -> {
                 let record: PackageJsonRecord = parsed_record_get(parsed, pkg_index);
-                let bounds_ok: bool = record.name_start <= strs.length && record.name_len <= strs.length - record.name_start && record.uses_first <= uses_total
+                let bounds_ok: bool8 = record.name_start <= strs.length && record.name_len <= strs.length - record.name_start && record.uses_first <= uses_total
                     && record.uses_count <= uses_total - record.uses_first && record.files_first <= files_total && record.files_count <= files_total - record.files_first;
                 transition bounds_ok {
                     false -> false,
                     true -> {
                         let pkg_name: @[u8] = @strs[record.name_start..record.name_start + record.name_len];
                         let first_match: u64 = find_pkg_index(parsed, strs, pkg_name, 0u64, pkg_count);
-                        let name_ok: bool = is_valid_package_name(pkg_name) && first_match == pkg_index;
-                        let root_ok: bool = match record.has_root {
+                        let name_ok: bool8 = is_valid_package_name(pkg_name) && first_match == pkg_index;
+                        let root_ok: bool8 = match record.has_root {
                             false -> true,
                             true ->
                                 match record.root_start <= strs.length && record.root_len <= strs.length - record.root_start {
@@ -1622,8 +1622,8 @@ public machine validate_parsed_packages(
                                     true -> is_valid_relative_subpath(@strs[record.root_start..record.root_start + record.root_len], false)
                                 }
                         };
-                        let uses_ok: bool = validate_pkg_uses(parsed, strs, pkg_count, record.uses_first, record.uses_first + record.uses_count);
-                        let files_ok: bool = validate_pkg_files(parsed, strs, record.files_first, record.files_first + record.files_count);
+                        let uses_ok: bool8 = validate_pkg_uses(parsed, strs, pkg_count, record.uses_first, record.uses_first + record.uses_count);
+                        let files_ok: bool8 = validate_pkg_files(parsed, strs, record.files_first, record.files_first + record.files_count);
                         transition name_ok && root_ok && uses_ok && files_ok {
                             false -> false,
                             true -> validate_package_at(parsed, strs, pkg_index + 1u64, pkg_count, uses_total, files_total)
@@ -1640,7 +1640,7 @@ public machine validate_parsed_packages(
         pkg_count: u64,
         use_index: u64,
         use_end: u64
-    ) -> bool
+    ) -> bool8
         requires use_index <= use_end
         terminates by use_end - use_index
         reaches none {
@@ -1669,7 +1669,7 @@ public machine validate_parsed_packages(
         strs: @[u8],
         file_index: u64,
         file_end: u64
-    ) -> bool
+    ) -> bool8
         requires file_index <= file_end
         terminates by file_end - file_index
         reaches none {
@@ -1694,7 +1694,7 @@ public machine validate_parsed_packages(
 
 public machine validate_packages_json_syntax(
     json_bytes: @[u8]
-) -> bool
+) -> bool8
     terminates?
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -1704,7 +1704,7 @@ public machine validate_packages_json_syntax(
         ParseOpenOutcome::Ok { parsed } -> {
             let parse_cursor: JsonCursor = parse_all_packages(json_bytes, move parsed);
             let { ok, pos as _, parsed as ready_parsed } = move parse_cursor;
-            let valid: bool = ok && validate_parsed_packages(@ready_parsed);
+            let valid: bool8 = ok && validate_parsed_packages(@ready_parsed);
             parsed_close(move ready_parsed);
             valid
         }

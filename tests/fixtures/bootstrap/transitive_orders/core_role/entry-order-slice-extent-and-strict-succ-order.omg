@@ -1,7 +1,7 @@
 
 data Scratch [copy] {
     order: [u64; 8];
-    dirty: [bool; 8];
+    dirty: [bool8; 8];
 }
 
 machine local_slice_extent_index(n: u64, inc_offsets: @[u64], ord_i: u64, s: @mutable Scratch) -> u64

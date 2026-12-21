@@ -6442,7 +6442,7 @@ machine OmegaScalarCompiler::same_bool_predicate(
 
 
 // Extract tag-17 (`ensures !result || param[.field] in [min, max]`) and tag-20
-// (`ensures !result || param_a + param_b <= cap`) bounds from a bool-returning
+// (`ensures !result || param_a + param_b <= cap`) bounds from a bool8-returning
 // call guard when the call result is known `true`.
 machine OmegaScalarCompiler::call_bool_implies_goal(
     @mutable self, goal: OmegaGuardGoal, expression: i32

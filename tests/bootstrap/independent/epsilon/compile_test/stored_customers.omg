@@ -98,7 +98,7 @@ machine replace_single_and_check_rejection(
     site_needle: @[u8],
     reason_code: u8,
     reference_name: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -122,7 +122,7 @@ machine replace_single_and_check_rejection(
                             false
                         },
                         |byte_buffer|::FindOutcome::Found { offset as expected_offset } -> {
-                            let ok: bool = blocks? |helpers|::check_rejection_pair(
+                            let ok: bool8 = blocks? |helpers|::check_rejection_pair(
                                 work_dir,
                                 compiler_exe,
                                 evaluator_exe,
@@ -152,7 +152,7 @@ machine verify_stored_enum_selectors(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -167,7 +167,7 @@ machine verify_stored_enum_selectors(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                    let ok: bool = blocks? compile_and_run_modes(
+                    let ok: bool8 = blocks? compile_and_run_modes(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -196,7 +196,7 @@ machine verify_stored_enum_selectors(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -228,7 +228,7 @@ machine verify_stored_enum_selectors(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? check_enum_four_modes(work_dir, evaluator_exe, closure, source_slice, @exe_buf);
+                        let ok: bool8 = blocks? check_enum_four_modes(work_dir, evaluator_exe, closure, source_slice, @exe_buf);
                         |byte_buffer|::buffer_close(move exe_buf);
                         ok
                     }
@@ -242,7 +242,7 @@ machine verify_stored_enum_selectors(
         closure: @[u8],
         source_slice: @[u8],
         exe_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -256,7 +256,7 @@ machine verify_stored_enum_selectors(
         let exp1: [u8; 7] = [0u8, 42u8, 0u8, 0u8, 0u8, 65u8, 3u8];
         let exp2: [u8; 7] = [0u8, 42u8, 0u8, 0u8, 0u8, 65u8, 2u8];
         let exp3: [u8; 6] = [0u8, 7u8, 0u8, 0u8, 0u8, 65u8];
-        let ok0: bool = blocks? |helpers|::check_compiled_and_reference(
+        let ok0: bool8 = blocks? |helpers|::check_compiled_and_reference(
             work_dir,
             exe_slice,
             evaluator_exe,
@@ -266,7 +266,7 @@ machine verify_stored_enum_selectors(
             "stored-enum-reference-0",
             @exp0[..]
         );
-        let ok1: bool = match ok0 {
+        let ok1: bool8 = match ok0 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -280,7 +280,7 @@ machine verify_stored_enum_selectors(
                     @exp1[..]
                 )
         };
-        let ok2: bool = match ok1 {
+        let ok2: bool8 = match ok1 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -322,7 +322,7 @@ machine verify_payload_sums(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -337,7 +337,7 @@ machine verify_payload_sums(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                    let ok: bool = blocks? run_payload_sums_cases(
+                    let ok: bool8 = blocks? run_payload_sums_cases(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -366,7 +366,7 @@ machine verify_payload_sums(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -398,7 +398,7 @@ machine verify_payload_sums(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? verify_three_and_twins(work_dir, evaluator_exe, closure, compiler_exe, source_slice, @exe_buf);
+                        let ok: bool8 = blocks? verify_three_and_twins(work_dir, evaluator_exe, closure, compiler_exe, source_slice, @exe_buf);
                         |byte_buffer|::buffer_close(move exe_buf);
                         ok
                     }
@@ -413,7 +413,7 @@ machine verify_payload_sums(
         compiler_exe: @[u8],
         source_slice: @[u8],
         exe_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -425,7 +425,7 @@ machine verify_payload_sums(
         let inputs: [u8; 3] = [0u8, 1u8, 2u8];
         let exp0: [u8; 6] = [0u8, 42u8, 0u8, 0u8, 0u8, 79u8];
         let exp_trap: [u8; 4] = [1u8, 5u8, 65u8, 66u8];
-        let ok0: bool = blocks? |helpers|::check_compiled_and_reference(
+        let ok0: bool8 = blocks? |helpers|::check_compiled_and_reference(
             work_dir,
             exe_slice,
             evaluator_exe,
@@ -435,7 +435,7 @@ machine verify_payload_sums(
             "payload-sums-ref-all",
             @exp0[..]
         );
-        let ok1: bool = match ok0 {
+        let ok1: bool8 = match ok0 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -449,7 +449,7 @@ machine verify_payload_sums(
                     @exp_trap[..]
                 )
         };
-        let ok2: bool = match ok1 {
+        let ok2: bool8 = match ok1 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -463,7 +463,7 @@ machine verify_payload_sums(
                     @exp_trap[..]
                 )
         };
-        let ok_bad_arg: bool = match ok2 {
+        let ok_bad_arg: bool8 = match ok2 {
             false -> false,
             true ->
                 blocks? replace_single_and_check_rejection(
@@ -509,7 +509,7 @@ machine verify_storage_target(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -524,7 +524,7 @@ machine verify_storage_target(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                    let ok: bool = blocks? compile_and_exercise_storage(
+                    let ok: bool8 = blocks? compile_and_exercise_storage(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -553,7 +553,7 @@ machine verify_storage_target(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -585,7 +585,7 @@ machine verify_storage_target(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok_cases: bool = blocks? check_storage_inputs(work_dir, evaluator_exe, closure, source_slice, @exe_buf);
+                        let ok_cases: bool8 = blocks? check_storage_inputs(work_dir, evaluator_exe, closure, source_slice, @exe_buf);
                         |byte_buffer|::buffer_close(move exe_buf);
                         transition ok_cases {
                             false -> false,
@@ -614,7 +614,7 @@ machine verify_storage_target(
         closure: @[u8],
         source_slice: @[u8],
         exe_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -631,7 +631,7 @@ machine verify_storage_target(
         let exp0: [u8; 6] = [0u8, 42u8, 0u8, 0u8, 0u8, 65u8];
         let exp1: [u8; 6] = [0u8, 6u8, 0u8, 0u8, 0u8, 65u8];
         let exp_trap: [u8; 3] = [1u8, 6u8, 65u8];
-        let ok0: bool = blocks? |helpers|::check_compiled_and_reference(
+        let ok0: bool8 = blocks? |helpers|::check_compiled_and_reference(
             work_dir,
             exe_slice,
             evaluator_exe,
@@ -641,7 +641,7 @@ machine verify_storage_target(
             "storage-reference-live",
             @exp0[..]
         );
-        let ok1: bool = match ok0 {
+        let ok1: bool8 = match ok0 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -655,7 +655,7 @@ machine verify_storage_target(
                     @exp1[..]
                 )
         };
-        let ok2: bool = match ok1 {
+        let ok2: bool8 = match ok1 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -669,7 +669,7 @@ machine verify_storage_target(
                     @exp_trap[..]
                 )
         };
-        let ok3: bool = match ok2 {
+        let ok3: bool8 = match ok2 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -683,7 +683,7 @@ machine verify_storage_target(
                     @exp_trap[..]
                 )
         };
-        let ok4: bool = match ok3 {
+        let ok4: bool8 = match ok3 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -714,7 +714,7 @@ machine verify_storage_target(
         compiler_exe: @[u8],
         host_kind: u8,
         source_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -747,7 +747,7 @@ machine verify_storage_target(
                                                         false
                                                     },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as live_buf } -> {
-                                                        let ok: bool = blocks? compile_and_check_live(
+                                                        let ok: bool8 = blocks? compile_and_check_live(
                                                             repo_root,
                                                             work_dir,
                                                             delta_exe,
@@ -781,7 +781,7 @@ machine verify_storage_target(
         compiler_exe: @[u8],
         host_kind: u8,
         live_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -817,7 +817,7 @@ machine verify_storage_target(
                         let exp_free: [u8; 2] = [1u8, 8u8];
                         let x_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_buf.run);
                         let x_limit: u64 = |byte_buffer|::min_u64(exe_buf.length, x_raw.length);
-                        let ok: bool = blocks? |helpers|::check_compiled_and_reference(
+                        let ok: bool8 = blocks? |helpers|::check_compiled_and_reference(
                             work_dir,
                             @x_raw[0..x_limit],
                             evaluator_exe,
@@ -846,7 +846,7 @@ machine verify_stored_binary_operands(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -861,7 +861,7 @@ machine verify_stored_binary_operands(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                    let ok: bool = blocks? run_binary_operand_modes(
+                    let ok: bool8 = blocks? run_binary_operand_modes(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -890,7 +890,7 @@ machine verify_stored_binary_operands(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -922,7 +922,7 @@ machine verify_stored_binary_operands(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? loop_binary_modes(work_dir, evaluator_exe, closure, source_slice, @exe_buf, 0u64);
+                        let ok: bool8 = blocks? loop_binary_modes(work_dir, evaluator_exe, closure, source_slice, @exe_buf, 0u64);
                         |byte_buffer|::buffer_close(move exe_buf);
                         ok
                     }
@@ -938,7 +938,7 @@ machine verify_stored_binary_operands(
         source_slice: @[u8],
         mode_index: u64,
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         requires mode_index < 19u64
         blocks?
         terminates?
@@ -963,7 +963,7 @@ machine verify_stored_binary_operands(
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as ref_buf } -> {
                                 let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ref_buf.run);
                                 let r_limit: u64 = |byte_buffer|::min_u64(ref_buf.length, r_raw.length);
-                                let ok: bool = blocks? |helpers|::check_compiled_and_reference(
+                                let ok: bool8 = blocks? |helpers|::check_compiled_and_reference(
                                     work_dir,
                                     exe_slice,
                                     evaluator_exe,
@@ -988,7 +988,7 @@ machine verify_stored_binary_operands(
         closure: @[u8],
         source_slice: @[u8],
         mode_index: u64
-    ) -> bool
+    ) -> bool8
         requires mode_index < 19u64
         blocks?
         terminates?
@@ -1042,7 +1042,7 @@ machine verify_stored_binary_operands(
         source_slice: @[u8],
         exe_buf: @|byte_buffer|::ByteBuffer,
         mode_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1073,7 +1073,7 @@ machine verify_stored_index_operands(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1088,7 +1088,7 @@ machine verify_stored_index_operands(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                    let ok: bool = blocks? compile_and_check_index_cases(
+                    let ok: bool8 = blocks? compile_and_check_index_cases(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -1117,7 +1117,7 @@ machine verify_stored_index_operands(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1149,7 +1149,7 @@ machine verify_stored_index_operands(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? check_eight_index_cases(work_dir, evaluator_exe, closure, source_slice, @exe_buf);
+                        let ok: bool8 = blocks? check_eight_index_cases(work_dir, evaluator_exe, closure, source_slice, @exe_buf);
                         |byte_buffer|::buffer_close(move exe_buf);
                         ok
                     }
@@ -1163,7 +1163,7 @@ machine verify_stored_index_operands(
         closure: @[u8],
         source_slice: @[u8],
         exe_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1179,7 +1179,7 @@ machine verify_stored_index_operands(
         let exp2: [u8; 7] = [0u8, 42u8, 0u8, 0u8, 0u8, 65u8, 77u8];
         let exp3: [u8; 4] = [1u8, 6u8, 65u8, 77u8];
         let exp6: [u8; 6] = [0u8, 255u8, 0u8, 0u8, 0u8, 65u8];
-        let ok0: bool = blocks? |helpers|::check_compiled_and_reference(
+        let ok0: bool8 = blocks? |helpers|::check_compiled_and_reference(
             work_dir,
             exe_slice,
             evaluator_exe,
@@ -1189,7 +1189,7 @@ machine verify_stored_index_operands(
             "stored-index-reference-0",
             @exp0[..]
         );
-        let ok1: bool = match ok0 {
+        let ok1: bool8 = match ok0 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1203,7 +1203,7 @@ machine verify_stored_index_operands(
                     @exp1[..]
                 )
         };
-        let ok2: bool = match ok1 {
+        let ok2: bool8 = match ok1 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1217,7 +1217,7 @@ machine verify_stored_index_operands(
                     @exp2[..]
                 )
         };
-        let ok3: bool = match ok2 {
+        let ok3: bool8 = match ok2 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1231,7 +1231,7 @@ machine verify_stored_index_operands(
                     @exp3[..]
                 )
         };
-        let ok4: bool = match ok3 {
+        let ok4: bool8 = match ok3 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1245,7 +1245,7 @@ machine verify_stored_index_operands(
                     @exp1[..]
                 )
         };
-        let ok5: bool = match ok4 {
+        let ok5: bool8 = match ok4 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1259,7 +1259,7 @@ machine verify_stored_index_operands(
                     @exp2[..]
                 )
         };
-        let ok6: bool = match ok5 {
+        let ok6: bool8 = match ok5 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1301,7 +1301,7 @@ machine verify_stored_field_paths(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1316,7 +1316,7 @@ machine verify_stored_field_paths(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                    let ok: bool = blocks? compile_and_check_fields(
+                    let ok: bool8 = blocks? compile_and_check_fields(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -1345,7 +1345,7 @@ machine verify_stored_field_paths(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1377,9 +1377,9 @@ machine verify_stored_field_paths(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let modes_ok: bool = blocks? check_seven_field_modes(work_dir, evaluator_exe, closure, source_slice, @exe_buf);
+                        let modes_ok: bool8 = blocks? check_seven_field_modes(work_dir, evaluator_exe, closure, source_slice, @exe_buf);
                         |byte_buffer|::buffer_close(move exe_buf);
-                        let inv0_ok: bool = match modes_ok {
+                        let inv0_ok: bool8 = match modes_ok {
                             false -> false,
                             true ->
                                 blocks? check_replace_all_rejection(
@@ -1422,7 +1422,7 @@ machine verify_stored_field_paths(
         closure: @[u8],
         source_slice: @[u8],
         exe_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1438,7 +1438,7 @@ machine verify_stored_field_paths(
         let exp3: [u8; 3] = [1u8, 6u8, 80u8];
         let exp5: [u8; 6] = [0u8, 42u8, 0u8, 0u8, 0u8, 80u8];
         let exp6: [u8; 6] = [0u8, 40u8, 0u8, 0u8, 0u8, 41u8];
-        let ok0: bool = blocks? |helpers|::check_compiled_and_reference(
+        let ok0: bool8 = blocks? |helpers|::check_compiled_and_reference(
             work_dir,
             exe_slice,
             evaluator_exe,
@@ -1448,7 +1448,7 @@ machine verify_stored_field_paths(
             "stored-field-reference-0",
             @exp0[..]
         );
-        let ok1: bool = match ok0 {
+        let ok1: bool8 = match ok0 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1462,7 +1462,7 @@ machine verify_stored_field_paths(
                     @exp1[..]
                 )
         };
-        let ok2: bool = match ok1 {
+        let ok2: bool8 = match ok1 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1476,7 +1476,7 @@ machine verify_stored_field_paths(
                     @exp2[..]
                 )
         };
-        let ok3: bool = match ok2 {
+        let ok3: bool8 = match ok2 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1490,7 +1490,7 @@ machine verify_stored_field_paths(
                     @exp3[..]
                 )
         };
-        let ok4: bool = match ok3 {
+        let ok4: bool8 = match ok3 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1504,7 +1504,7 @@ machine verify_stored_field_paths(
                     @exp0[..]
                 )
         };
-        let ok5: bool = match ok4 {
+        let ok5: bool8 = match ok4 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1545,7 +1545,7 @@ machine verify_stored_field_paths(
         site_needle: @[u8],
         reason_code: u8,
         reference_name: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1569,7 +1569,7 @@ machine verify_stored_field_paths(
                                 false
                             },
                             |byte_buffer|::FindOutcome::Found { offset as expected_offset } -> {
-                                let ok: bool = blocks? |helpers|::check_rejection_pair(
+                                let ok: bool8 = blocks? |helpers|::check_rejection_pair(
                                     work_dir,
                                     compiler_exe,
                                     evaluator_exe,
@@ -1600,7 +1600,7 @@ machine verify_forwarded_arguments(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1615,7 +1615,7 @@ machine verify_forwarded_arguments(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                    let ok: bool = blocks? compile_and_check_forwarded(
+                    let ok: bool8 = blocks? compile_and_check_forwarded(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -1644,7 +1644,7 @@ machine verify_forwarded_arguments(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1676,7 +1676,7 @@ machine verify_forwarded_arguments(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? check_three_forwarded(work_dir, evaluator_exe, closure, source_slice, @exe_buf);
+                        let ok: bool8 = blocks? check_three_forwarded(work_dir, evaluator_exe, closure, source_slice, @exe_buf);
                         |byte_buffer|::buffer_close(move exe_buf);
                         ok
                     }
@@ -1690,7 +1690,7 @@ machine verify_forwarded_arguments(
         closure: @[u8],
         source_slice: @[u8],
         exe_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1703,7 +1703,7 @@ machine verify_forwarded_arguments(
         let exp0: [u8; 6] = [0u8, 42u8, 0u8, 0u8, 0u8, 65u8];
         let exp1: [u8; 3] = [1u8, 2u8, 65u8];
         let exp2: [u8; 6] = [0u8, 50u8, 0u8, 0u8, 0u8, 65u8];
-        let ok0: bool = blocks? |helpers|::check_compiled_and_reference(
+        let ok0: bool8 = blocks? |helpers|::check_compiled_and_reference(
             work_dir,
             exe_slice,
             evaluator_exe,
@@ -1713,7 +1713,7 @@ machine verify_forwarded_arguments(
             "forwarded-reference-0",
             @exp0[..]
         );
-        let ok1: bool = match ok0 {
+        let ok1: bool8 = match ok0 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1756,7 +1756,7 @@ machine verify_console_lines(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1771,7 +1771,7 @@ machine verify_console_lines(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                    let ok: bool = blocks? compile_and_check_lines(
+                    let ok: bool8 = blocks? compile_and_check_lines(
                         repo_root,
                         work_dir,
                         delta_exe,
@@ -1802,7 +1802,7 @@ machine verify_console_lines(
         compiler_exe: @[u8],
         host_kind: u8,
         src_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1834,7 +1834,7 @@ machine verify_console_lines(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? check_lines_and_alpha(
+                        let ok: bool8 = blocks? check_lines_and_alpha(
                             repo_root,
                             work_dir,
                             evaluator_exe,
@@ -1862,7 +1862,7 @@ machine verify_console_lines(
         host_kind: u8,
         source_slice: @[u8],
         exe_buf: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1889,7 +1889,7 @@ machine verify_console_lines(
         ];
         let exp0: [u8; 11] = [0u8, 0u8, 0u8, 0u8, 0u8, 10u8, 0u8, 255u8, 10u8, 33u8, 10u8];
         let exp3: [u8; 7] = [1u8, 6u8, 10u8, 0u8, 255u8, 10u8, 33u8];
-        let ok2: bool = blocks? |helpers|::check_compiled_and_reference(
+        let ok2: bool8 = blocks? |helpers|::check_compiled_and_reference(
             work_dir,
             exe_slice,
             evaluator_exe,
@@ -1899,7 +1899,7 @@ machine verify_console_lines(
             "console-lines-reference-2",
             @exp2[..]
         );
-        let ok0: bool = match ok2 {
+        let ok0: bool8 = match ok2 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1913,7 +1913,7 @@ machine verify_console_lines(
                     @exp0[..]
                 )
         };
-        let ok3: bool = match ok0 {
+        let ok3: bool8 = match ok0 {
             false -> false,
             true ->
                 blocks? |helpers|::check_compiled_and_reference(
@@ -1927,7 +1927,7 @@ machine verify_console_lines(
                     @exp3[..]
                 )
         };
-        let rej_ok: bool = match ok3 {
+        let rej_ok: bool8 = match ok3 {
             false -> false,
             true ->
                 blocks? replace_single_and_check_rejection(
@@ -1962,13 +1962,13 @@ public machine verify_stored_customers_all(
     compiler_exe: @[u8],
     host_kind: u8,
     console_boundary: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let req_ok: bool = blocks? |req_out_mod|::verify_request_and_outcome(
+    let req_ok: bool8 = blocks? |req_out_mod|::verify_request_and_outcome(
         repo_root,
         work_dir,
         delta_exe,
@@ -1980,7 +1980,7 @@ public machine verify_stored_customers_all(
         host_kind,
         console_boundary
     );
-    let enum_ok: bool = match req_ok {
+    let enum_ok: bool8 = match req_ok {
         false -> false,
         true ->
             blocks? verify_stored_enum_selectors(
@@ -1996,17 +1996,17 @@ public machine verify_stored_customers_all(
                 console_boundary
             )
     };
-    let sums_ok: bool = match enum_ok {
+    let sums_ok: bool8 = match enum_ok {
         false -> false,
         true ->
             blocks? verify_payload_sums(repo_root, work_dir, delta_exe, gamma_exe, evaluator_exe, closure, support, compiler_exe, host_kind, console_boundary)
     };
-    let stor_ok: bool = match sums_ok {
+    let stor_ok: bool8 = match sums_ok {
         false -> false,
         true ->
             blocks? verify_storage_target(repo_root, work_dir, delta_exe, gamma_exe, evaluator_exe, closure, support, compiler_exe, host_kind, console_boundary)
     };
-    let bin_ok: bool = match stor_ok {
+    let bin_ok: bool8 = match stor_ok {
         false -> false,
         true ->
             blocks? verify_stored_binary_operands(
@@ -2022,7 +2022,7 @@ public machine verify_stored_customers_all(
                 console_boundary
             )
     };
-    let index_ok: bool = match bin_ok {
+    let index_ok: bool8 = match bin_ok {
         false -> false,
         true ->
             blocks? verify_stored_index_operands(
@@ -2038,7 +2038,7 @@ public machine verify_stored_customers_all(
                 console_boundary
             )
     };
-    let field_ok: bool = match index_ok {
+    let field_ok: bool8 = match index_ok {
         false -> false,
         true ->
             blocks? verify_stored_field_paths(
@@ -2054,7 +2054,7 @@ public machine verify_stored_customers_all(
                 console_boundary
             )
     };
-    let fwd_ok: bool = match field_ok {
+    let fwd_ok: bool8 = match field_ok {
         false -> false,
         true ->
             blocks? verify_forwarded_arguments(
@@ -2070,7 +2070,7 @@ public machine verify_stored_customers_all(
                 console_boundary
             )
     };
-    let lines_ok: bool = match fwd_ok {
+    let lines_ok: bool8 = match fwd_ok {
         false -> false,
         true ->
             blocks? verify_console_lines(

@@ -70,11 +70,11 @@ machine dfs_structural(st: Stack8, rem: u64, acc: u64) -> u64
 }
 
 data StepRes [copy] {
-    pushed: bool;
+    pushed: bool8;
     sp: u64;
 }
 
-machine try_push(buf: @mutable [u64], sp: u64, do_push: bool) -> StepRes
+machine try_push(buf: @mutable [u64], sp: u64, do_push: bool8) -> StepRes
     requires sp <= buf.length
     ensures result.sp >= sp && result.sp <= buf.length
 {

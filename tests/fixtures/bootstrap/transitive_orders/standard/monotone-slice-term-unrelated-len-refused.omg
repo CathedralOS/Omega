@@ -1,5 +1,5 @@
-machine walk(b: @[u8], sb: u64, len: u64) -> bool requires sb <= b.length && len <= b.length - sb { len > 0u64 }
-machine bad(b: @[u8], sb: u64, la: u64, lb: u64) -> bool {
+machine walk(b: @[u8], sb: u64, len: u64) -> bool8 requires sb <= b.length && len <= b.length - sb { len > 0u64 }
+machine bad(b: @[u8], sb: u64, la: u64, lb: u64) -> bool8 {
     transition sb <= b.length && lb <= b.length - sb {
         true -> walk(b, sb, la),
         _ -> false

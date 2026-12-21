@@ -4,7 +4,7 @@ machine main(
 {
     helper(false)
     machine helper(
-        done: bool
+        done: bool8
     ) -> u8
         terminates?
     {
@@ -14,7 +14,7 @@ machine main(
         }
     }
     machine step(
-        done: bool
+        done: bool8
     ) -> u8
         terminates?
     {

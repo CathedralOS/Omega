@@ -265,7 +265,7 @@ public machine suite_reach_tail_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let nested: @[u8] = "machine choose(outer:bool, matched:bool, inner:bool)->u8 {transition outer {true -> match matched {true -> 3u8, false -> {transition inner {true -> hit(), false -> miss()}}}, false -> 1u8} machine hit()->u8{42} machine miss()->u8{7}} ";
+        let nested: @[u8] = "machine choose(outer:bool8, matched:bool8, inner:bool8)->u8 {transition outer {true -> match matched {true -> 3u8, false -> {transition inner {true -> hit(), false -> miss()}}}, false -> 1u8} machine hit()->u8{42} machine miss()->u8{7}} ";
         let import_exit: @[u8] = "use {omega}/language/core/process/process_exit.omg;\n";
         let import_never: @[u8] = "use {omega}/language/core/types/never.omg;\n";
         let marker: @[u8] = "machine main()->u8 reaches |process_exit|::ProcessExit {42}";
@@ -410,7 +410,7 @@ public machine suite_reach_tail_case(
         machine encode_standalone_v1(
             name: @[u8],
             source_ref: @|buffer_lib|::ByteBuffer,
-            is_trap: bool,
+            is_trap: bool8,
             exit_status: i32,
             refusal_code: u32,
             refusal_token: @[u8]
@@ -459,9 +459,9 @@ public machine suite_reach_tail_case(
             app_part3: @[u8],
             service_bytes: @[u8],
             result_bytes: @[u8],
-            is_trap: bool,
+            is_trap: bool8,
             exit_status: i32,
-            is_refusal: bool,
+            is_refusal: bool8,
             refusal_code: u32,
             refusal_unit: u64,
             refusal_token: @[u8]
@@ -1490,7 +1490,7 @@ public machine suite_reach_tail_case(
             2u64 -> "atomic-borrow-nested",
             _ -> "atomic-borrow-invalid-width"
         };
-        let accepts: bool = sub_index < 2u64;
+        let accepts: bool8 = sub_index < 2u64;
         let replaced_contract: |buffer_lib|::ByteBuffer = replace_first_bytes(wait_wake_contract_bytes, "@AtomicU64", reference_spelling);
         let full_app: |buffer_lib|::ByteBuffer = push_piece(move replaced_contract, "\nmachine main()->u8 {42}\n");
         let app_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_app.run);
@@ -1710,7 +1710,7 @@ public machine suite_reach_tail_case(
         machine encode_byte_output_buffer(
             name: @[u8],
             app_ref: @|buffer_lib|::ByteBuffer,
-            is_trap: bool
+            is_trap: bool8
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
@@ -2032,8 +2032,8 @@ public machine suite_reach_tail_case(
         extra_build_src: @[u8],
         extra_build_two_path: @[u8],
         extra_build_two_src: @[u8],
-        expect_exit_42: bool,
-        outcome_from_end: bool,
+        expect_exit_42: bool8,
+        outcome_from_end: bool8,
         outcome_token: @[u8],
         system_process_exit_bytes: @[u8],
         process_exit_bytes: @[u8],
@@ -2089,8 +2089,8 @@ public machine suite_reach_tail_case(
             extra_build_src: @[u8],
             extra_build_two_path: @[u8],
             extra_build_two_src: @[u8],
-            expect_exit_42: bool,
-            outcome_from_end: bool,
+            expect_exit_42: bool8,
+            outcome_from_end: bool8,
             outcome_token: @[u8],
             process_exit_bytes: @[u8],
             never_bytes: @[u8],
@@ -2466,7 +2466,7 @@ public machine suite_reach_tail_case(
         let full_build: |buffer_lib|::ByteBuffer = compose_with_mid_buffer("", move call_buffer, "}");
         let prefixed_build: |buffer_lib|::ByteBuffer = push_and_close_buffer(move build_buffer, move full_build);
         let fb_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prefixed_build.run);
-        let expects_ok: bool = sub_index < 5u64;
+        let expects_ok: bool8 = sub_index < 5u64;
         transition prefixed_build.length <= fb_storage.length {
             false -> {
                 |buffer_lib|::buffer_close(move prefixed_build);
@@ -2671,9 +2671,9 @@ public machine suite_reach_tail_case(
                 ),
             _ -> |helpers|::open_buffer_from_slice(external_binding_decls_bytes)
         };
-        let has_other: bool = sub_index == 17u64 || sub_index == 18u64;
-        let is_inactive: bool = sub_index == 37u64;
-        let expects_ok: bool = sub_index < 8u64;
+        let has_other: bool8 = sub_index == 17u64 || sub_index == 18u64;
+        let is_inactive: bool8 = sub_index == 37u64;
+        let expects_ok: bool8 = sub_index < 8u64;
         let outcome: |suites|::DeploymentCase = finish_native_literal(
             name,
             target_name,
@@ -2699,9 +2699,9 @@ public machine suite_reach_tail_case(
             value_reference: @|buffer_lib|::ByteBuffer,
             schema_ref: @|buffer_lib|::ByteBuffer,
             orig_decl_bytes: @[u8],
-            has_other: bool,
-            is_inactive: bool,
-            expects_ok: bool,
+            has_other: bool8,
+            is_inactive: bool8,
+            expects_ok: bool8,
             system_process_exit_bytes: @[u8],
             process_exit_bytes: @[u8],
             never_bytes: @[u8],
@@ -2856,7 +2856,7 @@ public machine suite_reach_tail_case(
             33u64 -> "build-table-unreached-invalid",
             _ -> "build-table-other-scope"
         };
-        let expects_ok: bool = (sub_index <= 3u64) || sub_index == 6u64 || sub_index == 11u64 || sub_index == 31u64;
+        let expects_ok: bool8 = (sub_index <= 3u64) || sub_index == 6u64 || sub_index == 11u64 || sub_index == 31u64;
         let family_buffer: |buffer_lib|::ByteBuffer = match sub_index {
             6u64 -> build_renamed_family(base_family),
             7u64 -> replace_first_bytes(base_family, "LayoutStorage<T,", "LayoutStorage<u64,"),
@@ -3089,7 +3089,7 @@ public machine suite_reach_tail_case(
 
         machine finish_table_buffers(
             name: @[u8],
-            expects_ok: bool,
+            expects_ok: bool8,
             config_lifetime: @[u8],
             imp_ref: @|buffer_lib|::ByteBuffer,
             body_ref: @|buffer_lib|::ByteBuffer,
@@ -3118,7 +3118,7 @@ public machine suite_reach_tail_case(
             let tab_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tables_ref.run);
             let fw_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@fw_ref.run);
             let oth_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@other_ref.run);
-            let sizes_ok: bool = imp_ref.length <= imp_s.length && body_ref.length <= body_s.length && helper_ref.length <= help_s.length && fam_ref.length <= fam_s.length
+            let sizes_ok: bool8 = imp_ref.length <= imp_s.length && body_ref.length <= body_s.length && helper_ref.length <= help_s.length && fam_ref.length <= fam_s.length
                 && tables_ref.length <= tab_s.length && fw_ref.length <= fw_s.length && other_ref.length <= oth_s.length;
             transition sizes_ok {
                 false -> |suites|::invalid_deployment_case(),
@@ -3186,7 +3186,7 @@ public machine suite_reach_tail_case(
 
             machine encode_table_wire(
                 name: @[u8],
-                expects_ok: bool,
+                expects_ok: bool8,
                 app_src: @[u8],
                 build_src: @[u8],
                 core_default_build_bytes: @[u8],
@@ -3459,7 +3459,7 @@ public machine suite_reach_tail_case(
                     41u64 -> "build-nonempty-default",
                     _ -> "build-additional-unit"
                 };
-                let expects_ok: bool = sub_index == 2u64 || sub_index == 4u64 || sub_index == 5u64 || sub_index == 7u64 || sub_index == 11u64
+                let expects_ok: bool8 = sub_index == 2u64 || sub_index == 4u64 || sub_index == 5u64 || sub_index == 7u64 || sub_index == 11u64
                     || sub_index == 32u64 || sub_index == 33u64;
                 let entry_unit: u32 = match sub_index == 17u64 {
                     true -> 1u32,
@@ -3600,7 +3600,7 @@ public machine suite_reach_tail_case(
             pure_entry: @[u8],
             fallback_src: @[u8],
             entry_unit: u32,
-            expects_ok: bool,
+            expects_ok: bool8,
             enable_text: @[u8],
             system_process_exit_bytes: @[u8],
             process_exit_bytes: @[u8],

@@ -5,7 +5,7 @@ public const REQUEST_HEADER_BYTES: u64 = 24;
 
 public data ByteBufferState [copy] {
     length: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public machine push_byte(
@@ -83,7 +83,7 @@ public machine patch_u32_le(
     buffer: @mutable [u8],
     offset: u64,
     value: u32
-) -> bool {
+) -> bool8 {
     transition buffer.length >= 4 && offset <= buffer.length - 4 {
         true -> {
             let word: u64 = value as u64;
@@ -382,10 +382,10 @@ public machine finish_envelope(
         certificate_bytes: u64
     )
         requires header_offset <= 0xFFFFFFFFFFFFFFE0u64, theory_bytes <= 0xFFFFFFFFu64, proposition_bytes <= 0xFFFFFFFFu64, certificate_bytes <= 0xFFFFFFFFu64 {
-        let ok0: bool = patch_u32_le(buffer, header_offset + 8, theory_bytes as u32);
-        let ok1: bool = patch_u32_le(buffer, header_offset + 12, proposition_bytes as u32);
-        let ok2: bool = patch_u32_le(buffer, header_offset + 16, certificate_bytes as u32);
-        let ok3: bool = patch_u32_le(buffer, header_offset + 20, 0u32);
+        let ok0: bool8 = patch_u32_le(buffer, header_offset + 8, theory_bytes as u32);
+        let ok1: bool8 = patch_u32_le(buffer, header_offset + 12, proposition_bytes as u32);
+        let ok2: bool8 = patch_u32_le(buffer, header_offset + 16, certificate_bytes as u32);
+        let ok3: bool8 = patch_u32_le(buffer, header_offset + 20, 0u32);
         transition ok0 && ok1 && ok2 && ok3 {
             true -> {},
             false -> {
@@ -577,7 +577,7 @@ public machine test_wire_format_example()
     check(read_u32_le(@layout_buffer[..], 9) == 228u32);
 
     machine check(
-        ok: bool
+        ok: bool8
     )
         crashes? Trap {
         transition ok {

@@ -454,7 +454,7 @@ machine finalize_hex(
 public machine sha256_file_hex(
     path: @[u8],
     out_hex: @mutable [u8; 64]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
@@ -466,7 +466,7 @@ public machine sha256_file_hex(
     machine hash_open(
         path: @[u8],
         out_hex: @mutable [u8; 64]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         terminates? {
@@ -476,7 +476,7 @@ public machine sha256_file_hex(
                 mutable st: Sha256Stream;
                 init_state(@mutable st);
                 mutable chunk: [u8; 16384];
-                let ok: bool = blocks? read_loop(file, @mutable st, @mutable chunk);
+                let ok: bool8 = blocks? read_loop(file, @mutable st, @mutable chunk);
                 let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
                 match ok {
                     true ->
@@ -498,7 +498,7 @@ public machine sha256_file_hex(
         file: |fs|::File,
         st: @mutable Sha256Stream,
         chunk: @mutable [u8; 16384]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let res: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable chunk[0..READ_CHUNK_CAP], READ_CHUNK_CAP);

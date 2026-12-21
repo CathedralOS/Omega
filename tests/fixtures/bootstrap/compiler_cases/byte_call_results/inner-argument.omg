@@ -1,7 +1,7 @@
 machine main() -> u8 { pick(ready()) }
 
-machine ready() -> bool { true }
+machine ready() -> bool8 { true }
 
-machine pick(b: bool) -> u8 {
+machine pick(b: bool8) -> u8 {
     transition b { true -> 42, _ -> 0 }
 }

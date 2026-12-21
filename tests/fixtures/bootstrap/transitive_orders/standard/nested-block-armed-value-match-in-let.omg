@@ -1,7 +1,7 @@
 
 data Pair [copy] { tag: u8; val: u64; }
 machine make_val(x: u64) -> u64 { x }
-machine f1(a: bool, b: u8, x: u64) -> Pair {
+machine f1(a: bool8, b: u8, x: u64) -> Pair {
     let out: Pair = match a {
         false -> Pair { tag: 0u8, val: 0u64 },
         true ->
@@ -19,7 +19,7 @@ machine f1(a: bool, b: u8, x: u64) -> Pair {
     };
     out
 }
-machine f2(a: bool, b: u8, x: u64) -> Pair {
+machine f2(a: bool8, b: u8, x: u64) -> Pair {
     let out: Pair = match a {
         false -> Pair { tag: 0u8, val: 0u64 },
         true ->
@@ -40,7 +40,7 @@ machine f2(a: bool, b: u8, x: u64) -> Pair {
     };
     out
 }
-machine pure_nested(s: @[u8], a: bool, b: bool) -> u8 requires s.length >= 4u64 {
+machine pure_nested(s: @[u8], a: bool8, b: bool8) -> u8 requires s.length >= 4u64 {
     let idx: u64 = match a {
         true -> match b { true -> 1u64, false -> 2u64 },
         false -> 3u64

@@ -34,7 +34,7 @@ machine write_work_artifact(
     work_dir: @[u8],
     leaf_name: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -47,7 +47,7 @@ machine write_work_artifact(
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
             let path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
-            let ok: bool = match path_buffer.length <= path_bytes.length {
+            let ok: bool8 = match path_buffer.length <= path_bytes.length {
                 false -> false,
                 true -> blocks? |source_lib|::write_host_file(@path_bytes[0..path_buffer.length], contents)
             };
@@ -99,7 +99,7 @@ machine parse_trimmed_u64(
 
     machine is_ws(
         byte_value: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
     }
@@ -188,7 +188,7 @@ public machine execute_single_omega_fixture(
     work_dir: @[u8],
     target_kind: u8,
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -200,7 +200,7 @@ public machine execute_single_omega_fixture(
             false
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as closure_buffer } -> {
-            let ok: bool = blocks? run_with_closure(repo_root, work_dir, target_kind, timeout_seconds, move closure_buffer);
+            let ok: bool8 = blocks? run_with_closure(repo_root, work_dir, target_kind, timeout_seconds, move closure_buffer);
             ok
         }
     }
@@ -211,7 +211,7 @@ public machine execute_single_omega_fixture(
         target_kind: u8,
         timeout_seconds: u64,
         closure_buffer: |buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -223,7 +223,7 @@ public machine execute_single_omega_fixture(
                 false
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as source_buffer } -> {
-                let ok: bool = blocks? load_program_and_expected(repo_root, work_dir, target_kind, timeout_seconds, @source_buffer);
+                let ok: bool8 = blocks? load_program_and_expected(repo_root, work_dir, target_kind, timeout_seconds, @source_buffer);
                 |buffer_lib|::buffer_close(move source_buffer);
                 ok
             }
@@ -236,7 +236,7 @@ public machine execute_single_omega_fixture(
         target_kind: u8,
         timeout_seconds: u64,
         source_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -267,7 +267,7 @@ public machine execute_single_omega_fixture(
                                 false
                             },
                             |bytes_mod|::ParseU64Outcome::Ok { value as expected_exit } -> {
-                                let ok: bool = match expected_exit <= 4294967295u64 {
+                                let ok: bool8 = match expected_exit <= 4294967295u64 {
                                     false -> false,
                                     true ->
                                         blocks? frame_and_run_omega(
@@ -297,7 +297,7 @@ public machine execute_single_omega_fixture(
         source_buffer: @|buffer_lib|::ByteBuffer,
         program_buffer: @|buffer_lib|::ByteBuffer,
         expected_exit: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -314,7 +314,7 @@ public machine execute_single_omega_fixture(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as stdin_buffer } -> {
-                        let ok: bool = blocks? run_framed_epsilon_request(
+                        let ok: bool8 = blocks? run_framed_epsilon_request(
                             repo_root,
                             work_dir,
                             target_kind,
@@ -338,7 +338,7 @@ public machine execute_single_omega_fixture(
         source_slice: @[u8],
         stdin_buffer: @|buffer_lib|::ByteBuffer,
         expected_exit: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -374,7 +374,7 @@ public machine execute_single_omega_fixture(
                                         false
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                                        let ok: bool = blocks? evaluate_and_save_omega(
+                                        let ok: bool8 = blocks? evaluate_and_save_omega(
                                             repo_root,
                                             work_dir,
                                             target_kind,
@@ -400,7 +400,7 @@ public machine execute_single_omega_fixture(
         timeout_seconds: u64,
         request_buffer: @|buffer_lib|::ByteBuffer,
         expected_exit: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -434,20 +434,20 @@ public machine execute_single_omega_fixture(
                                         );
                                         |buffer_lib|::buffer_close(move eval_path);
                                         let observation_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_run.stdout_buffer.run);
-                                        let header_ok: bool = match obs_run.stdout_buffer.length > 5u64 && obs_run.stdout_buffer.length <= observation_bytes.length {
+                                        let header_ok: bool8 = match obs_run.stdout_buffer.length > 5u64 && obs_run.stdout_buffer.length <= observation_bytes.length {
                                             false -> false,
                                             true ->
                                                 observation_bytes[0] == 0u8 && observation_bytes[1] == 0u8 && observation_bytes[2] == 0u8 && observation_bytes[3] == 0u8
                                                     && observation_bytes[4] == 0u8
                                         };
-                                        let valid_obs: bool = obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64
+                                        let valid_obs: bool8 = obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64
                                             && header_ok;
-                                        mutable verified: bool = false;
+                                        mutable verified: bool8 = false;
                                         match valid_obs {
                                             true -> {
                                                 let obs_slice: @[u8] = @observation_bytes[0..obs_run.stdout_buffer.length];
                                                 let tape_slice: @[u8] = @obs_slice[5u64..obs_slice.length];
-                                                let wrote_both: bool = blocks? write_work_artifact(work_dir, "omega-observation.bin", obs_slice)
+                                                let wrote_both: bool8 = blocks? write_work_artifact(work_dir, "omega-observation.bin", obs_slice)
                                                     && blocks? write_work_artifact(work_dir, "omega.tape", tape_slice);
                                                 match wrote_both {
                                                     true -> {
@@ -483,7 +483,7 @@ public machine execute_single_omega_fixture(
         timeout_seconds: u64,
         tape_slice: @[u8],
         expected_exit: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -496,7 +496,7 @@ public machine execute_single_omega_fixture(
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as prog_path } -> {
                 let path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prog_path.run);
-                mutable passed: bool = false;
+                mutable passed: bool8 = false;
                 match prog_path.length <= path_bytes.length {
                     true ->
                         match |stamp_lib|::seed_cache_open() {
@@ -600,7 +600,7 @@ machine verify_framed_multi_tapes(
     case_index: u64,
     tape_prefix: @[u8],
     tape_index_base: u64
-) -> bool
+) -> bool8
     requires offset <= observation.length && case_index <= expected.length
     blocks?
     terminates?
@@ -629,7 +629,7 @@ machine verify_framed_multi_tapes(
                                 false -> false,
                                 true -> {
                                     let tape_slice: @[u8] = @observation[next_start..tape_end];
-                                    let tape_ok: bool = blocks? write_and_run_single_tape(
+                                    let tape_ok: bool8 = blocks? write_and_run_single_tape(
                                         repo_root,
                                         work_dir,
                                         target_kind,
@@ -673,7 +673,7 @@ machine verify_framed_multi_tapes(
         tape_number: u64,
         tape_slice: @[u8],
         expected_status: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -692,7 +692,7 @@ machine verify_framed_multi_tapes(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as stem_buffer } -> {
                         let stem_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stem_buffer.run);
-                        let ok: bool = match stem_buffer.length <= stem_bytes.length {
+                        let ok: bool8 = match stem_buffer.length <= stem_bytes.length {
                             false -> false,
                             true -> {
                                 let stem: @[u8] = @stem_bytes[0..stem_buffer.length];
@@ -714,7 +714,7 @@ machine verify_framed_multi_tapes(
         stem: @[u8],
         tape_slice: @[u8],
         expected_status: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -735,10 +735,10 @@ machine verify_framed_multi_tapes(
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as exec_path_buffer } -> {
                         let tape_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_path_buffer.run);
                         let exec_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exec_path_buffer.run);
-                        mutable ok: bool = false;
+                        mutable ok: bool8 = false;
                         match tape_path_buffer.length <= tape_path_bytes.length && exec_path_buffer.length <= exec_path_bytes.length {
                             true -> {
-                                let wrote_tape: bool = blocks? |source_lib|::write_host_file(@tape_path_bytes[0..tape_path_buffer.length], tape_slice);
+                                let wrote_tape: bool8 = blocks? |source_lib|::write_host_file(@tape_path_bytes[0..tape_path_buffer.length], tape_slice);
                                 match wrote_tape {
                                     true ->
                                         match |stamp_lib|::seed_cache_open() {
@@ -774,7 +774,7 @@ machine verify_framed_multi_tapes(
         target_kind: u8,
         expected_status: i32,
         outcome: @|request_lib|::AlphaVmOutcome
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition expected_status == -4i32 {
             false ->
@@ -800,7 +800,7 @@ public machine execute_omega_control_gate(
     work_dir: @[u8],
     target_kind: u8,
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -865,7 +865,7 @@ public machine execute_omega_control_gate(
                     false
                 },
                 |source_lib|::ReadFileOutcome::Ok { buffer as source_buffer } -> {
-                    let ok: bool = blocks? build_program_and_run_control(
+                    let ok: bool8 = blocks? build_program_and_run_control(
                         repo_root,
                         work_dir,
                         target_kind,
@@ -940,7 +940,7 @@ public machine execute_omega_control_gate(
         timeout_seconds: u64,
         source_buffer: @|buffer_lib|::ByteBuffer,
         expected: @[i32]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -957,7 +957,7 @@ public machine execute_omega_control_gate(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as program_buffer } -> {
-                        let ok: bool = blocks? execute_control_request(
+                        let ok: bool8 = blocks? execute_control_request(
                             repo_root,
                             work_dir,
                             target_kind,
@@ -982,7 +982,7 @@ public machine execute_omega_control_gate(
         source_slice: @[u8],
         program_buffer: @|buffer_lib|::ByteBuffer,
         expected: @[i32]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -993,8 +993,8 @@ public machine execute_omega_control_gate(
             false -> false,
             true -> {
                 let prog_slice: @[u8] = @program_bytes[0..program_buffer.length];
-                let wrote_ctrl_src: bool = blocks? write_work_artifact(work_dir, "control-source.epsilon", source_slice);
-                let wrote_ctrl_prog: bool = blocks? write_work_artifact(work_dir, "control-program.omg", prog_slice);
+                let wrote_ctrl_src: bool8 = blocks? write_work_artifact(work_dir, "control-source.epsilon", source_slice);
+                let wrote_ctrl_prog: bool8 = blocks? write_work_artifact(work_dir, "control-program.omg", prog_slice);
                 transition wrote_ctrl_src && wrote_ctrl_prog {
                     false -> false,
                     true ->
@@ -1024,7 +1024,7 @@ public machine execute_omega_control_gate(
                                                 false
                                             },
                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                                                let ok: bool = blocks? evaluate_control_and_tapes(
+                                                let ok: bool8 = blocks? evaluate_control_and_tapes(
                                                     repo_root,
                                                     work_dir,
                                                     target_kind,
@@ -1052,7 +1052,7 @@ public machine execute_omega_control_gate(
         timeout_seconds: u64,
         request_buffer: @|buffer_lib|::ByteBuffer,
         expected: @[i32]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1086,15 +1086,15 @@ public machine execute_omega_control_gate(
                                         );
                                         |buffer_lib|::buffer_close(move eval_path);
                                         let observation_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_run.stdout_buffer.run);
-                                        let header_ok: bool = match obs_run.stdout_buffer.length >= 5u64 && obs_run.stdout_buffer.length <= observation_bytes.length {
+                                        let header_ok: bool8 = match obs_run.stdout_buffer.length >= 5u64 && obs_run.stdout_buffer.length <= observation_bytes.length {
                                             false -> false,
                                             true ->
                                                 observation_bytes[0] == 0u8 && observation_bytes[1] == 0u8 && observation_bytes[2] == 0u8 && observation_bytes[3] == 0u8
                                                     && observation_bytes[4] == 0u8
                                         };
-                                        let valid_obs: bool = obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64
+                                        let valid_obs: bool8 = obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64
                                             && header_ok;
-                                        mutable ok: bool = false;
+                                        mutable ok: bool8 = false;
                                         match valid_obs {
                                             true -> {
                                                 let obs_slice: @[u8] = @observation_bytes[0..obs_run.stdout_buffer.length];
@@ -1135,7 +1135,7 @@ public machine execute_omega_utf8_gate(
     work_dir: @[u8],
     target_kind: u8,
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1276,7 +1276,7 @@ public machine execute_omega_utf8_gate(
                     false
                 },
                 |source_lib|::ReadFileOutcome::Ok { buffer as source_buffer } -> {
-                    let ok: bool = blocks? prepare_utf8_files_and_batches(
+                    let ok: bool8 = blocks? prepare_utf8_files_and_batches(
                         repo_root,
                         work_dir,
                         target_kind,
@@ -1443,7 +1443,7 @@ public machine execute_omega_utf8_gate(
         all_expected: @[i32],
         batch_starts: @[u64],
         batch_counts: @[u64]
-    ) -> bool
+    ) -> bool8
         requires batch_starts.length == 17u64 && batch_counts.length == 17u64
         blocks?
         terminates?
@@ -1462,12 +1462,12 @@ public machine execute_omega_utf8_gate(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as program_buffer } -> {
                         let program_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_buffer.run);
-                        mutable ok: bool = false;
+                        mutable ok: bool8 = false;
                         match program_buffer.length <= program_bytes.length {
                             true -> {
                                 let prog_slice: @[u8] = @program_bytes[0..program_buffer.length];
-                                let wrote_u_src: bool = blocks? write_work_artifact(work_dir, "utf8-source.epsilon", source_slice);
-                                let wrote_u_prog: bool = blocks? write_work_artifact(work_dir, "utf8-program.omg", prog_slice);
+                                let wrote_u_src: bool8 = blocks? write_work_artifact(work_dir, "utf8-source.epsilon", source_slice);
+                                let wrote_u_prog: bool8 = blocks? write_work_artifact(work_dir, "utf8-program.omg", prog_slice);
                                 match wrote_u_src && wrote_u_prog {
                                     true ->
                                         match blocks? read_work_artifact(work_dir, "epsilon.delta", open_buffer_or_trap(65536u64)) {
@@ -1522,7 +1522,7 @@ public machine execute_omega_utf8_gate(
         batch_starts: @[u64],
         batch_counts: @[u64],
         batch_index: u64
-    ) -> bool
+    ) -> bool8
         requires batch_starts.length == 17u64 && batch_counts.length == 17u64 && batch_index <= 17u64
         blocks?
         terminates?
@@ -1532,7 +1532,7 @@ public machine execute_omega_utf8_gate(
         transition batch_index >= 17u64 {
             true -> true,
             false -> {
-                let batch_ok: bool = blocks? run_one_utf8_batch(
+                let batch_ok: bool8 = blocks? run_one_utf8_batch(
                     repo_root,
                     work_dir,
                     target_kind,
@@ -1596,7 +1596,7 @@ public machine execute_omega_utf8_gate(
         batch_starts: @[u64],
         batch_counts: @[u64],
         batch_index: u64
-    ) -> bool
+    ) -> bool8
         requires batch_starts.length == 17u64 && batch_counts.length == 17u64 && batch_index < 17u64
         blocks?
         terminates?
@@ -1713,7 +1713,7 @@ public machine execute_omega_utf8_gate(
             batch_index: u64,
             start_offset: u64,
             read_outcome: |source_lib|::ReadFileOutcome
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1751,7 +1751,7 @@ public machine execute_omega_utf8_gate(
             batch_index: u64,
             start_offset: u64,
             payload_outcome: |buffer_lib|::BufferGrowOutcome
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1789,13 +1789,13 @@ public machine execute_omega_utf8_gate(
             batch_index: u64,
             start_offset: u64,
             payload_buffer: |buffer_lib|::ByteBuffer
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let ok: bool = blocks? evaluate_utf8_batch(
+            let ok: bool8 = blocks? evaluate_utf8_batch(
                 repo_root,
                 work_dir,
                 target_kind,
@@ -1823,7 +1823,7 @@ public machine execute_omega_utf8_gate(
         batch_expected: @[i32],
         batch_index: u64,
         first_tape_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1839,7 +1839,7 @@ public machine execute_omega_utf8_gate(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                        let ok: bool = blocks? save_and_execute_utf8_batch(
+                        let ok: bool8 = blocks? save_and_execute_utf8_batch(
                             repo_root,
                             work_dir,
                             target_kind,
@@ -1865,7 +1865,7 @@ public machine execute_omega_utf8_gate(
         batch_expected: @[i32],
         batch_index: u64,
         first_tape_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1891,7 +1891,7 @@ public machine execute_omega_utf8_gate(
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as obs_name } -> {
                                 let request_name_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@req_name.run);
                                 let observation_name_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_name.run);
-                                let ok: bool = match req_name.length <= request_name_bytes.length && obs_name.length <= observation_name_bytes.length {
+                                let ok: bool8 = match req_name.length <= request_name_bytes.length && obs_name.length <= observation_name_bytes.length {
                                     false -> false,
                                     true ->
                                         blocks? execute_batch_names(
@@ -1926,7 +1926,7 @@ public machine execute_omega_utf8_gate(
         obs_name: @[u8],
         batch_expected: @[i32],
         first_tape_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1955,15 +1955,15 @@ public machine execute_omega_utf8_gate(
                                 );
                                 |buffer_lib|::buffer_close(move eval_path);
                                 let observation_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_run.stdout_buffer.run);
-                                let header_ok: bool = match obs_run.stdout_buffer.length >= 5u64 && obs_run.stdout_buffer.length <= observation_bytes.length {
+                                let header_ok: bool8 = match obs_run.stdout_buffer.length >= 5u64 && obs_run.stdout_buffer.length <= observation_bytes.length {
                                     false -> false,
                                     true ->
                                         observation_bytes[0] == 0u8 && observation_bytes[1] == 0u8 && observation_bytes[2] == 0u8 && observation_bytes[3] == 0u8
                                             && observation_bytes[4] == 0u8
                                 };
-                                let valid_obs: bool = obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64
+                                let valid_obs: bool8 = obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64
                                     && header_ok;
-                                mutable ok: bool = false;
+                                mutable ok: bool8 = false;
                                 match valid_obs {
                                     true -> {
                                         let obs_slice: @[u8] = @observation_bytes[0..obs_run.stdout_buffer.length];

@@ -13,7 +13,7 @@ public trait CompiledBootstrapTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -53,7 +53,7 @@ machine check_framed_prefix(
     framed: @|buffer_lib|::ByteBuffer,
     expected_length: u64,
     expected_prefix: @[u8]
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory {
     let framed_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@framed.run);
     transition framed.length == expected_length && framed.length <= framed_storage.length && expected_prefix.length <= framed.length {
@@ -66,7 +66,7 @@ machine check_framed_at_least(
     framed: @|buffer_lib|::ByteBuffer,
     minimum_length: u64,
     expected_prefix: @[u8]
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory {
     let framed_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@framed.run);
     transition framed.length >= minimum_length && framed.length <= framed_storage.length && expected_prefix.length <= framed.length {

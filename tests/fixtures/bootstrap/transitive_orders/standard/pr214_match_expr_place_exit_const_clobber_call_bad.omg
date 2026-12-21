@@ -5,7 +5,7 @@ machine clobber_out(out: @mutable Out) -> u8 {
     out.place_count = 999u64;
     1u8
 }
-machine bad_step(out: @mutable Out, flag: bool) -> u8
+machine bad_step(out: @mutable Out, flag: bool8) -> u8
     requires out.place_count <= 64u64
     ensures out.place_count <= 64u64 {
     match flag {

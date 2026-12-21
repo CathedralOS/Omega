@@ -1,7 +1,7 @@
 use evaluation.omg;
 use integers.omg;
 
-machine bounded(result: |evaluation|::Value, maximum: u64 in Wrapping) -> bool {
+machine bounded(result: |evaluation|::Value, maximum: u64 in Wrapping) -> bool8 {
     result.floor.finite && !result.floor.value.negative && result.floor.value.magnitude == 0
         && result.ceiling.finite && !result.ceiling.value.negative && result.ceiling.value.magnitude == maximum
 }

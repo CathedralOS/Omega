@@ -288,12 +288,12 @@ public data TypingScratch [copy] {
 
 public data SortRes [copy] {
     level: u16;
-    is_strict: bool;
+    is_strict: bool8;
     err: u8;
 }
 
 public data BoolRes [copy] {
-    value: bool;
+    value: bool8;
     err: u8;
 }
 
@@ -542,7 +542,7 @@ machine inferred_sort_from_ty(
     }
     machine mk_s(
         lvl_u: u32,
-        is_s: bool
+        is_s: bool8
     ) -> SortRes
         requires lvl_u < |lvl|::MAX_LEVELS
     {
@@ -1553,7 +1553,7 @@ machine check_with_sort(
     budget: @mutable |lvl|::Budget,
     term: u32,
     expected: u32,
-    is_strict: bool,
+    is_strict: bool8,
     slvl: u32
 ) -> StepOut {
     transition slvl < |lvl|::MAX_LEVELS {
@@ -1572,7 +1572,7 @@ machine do_cws(
     budget: @mutable |lvl|::Budget,
     term: u32,
     expected: u32,
-    is_strict: bool,
+    is_strict: bool8,
     slvl: u32
 ) -> StepOut
     requires slvl < |lvl|::MAX_LEVELS
@@ -2017,7 +2017,7 @@ machine k_conv_type3(
     shared_ty: u32,
     shared_sort: u32,
     slvl: u16,
-    sstrict: bool
+    sstrict: bool8
 ) -> StepOut {
     let sk: u32 = match sstrict {
         true -> 2,
@@ -2192,7 +2192,7 @@ machine k_lam_chk_dom2(
     exp_dom: u32,
     cod: u32,
     slvl: u16,
-    sstrict: bool
+    sstrict: bool8
 ) -> StepOut {
     let shared_dom: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
     let e1: u8 = push_cont(ts, K_CHECK_LAM_ANN, dom, body, exp_dom, cod, shared_dom, 0);
@@ -2327,7 +2327,7 @@ machine k_form_dom2(
     dom: u32,
     cod: u32,
     dlvl: u16,
-    dstrict: bool
+    dstrict: bool8
 ) -> StepOut {
     let pfx: u32 = ts.ctx_len;
     let e1: u8 = ctx_push(ts, dom);
@@ -2395,12 +2395,12 @@ machine k_form_cod2(
     dlvl: u32,
     dstrict: u32,
     clvl: u16,
-    cstrict: bool
+    cstrict: bool8
 ) -> StepOut
     requires dlvl < |lvl|::MAX_LEVELS
 {
     let ml: u16 = |lvl|::level_max(la, dlvl as u16, clvl);
-    let res_strict: bool = match is_sig == 0 {
+    let res_strict: bool8 = match is_sig == 0 {
         true -> cstrict,
         _ -> (dstrict != 0) && cstrict
     };
@@ -2436,7 +2436,7 @@ machine k_layer2(
     budget: @mutable |lvl|::Budget,
     is_box: u32,
     slvl: u16,
-    sstrict: bool
+    sstrict: bool8
 ) -> StepOut {
     transition is_box == 0 {
         true -> chk_sq(la, ta, sa, rs, ws, ts, inf, budget, slvl, sstrict),
@@ -2452,7 +2452,7 @@ machine k_layer2(
         inf: @mutable InferredTypes,
         budget: @mutable |lvl|::Budget,
         slvl: u16,
-        sstrict: bool
+        sstrict: bool8
     ) -> StepOut {
         transition sstrict {
             true -> tr_done(0, |lvl|::ERR_STRICT_SQUASH_DOMAIN),
@@ -2483,7 +2483,7 @@ machine k_layer2(
         inf: @mutable InferredTypes,
         budget: @mutable |lvl|::Budget,
         slvl: u16,
-        sstrict: bool
+        sstrict: bool8
     ) -> StepOut {
         transition sstrict {
             true -> ret_bx(la, ta, sa, rs, ws, ts, inf, budget, slvl),
@@ -2631,7 +2631,7 @@ machine k_app_func3(
 {
     let dom: u32 = ta.c0[head];
     let cod: u32 = ta.c1[head];
-    let is_pair: bool = ta.tag[arg] == |tm|::T_PAIR;
+    let is_pair: bool8 = ta.tag[arg] == |tm|::T_PAIR;
     transition ta.tag[head] == |tm|::T_PI {
         true -> k_app_dispatch(la, ta, sa, rs, ws, ts, inf, budget, dom, cod, arg, is_pair),
         _ -> tr_done(0, |lvl|::ERR_NOT_A_FUNCTION)
@@ -2649,7 +2649,7 @@ machine k_app_dispatch(
     dom: u32,
     cod: u32,
     arg: u32,
-    is_pair: bool
+    is_pair: bool8
 ) -> StepOut {
     transition is_pair {
         true -> do_pair_arg(la, ta, sa, rs, ws, ts, inf, budget, dom, cod, arg),
@@ -2725,7 +2725,7 @@ machine k_app_dom2(
     arg: u32,
     arg_ty: u32,
     slvl: u16,
-    sstrict: bool
+    sstrict: bool8
 ) -> StepOut {
     let shared_ty: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
     let e1: u8 = push_cont(ts, K_CMP_ARG, dom, cod, arg, arg_ty, 0, 0);
@@ -2874,7 +2874,7 @@ machine k_id_dom2(
     a: u32,
     b: u32,
     slvl: u16,
-    sstrict: bool
+    sstrict: bool8
 ) -> StepOut {
     transition sstrict {
         true -> tr_done(0, |lvl|::ERR_STRICT_ID_DOMAIN),
@@ -3036,7 +3036,7 @@ machine k_layer_dom2(
     is_box: u32,
     ty: u32,
     val: u32,
-    sstrict: bool
+    sstrict: bool8
 ) -> StepOut {
     transition is_box == 0 && sstrict {
         true -> tr_done(0, |lvl|::ERR_STRICT_SQUASH_DOMAIN),
@@ -3054,7 +3054,7 @@ machine k_layer_dom2(
         is_box: u32,
         ty: u32,
         val: u32,
-        sstrict: bool
+        sstrict: bool8
     ) -> StepOut {
         transition is_box != 0 && !sstrict {
             true -> tr_done(0, |lvl|::ERR_NON_STRICT_BOX_DOMAIN),
@@ -3241,7 +3241,7 @@ machine k_mot_dom2(
     dom: u32,
     scr_ty: u32,
     slvl: u16,
-    sstrict: bool
+    sstrict: bool8
 ) -> StepOut {
     let shared_dom: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
     tr_convert(dom, scr_ty, shared_dom)
@@ -3684,7 +3684,7 @@ machine k_sq_tgt2(
     prop: u32,
     func: u32,
     carrier: u32,
-    sstrict: bool
+    sstrict: bool8
 ) -> StepOut {
     transition sstrict {
         true -> do_st(la, ta, sa, rs, ws, ts, inf, budget, prop, func, carrier),
@@ -3867,7 +3867,7 @@ machine k_id_mdom(
         proof_dom: u32,
         exp_dom: u32,
         slvl: u16,
-        sstrict: bool
+        sstrict: bool8
     ) -> StepOut {
         let st: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
         tr_convert(proof_dom, exp_dom, st)
@@ -4040,7 +4040,7 @@ machine k_cmp_shared2(
     left: u32,
     right: u32,
     shared_ty: u32,
-    is_strict: bool
+    is_strict: bool8
 ) -> StepOut {
     // Strict definitional proof irrelevance gated solely on the shared type's Strict sort!
     transition is_strict || |tm|::term_structurally_equal(la, ta, left, right) {
@@ -4605,7 +4605,7 @@ machine eh_intro2(
 {
     let tt: u8 = ta.tag[ty];
     let inner: u32 = ta.c0[ty];
-    let ok: bool = (t == |tm|::T_REFL && tt == |tm|::T_ID) || (t == |tm|::T_SQUASH_INTRO && tt == |tm|::T_SQUASH) || (t == |tm|::T_BOX_INTRO && tt == |tm|::T_BOX);
+    let ok: bool8 = (t == |tm|::T_REFL && tt == |tm|::T_ID) || (t == |tm|::T_SQUASH_INTRO && tt == |tm|::T_SQUASH) || (t == |tm|::T_BOX_INTRO && tt == |tm|::T_BOX);
     transition ok {
         true -> tr_convert(lv, rv, inner),
         _ -> tr_resume(VAL_CONVERTED, 0)
@@ -4802,7 +4802,7 @@ machine k_cmp_tsort(
         lt: u32,
         rt: u32,
         slvl: u16,
-        sstrict: bool
+        sstrict: bool8
     ) -> StepOut {
         let st: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
         tr_convert(lt, rt, st)

@@ -1,4 +1,4 @@
-data Cell { value: bool; }
+data Cell { value: bool8; }
 
 machine main() -> u8 {
     mutable cell: Cell;

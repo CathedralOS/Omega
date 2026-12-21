@@ -1,5 +1,5 @@
 data State { a: u64; b: u64; c: u64; }
-data Req { flag: bool; a: u64; b: u64; }
+data Req { flag: bool8; a: u64; b: u64; }
 machine touch_c(s: @mutable State) { s.c = 7u64; }
 machine reset_state(s: @mutable State)
 ensures s.a == 0u64 && s.b <= 4u64 {

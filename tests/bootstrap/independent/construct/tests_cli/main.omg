@@ -27,7 +27,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Host-side integration & wire v2 scale/mutation test suite replacing
 // `deployment_source_rows/test.py` and host tests in `test_construct.py`.
 data ParsedU8Byte [copy] {
-    ok: bool;
+    ok: bool8;
     byte_value: u8;
     next_cursor: u64;
 }
@@ -56,7 +56,7 @@ machine open_text(
 
 machine fail_with(
     message: @[u8]
-) -> bool
+) -> bool8
     reaches |process_auth|::StandardError {
     |stderr_console|::ErrorConsole::write_line(message);
     false
@@ -68,16 +68,16 @@ machine main()
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    let literal_ok: bool = test_literal_parser_and_malformed_packets();
-    let adversarial_ok: bool = test_adversarial_literal_parser();
-    let observed_ok: bool = test_observed_product_graph_validation();
-    let scale_ok: bool = test_scale_ceiling_packet();
-    let space_ok: bool = test_space_runs_and_specialize();
-    let ocreq_ok: bool = test_alpha_ocreq_host();
-    let location_ok: bool = test_locate_reported_location_boundaries();
-    let repo_ok: bool = blocks? test_repository_capture_and_verify();
-    let verify_ok: bool = blocks? test_deployment_origins_and_drw2_parity();
-    let git_ok: bool = blocks? test_temporary_git_revision_roundtrip();
+    let literal_ok: bool8 = test_literal_parser_and_malformed_packets();
+    let adversarial_ok: bool8 = test_adversarial_literal_parser();
+    let observed_ok: bool8 = test_observed_product_graph_validation();
+    let scale_ok: bool8 = test_scale_ceiling_packet();
+    let space_ok: bool8 = test_space_runs_and_specialize();
+    let ocreq_ok: bool8 = test_alpha_ocreq_host();
+    let location_ok: bool8 = test_locate_reported_location_boundaries();
+    let repo_ok: bool8 = blocks? test_repository_capture_and_verify();
+    let verify_ok: bool8 = blocks? test_deployment_origins_and_drw2_parity();
+    let git_ok: bool8 = blocks? test_temporary_git_revision_roundtrip();
     transition literal_ok && adversarial_ok && observed_ok && scale_ok && space_ok && ocreq_ok && location_ok && repo_ok && verify_ok && git_ok {
         true -> {
             |console|::Console::write_line("construct_tests_cli: all 10 suites passed");
@@ -167,7 +167,7 @@ machine build_minimal_v2_packet(
 }
 
 machine test_literal_parser_and_malformed_packets(
-) -> bool
+) -> bool8
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
@@ -184,7 +184,7 @@ machine test_literal_parser_and_malformed_packets(
             let role_product: u32 = |hosted_graph|::hosted_graph_package_role(@graph, 2u64);
             let product_index: i64 = |hosted_graph|::hosted_graph_find_package(@graph, "product");
             |hosted_graph|::hosted_graph_close(move graph);
-            let parsed_ok: bool = pkg_count == 3u64 && prod_edges == 2u64 && build_edges == 1u64 && role_omega == |wire_v2|::ROLE_CORE && role_system == |wire_v2|::ROLE_BUNDLED
+            let parsed_ok: bool8 = pkg_count == 3u64 && prod_edges == 2u64 && build_edges == 1u64 && role_omega == |wire_v2|::ROLE_CORE && role_system == |wire_v2|::ROLE_BUNDLED
                 && role_product == |wire_v2|::ROLE_APPLICATION && product_index == 2i64;
             transition parsed_ok {
                 false -> fail_with("literal_parser graph structure mismatch"),
@@ -194,7 +194,7 @@ machine test_literal_parser_and_malformed_packets(
     }
 
     machine test_malformed_packet_variants(
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
         crashes? Trap
@@ -210,8 +210,8 @@ machine test_literal_parser_and_malformed_packets(
             },
             true -> {
                 let pkt_slice: @[u8] = @pkt_storage[0..pkt_len];
-                let baseline_ok: bool = |verify_lib|::parse_packet_view(pkt_slice).valid;
-                let mutations_ok: bool = match baseline_ok {
+                let baseline_ok: bool8 = |verify_lib|::parse_packet_view(pkt_slice).valid;
+                let mutations_ok: bool8 = match baseline_ok {
                     false -> false,
                     true -> check_mutated_headers(pkt_slice)
                 };
@@ -226,29 +226,29 @@ machine test_literal_parser_and_malformed_packets(
 
     machine check_mutated_headers(
         baseline: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
         let baseline_len: u64 = baseline.length;
-        let empty_rejected: bool = !|verify_lib|::parse_packet_view("").valid;
-        let short_rejected: bool = match baseline_len >= 1u64 {
+        let empty_rejected: bool8 = !|verify_lib|::parse_packet_view("").valid;
+        let short_rejected: bool8 = match baseline_len >= 1u64 {
             false -> true,
             true -> !|verify_lib|::parse_packet_view(@baseline[0..(baseline_len - 1u64)]).valid
         };
-        let truncated_ok: bool = empty_rejected && short_rejected;
-        let bad_purpose: bool = !rejects_word_mutation(baseline, 0u64, 99u32);
-        let bad_version_zero: bool = !rejects_word_mutation(baseline, 4u64, 0u32);
-        let bad_version_three: bool = !rejects_word_mutation(baseline, 4u64, 3u32);
-        let bad_pkg_cap: bool = !rejects_word_mutation(baseline, 8u64, 2049u32);
-        let bad_edge_cap: bool = !rejects_word_mutation(baseline, 12u64, 4097u32);
-        let bad_unit_cap: bool = !rejects_word_mutation(baseline, 16u64, 16385u32);
-        let bad_entry_unit: bool = !rejects_word_mutation(baseline, 20u64, 5u32);
-        let bad_entry_span: bool = !rejects_word_mutation(baseline, 24u64, 999999u32);
-        let bad_arena_len: bool = !rejects_word_mutation(baseline, 32u64, 999999u32);
-        let bad_build_cap: bool = !rejects_word_mutation(baseline, 36u64, 2049u32);
-        let bad_role: bool = !rejects_word_mutation(baseline, 48u64, 9u32);
-        let bad_role_four: bool = !rejects_word_mutation(baseline, 48u64, 4u32);
+        let truncated_ok: bool8 = empty_rejected && short_rejected;
+        let bad_purpose: bool8 = !rejects_word_mutation(baseline, 0u64, 99u32);
+        let bad_version_zero: bool8 = !rejects_word_mutation(baseline, 4u64, 0u32);
+        let bad_version_three: bool8 = !rejects_word_mutation(baseline, 4u64, 3u32);
+        let bad_pkg_cap: bool8 = !rejects_word_mutation(baseline, 8u64, 2049u32);
+        let bad_edge_cap: bool8 = !rejects_word_mutation(baseline, 12u64, 4097u32);
+        let bad_unit_cap: bool8 = !rejects_word_mutation(baseline, 16u64, 16385u32);
+        let bad_entry_unit: bool8 = !rejects_word_mutation(baseline, 20u64, 5u32);
+        let bad_entry_span: bool8 = !rejects_word_mutation(baseline, 24u64, 999999u32);
+        let bad_arena_len: bool8 = !rejects_word_mutation(baseline, 32u64, 999999u32);
+        let bad_build_cap: bool8 = !rejects_word_mutation(baseline, 36u64, 2049u32);
+        let bad_role: bool8 = !rejects_word_mutation(baseline, 48u64, 9u32);
+        let bad_role_four: bool8 = !rejects_word_mutation(baseline, 48u64, 4u32);
         truncated_ok && bad_purpose && bad_version_zero && bad_version_three && bad_pkg_cap && bad_edge_cap && bad_unit_cap && bad_entry_unit
             && bad_entry_span && bad_arena_len && bad_build_cap && bad_role && bad_role_four
     }
@@ -257,7 +257,7 @@ machine test_literal_parser_and_malformed_packets(
         baseline: @[u8],
         word_offset: u64,
         new_word: u32
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -269,7 +269,7 @@ machine test_literal_parser_and_malformed_packets(
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as mut_buffer } -> {
                 mutable writable: |buffer_lib|::ByteBuffer = move mut_buffer;
-                let wrote: bool = |buffer_lib|::buffer_write_u32_le_at(@mutable writable, word_offset, new_word);
+                let wrote: bool8 = |buffer_lib|::buffer_write_u32_le_at(@mutable writable, word_offset, new_word);
                 let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@writable.run);
                 let storage_cap: u64 = storage.length;
                 let writable_length: u64 = writable.length;
@@ -279,7 +279,7 @@ machine test_literal_parser_and_malformed_packets(
                         true
                     },
                     true -> {
-                        let valid_after: bool = |verify_lib|::parse_packet_view(@storage[0..writable_length]).valid;
+                        let valid_after: bool8 = |verify_lib|::parse_packet_view(@storage[0..writable_length]).valid;
                         |buffer_lib|::buffer_close(move writable);
                         valid_after
                     }
@@ -290,7 +290,7 @@ machine test_literal_parser_and_malformed_packets(
 }
 
 machine test_scale_ceiling_packet(
-) -> bool
+) -> bool8
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
@@ -431,7 +431,7 @@ machine test_scale_ceiling_packet(
 
     machine finish_scale_check(
         encoder: |wire_v2|::DeploymentEncoder
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
@@ -456,7 +456,7 @@ machine test_scale_ceiling_packet(
                             },
                             true -> {
                                 let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(@pkt_storage[0..pkt_len]);
-                                let view_ok: bool = view.valid && view.package_count == 2048u64 && view.edge_count == 4096u64 && view.unit_count == 14336u64
+                                let view_ok: bool8 = view.valid && view.package_count == 2048u64 && view.edge_count == 4096u64 && view.unit_count == 14336u64
                                     && view.build_source_count == 2048u64;
                                 |wire_v2|::encoder_close(move finished);
                                 match view_ok {
@@ -472,7 +472,7 @@ machine test_scale_ceiling_packet(
 }
 
 machine test_repository_capture_and_verify(
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -493,7 +493,7 @@ machine test_repository_capture_and_verify(
                     false
                 },
                 true -> {
-                    let ok: bool = blocks? check_repo_root(@root_storage[0..root_len]);
+                    let ok: bool8 = blocks? check_repo_root(@root_storage[0..root_len]);
                     |buffer_lib|::buffer_close(move root_buffer);
                     ok
                 }
@@ -503,7 +503,7 @@ machine test_repository_capture_and_verify(
 
     machine check_repo_root(
         repo_root: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -527,7 +527,7 @@ machine test_repository_capture_and_verify(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? capture_and_verify_omega(repo_root, @active_graph, @imp_storage[0..imp_len]);
+                                let ok: bool8 = blocks? capture_and_verify_omega(repo_root, @active_graph, @imp_storage[0..imp_len]);
                                 |buffer_lib|::buffer_close(move imports_buffer);
                                 |hosted_graph|::hosted_graph_close(move active_graph);
                                 ok
@@ -542,7 +542,7 @@ machine test_repository_capture_and_verify(
         repo_root: @[u8],
         active_graph: @|hosted_graph|::HostedGraph,
         imports_tsv: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -575,7 +575,7 @@ machine test_repository_capture_and_verify(
                         false
                     },
                     true -> {
-                        let verified: bool = match blocks? |verify_lib|::verify_deployment_packet(
+                        let verified: bool8 = match blocks? |verify_lib|::verify_deployment_packet(
                                 @pkt_storage[0..pkt_len],
                                 repo_root,
                                 "",
@@ -585,7 +585,7 @@ machine test_repository_capture_and_verify(
                                 active_graph
                             ) {
                             |verify_lib|::VerifyOutcome { passed, detail } -> {
-                                let ok_bool: bool = match passed {
+                                let ok_bool: bool8 = match passed {
                                     true -> true,
                                     false -> {
                                         |cli_io|::stderr_write_buffer_line(@detail);
@@ -596,7 +596,7 @@ machine test_repository_capture_and_verify(
                                 ok_bool
                             }
                         };
-                        let units_ok: bool = match verified {
+                        let units_ok: bool8 = match verified {
                             false -> false,
                             true -> blocks? verify_omega_units_and_installed_core(repo_root, @pkt_storage[0..pkt_len])
                         };
@@ -614,30 +614,30 @@ machine test_repository_capture_and_verify(
     machine verify_omega_units_and_installed_core(
         repo_root: @[u8],
         pkt_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
         let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(pkt_slice);
-        let has_parse: bool = view.valid && packet_contains_unit(pkt_slice, view, "commands/parse.omg", 0u64, view.unit_count);
-        let has_format: bool = view.valid && packet_contains_unit(pkt_slice, view, "commands/format.omg", 0u64, view.unit_count);
-        let has_old_source: bool = view.valid && packet_contains_unit(pkt_slice, view, "commands/source.omg", 0u64, view.unit_count);
-        let has_project_build: bool = view.valid && packet_contains_unit(pkt_slice, view, "project_build/project_build.omg", 0u64, view.unit_count);
-        let parse_ok: bool = match has_parse {
+        let has_parse: bool8 = view.valid && packet_contains_unit(pkt_slice, view, "commands/parse.omg", 0u64, view.unit_count);
+        let has_format: bool8 = view.valid && packet_contains_unit(pkt_slice, view, "commands/format.omg", 0u64, view.unit_count);
+        let has_old_source: bool8 = view.valid && packet_contains_unit(pkt_slice, view, "commands/source.omg", 0u64, view.unit_count);
+        let has_project_build: bool8 = view.valid && packet_contains_unit(pkt_slice, view, "project_build/project_build.omg", 0u64, view.unit_count);
+        let parse_ok: bool8 = match has_parse {
             true -> true,
             false -> fail_with("repo test: missing commands/parse.omg in omega packet")
         };
-        let format_ok: bool = match has_format {
+        let format_ok: bool8 = match has_format {
             true -> true,
             false -> fail_with("repo test: missing commands/format.omg in omega packet")
         };
-        let old_ok: bool = match !has_old_source {
+        let old_ok: bool8 = match !has_old_source {
             true -> true,
             false -> fail_with("repo test: unexpected stale commands/source.omg in omega packet")
         };
-        let pb_ok: bool = match has_project_build {
+        let pb_ok: bool8 = match has_project_build {
             true -> true,
             false -> fail_with("repo test: missing project_build/project_build.omg in omega packet")
         };
@@ -653,7 +653,7 @@ machine test_repository_capture_and_verify(
         target_path: @[u8],
         unit_index: u64,
         unit_count: u64
-    ) -> bool
+    ) -> bool8
         requires unit_index <= unit_count
         reaches none
         terminates by unit_count - unit_index {
@@ -686,7 +686,7 @@ machine test_repository_capture_and_verify(
         repo_root: @[u8],
         pkt_slice: @[u8],
         view: |verify_lib|::PacketView
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::StandardError
@@ -707,7 +707,7 @@ machine test_repository_capture_and_verify(
                         fail_with("installed_core check: read_installed_core_file failed")
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as pins_buffer } -> {
-                        let matched: bool = compare_pins_default_build(@pins_buffer, pkt_slice, view);
+                        let matched: bool8 = compare_pins_default_build(@pins_buffer, pkt_slice, view);
                         |buffer_lib|::buffer_close(move pins_buffer);
                         matched
                     }
@@ -763,7 +763,7 @@ machine test_repository_capture_and_verify(
         pins_buffer: @|buffer_lib|::ByteBuffer,
         pkt_slice: @[u8],
         view: |verify_lib|::PacketView
-    ) -> bool
+    ) -> bool8
         reaches |process_auth|::StandardError {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pins_buffer.run);
         transition pins_buffer.length <= storage.length {
@@ -787,7 +787,7 @@ machine test_repository_capture_and_verify(
     machine parse_default_build_digest(
         pins_slice: @[u8],
         out_digest: @mutable [u8; 32]
-    ) -> bool
+    ) -> bool8
         reaches none {
         match |buffer_lib|::bytes_find_from(pins_slice, "public machine default_build(", 0u64) {
             |buffer_lib|::FindOutcome::Missing -> false,
@@ -820,7 +820,7 @@ machine test_repository_capture_and_verify(
         cursor: u64,
         slot_index: u64,
         out_digest: @mutable [u8; 32]
-    ) -> bool
+    ) -> bool8
         requires cursor <= pins_slice.length && slot_index <= 32u64
         reaches none
         terminates by 32u64 - slot_index {
@@ -933,7 +933,7 @@ machine test_repository_capture_and_verify(
         pkt_slice: @[u8],
         view: |verify_lib|::PacketView,
         pkg_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         let row_offset: u64 = view.package_offset +| (pkg_index *| |wire_v2|::PACKAGE_ROW_BYTES);
         transition pkg_index < view.package_count && row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 12u64 && row_offset <= pkt_slice.length - 12u64 {
@@ -948,7 +948,7 @@ machine test_repository_capture_and_verify(
         expected_digest: @[u8; 32],
         build_index: u64,
         build_count: u64
-    ) -> bool
+    ) -> bool8
         requires build_index <= build_count
         reaches none
         terminates by build_count - build_index {
@@ -968,7 +968,7 @@ machine test_repository_capture_and_verify(
                         let abs_path_end: u64 = view.arena_offset +| path_end;
                         let abs_body_start: u64 = view.arena_offset +| body_start;
                         let abs_body_end: u64 = view.arena_offset +| body_end;
-                        let valid_row: bool = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length
+                        let valid_row: bool8 = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length
                             && abs_path_start <= abs_path_end && abs_path_end <= pkt_slice.length && abs_body_start <= abs_body_end && abs_body_end <= pkt_slice.length;
                         transition valid_row {
                             false -> false,
@@ -993,7 +993,7 @@ machine test_repository_capture_and_verify(
 }
 
 machine test_temporary_git_revision_roundtrip(
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1027,7 +1027,7 @@ machine test_temporary_git_revision_roundtrip(
                                     fail_with("git test: HEAD did not resolve to lower-hex sha1")
                                 },
                                 true -> {
-                                    let valid_sha: bool = |git_ops|::is_lower_hex_git_oid(@sha_storage[0..sha_len]);
+                                    let valid_sha: bool8 = |git_ops|::is_lower_hex_git_oid(@sha_storage[0..sha_len]);
                                     |buffer_lib|::buffer_close(move sha_buffer);
                                     match valid_sha {
                                         true -> true,
@@ -1044,7 +1044,7 @@ machine test_temporary_git_revision_roundtrip(
 }
 
 machine test_adversarial_literal_parser(
-) -> bool
+) -> bool8
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
@@ -1060,7 +1060,7 @@ machine test_adversarial_literal_parser(
 
     machine expect_graph_rejected(
         source: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -1076,13 +1076,13 @@ machine test_adversarial_literal_parser(
 }
 
 machine test_observed_product_graph_validation(
-) -> bool
+) -> bool8
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
     let inputs_script: @[u8] = "HOSTED_INPUTS = {\n    'core': ('omega_language_core', 'source/library/core', 1),\n    'system': 'system',\n    'build': (('omega', 'system'),),\n}\nCLI_PACKAGES, CLI_DEPENDENCIES = observed_graph(b'', HOSTED_INPUTS)\n";
-    let parsed_inputs_ok: bool = match |literal_parser|::parse_construct_graph_source(inputs_script) {
+    let parsed_inputs_ok: bool8 = match |literal_parser|::parse_construct_graph_source(inputs_script) {
         |literal_parser|::ConstructGraphParseOutcome::Failed -> fail_with("observed_graph test: failed parsing HOSTED_INPUTS"),
         |literal_parser|::ConstructGraphParseOutcome::Historical { packages_tsv, dependencies_tsv } -> {
             |buffer_lib|::buffer_close(move packages_tsv);
@@ -1092,7 +1092,7 @@ machine test_observed_product_graph_validation(
         |literal_parser|::ConstructGraphParseOutcome::Observed { inputs_tsv } -> {
             let inputs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@inputs_tsv.run);
             let inputs_length: u64 = inputs_tsv.length;
-            let validated: bool = match inputs_length <= inputs_storage.length {
+            let validated: bool8 = match inputs_length <= inputs_storage.length {
                 false -> false,
                 true -> check_positive_and_negative_rows(@inputs_storage[0..inputs_length])
             };
@@ -1107,7 +1107,7 @@ machine test_observed_product_graph_validation(
 
     machine expect_script_rejected(
         script_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -1128,16 +1128,16 @@ machine test_observed_product_graph_validation(
 
     machine check_positive_and_negative_rows(
         inputs_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
         let valid_rows: @[u8] = "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\n";
-        let positive_ok: bool = match |hosted_graph|::hosted_graph_from_observed_product(valid_rows, inputs_slice) {
+        let positive_ok: bool8 = match |hosted_graph|::hosted_graph_from_observed_product(valid_rows, inputs_slice) {
             |hosted_graph|::HostedGraphBuildOutcome::Failed -> fail_with("observed_graph test: rejected valid observed rows"),
             |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
-                let pkg_ok: bool = |hosted_graph|::hosted_graph_package_count(@graph) == 3u64 && |hosted_graph|::hosted_graph_product_edge_count(@graph) == 1u64
+                let pkg_ok: bool8 = |hosted_graph|::hosted_graph_package_count(@graph) == 3u64 && |hosted_graph|::hosted_graph_product_edge_count(@graph) == 1u64
                     && |hosted_graph|::hosted_graph_build_edge_count(@graph) == 1u64 && |hosted_graph|::hosted_graph_package_role(@graph, 0u64) == 0u32
                     && |hosted_graph|::hosted_graph_package_role(@graph, 1u64) == 2u32 && |hosted_graph|::hosted_graph_package_role(@graph, 2u64) == 1u32;
                 |hosted_graph|::hosted_graph_close(move graph);
@@ -1147,48 +1147,48 @@ machine test_observed_product_graph_validation(
                 }
             }
         };
-        let reject_empty: bool = expect_rows_rejected("", inputs_slice);
-        let reject_dup_edge: bool = expect_rows_rejected(
+        let reject_empty: bool8 = expect_rows_rejected("", inputs_slice);
+        let reject_dup_edge: bool8 = expect_rows_rejected(
             "application\tomega\nedge\tomega\tsystem\tsystem\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\n",
             inputs_slice
         );
-        let reject_dup_pkg: bool = expect_rows_rejected(
+        let reject_dup_pkg: bool8 = expect_rows_rejected(
             "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\n",
             inputs_slice
         );
-        let reject_bad_installed: bool = expect_rows_rejected(
+        let reject_bad_installed: bool8 = expect_rows_rejected(
             "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/other\n",
             inputs_slice
         );
-        let reject_missing_sys_role: bool = expect_rows_rejected(
+        let reject_missing_sys_role: bool8 = expect_rows_rejected(
             "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tsource/system\n",
             inputs_slice
         );
-        let reject_dup_root: bool = expect_rows_rejected(
+        let reject_dup_root: bool8 = expect_rows_rejected(
             "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tsource/application\n",
             inputs_slice
         );
-        let reject_traversal: bool = expect_rows_rejected(
+        let reject_traversal: bool8 = expect_rows_rejected(
             "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/../application\npackage\tsystem\tinstalled/system\n",
             inputs_slice
         );
-        let reject_missing_target: bool = expect_rows_rejected(
+        let reject_missing_target: bool8 = expect_rows_rejected(
             "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\n",
             inputs_slice
         );
-        let reject_unknown_owner: bool = expect_rows_rejected(
+        let reject_unknown_owner: bool8 = expect_rows_rejected(
             "application\tomega\nedge\tunknown\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\n",
             inputs_slice
         );
-        let reject_alias_mismatch: bool = expect_rows_rejected(
+        let reject_alias_mismatch: bool8 = expect_rows_rejected(
             "application\tomega\nedge\tomega\talias\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\n",
             inputs_slice
         );
-        let reject_unsorted_pkg: bool = expect_rows_rejected(
+        let reject_unsorted_pkg: bool8 = expect_rows_rejected(
             "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tsystem\tinstalled/system\npackage\tomega\tsource/application\n",
             inputs_slice
         );
-        let reject_unknown_kind: bool = expect_rows_rejected(
+        let reject_unknown_kind: bool8 = expect_rows_rejected(
             "application\tomega\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\nsource\tprivate.omg\n",
             inputs_slice
         );
@@ -1199,7 +1199,7 @@ machine test_observed_product_graph_validation(
     machine expect_rows_rejected(
         rows: @[u8],
         inputs_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -1215,7 +1215,7 @@ machine test_observed_product_graph_validation(
 }
 
 machine test_space_runs_and_specialize(
-) -> bool
+) -> bool8
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
@@ -1238,7 +1238,7 @@ machine test_space_runs_and_specialize(
                     fail_with("space_runs test: pack_space_runs failed")
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as packed } -> {
-                    let packed_ok: bool = packed.length >= 4u64;
+                    let packed_ok: bool8 = packed.length >= 4u64;
                     |buffer_lib|::buffer_close(move packed);
                     match packed_ok {
                         false -> fail_with("space_runs test: packed output too short"),
@@ -1250,7 +1250,7 @@ machine test_space_runs_and_specialize(
     }
 
     machine check_specialize_variants(
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
         crashes? Trap
@@ -1271,9 +1271,9 @@ machine test_space_runs_and_specialize(
                     },
                     true -> {
                         let emb_slice: @[u8] = @embedded_backing[0..emb_len];
-                        let ok_packed: bool = check_one_spec(emb_slice, "", false, "", false, true, "self.construct_packed_deployment(");
-                        let ok_probe: bool = check_one_spec(emb_slice, "", false, "omega", true, false, "self.probe_deployment(\"omega\"");
-                        let ok_probe_enc: bool = check_one_spec(
+                        let ok_packed: bool8 = check_one_spec(emb_slice, "", false, "", false, true, "self.construct_packed_deployment(");
+                        let ok_probe: bool8 = check_one_spec(emb_slice, "", false, "omega", true, false, "self.probe_deployment(\"omega\"");
+                        let ok_probe_enc: bool8 = check_one_spec(
                             emb_slice,
                             "",
                             false,
@@ -1282,8 +1282,8 @@ machine test_space_runs_and_specialize(
                             true,
                             "self.probe_encoded(DeploymentEncoding::SpaceRuns, \"omega\""
                         );
-                        let ok_plan: bool = check_one_spec(emb_slice, "omega", true, "", false, false, "self.verify_plan(\"omega\"");
-                        let ok_plan_enc: bool = check_one_spec(
+                        let ok_plan: bool8 = check_one_spec(emb_slice, "omega", true, "", false, false, "self.verify_plan(\"omega\"");
+                        let ok_plan_enc: bool8 = check_one_spec(
                             emb_slice,
                             "omega",
                             true,
@@ -1306,12 +1306,12 @@ machine test_space_runs_and_specialize(
     machine check_one_spec(
         emb_slice: @[u8],
         plan_target: @[u8],
-        has_plan: bool,
+        has_plan: bool8,
         probe_target: @[u8],
-        has_probe: bool,
-        pack_spaces: bool,
+        has_probe: bool8,
+        pack_spaces: bool8,
         expected_needle: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -1334,7 +1334,7 @@ machine test_space_runs_and_specialize(
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as result_buffer } -> {
                 let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@result_buffer.run);
                 let result_length: u64 = result_buffer.length;
-                let found: bool = match result_length <= packet_backing_bytes.length {
+                let found: bool8 = match result_length <= packet_backing_bytes.length {
                     false -> false,
                     true -> |buffer_lib|::bytes_count(@packet_backing_bytes[0..result_length], expected_needle) >= 1u64
                 };
@@ -1346,7 +1346,7 @@ machine test_space_runs_and_specialize(
 }
 
 machine test_alpha_ocreq_host(
-) -> bool
+) -> bool8
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
@@ -1360,7 +1360,7 @@ machine test_alpha_ocreq_host(
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as framed } -> {
             let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@framed.run);
             let framed_length: u64 = framed.length;
-            let frame_ok: bool = match framed_length <= packet_backing_bytes.length && framed_length > 20u64 {
+            let frame_ok: bool8 = match framed_length <= packet_backing_bytes.length && framed_length > 20u64 {
                 false -> false,
                 true ->
                     |buffer_lib|::bytes_equal(@packet_backing_bytes[0..8], "OCREQ\x01\x00\x00") && |buffer_lib|::bytes_count(
@@ -1373,7 +1373,7 @@ machine test_alpha_ocreq_host(
             let large_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@large_buffer.run);
             let large_len: u64 = large_buffer.length;
             mutable digest_out: [u8; 32];
-            let sha_ok: bool = match large_len <= large_backing.length && large_len > 8192u64 {
+            let sha_ok: bool8 = match large_len <= large_backing.length && large_len > 8192u64 {
                 false -> false,
                 true -> |alpha_ocreq|::compute_sha256_bytes(@large_backing[0..large_len], @mutable digest_out)
             };
@@ -1416,7 +1416,7 @@ machine test_alpha_ocreq_host(
 }
 
 machine test_locate_reported_location_boundaries(
-) -> bool
+) -> bool8
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
@@ -1446,7 +1446,7 @@ machine test_locate_reported_location_boundaries(
             let unit_eof_loc: |wire_v2|::SourceLocation = |capture_lib|::locate_epsilon_reported_location(pkt_slice, unit_end_off);
             let out_of_range: |wire_v2|::SourceLocation = |capture_lib|::locate_epsilon_reported_location(pkt_slice, 999999u32);
             |buffer_lib|::buffer_close(move pkt);
-            let ok: bool = view.valid && unit_start_loc.valid && !unit_start_loc.end_of_file && unit_start_loc.line_number == 1u64 && unit_eof_loc.valid
+            let ok: bool8 = view.valid && unit_start_loc.valid && !unit_start_loc.end_of_file && unit_start_loc.line_number == 1u64 && unit_eof_loc.valid
                 && unit_eof_loc.end_of_file && !out_of_range.valid;
             match ok {
                 true -> true,
@@ -1457,7 +1457,7 @@ machine test_locate_reported_location_boundaries(
 }
 
 machine test_deployment_origins_and_drw2_parity(
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1465,7 +1465,7 @@ machine test_deployment_origins_and_drw2_parity(
     crashes? Abort {
     // 1. Verify DRW2 source-rows framing & boundary guards.
     mutable drw2: |buffer_lib|::ByteBuffer = open_text("DRW2");
-    let drw2_ok: bool = match |buffer_lib|::buffer_push_u32_le(move drw2, 1u32) {
+    let drw2_ok: bool8 = match |buffer_lib|::buffer_push_u32_le(move drw2, 1u32) {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             false
@@ -1485,7 +1485,7 @@ machine test_deployment_origins_and_drw2_parity(
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as ready } -> {
                             let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@ready.run);
                             let packet_byte_count: u64 = ready.length;
-                            let check: bool = packet_byte_count == 16u64 && packet_byte_count <= packet_backing_bytes.length && |buffer_lib|::bytes_equal(
+                            let check: bool8 = packet_byte_count == 16u64 && packet_byte_count <= packet_backing_bytes.length && |buffer_lib|::bytes_equal(
                                 @packet_backing_bytes[0..4],
                                 "DRW2"
                             ) && |buffer_lib|::read_u32_le(@packet_backing_bytes[0..packet_byte_count], 4u64) == 1u32;
@@ -1499,7 +1499,7 @@ machine test_deployment_origins_and_drw2_parity(
     let pkt: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
     let packet_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkt.run);
     let pkt_len: u64 = pkt.length;
-    let origins_rejected_bad_roots: bool = match pkt_len <= packet_backing.length {
+    let origins_rejected_bad_roots: bool8 = match pkt_len <= packet_backing.length {
         false -> false,
         true -> {
             let roots: [@[u8]; 1] = ["source/library/nonexistent_package_for_test"];
@@ -1511,7 +1511,7 @@ machine test_deployment_origins_and_drw2_parity(
                 false,
                 ""
             );
-            let rejected: bool = !outcome.passed;
+            let rejected: bool8 = !outcome.passed;
             |verify_lib|::verify_outcome_close(move outcome);
             rejected
         }

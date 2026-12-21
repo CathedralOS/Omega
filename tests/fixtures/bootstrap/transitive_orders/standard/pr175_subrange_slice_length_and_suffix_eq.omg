@@ -1,5 +1,5 @@
 
-machine bytes_eq(a: @[u8], b: @[u8]) -> bool
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool8
     requires a.length == b.length
 {
     match a.length > 0u64 {
@@ -8,13 +8,13 @@ machine bytes_eq(a: @[u8], b: @[u8]) -> bool
     }
 }
 
-machine prefix_ok(active: @[u8], slots: @[u8]) -> bool
+machine prefix_ok(active: @[u8], slots: @[u8]) -> bool8
     requires active.length <= slots.length
 {
     active.length <= slots.length
 }
 
-machine check_views(a: @[u8], b: @[u8], n: u64) -> bool
+machine check_views(a: @[u8], b: @[u8], n: u64) -> bool8
     requires n <= a.length && n <= b.length
 {
     match a.length < b.length {

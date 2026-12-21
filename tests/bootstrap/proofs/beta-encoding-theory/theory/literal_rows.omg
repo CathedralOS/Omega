@@ -11,7 +11,7 @@ public const LIT_MAX_PROOFS: u64 = 4096;
 public const LIT_MAX_PROOF_WORDS: u64 = 32768;
 
 public data LiteralRows {
-    overflow: bool;
+    overflow: bool8;
     term_count: u64;
     term_words_used: u64;
     term_offsets: [u32; 4096];
@@ -93,7 +93,7 @@ machine term_matches(
     tag: u32,
     symbol: u32,
     children: @[u32]
-) -> bool {
+) -> bool8 {
     transition term_id >= 1u32 && (term_id as u64) <= rows.term_count && rows.term_count <= LIT_MAX_TERMS {
         false -> false,
         true -> {
@@ -118,7 +118,7 @@ machine term_matches(
         base: u64,
         children: @[u32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires base <= LIT_MAX_TERM_WORDS && children.length <= LIT_MAX_TERM_WORDS - base && index <= children.length
         terminates by children.length - index {
         transition index < children.length {

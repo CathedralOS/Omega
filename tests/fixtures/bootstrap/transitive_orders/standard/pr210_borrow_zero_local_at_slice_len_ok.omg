@@ -1,4 +1,4 @@
-machine push_one(entries: @mutable [u64], count: @mutable u64, val: u64) -> bool
+machine push_one(entries: @mutable [u64], count: @mutable u64, val: u64) -> bool8
     requires $count <= entries.length {
     match $count < entries.length {
         false -> false,
@@ -11,7 +11,7 @@ machine push_one(entries: @mutable [u64], count: @mutable u64, val: u64) -> bool
 }
 machine run_push(entries: @mutable [u64], val: u64) -> u64 {
     mutable out_count: u64 = 0u64;
-    let ok: bool = push_one(entries, @mutable out_count, val);
+    let ok: bool8 = push_one(entries, @mutable out_count, val);
     match ok { true -> out_count, false -> 0u64 }
 }
 public machine main() -> u8 {

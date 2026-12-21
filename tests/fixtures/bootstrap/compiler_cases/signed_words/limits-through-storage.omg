@@ -1,7 +1,7 @@
 const LOW: i64 = -9223372036854775808i64;
 const HIGH: i64 = 9223372036854775807i64;
 data Bounds [copy] { low: i64; high: i64; }
-machine intact(bounds: Bounds) -> bool {
+machine intact(bounds: Bounds) -> bool8 {
     bounds.low < 0 && bounds.high > 0 && bounds.low == -0x8000000000000000i64 &&
         bounds.high == 0x7fffffffffffffffi64 && bounds.high > bounds.low
 }

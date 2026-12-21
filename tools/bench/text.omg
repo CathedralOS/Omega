@@ -9,7 +9,7 @@ public data TextBuf
 }
 
 public data ParsedU64 [copy] {
-    ok: bool; // False on empty input, non-digit bytes, or `u64` overflow.
+    ok: bool8; // False on empty input, non-digit bytes, or `u64` overflow.
     value: u64; // 0 whenever `ok` is false.
 }
 
@@ -401,7 +401,7 @@ public machine format_tenths_into(
 
 // Format signed tenths of a percent (`+12.3%` or `-4.5%` or `+0.0%`).
 public machine format_signed_pct_into(
-    positive: bool,
+    positive: bool8,
     abs_tenths: u64,
     out: @mutable [u8; 32]
 ) -> u64
@@ -674,7 +674,7 @@ public machine buf_push_throughput(
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     transition a.length == b.length {
         true -> walk(a, b, 0),
@@ -685,7 +685,7 @@ public machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length
         terminates? {
         transition i < a.length {
@@ -698,7 +698,7 @@ public machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i < a.length
         terminates? {
         transition a[i] == b[i] {
@@ -711,7 +711,7 @@ public machine bytes_eq(
 public machine bytes_starts_with(
     haystack: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     transition prefix.length <= haystack.length {
         true -> walk(haystack, prefix, 0),
@@ -722,7 +722,7 @@ public machine bytes_starts_with(
         h: @[u8],
         p: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires p.length <= h.length
         terminates? {
         transition i < p.length {
@@ -735,7 +735,7 @@ public machine bytes_starts_with(
         h: @[u8],
         p: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires p.length <= h.length && i < p.length
         terminates? {
         transition h[i] == p[i] {

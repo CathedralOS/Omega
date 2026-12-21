@@ -11,7 +11,7 @@ use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/virtual_memory/virtual_memory.omg;
 
 data DarwinDrainResult {
-    ok: bool;
+    ok: bool8;
     byte_count: u64;
 }
 
@@ -574,16 +574,16 @@ machine darwin_pump_parent<const Io: DarwinNativeProcessIo>(
     stdin_fd: i32,
     stdin_bytes: @[u8],
     stdin_offset: u64,
-    stdin_open: bool,
+    stdin_open: bool8,
     stdout_fd: i32,
-    stdout_open: bool,
+    stdout_open: bool8,
     io_chunk: @mutable [u8],
     stdout_byte_count: u64
 ) -> DarwinDrainResult
     requires io_chunk.length >= DARWIN_IO_CHUNK_LIMIT
     terminates?
     reaches none {
-    let still_writing: bool = stdin_open && stdin_offset < stdin_bytes.length;
+    let still_writing: bool8 = stdin_open && stdin_offset < stdin_bytes.length;
     transition !still_writing {
         true -> {
             match stdin_open {
@@ -611,9 +611,9 @@ machine darwin_pump_parent<const Io: DarwinNativeProcessIo>(
                 true -> Io::last_errno(),
                 false -> 0i32
             };
-            let write_retryable: bool = wrote < 0i64 && (write_errno == DARWIN_EINTR || write_errno == DARWIN_EAGAIN);
-            let write_broken_pipe: bool = wrote < 0i64 && write_errno == DARWIN_EPIPE;
-            let write_fatal: bool = wrote < 0i64 && !write_retryable && !write_broken_pipe;
+            let write_retryable: bool8 = wrote < 0i64 && (write_errno == DARWIN_EINTR || write_errno == DARWIN_EAGAIN);
+            let write_broken_pipe: bool8 = wrote < 0i64 && write_errno == DARWIN_EPIPE;
+            let write_fatal: bool8 = wrote < 0i64 && !write_retryable && !write_broken_pipe;
             transition write_fatal {
                 true -> {
                     _ = Io::close(stdin_fd);
@@ -621,7 +621,7 @@ machine darwin_pump_parent<const Io: DarwinNativeProcessIo>(
                     DarwinDrainResult { ok: false, byte_count: stdout_byte_count }
                 },
                 false -> {
-                    let next_stdin_open: bool = match write_broken_pipe {
+                    let next_stdin_open: bool8 = match write_broken_pipe {
                         true -> {
                             _ = Io::close(stdin_fd);
                             false
@@ -694,8 +694,8 @@ machine darwin_pump_parent<const Io: DarwinNativeProcessIo>(
 machine darwin_run_special<const Io: DarwinNativeProcessIo>(
     executable: @[u8],
     stdin_bytes: @[u8],
-    close_stdin: bool,
-    close_stdout: bool,
+    close_stdin: bool8,
+    close_stdout: bool8,
     memory_limit_bytes: u64
 ) -> |api|::SpecialProcessOutcome
     blocks?
@@ -721,8 +721,8 @@ machine darwin_run_special<const Io: DarwinNativeProcessIo>(
     machine darwin_run_special_with_path<const IoInner: DarwinNativeProcessIo>(
         path_buffer: @|buffer_lib|::ByteBuffer,
         stdin_bytes: @[u8],
-        close_stdin: bool,
-        close_stdout: bool,
+        close_stdin: bool8,
+        close_stdout: bool8,
         memory_limit_bytes: u64
     ) -> |api|::SpecialProcessOutcome
         blocks?
@@ -736,11 +736,11 @@ machine darwin_run_special<const Io: DarwinNativeProcessIo>(
             true -> {
                 mutable stdin_fds: [i32; 2] = [-1i32, -1i32];
                 mutable stdout_fds: [i32; 2] = [-1i32, -1i32];
-                let stdin_ok: bool = match close_stdin {
+                let stdin_ok: bool8 = match close_stdin {
                     true -> true,
                     false -> IoInner::pipe(@mutable stdin_fds) == 0i32
                 };
-                let stdout_ok: bool = match stdin_ok {
+                let stdout_ok: bool8 = match stdin_ok {
                     false -> false,
                     true ->
                         match close_stdout {
@@ -870,7 +870,7 @@ machine darwin_run_special<const Io: DarwinNativeProcessIo>(
                                             true -> {
                                                 let raw_status: u32 = (wait_status & 65535i32) as u32;
                                                 let signal_part: u32 = raw_status & 127u32;
-                                                let exited: bool = signal_part == 0u32;
+                                                let exited: bool8 = signal_part == 0u32;
                                                 let exit_code: u32 = match exited {
                                                     true -> (raw_status >> 8u32) & 255u32,
                                                     false -> 0u32
@@ -900,7 +900,7 @@ machine darwin_run_special<const Io: DarwinNativeProcessIo>(
 machine darwin_create_symlink(
     target_path: @[u8],
     link_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |filesystem_auth|::FilesystemNamespaceMutation {
     transition |byte_observation|::no_nul(target_path) && |byte_observation|::no_nul(link_path) {
@@ -917,8 +917,8 @@ public DarwinArm64NativeProcessHost satisfies |api|::NativeProcessHost {
     machine run_special(
         executable: @[u8],
         stdin_bytes: @[u8],
-        close_stdin: bool,
-        close_stdout: bool,
+        close_stdin: bool8,
+        close_stdout: bool8,
         memory_limit_bytes: u64
     ) -> |api|::SpecialProcessOutcome
         blocks?
@@ -932,7 +932,7 @@ public DarwinArm64NativeProcessHost satisfies |api|::NativeProcessHost {
     machine create_symlink(
         target_path: @[u8],
         link_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
@@ -945,8 +945,8 @@ public DarwinX86NativeProcessHost satisfies |api|::NativeProcessHost {
     machine run_special(
         executable: @[u8],
         stdin_bytes: @[u8],
-        close_stdin: bool,
-        close_stdout: bool,
+        close_stdin: bool8,
+        close_stdout: bool8,
         memory_limit_bytes: u64
     ) -> |api|::SpecialProcessOutcome
         blocks?
@@ -960,7 +960,7 @@ public DarwinX86NativeProcessHost satisfies |api|::NativeProcessHost {
     machine create_symlink(
         target_path: @[u8],
         link_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap

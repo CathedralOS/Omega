@@ -20,7 +20,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/language/core/memory/run.omg as run_mod;
 
 data EnvCheck {
-    present: bool;
+    present: bool8;
     buffer: |bytes|::DynamicBytes;
 }
 
@@ -540,7 +540,7 @@ public machine detect_transcript_format_bytes(
     machine scan_lines(
         text: @[u8],
         start: u64,
-        saw_session_meta: bool
+        saw_session_meta: bool8
     ) -> TranscriptFormat
         requires start <= text.length
         reaches none
@@ -564,7 +564,7 @@ public machine detect_transcript_format_bytes(
                 let span_bounds_2: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_2);
                 let span_slice_2: @[u8] = @span_src_2[span_bounds_2.start..span_bounds_2.end];
                 let line: @[u8] = span_slice_2;
-                mutable next_session: bool = saw_session_meta;
+                mutable next_session: bool8 = saw_session_meta;
                 let detected: TranscriptFormat = match line.length >= 2u64 && line[0] == 123u8 {
                     false -> TranscriptFormat::Unknown,
                     true -> {
@@ -599,7 +599,7 @@ public machine detect_transcript_format_bytes(
 }
 
 public data SettingsModelOutcome {
-    found: bool;
+    found: bool8;
     model: |bytes|::DynamicBytes;
     effort: |bytes|::DynamicBytes;
 }
@@ -618,7 +618,7 @@ public machine extract_antigravity_settings_model(
     machine scan_blocks(
         content: @[u8],
         position: u64,
-        found_any: bool,
+        found_any: bool8,
         model_buffer: |bytes|::DynamicBytes,
         effort_buffer: |bytes|::DynamicBytes
     ) -> SettingsModelOutcome
@@ -681,7 +681,7 @@ public machine extract_antigravity_settings_model(
         next_pos: u64,
         after_open: u64,
         close_pos: u64,
-        found_any: bool,
+        found_any: bool8,
         model_buffer: |bytes|::DynamicBytes,
         effort_buffer: |bytes|::DynamicBytes
     ) -> SettingsModelOutcome
@@ -735,7 +735,7 @@ public machine extract_antigravity_settings_model(
         content: @[u8],
         position: u64,
         next_pos: u64,
-        next_found: bool,
+        next_found: bool8,
         model_buffer: |bytes|::DynamicBytes,
         effort_buffer: |bytes|::DynamicBytes
     ) -> SettingsModelOutcome
@@ -813,7 +813,7 @@ public machine extract_antigravity_settings_model(
 }
 
 data MetricsParseOutcome {
-    ok: bool;
+    ok: bool8;
     metrics: SessionMetrics;
 }
 
@@ -893,7 +893,7 @@ machine record_timestamp_epoch(
 
 machine update_active_seconds(
     step_ts: IsoEpochOutcome,
-    has_prev: @mutable bool,
+    has_prev: @mutable bool8,
     prev_ts: @mutable i64,
     active_seconds: @mutable u64
 )
@@ -925,7 +925,7 @@ machine update_active_seconds(
 
 machine parse_antigravity_transcript(
     path: @[u8],
-    has_cutoff: bool,
+    has_cutoff: bool8,
     cutoff_epoch: i64
 ) -> MetricsParseOutcome
     blocks?
@@ -961,7 +961,7 @@ machine parse_antigravity_transcript(
 
     machine parse_text(
         text: @[u8],
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64
     ) -> MetricsParseOutcome
         terminates?
@@ -1002,12 +1002,12 @@ machine parse_antigravity_transcript(
     machine walk_lines(
         text: @[u8],
         start: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64
     ) -> MetricsParseOutcome
         requires start <= text.length
@@ -1041,14 +1041,14 @@ machine parse_antigravity_transcript(
 
     machine finish_antigravity(
         detected_format: TranscriptFormat,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         user_inputs: u64,
         metrics: SessionMetrics
     ) -> MetricsParseOutcome
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let match_fmt: bool = match detected_format {
+        let match_fmt: bool8 = match detected_format {
             TranscriptFormat::Antigravity -> true,
             _ -> false
         };
@@ -1095,12 +1095,12 @@ machine parse_antigravity_transcript(
         text: @[u8],
         start: u64,
         line_end: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64
     ) -> MetricsParseOutcome
         requires start <= text.length && line_end <= text.length
@@ -1124,12 +1124,12 @@ machine parse_antigravity_transcript(
         text: @[u8],
         start: u64,
         line_end: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64
     ) -> MetricsParseOutcome
         requires start <= text.length && line_end <= text.length && start <= line_end
@@ -1150,8 +1150,8 @@ machine parse_antigravity_transcript(
             true -> @line[type_span.start..type_span.end],
             false -> @line[0..0]
         };
-        let is_user_input: bool = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "USER_INPUT");
-        let is_planner_resp: bool = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "PLANNER_RESPONSE");
+        let is_user_input: bool8 = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "USER_INPUT");
+        let is_planner_resp: bool8 = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "PLANNER_RESPONSE");
         match is_user_input {
             false ->
                 after_ag_settings(
@@ -1272,15 +1272,15 @@ machine parse_antigravity_transcript(
         text: @[u8],
         start: u64,
         line_end: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64,
-        is_user_input: bool,
-        is_planner_resp: bool
+        is_user_input: bool8,
+        is_planner_resp: bool8
     ) -> MetricsParseOutcome
         requires start <= text.length && line_end <= text.length && start <= line_end
         terminates?
@@ -1292,7 +1292,7 @@ machine parse_antigravity_transcript(
         let span_slice_7: @[u8] = @span_src_7[span_bounds_7.start..span_bounds_7.end];
         let line: @[u8] = span_slice_7;
         let step_ts: IsoEpochOutcome = record_timestamp_epoch(line, "created_at");
-        let missing_required_ts: bool = has_cutoff && (is_user_input || is_planner_resp) && match step_ts {
+        let missing_required_ts: bool8 = has_cutoff && (is_user_input || is_planner_resp) && match step_ts {
             IsoEpochOutcome::Invalid -> true,
             IsoEpochOutcome::Ok { epoch_seconds as _ } -> false
         };
@@ -1302,7 +1302,7 @@ machine parse_antigravity_transcript(
                 failed_metrics()
             },
             false -> {
-                let before_cutoff: bool = has_cutoff && match step_ts {
+                let before_cutoff: bool8 = has_cutoff && match step_ts {
                     IsoEpochOutcome::Ok { epoch_seconds } -> epoch_seconds < cutoff_epoch,
                     IsoEpochOutcome::Invalid -> false
                 };
@@ -1320,7 +1320,7 @@ machine parse_antigravity_transcript(
                             active_seconds as cur_act_init,
                             steers as cur_str
                         } = move metrics;
-                        mutable next_has_prev: bool = has_prev;
+                        mutable next_has_prev: bool8 = has_prev;
                         mutable next_prev_ts: i64 = prev_ts;
                         mutable cur_active: u64 = cur_act_init;
                         update_active_seconds(step_ts, @mutable next_has_prev, @mutable next_prev_ts, @mutable cur_active);
@@ -1391,7 +1391,7 @@ machine parse_antigravity_transcript(
 
 machine parse_codex_transcript(
     path: @[u8],
-    has_cutoff: bool,
+    has_cutoff: bool8,
     cutoff_epoch: i64
 ) -> MetricsParseOutcome
     blocks?
@@ -1427,7 +1427,7 @@ machine parse_codex_transcript(
 
     machine parse_text(
         text: @[u8],
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64
     ) -> MetricsParseOutcome
         terminates?
@@ -1468,13 +1468,13 @@ machine parse_codex_transcript(
     machine walk_lines(
         text: @[u8],
         start: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
-        saw_session_meta: bool,
+        saw_session_meta: bool8,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64
     ) -> MetricsParseOutcome
         requires start <= text.length
@@ -1533,15 +1533,15 @@ machine parse_codex_transcript(
 
     machine finish_codex(
         detected_format: TranscriptFormat,
-        saw_session_meta: bool,
-        has_cutoff: bool,
+        saw_session_meta: bool8,
+        has_cutoff: bool8,
         user_inputs: u64,
         metrics: SessionMetrics
     ) -> MetricsParseOutcome
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let effective_codex: bool = match detected_format {
+        let effective_codex: bool8 = match detected_format {
             TranscriptFormat::Codex -> true,
             TranscriptFormat::Unknown -> saw_session_meta,
             _ -> false
@@ -1589,13 +1589,13 @@ machine parse_codex_transcript(
         text: @[u8],
         start: u64,
         line_end: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
-        saw_session_meta: bool,
+        saw_session_meta: bool8,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64
     ) -> MetricsParseOutcome
         requires start <= text.length && line_end <= text.length
@@ -1620,13 +1620,13 @@ machine parse_codex_transcript(
         text: @[u8],
         start: u64,
         line_end: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
-        saw_session_meta: bool,
+        saw_session_meta: bool8,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64
     ) -> MetricsParseOutcome
         requires start <= text.length && line_end <= text.length && start <= line_end
@@ -1647,7 +1647,7 @@ machine parse_codex_transcript(
             true -> @line[type_span.start..type_span.end],
             false -> @line[0..0]
         };
-        let next_saw_meta: bool = saw_session_meta || (type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "session_meta"));
+        let next_saw_meta: bool8 = saw_session_meta || (type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "session_meta"));
         match type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "turn_context") {
             false -> after_codex_context(text, start, line_end, has_cutoff, cutoff_epoch, move metrics, next_fmt, next_saw_meta, user_inputs, has_prev, prev_ts),
             true -> apply_codex_model(text, start, line_end, has_cutoff, cutoff_epoch, move metrics, next_fmt, next_saw_meta, user_inputs, has_prev, prev_ts)
@@ -1658,13 +1658,13 @@ machine parse_codex_transcript(
         text: @[u8],
         start: u64,
         line_end: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         next_fmt: TranscriptFormat,
-        next_saw_meta: bool,
+        next_saw_meta: bool8,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64
     ) -> MetricsParseOutcome
         requires start <= text.length && line_end <= text.length && start <= line_end
@@ -1787,13 +1787,13 @@ machine parse_codex_transcript(
         text: @[u8],
         start: u64,
         line_end: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         next_fmt: TranscriptFormat,
-        next_saw_meta: bool,
+        next_saw_meta: bool8,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64
     ) -> MetricsParseOutcome
         requires start <= text.length && line_end <= text.length && start <= line_end
@@ -1983,13 +1983,13 @@ machine parse_codex_transcript(
         text: @[u8],
         start: u64,
         line_end: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
-        saw_session_meta: bool,
+        saw_session_meta: bool8,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64
     ) -> MetricsParseOutcome
         requires start <= text.length && line_end <= text.length && start <= line_end
@@ -2011,7 +2011,7 @@ machine parse_codex_transcript(
             true -> @line[payload_span.start..payload_span.end],
             false -> @line[0..0]
         };
-        let is_event_msg: bool = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "event_msg");
+        let is_event_msg: bool8 = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "event_msg");
         let ev_type_span: |json|::JsonSpan = match is_event_msg {
             true -> |json|::find_object_field_raw(payload, "type"),
             false -> |json|::JsonSpan { found: false, start: 0u64, end: 0u64 }
@@ -2020,10 +2020,10 @@ machine parse_codex_transcript(
             true -> @payload[ev_type_span.start..ev_type_span.end],
             false -> @payload[0..0]
         };
-        let is_tracked_event: bool = is_event_msg && event_type_bytes.length > 0u64 && (|json|::is_json_string_equal(event_type_bytes, "token_count")
+        let is_tracked_event: bool8 = is_event_msg && event_type_bytes.length > 0u64 && (|json|::is_json_string_equal(event_type_bytes, "token_count")
             || |json|::is_json_string_equal(event_type_bytes, "task_started") || |json|::is_json_string_equal(event_type_bytes, "user_message"));
         let step_ts: IsoEpochOutcome = record_timestamp_epoch(line, "timestamp");
-        let missing_ts: bool = has_cutoff && is_tracked_event && match step_ts {
+        let missing_ts: bool8 = has_cutoff && is_tracked_event && match step_ts {
             IsoEpochOutcome::Invalid -> true,
             IsoEpochOutcome::Ok { epoch_seconds as _ } -> false
         };
@@ -2033,7 +2033,7 @@ machine parse_codex_transcript(
                 failed_metrics()
             },
             false -> {
-                let before_cutoff: bool = has_cutoff && match step_ts {
+                let before_cutoff: bool8 = has_cutoff && match step_ts {
                     IsoEpochOutcome::Ok { epoch_seconds } -> epoch_seconds < cutoff_epoch,
                     IsoEpochOutcome::Invalid -> false
                 };
@@ -2064,7 +2064,7 @@ machine parse_codex_transcript(
                             active_seconds as cur_act_init,
                             steers as cur_str
                         } = move metrics;
-                        mutable next_has_prev: bool = has_prev;
+                        mutable next_has_prev: bool8 = has_prev;
                         mutable next_prev_ts: i64 = prev_ts;
                         mutable cur_active: u64 = cur_act_init;
                         update_active_seconds(step_ts, @mutable next_has_prev, @mutable next_prev_ts, @mutable cur_active);
@@ -2165,17 +2165,17 @@ machine parse_codex_transcript(
 
 public machine claude_human_message_check(
     transcript_entry: @[u8]
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let type_span: |json|::JsonSpan = |json|::find_object_field_raw(transcript_entry, "type");
-    let is_user: bool = type_span.found && type_span.start <= type_span.end && type_span.end <= transcript_entry.length && |json|::is_json_string_equal(
+    let is_user: bool8 = type_span.found && type_span.start <= type_span.end && type_span.end <= transcript_entry.length && |json|::is_json_string_equal(
         @transcript_entry[type_span.start..type_span.end],
         "user"
     );
-    let rejected_flag: bool = !is_user || flag_is_true(transcript_entry, "isSidechain") || flag_is_true(transcript_entry, "isMeta") || flag_is_true(
+    let rejected_flag: bool8 = !is_user || flag_is_true(transcript_entry, "isSidechain") || flag_is_true(transcript_entry, "isMeta") || flag_is_true(
         transcript_entry,
         "isSynthetic"
     ) || flag_is_true(transcript_entry, "isCompactSummary") || flag_is_true(transcript_entry, "isVisibleInTranscriptOnly") || has_non_human_origin(transcript_entry)
@@ -2201,7 +2201,7 @@ public machine claude_human_message_check(
     machine flag_is_true(
         obj: @[u8],
         key: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let opt: |json|::JsonOptionalBool = |json|::parse_object_bool_field(obj, key);
         opt.found && opt.value
@@ -2209,7 +2209,7 @@ public machine claude_human_message_check(
 
     machine has_non_human_origin(
         obj: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let origin_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "origin");
         transition origin_span.found && origin_span.start <= origin_span.end && origin_span.end <= obj.length {
@@ -2232,7 +2232,7 @@ public machine claude_human_message_check(
 
     machine has_system_prompt_source(
         obj: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let ps_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "promptSource");
         ps_span.found && ps_span.start <= ps_span.end && ps_span.end <= obj.length && |json|::is_json_string_equal(@obj[ps_span.start..ps_span.end], "system")
@@ -2240,7 +2240,7 @@ public machine claude_human_message_check(
 
     machine is_allowed_text(
         raw_text: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let span_src_13: @[u8] = raw_text;
         let span_bounds_13: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_13);
@@ -2255,7 +2255,7 @@ public machine claude_human_message_check(
 
     machine check_content(
         content: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         crashes? Trap
         crashes? Abort
@@ -2276,7 +2276,7 @@ public machine claude_human_message_check(
                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
                                         let slice_raw_bytes_7: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
                                         let slice_bytes_7: @[u8] = @slice_raw_bytes_7[0..|bytes|::min_u64(ready.length, slice_raw_bytes_7.length)];
-                                        let ok: bool = is_allowed_text(slice_bytes_7);
+                                        let ok: bool8 = is_allowed_text(slice_bytes_7);
                                         |bytes|::buffer_release(move ready);
                                         ok
                                     }
@@ -2294,9 +2294,9 @@ public machine claude_human_message_check(
     machine scan_blocks(
         array_json: @[u8],
         elem: |json|::JsonArrayStep,
-        has_tool_result: bool,
-        has_allowed_text: bool
-    ) -> bool
+        has_tool_result: bool8,
+        has_allowed_text: bool8
+    ) -> bool8
         terminates?
         crashes? Trap
         crashes? Abort
@@ -2313,7 +2313,7 @@ public machine claude_human_message_check(
                 match raw_t.length > 0u64 && |json|::is_json_string_equal(raw_t, "tool_result") {
                     true -> false,
                     false -> {
-                        mutable next_allowed: bool = has_allowed_text;
+                        mutable next_allowed: bool8 = has_allowed_text;
                         match !has_allowed_text && raw_t.length > 0u64 && |json|::is_json_string_equal(raw_t, "text") {
                             true -> {
                                 match |bytes|::buffer_allocate(1024u64) {
@@ -2347,9 +2347,9 @@ public machine claude_human_message_check(
 
 machine parse_claude_transcript(
     path: @[u8],
-    has_home: bool,
+    has_home: bool8,
     home_path: @[u8],
-    has_cutoff: bool,
+    has_cutoff: bool8,
     cutoff_epoch: i64
 ) -> MetricsParseOutcome
     blocks?
@@ -2384,7 +2384,7 @@ machine parse_claude_transcript(
     }
 
     machine resolve_default_effort(
-        has_home: bool,
+        has_home: bool8,
         home_path: @[u8]
     ) -> |bytes|::DynamicBytes
         blocks?
@@ -2425,7 +2425,7 @@ machine parse_claude_transcript(
         }
 
         machine try_claude_settings(
-            has_home: bool,
+            has_home: bool8,
             home_path: @[u8],
             out_storage: |bytes|::DynamicBytes
         ) -> |bytes|::DynamicBytes
@@ -2437,7 +2437,7 @@ machine parse_claude_transcript(
             transition has_home {
                 false -> set_dynamic_buffer(move out_storage, "high"),
                 true -> {
-                    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                     match |bytes|::buffer_allocate(512u64) {
                         |bytes|::BufferCreateOutcome::Failed -> set_dynamic_buffer(move out_storage, "high"),
                         |bytes|::BufferCreateOutcome::Ok { buffer as pbuf } ->
@@ -2523,9 +2523,9 @@ machine parse_claude_transcript(
 
     machine parse_text(
         text: @[u8],
-        has_home: bool,
+        has_home: bool8,
         home_path: @[u8],
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64
     ) -> MetricsParseOutcome
         blocks?
@@ -2570,12 +2570,12 @@ machine parse_claude_transcript(
     machine walk_claude_lines(
         text: @[u8],
         start: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64,
         counted_responses: |slist|::DynamicStringList
     ) -> MetricsParseOutcome
@@ -2635,7 +2635,7 @@ machine parse_claude_transcript(
 
     machine finish_claude(
         detected_format: TranscriptFormat,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         user_inputs: u64,
         metrics: SessionMetrics,
         counted_responses: |slist|::DynamicStringList
@@ -2644,7 +2644,7 @@ machine parse_claude_transcript(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         |slist|::list_release(move counted_responses);
-        let match_fmt: bool = match detected_format {
+        let match_fmt: bool8 = match detected_format {
             TranscriptFormat::Claude -> true,
             _ -> false
         };
@@ -2691,12 +2691,12 @@ machine parse_claude_transcript(
         text: @[u8],
         start: u64,
         line_end: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64,
         counted_responses: |slist|::DynamicStringList
     ) -> MetricsParseOutcome
@@ -2733,12 +2733,12 @@ machine parse_claude_transcript(
         text: @[u8],
         start: u64,
         line_end: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
         metrics: SessionMetrics,
         detected_format: TranscriptFormat,
         user_inputs: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ts: i64,
         counted_responses: |slist|::DynamicStringList
     ) -> MetricsParseOutcome
@@ -2781,9 +2781,9 @@ machine parse_claude_transcript(
             true -> @line[type_span.start..type_span.end],
             false -> @line[0..0]
         };
-        let is_api_req: bool = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "api-request");
-        let is_assistant: bool = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "assistant");
-        let is_user: bool = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "user");
+        let is_api_req: bool8 = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "api-request");
+        let is_assistant: bool8 = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "assistant");
+        let is_user: bool8 = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "user");
         let metrics_api: SessionMetrics = match is_api_req {
             false -> metrics_attach,
             true -> {
@@ -2803,7 +2803,7 @@ machine parse_claude_transcript(
             }
         };
         let step_ts: IsoEpochOutcome = record_timestamp_epoch(line, "timestamp");
-        let missing_ts: bool = has_cutoff && (is_assistant || is_user) && match step_ts {
+        let missing_ts: bool8 = has_cutoff && (is_assistant || is_user) && match step_ts {
             IsoEpochOutcome::Invalid -> true,
             IsoEpochOutcome::Ok { epoch_seconds as _ } -> false
         };
@@ -2814,7 +2814,7 @@ machine parse_claude_transcript(
                 failed_metrics()
             },
             false -> {
-                let before_cutoff: bool = has_cutoff && match step_ts {
+                let before_cutoff: bool8 = has_cutoff && match step_ts {
                     IsoEpochOutcome::Ok { epoch_seconds } -> epoch_seconds < cutoff_epoch,
                     IsoEpochOutcome::Invalid -> false
                 };
@@ -2834,7 +2834,7 @@ machine parse_claude_transcript(
                             move counted_responses
                         ),
                     false -> {
-                        mutable next_has_prev: bool = has_prev;
+                        mutable next_has_prev: bool8 = has_prev;
                         mutable next_prev_ts: i64 = prev_ts;
                         mutable cur_active: u64 = metrics_api.active_seconds;
                         update_active_seconds(step_ts, @mutable next_has_prev, @mutable next_prev_ts, @mutable cur_active);
@@ -3068,12 +3068,12 @@ machine parse_claude_transcript(
             text: @[u8],
             start: u64,
             line_end: u64,
-            has_cutoff: bool,
+            has_cutoff: bool8,
             cutoff_epoch: i64,
             metrics: SessionMetrics,
             detected_format: TranscriptFormat,
             user_inputs: u64,
-            has_prev: bool,
+            has_prev: bool8,
             prev_ts: i64,
             counted: |slist|::DynamicStringList
         ) -> MetricsParseOutcome
@@ -3160,12 +3160,12 @@ machine parse_claude_transcript(
                 text: @[u8],
                 start: u64,
                 line_end: u64,
-                has_cutoff: bool,
+                has_cutoff: bool8,
                 cutoff_epoch: i64,
                 metrics: SessionMetrics,
                 detected_format: TranscriptFormat,
                 user_inputs: u64,
-                has_prev: bool,
+                has_prev: bool8,
                 prev_ts: i64,
                 counted: |slist|::DynamicStringList,
                 id_buffer: |bytes|::DynamicBytes
@@ -3241,12 +3241,12 @@ machine parse_claude_transcript(
                 text: @[u8],
                 start: u64,
                 line_end: u64,
-                has_cutoff: bool,
+                has_cutoff: bool8,
                 cutoff_epoch: i64,
                 metrics: SessionMetrics,
                 detected_format: TranscriptFormat,
                 user_inputs: u64,
-                has_prev: bool,
+                has_prev: bool8,
                 prev_ts: i64,
                 counted: |slist|::DynamicStringList,
                 ready_id: |bytes|::DynamicBytes
@@ -3268,7 +3268,7 @@ machine parse_claude_transcript(
                 let slice_raw_bytes_15: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_id.run);
                 let slice_bytes_15: @[u8] = @slice_raw_bytes_15[0..|bytes|::min_u64(ready_id.length, slice_raw_bytes_15.length)];
                 let id_slice: @[u8] = slice_bytes_15;
-                let already: bool = |slist|::list_contains(@counted, id_slice);
+                let already: bool8 = |slist|::list_contains(@counted, id_slice);
                 transition already {
                     true -> {
                         |bytes|::buffer_release(move ready_id);
@@ -3393,9 +3393,9 @@ machine parse_claude_transcript(
 
 machine parse_by_path(
     path: @[u8],
-    has_home: bool,
+    has_home: bool8,
     home_path: @[u8],
-    has_cutoff: bool,
+    has_cutoff: bool8,
     cutoff_epoch: i64
 ) -> MetricsParseOutcome
     blocks?
@@ -3507,7 +3507,7 @@ machine read_dir_entries_into_list(
 }
 
 data TranscriptCandidate {
-    found: bool;
+    found: bool8;
     modified_secs: i64;
     path: |bytes|::DynamicBytes;
 }
@@ -3523,10 +3523,10 @@ machine release_candidate(
 }
 
 data BrainSearchState {
-    best_user_found: bool;
+    best_user_found: bool8;
     best_user_mtime: i64;
     best_user_path: |bytes|::DynamicBytes;
-    best_any_found: bool;
+    best_any_found: bool8;
     best_any_mtime: i64;
     best_any_path: |bytes|::DynamicBytes;
 }
@@ -3545,7 +3545,7 @@ machine find_latest_antigravity_transcript(
         },
         |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
     };
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     transition |bytes|::buffer_allocate(512u64) {
         |bytes|::BufferCreateOutcome::Failed -> TranscriptCandidate { found: false, modified_secs: 0i64, path: move empty_p },
         |bytes|::BufferCreateOutcome::Ok { buffer as brain_buffer } ->
@@ -3611,7 +3611,7 @@ machine find_latest_antigravity_transcript(
         brain_dir: @[u8],
         entries: @|slist|::DynamicStringList,
         index: u64,
-        is_win: bool,
+        is_win: bool8,
         state: BrainSearchState
     ) -> BrainSearchState
         blocks?
@@ -3646,7 +3646,7 @@ machine find_latest_antigravity_transcript(
             brain_dir: @[u8],
             entries: @|slist|::DynamicStringList,
             index: u64,
-            is_win: bool,
+            is_win: bool8,
             conv_dir: |bytes|::DynamicBytes,
             state: BrainSearchState
         ) -> BrainSearchState
@@ -3719,8 +3719,8 @@ machine find_latest_antigravity_transcript(
                 best_any_mtime as cur_am,
                 best_any_path as cur_ap
             } = move state;
-            let has_user: bool = blocks? first_line_has_user_input(cand_slice);
-            let next_af: bool = true;
+            let has_user: bool8 = blocks? first_line_has_user_input(cand_slice);
+            let next_af: bool8 = true;
             let next_am: i64 = match !cur_af || mod_t > cur_am {
                 true -> mod_t,
                 false -> cur_am
@@ -3753,7 +3753,7 @@ machine find_latest_antigravity_transcript(
 
         machine first_line_has_user_input(
             path: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             crashes? Trap
@@ -3775,7 +3775,7 @@ machine find_latest_antigravity_transcript(
                                 true -> raw_end,
                                 false -> content.length
                             };
-                            let has: bool = |bytes|::slice_contains(@content[0..line_end], "\"USER_INPUT\"");
+                            let has: bool8 = |bytes|::slice_contains(@content[0..line_end], "\"USER_INPUT\"");
                             |bytes|::buffer_release(move loaded);
                             has
                         },
@@ -3798,7 +3798,7 @@ machine find_latest_antigravity_transcript(
 }
 
 data ClaudeSearchState {
-    best_found: bool;
+    best_found: bool8;
     best_mtime: i64;
     best_path: |bytes|::DynamicBytes;
 }
@@ -3817,7 +3817,7 @@ machine find_latest_claude_transcript(
         },
         |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
     };
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     transition |bytes|::buffer_allocate(512u64) {
         |bytes|::BufferCreateOutcome::Failed -> TranscriptCandidate { found: false, modified_secs: 0i64, path: move empty_p },
         |bytes|::BufferCreateOutcome::Ok { buffer as pbuf } ->
@@ -3853,7 +3853,7 @@ machine find_latest_claude_transcript(
         projects_dir: @[u8],
         proj_entries: @|slist|::DynamicStringList,
         index: u64,
-        is_win: bool,
+        is_win: bool8,
         state: ClaudeSearchState
     ) -> ClaudeSearchState
         blocks?
@@ -3897,7 +3897,7 @@ machine find_latest_claude_transcript(
         dir_path: @[u8],
         files: @|slist|::DynamicStringList,
         index: u64,
-        is_win: bool,
+        is_win: bool8,
         state: ClaudeSearchState
     ) -> ClaudeSearchState
         blocks?
@@ -3971,13 +3971,13 @@ machine find_latest_claude_transcript(
 }
 
 public data PendingCallOutcome {
-    found: bool;
+    found: bool8;
     command: |bytes|::DynamicBytes;
     cwd: |bytes|::DynamicBytes;
 }
 
 data PendingBlockScan {
-    has_pending: bool;
+    has_pending: bool8;
     pending_id: |bytes|::DynamicBytes;
     pending_command: |bytes|::DynamicBytes;
     pending_cwd: |bytes|::DynamicBytes;
@@ -4023,7 +4023,7 @@ public machine claude_pending_provenance_call_text(
     machine scan_lines(
         text: @[u8],
         start: u64,
-        has_pending: bool,
+        has_pending: bool8,
         pending_id: |bytes|::DynamicBytes,
         pending_command: |bytes|::DynamicBytes,
         pending_cwd: |bytes|::DynamicBytes
@@ -4061,8 +4061,8 @@ public machine claude_pending_provenance_call_text(
                             true -> @line[type_span.start..type_span.end],
                             false -> @line[0..0]
                         };
-                        let is_assistant: bool = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "assistant");
-                        let is_user: bool = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "user");
+                        let is_assistant: bool8 = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "assistant");
+                        let is_user: bool8 = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "user");
                         match is_assistant || is_user {
                             false -> finish_scan_line(text, start, line_end, has_pending, move pending_id, move pending_command, move pending_cwd),
                             true -> {
@@ -4132,7 +4132,7 @@ public machine claude_pending_provenance_call_text(
             text: @[u8],
             start: u64,
             line_end: u64,
-            next_has_pending: bool,
+            next_has_pending: bool8,
             next_id: |bytes|::DynamicBytes,
             next_cmd: |bytes|::DynamicBytes,
             next_cwd: |bytes|::DynamicBytes
@@ -4162,11 +4162,11 @@ public machine claude_pending_provenance_call_text(
 
     machine scan_content_blocks(
         record_line: @[u8],
-        is_assistant: bool,
-        is_user: bool,
+        is_assistant: bool8,
+        is_user: bool8,
         content_array: @[u8],
         element: |json|::JsonArrayStep,
-        has_pending: bool,
+        has_pending: bool8,
         pending_id: |bytes|::DynamicBytes,
         pending_command: |bytes|::DynamicBytes,
         pending_cwd: |bytes|::DynamicBytes
@@ -4394,7 +4394,7 @@ public machine claude_pending_provenance_call_text(
                                         let res_slice: @[u8] = @result_bytes[0..|bytes|::min_u64(result_id.length, result_bytes.length)];
                                         let pid_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@pending_id.run);
                                         let pid_slice: @[u8] = @pid_bytes[0..|bytes|::min_u64(pending_id.length, pid_bytes.length)];
-                                        let matched_id: bool = |bytes|::slice_equal(res_slice, pid_slice);
+                                        let matched_id: bool8 = |bytes|::slice_equal(res_slice, pid_slice);
                                         |bytes|::buffer_release(move result_id);
                                         match matched_id {
                                             false ->
@@ -4431,11 +4431,11 @@ public machine claude_pending_provenance_call_text(
 
         machine advance_block(
             record_line: @[u8],
-            is_assistant: bool,
-            is_user: bool,
+            is_assistant: bool8,
+            is_user: bool8,
             content_array: @[u8],
             next_pos: u64,
-            next_has_pending: bool,
+            next_has_pending: bool8,
             next_id: |bytes|::DynamicBytes,
             next_cmd: |bytes|::DynamicBytes,
             next_cwd: |bytes|::DynamicBytes
@@ -4453,8 +4453,8 @@ public machine claude_pending_provenance_call_text(
 public machine path_has_component_prefix(
     candidate: @[u8],
     prefix: @[u8],
-    is_windows: bool
-) -> bool
+    is_windows: bool8
+) -> bool8
     reaches none {
     let trimmed_candidate_len: u64 = trim_trailing_separators(candidate, is_windows);
     let trimmed_prefix_len: u64 = trim_trailing_separators(prefix, is_windows);
@@ -4475,15 +4475,15 @@ public machine path_has_component_prefix(
 
     machine is_sep(
         byte: u8,
-        is_windows: bool
-    ) -> bool
+        is_windows: bool8
+    ) -> bool8
         reaches none {
         (byte == 47u8) || (is_windows && byte == 92u8)
     }
 
     machine trim_trailing_separators(
         path: @[u8],
-        is_windows: bool
+        is_windows: bool8
     ) -> u64
         ensures result <= path.length
         reaches none {
@@ -4492,7 +4492,7 @@ public machine path_has_component_prefix(
         machine walk_back(
             path: @[u8],
             length: u64,
-            is_windows: bool
+            is_windows: bool8
         ) -> u64
             requires length <= path.length
             ensures result <= path.length
@@ -4517,8 +4517,8 @@ public machine path_has_component_prefix(
         left: @[u8],
         right: @[u8],
         index: u64,
-        is_windows: bool
-    ) -> bool
+        is_windows: bool8
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         reaches none
         terminates by left.length - index {
@@ -4544,8 +4544,8 @@ public machine path_has_component_prefix(
 
 public machine is_absolute_checkout_path(
     path: @[u8],
-    is_windows: bool
-) -> bool
+    is_windows: bool8
+) -> bool8
     reaches none {
     transition path.length == 0u64 {
         true -> false,
@@ -4560,14 +4560,14 @@ public machine is_absolute_checkout_path(
 
     machine is_ascii_alpha(
         byte: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8)
     }
 }
 
 public data ShlexWordsOutcome {
-    ok: bool;
+    ok: bool8;
     words: |slist|::DynamicStringList;
 }
 
@@ -4627,8 +4627,8 @@ public machine extract_shlex_words(
         command: @[u8],
         index: u64,
         quote: u8,
-        escaped: bool,
-        has_token: bool,
+        escaped: bool8,
+        has_token: bool8,
         word_buffer: |bytes|::DynamicBytes,
         words_list: |slist|::DynamicStringList
     ) -> ShlexWordsOutcome
@@ -4687,7 +4687,7 @@ public machine extract_shlex_words(
                                         match current_byte == 92u8 && index + 1u64 < command.length {
                                             true -> {
                                                 let escaped_byte: u8 = command[index + 1u64];
-                                                let is_special: bool = escaped_byte == 34u8 || escaped_byte == 92u8 || escaped_byte == 36u8 || escaped_byte == 96u8
+                                                let is_special: bool8 = escaped_byte == 34u8 || escaped_byte == 92u8 || escaped_byte == 36u8 || escaped_byte == 96u8
                                                     || escaped_byte == 10u8;
                                                 match is_special {
                                                     true -> scan_shlex(command, index + 1u64, 34u8, true, true, move word_buffer, move words_list),
@@ -4747,7 +4747,7 @@ public machine extract_literal_words(
         command: @[u8],
         index: u64,
         quote: u8,
-        in_word: bool,
+        in_word: bool8,
         word_start: u64,
         words_list: |slist|::DynamicStringList
     ) -> |slist|::DynamicStringList
@@ -4851,10 +4851,10 @@ public machine extract_literal_words(
 public machine word_in_checkout_pure(
     word: @[u8],
     root: @[u8],
-    has_canonical_root: bool,
+    has_canonical_root: bool8,
     canonical_root: @[u8],
-    is_windows: bool
-) -> bool
+    is_windows: bool8
+) -> bool8
     reaches none {
     transition is_absolute_checkout_path(word, is_windows) {
         false -> false,
@@ -4866,8 +4866,8 @@ public machine pending_call_matches_checkout_pure(
     command: @[u8],
     cwd: @[u8],
     root: @[u8],
-    is_windows: bool
-) -> bool
+    is_windows: bool8
+) -> bool8
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
@@ -4877,7 +4877,7 @@ public machine pending_call_matches_checkout_pure(
             match word_in_checkout_pure(cwd, root, false, "", is_windows) {
                 true -> true,
                 false -> {
-                    mutable matched: bool = false;
+                    mutable matched: bool8 = false;
                     match |slist|::list_allocate() {
                         |slist|::StringListCreateOutcome::Failed -> {},
                         |slist|::StringListCreateOutcome::Ok { list as init_shlex } -> {
@@ -4899,7 +4899,7 @@ public machine pending_call_matches_checkout_pure(
                                 |slist|::StringListCreateOutcome::Failed -> false,
                                 |slist|::StringListCreateOutcome::Ok { list as init_lit } -> {
                                     let lit_words: |slist|::DynamicStringList = extract_literal_words(command, move init_lit);
-                                    let lit_match: bool = any_word_matches(@lit_words, 0u64, root, is_windows);
+                                    let lit_match: bool8 = any_word_matches(@lit_words, 0u64, root, is_windows);
                                     |slist|::list_release(move lit_words);
                                     lit_match
                                 }
@@ -4913,8 +4913,8 @@ public machine pending_call_matches_checkout_pure(
         words: @|slist|::DynamicStringList,
         index: u64,
         root: @[u8],
-        is_windows: bool
-    ) -> bool
+        is_windows: bool8
+    ) -> bool8
         requires index <= words.count
         reaches none
         terminates by words.count - index {
@@ -4946,7 +4946,7 @@ data PendingCallsAcc {
 }
 
 data ClaudeSelectOutcome {
-    selected: bool;
+    selected: bool8;
     path: |bytes|::DynamicBytes;
     error_message: |bytes|::DynamicBytes;
 }
@@ -4971,8 +4971,8 @@ machine select_claude_transcript(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
-    mutable has_session_id: bool = false;
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+    mutable has_session_id: bool8 = false;
     let session_buffer: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(128u64) {
         |bytes|::BufferCreateOutcome::Failed -> {
             crash Trap;
@@ -5083,9 +5083,9 @@ machine select_claude_transcript(
 
     machine collect_claude_candidates(
         home_path: @[u8],
-        has_session_id: bool,
+        has_session_id: bool8,
         session_id: @[u8],
-        is_win: bool
+        is_win: bool8
     ) -> |slist|::DynamicStringList
         blocks?
         terminates?
@@ -5124,9 +5124,9 @@ machine select_claude_transcript(
             projects_dir: @[u8],
             project_entries: @|slist|::DynamicStringList,
             index: u64,
-            has_session_id: bool,
+            has_session_id: bool8,
             session_id: @[u8],
-            is_win: bool,
+            is_win: bool8,
             acc: ClaudeWalkAcc
         ) -> ClaudeWalkAcc
             requires index <= project_entries.count
@@ -5233,9 +5233,9 @@ machine select_claude_transcript(
         machine walk_candidate_dirs(
             acc: ClaudeWalkAcc,
             cursor: u64,
-            has_session_id: bool,
+            has_session_id: bool8,
             recent_cutoff: i64,
-            is_win: bool
+            is_win: bool8
         ) -> ClaudeWalkAcc
             blocks?
             terminates?
@@ -5275,9 +5275,9 @@ machine select_claude_transcript(
             dir_slice: @[u8],
             entries: @|slist|::DynamicStringList,
             index: u64,
-            has_session_id: bool,
+            has_session_id: bool8,
             recent_cutoff: i64,
-            is_win: bool,
+            is_win: bool8,
             acc: ClaudeWalkAcc
         ) -> ClaudeWalkAcc
             requires index <= entries.count
@@ -5401,14 +5401,14 @@ machine select_claude_transcript(
         pending_cmds: @|slist|::DynamicStringList,
         pending_cwds: @|slist|::DynamicStringList,
         root: @[u8],
-        is_win: bool
+        is_win: bool8
     ) -> |slist|::DynamicStringList
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        mutable has_canon_root: bool = false;
+        mutable has_canon_root: bool8 = false;
         let canon_root_buffer: |bytes|::DynamicBytes = match blocks? |fs_helpers|::canonicalize_to_buffer(root, allocate_bytes(512u64)) {
             |fs_helpers|::CanonicalPathOutcome::Ok { buffer } -> {
                 has_canon_root = true;
@@ -5438,9 +5438,9 @@ machine select_claude_transcript(
             pending_cwds: @|slist|::DynamicStringList,
             index: u64,
             root: @[u8],
-            has_canon_root: bool,
+            has_canon_root: bool8,
             canon_root: @[u8],
-            is_win: bool,
+            is_win: bool8,
             filtered: |slist|::DynamicStringList
         ) -> |slist|::DynamicStringList
             requires index <= pending_paths.count
@@ -5467,7 +5467,7 @@ machine select_claude_transcript(
                     let cwd_span: |slist|::StringSpanRange = |slist|::list_span(pending_cwds, index, cwd_full.length);
                     let cwd_slice: @[u8] = @cwd_full[cwd_span.start..cwd_span.end];
 
-                    let keep: bool = blocks? call_in_checkout(cmd_slice, cwd_slice, root, has_canon_root, canon_root, is_win);
+                    let keep: bool8 = blocks? call_in_checkout(cmd_slice, cwd_slice, root, has_canon_root, canon_root, is_win);
                     match keep {
                         true -> {
                             let grown: |slist|::DynamicStringList = push_string(move filtered, path_slice);
@@ -5494,10 +5494,10 @@ machine select_claude_transcript(
             command: @[u8],
             cwd: @[u8],
             root: @[u8],
-            has_canon_root: bool,
+            has_canon_root: bool8,
             canon_root: @[u8],
-            is_win: bool
-        ) -> bool
+            is_win: bool8
+        ) -> bool8
             blocks?
             terminates?
             crashes? Trap
@@ -5509,7 +5509,7 @@ machine select_claude_transcript(
                     match blocks? candidate_in_checkout(cwd, root, has_canon_root, canon_root, is_win) {
                         true -> true,
                         false -> {
-                            mutable shlex_matched: bool = false;
+                            mutable shlex_matched: bool8 = false;
                             let shlex_outcome: ShlexWordsOutcome = extract_shlex_words(command, allocate_list());
                             let ShlexWordsOutcome { ok as shlex_ok, words as shlex_words } = move shlex_outcome;
                             match shlex_ok {
@@ -5523,7 +5523,7 @@ machine select_claude_transcript(
                                 true -> true,
                                 false -> {
                                     let lit_words: |slist|::DynamicStringList = extract_literal_words(command, allocate_list());
-                                    let lit_matched: bool = blocks? any_word_in_checkout(@lit_words, 0u64, root, has_canon_root, canon_root, is_win);
+                                    let lit_matched: bool8 = blocks? any_word_in_checkout(@lit_words, 0u64, root, has_canon_root, canon_root, is_win);
                                     |slist|::list_release(move lit_words);
                                     lit_matched
                                 }
@@ -5536,10 +5536,10 @@ machine select_claude_transcript(
         machine candidate_in_checkout(
             candidate_path: @[u8],
             root: @[u8],
-            has_canon_root: bool,
+            has_canon_root: bool8,
             canon_root: @[u8],
-            is_win: bool
-        ) -> bool
+            is_win: bool8
+        ) -> bool8
             blocks?
             terminates?
             crashes? Trap
@@ -5562,7 +5562,7 @@ machine select_claude_transcript(
                                         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as canon_cand } -> {
                                             let candidate_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@canon_cand.run);
                                             let cand_slice: @[u8] = @candidate_bytes[0..|bytes|::min_u64(canon_cand.length, candidate_bytes.length)];
-                                            let matches: bool = path_has_component_prefix(cand_slice, canon_root, is_win);
+                                            let matches: bool8 = path_has_component_prefix(cand_slice, canon_root, is_win);
                                             |bytes|::buffer_release(move canon_cand);
                                             matches
                                         }
@@ -5576,10 +5576,10 @@ machine select_claude_transcript(
             words: @|slist|::DynamicStringList,
             index: u64,
             root: @[u8],
-            has_canon_root: bool,
+            has_canon_root: bool8,
             canon_root: @[u8],
-            is_win: bool
-        ) -> bool
+            is_win: bool8
+        ) -> bool8
             requires index <= words.count
             blocks?
             terminates?
@@ -5604,7 +5604,7 @@ machine select_claude_transcript(
 
     machine build_final_selection(
         running: @|slist|::DynamicStringList,
-        has_session_id: bool,
+        has_session_id: bool8,
         session_id: @[u8],
         repository_root: @[u8]
     ) -> ClaudeSelectOutcome
@@ -5704,14 +5704,14 @@ machine select_claude_transcript(
 
 data CodexSearchState {
     stack: |slist|::DynamicStringList;
-    best_found: bool;
+    best_found: bool8;
     best_mtime: i64;
     best_path: |bytes|::DynamicBytes;
 }
 
 machine find_codex_transcript(
     home_path: @[u8],
-    has_thread_id: bool,
+    has_thread_id: bool8,
     thread_id: @[u8]
 ) -> TranscriptCandidate
     blocks?
@@ -5725,7 +5725,7 @@ machine find_codex_transcript(
         },
         |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
     };
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     transition |bytes|::buffer_allocate(512u64) {
         |bytes|::BufferCreateOutcome::Failed -> TranscriptCandidate { found: false, modified_secs: 0i64, path: move empty_p },
         |bytes|::BufferCreateOutcome::Ok { buffer as session_path_buffer } ->
@@ -5770,8 +5770,8 @@ machine find_codex_transcript(
     machine walk_stack(
         state: CodexSearchState,
         cursor: u64,
-        is_win: bool,
-        has_thread_id: bool,
+        is_win: bool8,
+        has_thread_id: bool8,
         thread_id: @[u8]
     ) -> CodexSearchState
         blocks?
@@ -5810,8 +5810,8 @@ machine find_codex_transcript(
         dir_slice: @[u8],
         entries: @|slist|::DynamicStringList,
         index: u64,
-        is_win: bool,
-        has_thread_id: bool,
+        is_win: bool8,
+        has_thread_id: bool8,
         thread_id: @[u8],
         state: CodexSearchState
     ) -> CodexSearchState
@@ -5867,7 +5867,7 @@ machine find_codex_transcript(
                                             |filesystem|::FileKind::File ->
                                                 match |bytes|::ends_with(name, ".jsonl") && (!has_thread_id || codex_filename_matches(name, thread_id)) {
                                                     true -> {
-                                                        let hdr_ok: bool = match has_thread_id {
+                                                        let hdr_ok: bool8 = match has_thread_id {
                                                             false -> true,
                                                             true -> blocks? codex_header_matches(full_slice, thread_id)
                                                         };
@@ -5939,7 +5939,7 @@ machine find_codex_transcript(
     machine codex_filename_matches(
         file_name: @[u8],
         thread_id: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition file_name.length >= 6u64 && |bytes|::ends_with(file_name, ".jsonl") {
             false -> false,
@@ -5959,7 +5959,7 @@ machine find_codex_transcript(
     machine codex_header_matches(
         path: @[u8],
         thread_id: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -5972,7 +5972,7 @@ machine find_codex_transcript(
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
                         let slice_raw_bytes_34: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded.run);
                         let slice_bytes_34: @[u8] = @slice_raw_bytes_34[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_34.length)];
-                        let matched: bool = match_codex_header_content(slice_bytes_34, thread_id);
+                        let matched: bool8 = match_codex_header_content(slice_bytes_34, thread_id);
                         |bytes|::buffer_release(move loaded);
                         matched
                     },
@@ -5994,7 +5994,7 @@ machine find_codex_transcript(
         machine match_codex_header_content(
             content: @[u8],
             thread_id: @[u8]
-        ) -> bool
+        ) -> bool8
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
@@ -6011,7 +6011,7 @@ machine find_codex_transcript(
             let span_slice_19: @[u8] = @span_src_19[span_bounds_19.start..span_bounds_19.end];
             let line: @[u8] = span_slice_19;
             let type_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "type");
-            let is_meta: bool = type_span.found && type_span.start <= type_span.end && type_span.end <= line.length && |json|::is_json_string_equal(
+            let is_meta: bool8 = type_span.found && type_span.start <= type_span.end && type_span.end <= line.length && |json|::is_json_string_equal(
                 @line[type_span.start..type_span.end],
                 "session_meta"
             );
@@ -6029,7 +6029,7 @@ machine find_codex_transcript(
                                         |json|::JsonStringFieldOutcome::Found { buffer as ready_id } -> {
                                             let slice_raw_bytes_35: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_id.run);
                                             let slice_bytes_35: @[u8] = @slice_raw_bytes_35[0..|bytes|::min_u64(ready_id.length, slice_raw_bytes_35.length)];
-                                            let eq: bool = |bytes|::slice_equal(slice_bytes_35, thread_id);
+                                            let eq: bool8 = |bytes|::slice_equal(slice_bytes_35, thread_id);
                                             |bytes|::buffer_release(move ready_id);
                                             eq
                                         },
@@ -6059,16 +6059,16 @@ public machine run_cli(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    mutable has_agent_override: bool = false;
+    mutable has_agent_override: bool8 = false;
     mutable agent_arg_index: u64 = 0u64;
-    mutable has_model_override: bool = false;
+    mutable has_model_override: bool8 = false;
     mutable model_arg_index: u64 = 0u64;
-    mutable has_effort_override: bool = false;
+    mutable has_effort_override: bool8 = false;
     mutable effort_arg_index: u64 = 0u64;
-    mutable has_transcript_override: bool = false;
+    mutable has_transcript_override: bool8 = false;
     mutable transcript_arg_index: u64 = 0u64;
-    mutable full_session: bool = false;
-    mutable allow_unavailable: bool = false;
+    mutable full_session: bool8 = false;
+    mutable allow_unavailable: bool8 = false;
     let parse_res: i32 = match arg_start <= arguments.count {
         true ->
             parse_args(
@@ -6131,16 +6131,16 @@ public machine run_cli(
     machine parse_args(
         arguments: @|slist|::DynamicStringList,
         index: u64,
-        has_agent_override: @mutable bool,
+        has_agent_override: @mutable bool8,
         agent_arg_index: @mutable u64,
-        has_model_override: @mutable bool,
+        has_model_override: @mutable bool8,
         model_arg_index: @mutable u64,
-        has_effort_override: @mutable bool,
+        has_effort_override: @mutable bool8,
         effort_arg_index: @mutable u64,
-        has_transcript_override: @mutable bool,
+        has_transcript_override: @mutable bool8,
         transcript_arg_index: @mutable u64,
-        full_session: @mutable bool,
-        allow_unavailable: @mutable bool
+        full_session: @mutable bool8,
+        allow_unavailable: @mutable bool8
     ) -> i32
         requires index <= arguments.count
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
@@ -6341,25 +6341,25 @@ public machine run_cli(
     machine execute_provenance(
         repository_root: @[u8],
         arguments: @|slist|::DynamicStringList,
-        has_agent_override: bool,
+        has_agent_override: bool8,
         agent_arg_index: u64,
-        has_model_override: bool,
+        has_model_override: bool8,
         model_arg_index: u64,
-        has_effort_override: bool,
+        has_effort_override: bool8,
         effort_arg_index: u64,
-        has_transcript_override: bool,
+        has_transcript_override: bool8,
         transcript_arg_index: u64,
-        full_session: bool,
-        allow_unavailable: bool
+        full_session: bool8,
+        allow_unavailable: bool8
     ) -> i32
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        mutable has_cutoff: bool = false;
+        mutable has_cutoff: bool8 = false;
         mutable cutoff_epoch: i64 = 0i64;
-        let interval_ok: bool = match full_session {
+        let interval_ok: bool8 = match full_session {
             true -> true,
             false ->
                 match blocks? |work_interval|::since_epoch(repository_root) {
@@ -6377,8 +6377,8 @@ public machine run_cli(
                 2i32
             },
             true -> {
-                let is_win: bool = |host_platform|::HostPlatform::is_windows();
-                mutable has_home: bool = false;
+                let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+                mutable has_home: bool8 = false;
                 let home_buffer: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(512u64) {
                     |bytes|::BufferCreateOutcome::Failed -> {
                         crash Trap;
@@ -6422,26 +6422,26 @@ public machine run_cli(
     machine select_and_print(
         repository_root: @[u8],
         arguments: @|slist|::DynamicStringList,
-        has_agent_override: bool,
+        has_agent_override: bool8,
         agent_arg_index: u64,
-        has_model_override: bool,
+        has_model_override: bool8,
         model_arg_index: u64,
-        has_effort_override: bool,
+        has_effort_override: bool8,
         effort_arg_index: u64,
-        has_transcript_override: bool,
+        has_transcript_override: bool8,
         transcript_arg_index: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
-        has_home: bool,
+        has_home: bool8,
         home_path: @[u8],
-        allow_unavailable: bool
+        allow_unavailable: bool8
     ) -> i32
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         transition has_transcript_override && transcript_arg_index < arguments.count {
             true -> {
                 let list_raw_text_39: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
@@ -6495,13 +6495,13 @@ public machine run_cli(
     machine finish_outcome_or_empty(
         parsed: MetricsParseOutcome,
         arguments: @|slist|::DynamicStringList,
-        has_agent_override: bool,
+        has_agent_override: bool8,
         agent_arg_index: u64,
-        has_model_override: bool,
+        has_model_override: bool8,
         model_arg_index: u64,
-        has_effort_override: bool,
+        has_effort_override: bool8,
         effort_arg_index: u64,
-        has_cutoff: bool
+        has_cutoff: bool8
     ) -> i32
         crashes? Trap
         crashes? Abort
@@ -6530,18 +6530,18 @@ public machine run_cli(
     machine select_by_env(
         repository_root: @[u8],
         arguments: @|slist|::DynamicStringList,
-        has_agent_override: bool,
+        has_agent_override: bool8,
         agent_arg_index: u64,
-        has_model_override: bool,
+        has_model_override: bool8,
         model_arg_index: u64,
-        has_effort_override: bool,
+        has_effort_override: bool8,
         effort_arg_index: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
-        has_home: bool,
+        has_home: bool8,
         home_path: @[u8],
-        is_win: bool,
-        allow_unavailable: bool
+        is_win: bool8,
+        allow_unavailable: bool8
     ) -> i32
         blocks?
         terminates?
@@ -6571,7 +6571,7 @@ public machine run_cli(
             false -> {
                 |bytes|::buffer_release(move conv_check.buffer);
                 let ag_agent: EnvCheck = env_is_present("ANTIGRAVITY_AGENT", alloc_small());
-                let is_ag_agent: bool = ag_agent.present;
+                let is_ag_agent: bool8 = ag_agent.present;
                 |bytes|::buffer_release(move ag_agent.buffer);
                 match is_ag_agent {
                     true ->
@@ -6615,7 +6615,7 @@ public machine run_cli(
                     false -> {
                         let cl_code: EnvCheck = env_is_present("CLAUDECODE", alloc_small());
                         let cl_entry: EnvCheck = env_is_present("CLAUDE_CODE_ENTRYPOINT", alloc_small());
-                        let is_claude_env: bool = cl_code.present || cl_entry.present;
+                        let is_claude_env: bool8 = cl_code.present || cl_entry.present;
                         |bytes|::buffer_release(move cl_code.buffer);
                         |bytes|::buffer_release(move cl_entry.buffer);
                         match is_claude_env {
@@ -6769,7 +6769,7 @@ public machine run_cli(
 
         machine codex_thread_missing_output(
             tid_slice: @[u8],
-            allow_unavailable: bool
+            allow_unavailable: bool8
         ) -> i32
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
             transition allow_unavailable {
@@ -6802,10 +6802,10 @@ public machine run_cli(
 
     machine resolve_antigravity_by_id(
         conv_id: @[u8],
-        has_home: bool,
+        has_home: bool8,
         home_path: @[u8],
-        is_win: bool,
-        has_cutoff: bool,
+        is_win: bool8,
+        has_cutoff: bool8,
         cutoff_epoch: i64
     ) -> MetricsParseOutcome
         blocks?
@@ -6851,8 +6851,8 @@ public machine run_cli(
         machine resolve_with_ag_base(
             base_slice: @[u8],
             conv_id: @[u8],
-            is_win: bool,
-            has_cutoff: bool,
+            is_win: bool8,
+            has_cutoff: bool8,
             cutoff_epoch: i64
         ) -> MetricsParseOutcome
             blocks?
@@ -6934,15 +6934,15 @@ public machine run_cli(
 
     machine select_codex_sandbox_or_latest(
         arguments: @|slist|::DynamicStringList,
-        has_agent_override: bool,
+        has_agent_override: bool8,
         agent_arg_index: u64,
-        has_model_override: bool,
+        has_model_override: bool8,
         model_arg_index: u64,
-        has_effort_override: bool,
+        has_effort_override: bool8,
         effort_arg_index: u64,
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64,
-        has_home: bool,
+        has_home: bool8,
         home_path: @[u8]
     ) -> i32
         blocks?
@@ -6952,7 +6952,7 @@ public machine run_cli(
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         let csb: EnvCheck = env_is_present("CODEX_SANDBOX", alloc_small());
         let cci: EnvCheck = env_is_present("CODEX_CI", alloc_small());
-        let is_codex_env: bool = csb.present || cci.present;
+        let is_codex_env: bool8 = csb.present || cci.present;
         |bytes|::buffer_release(move csb.buffer);
         |bytes|::buffer_release(move cci.buffer);
         let chosen: MetricsParseOutcome = match is_codex_env {
@@ -6994,7 +6994,7 @@ public machine run_cli(
 
     machine pick_newest_across_harnesses(
         home_path: @[u8],
-        has_cutoff: bool,
+        has_cutoff: bool8,
         cutoff_epoch: i64
     ) -> MetricsParseOutcome
         blocks?
@@ -7012,7 +7012,7 @@ public machine run_cli(
             cl: TranscriptCandidate,
             cx: TranscriptCandidate,
             home_path: @[u8],
-            has_cutoff: bool,
+            has_cutoff: bool8,
             cutoff_epoch: i64
         ) -> MetricsParseOutcome
             blocks?
@@ -7121,7 +7121,7 @@ public machine run_cli(
             first_c: TranscriptCandidate,
             second_c: TranscriptCandidate,
             home_path: @[u8],
-            has_cutoff: bool,
+            has_cutoff: bool8,
             cutoff_epoch: i64
         ) -> MetricsParseOutcome
             blocks?
@@ -7129,7 +7129,7 @@ public machine run_cli(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            let first_wins: bool = first_c.found && (!second_c.found || first_c.modified_secs >= second_c.modified_secs);
+            let first_wins: bool8 = first_c.found && (!second_c.found || first_c.modified_secs >= second_c.modified_secs);
             transition first_wins {
                 true -> {
                     let slice_raw_bytes_55: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@first_c.path.run);
@@ -7158,7 +7158,7 @@ public machine run_cli(
         machine try_single_candidate(
             candidate: TranscriptCandidate,
             home_path: @[u8],
-            has_cutoff: bool,
+            has_cutoff: bool8,
             cutoff_epoch: i64
         ) -> MetricsParseOutcome
             blocks?
@@ -7182,13 +7182,13 @@ public machine run_cli(
     machine finish_with_metrics(
         metrics: SessionMetrics,
         arguments: @|slist|::DynamicStringList,
-        has_agent_override: bool,
+        has_agent_override: bool8,
         agent_arg_index: u64,
-        has_model_override: bool,
+        has_model_override: bool8,
         model_arg_index: u64,
-        has_effort_override: bool,
+        has_effort_override: bool8,
         effort_arg_index: u64,
-        has_cutoff: bool
+        has_cutoff: bool8
     ) -> i32
         crashes? Trap
         crashes? Abort
@@ -7238,7 +7238,7 @@ public machine run_cli(
         }
 
         machine write_metric_field(
-            has_override: bool,
+            has_override: bool8,
             override_arg_index: u64,
             arguments: @|slist|::DynamicStringList,
             value_buffer: @|bytes|::DynamicBytes,

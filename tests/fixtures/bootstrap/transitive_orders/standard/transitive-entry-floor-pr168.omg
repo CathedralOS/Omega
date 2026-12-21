@@ -1,6 +1,6 @@
 
 machine collect(
-    flags: @[bool],
+    flags: @[bool8],
     out: @mutable [u64],
     remaining: u64,
     package_start: u64
@@ -21,7 +21,7 @@ machine collect(
 }
 
 public machine main() -> u8 {
-    let flags: [bool; 3] = [true, false, true];
+    let flags: [bool8; 3] = [true, false, true];
     mutable out: [u64; 3] = [0u64, 0u64, 0u64];
     collect(@flags[..], @mutable out[..], 3u64, 3u64);
     match out[1] == 0u64 && out[2] == 2u64 {

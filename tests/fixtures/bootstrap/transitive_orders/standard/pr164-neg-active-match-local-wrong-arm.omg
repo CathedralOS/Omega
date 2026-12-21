@@ -1,9 +1,9 @@
-public machine bad_write_owner(has_owner: bool, owner_val: u64, out: @mutable [u64]) -> u64 {
+public machine bad_write_owner(has_owner: bool8, owner_val: u64, out: @mutable [u64]) -> u64 {
     let owner_pkg: u64 = match has_owner {
         true -> 1u64,
         _ -> 0u64
     };
-    let pkgs_fit: bool = owner_pkg <= out.length;
+    let pkgs_fit: bool8 = owner_pkg <= out.length;
     transition !pkgs_fit {
         true -> 0u64,
         _ -> {

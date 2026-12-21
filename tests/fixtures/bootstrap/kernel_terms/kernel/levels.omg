@@ -91,7 +91,7 @@ public data LevelArena [copy] {
     param_cache: [u16; 8];
     param_has: [u8; 8];
     count: u16;
-    dirty: bool;
+    dirty: bool8;
 }
 
 public data LevelRes [copy] {
@@ -104,7 +104,7 @@ public data NormalLevel [copy] {
     param_ids: [u32; 8];
     param_offs: [u64; 8];
     param_len: u8;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public machine level_arena_reset(
@@ -1146,7 +1146,7 @@ public machine levels_equal(
     la: @LevelArena,
     left: u16,
     right: u16
-) -> bool {
+) -> bool8 {
     let li: u32 = left as u32;
     let ri: u32 = right as u32;
     let lim: u32 = la.count as u32;
@@ -1163,7 +1163,7 @@ public machine levels_equal(
         la: @LevelArena,
         left: u16,
         right: u16
-    ) -> bool {
+    ) -> bool8 {
         transition level_leq(la, left, right) {
             true -> level_leq(la, right, left),
             _ -> false
@@ -1175,7 +1175,7 @@ public machine level_leq(
     la: @LevelArena,
     left: u16,
     right: u16
-) -> bool {
+) -> bool8 {
     let li: u32 = left as u32;
     let ri: u32 = right as u32;
     let lim: u32 = la.count as u32;
@@ -1192,7 +1192,7 @@ public machine level_leq(
         la: @LevelArena,
         left: u16,
         right: u16
-    ) -> bool {
+    ) -> bool8 {
         let nl: NormalLevel = level_normalize(la, left);
         let nr: NormalLevel = level_normalize(la, right);
         transition nl.overflow || nr.overflow {
@@ -1212,7 +1212,7 @@ public machine level_leq(
         nr: @NormalLevel,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires i <= 8
         terminates by 8 - i
     {
@@ -1226,7 +1226,7 @@ public machine level_leq(
         nr: @NormalLevel,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires i < 8
     {
         let pos: u32 = norm_find_param(nr, nl.param_ids[i as u64], 0, nr.param_len as u32);
@@ -1241,7 +1241,7 @@ public machine level_leq(
         i: u32,
         n: u32,
         pos: u32
-    ) -> bool
+    ) -> bool8
         requires i < 8, pos < 8
     {
         transition nl.param_offs[i as u64] <= nr.param_offs[pos as u64] {

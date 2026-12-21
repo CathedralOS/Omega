@@ -9,9 +9,9 @@ public data ReceivedArtifactHandle [copy] {
 public machine artifact_identity_eq(
     left: @TerminalArtifactIdentity,
     right: @TerminalArtifactIdentity
-) -> bool {
+) -> bool8 {
     scan(left, right, 0u64)
-    machine scan(left: @[u8; 32], right: @[u8; 32], idx: u64) -> bool
+    machine scan(left: @[u8; 32], right: @[u8; 32], idx: u64) -> bool8
         requires idx <= 32u64
         terminates by 32u64 - idx
     {

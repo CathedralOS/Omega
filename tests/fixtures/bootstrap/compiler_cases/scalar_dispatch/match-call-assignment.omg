@@ -3,4 +3,4 @@ machine main() -> u8 {
     match flag() { true -> { x = 42; }, _ -> {} };
     x
 }
-machine flag() -> bool { true }
+machine flag() -> bool8 { true }

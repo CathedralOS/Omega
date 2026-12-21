@@ -12,7 +12,7 @@ data TestWorkspace {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {
@@ -50,25 +50,25 @@ public machine test_rejects_malformed_and_invalid_bytes()
     mutable workspace: TestWorkspace;
 
     let invalid_comment: @[u8] = "; \x7f\nhalt r0\n";
-    let check_byte: bool = match |asm|::assemble(invalid_comment, @mutable workspace.out[..], @mutable workspace.counts) {
+    let check_byte: bool8 = match |asm|::assemble(invalid_comment, @mutable workspace.out[..], @mutable workspace.counts) {
         |asm|::AssembleOutcome::InvalidByte { offset } -> offset == 2u64,
         _ -> false
     };
 
     let bad_assert: @[u8] = "0x4:\nhalt r0\n";
-    let check_assert: bool = match |asm|::assemble(bad_assert, @mutable workspace.out[..], @mutable workspace.counts) {
+    let check_assert: bool8 = match |asm|::assemble(bad_assert, @mutable workspace.out[..], @mutable workspace.counts) {
         |asm|::AssembleOutcome::AddressMismatch -> true,
         _ -> false
     };
 
     let upper_reg: @[u8] = "imm rA, 0x0\n";
-    let check_reg: bool = match |asm|::assemble(upper_reg, @mutable workspace.out[..], @mutable workspace.counts) {
+    let check_reg: bool8 = match |asm|::assemble(upper_reg, @mutable workspace.out[..], @mutable workspace.counts) {
         |asm|::AssembleOutcome::MalformedRegister -> true,
         _ -> false
     };
 
     let upper_word: @[u8] = "imm r0, 0xA\n";
-    let check_word: bool = match |asm|::assemble(upper_word, @mutable workspace.out[..], @mutable workspace.counts) {
+    let check_word: bool8 = match |asm|::assemble(upper_word, @mutable workspace.out[..], @mutable workspace.counts) {
         |asm|::AssembleOutcome::MalformedWord -> true,
         _ -> false
     };

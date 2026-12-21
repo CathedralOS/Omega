@@ -63,7 +63,7 @@ def deployments():
             ('private-filesystem-inactive', b'', named + private, None),
             ('named-missing', named.replace(b'::exercise', b'::missing') + private, b'', missing),
             ('named-duplicate', registration + named + private, b'', (1, b'builder.tests.group')),
-            ('wrong-annotation', named.replace(b'TestGroup', b'bool'), b'', unsupported),
+            ('wrong-annotation', named.replace(b'TestGroup', b'bool8'), b'', unsupported),
             ('forged', b'let host_tests: TestGroup = true;' + private, b'', unsupported),
             ('shadowed', (named + private).replace(b'host_tests', b'TestGroup'), b'', unsupported),
             ('alias', named + b'let copy: TestGroup = host_tests;' + private.replace(b'host_tests', b'copy'),

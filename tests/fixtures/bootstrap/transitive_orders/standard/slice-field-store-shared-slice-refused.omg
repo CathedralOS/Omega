@@ -1,4 +1,4 @@
-data Row [copy] { live: bool; }
+data Row [copy] { live: bool8; }
 machine bad(rows: @[Row], idx: u64) {
     match idx < rows.length { true -> { rows[idx].live = false; }, false -> {} }
 }

@@ -17,14 +17,14 @@ public data PathBuffer
 }
 
 public data ParsedCount [copy] {
-    valid: bool;
+    valid: bool8;
     value: u64;
 }
 
 public data MaximaExtract [copy] {
-    has_baseline: bool;
+    has_baseline: bool8;
     baseline_value: u64;
-    has_candidate: bool;
+    has_candidate: bool8;
     candidate_value: u64;
 }
 
@@ -301,7 +301,7 @@ machine format_decimal_digits(
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     transition left.length == right.length {
         true -> compare_loop(left, right, 0),
@@ -312,7 +312,7 @@ public machine bytes_equal(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates? {
         transition index < left.length {
@@ -325,7 +325,7 @@ public machine bytes_equal(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index < left.length
         terminates? {
         transition left[index] == right[index] {
@@ -338,7 +338,7 @@ public machine bytes_equal(
 public machine starts_with(
     haystack: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     transition haystack.length >= prefix.length {
         true -> check_prefix(haystack, prefix, 0),
@@ -349,7 +349,7 @@ public machine starts_with(
         haystack: @[u8],
         prefix: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires haystack.length >= prefix.length && index <= prefix.length
         terminates? {
         transition index < prefix.length {
@@ -362,7 +362,7 @@ public machine starts_with(
         haystack: @[u8],
         prefix: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires haystack.length >= prefix.length && index < prefix.length
         terminates? {
         transition haystack[index] == prefix[index] {
@@ -441,11 +441,11 @@ public machine parse_u64_decimal(
 
 machine is_safe_segment_byte(
     byte_value: u8
-) -> bool
+) -> bool8
     terminates? {
-    let is_lower: bool = byte_value >= 97 && byte_value <= 122;
-    let is_upper: bool = byte_value >= 65 && byte_value <= 90;
-    let is_digit: bool = byte_value >= 48 && byte_value <= 57;
+    let is_lower: bool8 = byte_value >= 97 && byte_value <= 122;
+    let is_upper: bool8 = byte_value >= 65 && byte_value <= 90;
+    let is_digit: bool8 = byte_value >= 48 && byte_value <= 57;
     is_lower || is_upper || is_digit || byte_value == 95 || byte_value == 45
 }
 
@@ -454,7 +454,7 @@ machine is_safe_segment_byte(
 // and deeper nesting).
 public machine is_valid_sample_project(
     path: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     transition path.length > 17 && path.length <= 128 && starts_with(path, "samples/programs/") {
         true -> scan_group(path, 17, 0),
@@ -465,7 +465,7 @@ public machine is_valid_sample_project(
         path: @[u8],
         index: u64,
         segment_len: u64
-    ) -> bool
+    ) -> bool8
         requires path.length <= 128 && index <= path.length && segment_len <= index
         terminates? {
         transition index < path.length {
@@ -478,7 +478,7 @@ public machine is_valid_sample_project(
         path: @[u8],
         index: u64,
         segment_len: u64
-    ) -> bool
+    ) -> bool8
         requires path.length <= 128 && index < path.length && segment_len <= index
         terminates? {
         let byte_value: u8 = path[index];
@@ -500,7 +500,7 @@ public machine is_valid_sample_project(
         path: @[u8],
         index: u64,
         segment_len: u64
-    ) -> bool
+    ) -> bool8
         requires path.length <= 128 && index <= path.length && segment_len <= index
         terminates? {
         transition index < path.length {
@@ -515,7 +515,7 @@ public machine is_valid_sample_project(
         path: @[u8],
         index: u64,
         segment_len: u64
-    ) -> bool
+    ) -> bool8
         requires path.length <= 128 && index < path.length && segment_len <= index
         terminates? {
         let byte_value: u8 = path[index];
@@ -531,7 +531,7 @@ public machine is_valid_sample_project(
 public machine is_safe_label(
     source: @[u8],
     max_len: u64
-) -> bool
+) -> bool8
     terminates? {
     transition source.length > 0 && source.length <= max_len {
         true -> scan_label(source, 0),
@@ -541,7 +541,7 @@ public machine is_safe_label(
     machine scan_label(
         source: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= source.length
         terminates? {
         transition index < source.length {
@@ -553,11 +553,11 @@ public machine is_safe_label(
     machine step_label(
         source: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < source.length
         terminates? {
         let byte_value: u8 = source[index];
-        let allowed: bool = is_safe_segment_byte(byte_value) || byte_value == 46;
+        let allowed: bool8 = is_safe_segment_byte(byte_value) || byte_value == 46;
         transition allowed {
             true -> scan_label(source, index + 1),
             false -> false
@@ -831,7 +831,7 @@ public machine extract_maxima(
                     false -> section
                 }
         };
-        let is_ceiling: bool = (section == 1 || section == 2) && starts_with(line, "Work ceiling ");
+        let is_ceiling: bool8 = (section == 1 || section == 2) && starts_with(line, "Work ceiling ");
         transition is_ceiling {
             true -> {
                 let parsed: ParsedCount = parse_at_maxima(line);

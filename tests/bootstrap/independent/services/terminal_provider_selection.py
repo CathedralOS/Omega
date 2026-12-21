@@ -49,7 +49,7 @@ def deployments():
         assert original.count(member) == 1
         if mutation == b'wrong-signature':
             assert original.count(b'return_code: i32') == 1
-            product[wasm_unit] = (1, original.replace(b'return_code: i32', b'return_code: bool'))
+            product[wasm_unit] = (1, original.replace(b'return_code: i32', b'return_code: bool8'))
         elif mutation == b'wrong-slot':
             replacement = b'machine other_exit('
             product[wasm_unit] = (1, original.replace(member, replacement))

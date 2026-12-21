@@ -7,7 +7,7 @@ machine consume(t: Token) -> u8 {
     t.value
 }
 
-machine run_both(flag: bool, tag: u8) -> u8 {
+machine run_both(flag: bool8, tag: u8) -> u8 {
     let t1: Token = Token { value: 21u8 };
     let a: u8 = match flag {
         true -> consume(t1),

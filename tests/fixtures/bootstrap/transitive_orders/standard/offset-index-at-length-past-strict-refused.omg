@@ -1,6 +1,6 @@
 
-machine bad(src: @[u8], start: u64) -> bool
+machine bad(src: @[u8], start: u64) -> bool8
 requires start < 1000000000 terminates? {
     start + 3 < src.length && src[start + 4] == 97
 }
-machine main() -> u8 terminates? { let _: bool = bad("data!", 0); 0 }
+machine main() -> u8 terminates? { let _: bool8 = bad("data!", 0); 0 }

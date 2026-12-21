@@ -4,11 +4,11 @@ data Span [copy] {
 }
 
 data Lookup [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
-machine push_guarded(stack: @mutable [u64], stack_len: @mutable [u64], value: u64) -> bool {
+machine push_guarded(stack: @mutable [u64], stack_len: @mutable [u64], value: u64) -> bool8 {
     match stack_len.length > 0u64 && stack_len[0u64] < stack.length {
         false -> false,
         true -> {
@@ -75,7 +75,7 @@ machine diff_exit_lookup(blocks: @[u64], count: u64, target: u64) -> Lookup
 machine main() -> u8 {
     mutable stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable stack_len: [u64; 1] = [0u64];
-    let ok1: bool = push_guarded(@mutable stack[..], @mutable stack_len[..], 77u64);
+    let ok1: bool8 = push_guarded(@mutable stack[..], @mutable stack_len[..], 77u64);
     let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let added: u64 = guarded_field_slice_add(@bytes[..]);
     let bsp: Span = bounded_span_exit(@bytes[..]);

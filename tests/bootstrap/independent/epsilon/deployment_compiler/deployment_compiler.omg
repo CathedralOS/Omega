@@ -51,7 +51,7 @@ machine write_dir_file(
     directory: @[u8],
     file_name: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -68,7 +68,7 @@ machine write_dir_file(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as path_buf } -> {
                     let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@path_buf.run);
                     let path_length: u64 = |bytes_mod|::min_u64(path_buf.length, path_raw.length);
-                    let wrote: bool = blocks? |bytes_mod|::write_file_exact(@path_raw[0..path_length], contents);
+                    let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@path_raw[0..path_length], contents);
                     |bytes_mod|::buffer_close(move path_buf);
                     wrote
                 }
@@ -80,7 +80,7 @@ machine append_file_sha256_field(
     buffer: |bytes_mod|::ByteBuffer,
     file_path: @[u8],
     key: @[u8],
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |bytes_mod|::BufferGrowOutcome
     blocks?
     terminates?
@@ -117,7 +117,7 @@ machine compile_gamma_binary(
     gamma_source: @[u8],
     output_path: @[u8],
     host_kind: u8
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -141,7 +141,7 @@ machine compile_gamma_binary(
             |bytes_mod|::buffer_close(move err_buf);
             let bin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@bin_buf.run);
             let bin_len: u64 = |bytes_mod|::min_u64(bin_buf.length, bin_raw.length);
-            let wrote: bool = blocks? |process_mod|::make_executable_file(output_path, @bin_raw[0..bin_len], host_kind);
+            let wrote: bool8 = blocks? |process_mod|::make_executable_file(output_path, @bin_raw[0..bin_len], host_kind);
             |bytes_mod|::buffer_close(move bin_buf);
             wrote
         }
@@ -153,19 +153,19 @@ public machine run_deployment_compiler(
     stages_dir: @[u8],
     output_dir: @[u8],
     source_path: @[u8],
-    has_source: bool,
+    has_source: bool8,
     application_path: @[u8],
-    has_application: bool,
-    full_input: bool,
-    compact_ropes: bool
-) -> bool
+    has_application: bool8,
+    full_input: bool8,
+    compact_ropes: bool8
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     let host_kind: u8 = blocks? |process_mod|::detect_host_kind();
-    let dir_ok: bool = blocks? ensure_dir_created(output_dir);
+    let dir_ok: bool8 = blocks? ensure_dir_created(output_dir);
     transition dir_ok {
         false -> false,
         true ->
@@ -185,7 +185,7 @@ public machine run_deployment_compiler(
 
     machine ensure_dir_created(
         directory_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition |byte_obs|::no_nul(directory_path) {
@@ -203,13 +203,13 @@ public machine run_deployment_compiler(
         stages_dir: @[u8],
         output_dir: @[u8],
         source_path: @[u8],
-        has_source: bool,
+        has_source: bool8,
         application_path: @[u8],
-        has_application: bool,
-        full_input: bool,
-        compact_ropes: bool,
+        has_application: bool8,
+        full_input: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -241,7 +241,7 @@ public machine run_deployment_compiler(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as gamma_path } -> {
                                 let g_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@gamma_path.run);
                                 let g_length: u64 = |bytes_mod|::min_u64(gamma_path.length, g_raw.length);
-                                let ok: bool = blocks? obtain_original_gamma(
+                                let ok: bool8 = blocks? obtain_original_gamma(
                                     repo_root,
                                     stages_dir,
                                     @g_raw[0..g_length],
@@ -269,12 +269,12 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
+        has_source: bool8,
         application_path: @[u8],
-        has_application: bool,
-        compact_ropes: bool,
+        has_application: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -291,7 +291,7 @@ public machine run_deployment_compiler(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as orig_buf } -> {
-                                let ok: bool = blocks? deploy_and_emit(
+                                let ok: bool8 = blocks? deploy_and_emit(
                                     repo_root,
                                     "",
                                     gamma_exe,
@@ -324,10 +324,10 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
-        compact_ropes: bool,
+        has_source: bool8,
+        compact_ropes: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -364,7 +364,7 @@ public machine run_deployment_compiler(
                                                 false
                                             },
                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as sup_buf } -> {
-                                                let ok: bool = blocks? run_compiler_with_delta_and_sup(
+                                                let ok: bool8 = blocks? run_compiler_with_delta_and_sup(
                                                     repo_root,
                                                     @delta_path,
                                                     gamma_exe,
@@ -400,9 +400,9 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
+        has_source: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -433,7 +433,7 @@ public machine run_deployment_compiler(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as sup_path_buf } -> {
                                         let sp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sup_path_buf.run);
                                         let sp_len: u64 = |bytes_mod|::min_u64(sup_path_buf.length, sp_raw.length);
-                                        let ok: bool = blocks? load_packed_json_and_sup(
+                                        let ok: bool8 = blocks? load_packed_json_and_sup(
                                             repo_root,
                                             @packed_path,
                                             @sp_raw[0..sp_len],
@@ -463,9 +463,9 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
+        has_source: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -521,7 +521,7 @@ public machine run_deployment_compiler(
                                                 let pj_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@pj_buf.run);
                                                 let pj_len: u64 = |bytes_mod|::min_u64(pj_buf.length, pj_raw.length);
                                                 let trimmed_len: u64 = trim_trailing_newline(@pj_raw[0..pj_len]);
-                                                let ok: bool = blocks? run_compiler_with_delta_and_sup(
+                                                let ok: bool8 = blocks? run_compiler_with_delta_and_sup(
                                                     repo_root,
                                                     packed_path,
                                                     gamma_exe,
@@ -581,13 +581,13 @@ public machine run_deployment_compiler(
         gamma_exe: @[u8],
         output_dir: @[u8],
         sup_buf: @|bytes_mod|::ByteBuffer,
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
+        has_source: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -599,7 +599,7 @@ public machine run_deployment_compiler(
         let sup_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sup_buf.run);
         let sup_len: u64 = |bytes_mod|::min_u64(sup_buf.length, sup_raw.length);
         let support: @[u8] = @sup_raw[0..sup_len];
-        let wrote_sup: bool = match has_packed {
+        let wrote_sup: bool8 = match has_packed {
             true -> true,
             false -> blocks? write_dir_file(output_dir, "support.bin", support)
         };
@@ -615,7 +615,7 @@ public machine run_deployment_compiler(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                                let ok: bool = blocks? run_compiler_delta(
+                                let ok: bool8 = blocks? run_compiler_delta(
                                     repo_root,
                                     delta_exe,
                                     gamma_exe,
@@ -644,13 +644,13 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         src_buf: @|bytes_mod|::ByteBuffer,
         support: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
+        has_source: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -673,7 +673,7 @@ public machine run_deployment_compiler(
                         let request_slice: @[u8] = @r_raw[0..r_length];
                         let no_args: [@[u8]; 0] = [];
                         let res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(delta_exe, @no_args[..], request_slice, 0u64);
-                        let ok: bool = match res.ok && res.exit_code == 0u32 && res.stderr.length == 0u64 {
+                        let ok: bool8 = match res.ok && res.exit_code == 0u32 && res.stderr.length == 0u64 {
                             false -> {
                                 |process_mod|::release_process_result(move res);
                                 false
@@ -690,8 +690,8 @@ public machine run_deployment_compiler(
                                 let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@orig_buf.run);
                                 let o_len: u64 = |bytes_mod|::min_u64(orig_buf.length, o_raw.length);
                                 let original_gamma: @[u8] = @o_raw[0..o_len];
-                                let wrote_gamma: bool = blocks? write_dir_file(output_dir, "compiler.gamma", original_gamma);
-                                let built: bool = match wrote_gamma {
+                                let wrote_gamma: bool8 = blocks? write_dir_file(output_dir, "compiler.gamma", original_gamma);
+                                let built: bool8 = match wrote_gamma {
                                     false -> false,
                                     true ->
                                         blocks? deploy_and_emit(
@@ -731,15 +731,15 @@ public machine run_deployment_compiler(
         support: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         orig_buf: @|bytes_mod|::ByteBuffer,
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
-        has_application: bool,
+        has_source: bool8,
+        has_application: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -757,7 +757,7 @@ public machine run_deployment_compiler(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as sel_buf } -> {
-                        let ok: bool = blocks? compile_deployed_and_report(
+                        let ok: bool8 = blocks? compile_deployed_and_report(
                             repo_root,
                             delta_exe,
                             gamma_exe,
@@ -790,16 +790,16 @@ public machine run_deployment_compiler(
         support: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         original: @[u8],
         sel_buf: @|bytes_mod|::ByteBuffer,
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
-        has_application: bool,
+        has_source: bool8,
+        has_application: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -834,7 +834,7 @@ public machine run_deployment_compiler(
                                                 false
                                             },
                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as stock_path } -> {
-                                                let ok: bool = blocks? build_dep_and_optional_source(
+                                                let ok: bool8 = blocks? build_dep_and_optional_source(
                                                     repo_root,
                                                     delta_exe,
                                                     gamma_exe,
@@ -876,16 +876,16 @@ public machine run_deployment_compiler(
         support: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         original: @[u8],
         selected: @[u8],
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
-        has_application: bool,
+        has_source: bool8,
+        has_application: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -897,7 +897,7 @@ public machine run_deployment_compiler(
         let sp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@stock_path_buf.run);
         let sp_len: u64 = |bytes_mod|::min_u64(stock_path_buf.length, sp_raw.length);
         let stock_exe: @[u8] = @sp_raw[0..sp_len];
-        let built_dep: bool = blocks? compile_gamma_binary(gamma_exe, selected, dep_exe, host_kind);
+        let built_dep: bool8 = blocks? compile_gamma_binary(gamma_exe, selected, dep_exe, host_kind);
         transition built_dep {
             false -> false,
             true ->
@@ -958,15 +958,15 @@ public machine run_deployment_compiler(
         support: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         original: @[u8],
         selected: @[u8],
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
+        has_source: bool8,
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1005,7 +1005,7 @@ public machine run_deployment_compiler(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as app_json_buf } -> {
-                                        let ok: bool = blocks? finish_with_all_controls(
+                                        let ok: bool8 = blocks? finish_with_all_controls(
                                             repo_root,
                                             delta_exe,
                                             gamma_exe,
@@ -1043,21 +1043,21 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         original: @[u8],
         selected: @[u8],
         limit: u64,
         source_path: @[u8],
-        has_source: bool,
-        has_application: bool
-    ) -> bool
+        has_source: bool8,
+        has_application: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let _: bool = has_application;
+        let _: bool8 = has_application;
         blocks? maybe_compile_customer_and_write_report(
             delta_exe,
             gamma_exe,
@@ -1089,7 +1089,7 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         original: @[u8],
         selected: @[u8],
@@ -1097,8 +1097,8 @@ public machine run_deployment_compiler(
         ctrl_json_buf: @|bytes_mod|::ByteBuffer,
         app_json_buf: @|bytes_mod|::ByteBuffer,
         source_path: @[u8],
-        has_source: bool
-    ) -> bool
+        has_source: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1139,18 +1139,18 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         original: @[u8],
         selected: @[u8],
         limit: u64,
-        has_controls: bool,
+        has_controls: bool8,
         controls_json: @[u8],
         app_controls_json: @[u8],
         source_path: @[u8],
-        has_source: bool,
-        has_application: bool
-    ) -> bool
+        has_source: bool8,
+        has_application: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1211,17 +1211,17 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         original: @[u8],
         selected: @[u8],
         limit: u64,
-        has_controls: bool,
+        has_controls: bool8,
         controls_json: @[u8],
         app_controls_json: @[u8],
         source_path: @[u8],
-        has_application: bool
-    ) -> bool
+        has_application: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1241,7 +1241,7 @@ public machine run_deployment_compiler(
                         let customer_src: @[u8] = @cs_raw[0..cs_len];
                         let no_args: [@[u8]; 0] = [];
                         let proc_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(dep_exe, @no_args[..], customer_src, 0u64);
-                        let ok: bool = blocks? handle_customer_process(
+                        let ok: bool8 = blocks? handle_customer_process(
                             delta_exe,
                             gamma_exe,
                             dep_exe,
@@ -1276,18 +1276,18 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         original: @[u8],
         selected: @[u8],
         limit: u64,
-        has_controls: bool,
+        has_controls: bool8,
         controls_json: @[u8],
         app_controls_json: @[u8],
         customer_src: @[u8],
         proc_res: |process_mod|::ProcessResult,
-        has_application: bool
-    ) -> bool
+        has_application: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1304,8 +1304,8 @@ public machine run_deployment_compiler(
         let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@obs_buf.run);
         let obs_len: u64 = |bytes_mod|::min_u64(obs_buf.length, obs_raw.length);
         let obs_slice: @[u8] = @obs_raw[0..obs_len];
-        let wrote_obs: bool = blocks? write_dir_file(output_dir, "module.out", obs_slice);
-        let wrote_report: bool = match wrote_obs {
+        let wrote_obs: bool8 = blocks? write_dir_file(output_dir, "module.out", obs_slice);
+        let wrote_report: bool8 = match wrote_obs {
             false -> false,
             true ->
                 blocks? write_full_report_json(
@@ -1331,7 +1331,7 @@ public machine run_deployment_compiler(
                     has_application
                 )
         };
-        let linked_ok: bool = match wrote_report && proc_ok && customer_exit == 0u32 {
+        let linked_ok: bool8 = match wrote_report && proc_ok && customer_exit == 0u32 {
             false -> false,
             true ->
                 match |composition_mod|::decode_module(obs_slice) {
@@ -1352,7 +1352,7 @@ public machine run_deployment_compiler(
         buffer: |bytes_mod|::ByteBuffer,
         key: @[u8],
         raw_json: @[u8],
-        trailing_comma: bool
+        trailing_comma: bool8
     ) -> |bytes_mod|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -1375,20 +1375,20 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         original: @[u8],
         selected: @[u8],
         limit: u64,
-        has_controls: bool,
+        has_controls: bool8,
         controls_json: @[u8],
         app_controls_json: @[u8],
-        has_source: bool,
+        has_source: bool8,
         customer_src: @[u8],
         customer_exit: u32,
         customer_obs: @[u8],
-        has_application: bool
-    ) -> bool
+        has_application: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1450,19 +1450,19 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         compiler_src: @[u8],
         request_slice: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_delta_json: @[u8],
         original: @[u8],
         selected: @[u8],
-        has_controls: bool,
+        has_controls: bool8,
         controls_json: @[u8],
         app_controls_json: @[u8],
-        has_source: bool,
+        has_source: bool8,
         customer_src: @[u8],
         customer_exit: u32,
         customer_obs: @[u8],
-        has_application: bool
-    ) -> bool
+        has_application: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1494,11 +1494,11 @@ public machine run_deployment_compiler(
 
         machine choose_compiler_meta(
             buffer: |bytes_mod|::ByteBuffer,
-            has_application: bool,
+            has_application: bool8,
             delta_exe: @[u8],
             compiler_src: @[u8],
             request_slice: @[u8],
-            has_packed: bool,
+            has_packed: bool8,
             packed_delta_json: @[u8]
         ) -> |bytes_mod|::BufferGrowOutcome
             blocks?
@@ -1517,7 +1517,7 @@ public machine run_deployment_compiler(
             delta_exe: @[u8],
             compiler_src: @[u8],
             request_slice: @[u8],
-            has_packed: bool,
+            has_packed: bool8,
             packed_delta_json: @[u8]
         ) -> |bytes_mod|::BufferGrowOutcome
             blocks?
@@ -1542,7 +1542,7 @@ public machine run_deployment_compiler(
 
         machine choose_packed_field(
             buffer: |bytes_mod|::ByteBuffer,
-            has_packed: bool,
+            has_packed: bool8,
             packed_delta_json: @[u8]
         ) -> |bytes_mod|::BufferGrowOutcome
             reaches |vm|::OsPageMemory
@@ -1562,21 +1562,21 @@ public machine run_deployment_compiler(
         output_dir: @[u8],
         original: @[u8],
         selected: @[u8],
-        has_controls: bool,
+        has_controls: bool8,
         controls_json: @[u8],
         app_controls_json: @[u8],
-        has_source: bool,
+        has_source: bool8,
         customer_src: @[u8],
         customer_exit: u32,
         customer_obs: @[u8],
-        has_application: bool
-    ) -> bool
+        has_application: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let has_tail: bool = !has_application || has_source;
+        let has_tail: bool8 = !has_application || has_source;
         match |json_mod|::append_json_sha256_field(move buffer, 1u64, "original_gamma_sha256", original, true) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |bytes_mod|::buffer_close(move kept);
@@ -1617,15 +1617,15 @@ public machine run_deployment_compiler(
         buffer: |bytes_mod|::ByteBuffer,
         stock_exe: @[u8],
         output_dir: @[u8],
-        has_controls: bool,
+        has_controls: bool8,
         controls_json: @[u8],
         app_controls_json: @[u8],
-        has_source: bool,
+        has_source: bool8,
         customer_src: @[u8],
         customer_exit: u32,
         customer_obs: @[u8],
-        has_application: bool
-    ) -> bool
+        has_application: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1645,9 +1645,9 @@ public machine run_deployment_compiler(
             stock_exe: @[u8],
             controls_json: @[u8],
             app_controls_json: @[u8],
-            has_source: bool,
-            has_controls: bool,
-            has_application: bool
+            has_source: bool8,
+            has_controls: bool8,
+            has_application: bool8
         ) -> |bytes_mod|::BufferGrowOutcome
             blocks?
             terminates?
@@ -1665,7 +1665,7 @@ public machine run_deployment_compiler(
             stock_exe: @[u8],
             controls_json: @[u8],
             app_controls_json: @[u8],
-            has_source: bool
+            has_source: bool8
         ) -> |bytes_mod|::BufferGrowOutcome
             blocks?
             terminates?
@@ -1690,11 +1690,11 @@ public machine run_deployment_compiler(
         machine append_customer_and_save(
             buffer: |bytes_mod|::ByteBuffer,
             output_dir: @[u8],
-            has_source: bool,
+            has_source: bool8,
             customer_src: @[u8],
             customer_exit: u32,
             customer_obs: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1708,7 +1708,7 @@ public machine run_deployment_compiler(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as j_ready } -> {
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@j_ready.run);
                     let length: u64 = |bytes_mod|::min_u64(j_ready.length, raw.length);
-                    let wrote: bool = blocks? write_dir_file(output_dir, "result.json", @raw[0..length]);
+                    let wrote: bool8 = blocks? write_dir_file(output_dir, "result.json", @raw[0..length]);
                     |bytes_mod|::buffer_close(move j_ready);
                     wrote
                 }
@@ -1717,7 +1717,7 @@ public machine run_deployment_compiler(
 
         machine choose_customer_tail(
             buffer: |bytes_mod|::ByteBuffer,
-            has_source: bool,
+            has_source: bool8,
             customer_src: @[u8],
             customer_exit: u32,
             customer_obs: @[u8]

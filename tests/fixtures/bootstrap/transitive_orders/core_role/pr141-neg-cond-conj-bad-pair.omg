@@ -1,4 +1,4 @@
-data Env [copy] { complete: bool; s0: u64; s1: u64; }
+data Env [copy] { complete: bool8; s0: u64; s1: u64; }
 machine bad(bytes: @[u8]) -> Env
     ensures !result.complete || (result.s0 <= result.s1 && result.s1 <= bytes.length)
 {

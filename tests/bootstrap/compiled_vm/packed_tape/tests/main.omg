@@ -20,9 +20,9 @@ use {system}/virtual_memory/virtual_memory.omg;
 const CODE_BASE_ADDRESS: u64 = 0x28000000u64;
 
 data TestArguments [linear] {
-    valid: bool;
+    valid: bool8;
     inspector_path: |buffer_lib|::ByteBuffer;
-    has_cli_path: bool;
+    has_cli_path: bool8;
     cli_path: |buffer_lib|::ByteBuffer;
 }
 
@@ -39,7 +39,7 @@ machine close_test_arguments(
 
 machine fail_message(
     message: @[u8]
-) -> bool
+) -> bool8
     reaches |process_auth|::StandardError {
     |error_console|::ErrorConsole::write_line(message);
     false
@@ -47,7 +47,7 @@ machine fail_message(
 
 machine write_number_and_close(
     number_buffer: |buffer_lib|::ByteBuffer
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
@@ -69,7 +69,7 @@ machine write_number_and_close(
 machine fail_message_number(
     prefix: @[u8],
     number_value: u64
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
@@ -115,9 +115,9 @@ machine parse_test_arguments(
 
     machine parse_step(
         argument_index: u64,
-        has_inspector: bool,
+        has_inspector: bool8,
         inspector_path: |buffer_lib|::ByteBuffer,
-        has_cli_path: bool,
+        has_cli_path: bool8,
         cli_path: |buffer_lib|::ByteBuffer
     ) -> TestArguments
         terminates?
@@ -298,7 +298,7 @@ machine opcode_width(
 
 machine is_branch_opcode(
     opcode: u64
-) -> bool
+) -> bool8
     reaches none {
     opcode == 12u64 || opcode == 13u64 || opcode == 14u64 || opcode == 15u64 || opcode == 16u64 || opcode == 19u64
 }
@@ -574,20 +574,20 @@ machine verify_inspector_rejects(
     inspector_executable: @[u8],
     tape_bytes: @[u8],
     case_index: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
     let inspection: |reference_lib|::PackedInspection = |reference_lib|::inspect(tape_bytes);
-    let ref_rejected: bool = !inspection.ok;
+    let ref_rejected: bool8 = !inspection.ok;
     |reference_lib|::packed_inspection_close(move inspection);
     transition ref_rejected {
         false -> fail_message_number("independent reader accepted malformed tape ", case_index),
         true -> {
             let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(inspector_executable, tape_bytes, 30u64);
-            let exited_one: bool = run_result.ok && run_result.exited && run_result.exit_code == 1u32 && run_result.stderr_buffer.length > 0u64;
+            let exited_one: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 1u32 && run_result.stderr_buffer.length > 0u64;
             |process_lib|::process_run_result_close(move run_result);
             transition exited_one {
                 true -> true,
@@ -599,7 +599,7 @@ machine verify_inspector_rejects(
 
 machine verify_single_branch_case(
     inspector_executable: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -617,7 +617,7 @@ machine verify_single_branch_case(
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as tape_buffer } -> {
                     let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_buffer.run);
-                    let passed: bool = blocks? check_stdout_matches(
+                    let passed: bool8 = blocks? check_stdout_matches(
                         inspector_executable,
                         tape_buffer.length,
                         tape_storage,
@@ -636,7 +636,7 @@ machine verify_single_branch_case(
         tape_storage: @[u8],
         expected_stdout: @[u8],
         failure_label: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -651,7 +651,7 @@ machine verify_single_branch_case(
                     30u64
                 );
                 let output_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
-                let matched: bool = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length == expected_stdout.length
+                let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length == expected_stdout.length
                     && run_result.stdout_buffer.length <= output_view.length && |buffer_lib|::bytes_equal(
                     @output_view[0..run_result.stdout_buffer.length],
                     expected_stdout
@@ -668,7 +668,7 @@ machine verify_single_branch_case(
 
 machine verify_highest_dictionary_entry(
     inspector_executable: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -684,7 +684,7 @@ machine verify_highest_dictionary_entry(
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as table_buffer } -> {
                     let table_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@table_buffer.run);
-                    let passed: bool = blocks? build_and_check_highest(inspector_executable, table_buffer.length, table_storage);
+                    let passed: bool8 = blocks? build_and_check_highest(inspector_executable, table_buffer.length, table_storage);
                     |buffer_lib|::buffer_close(move table_buffer);
                     passed
                 }
@@ -720,7 +720,7 @@ machine verify_highest_dictionary_entry(
         inspector_executable: @[u8],
         table_length: u64,
         table_storage: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -740,7 +740,7 @@ machine verify_highest_dictionary_entry(
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as tape_buffer } -> {
                                 let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_buffer.run);
-                                let passed: bool = blocks? verify_highest_bytes(inspector_executable, tape_buffer.length, tape_storage);
+                                let passed: bool8 = blocks? verify_highest_bytes(inspector_executable, tape_buffer.length, tape_storage);
                                 |buffer_lib|::buffer_close(move tape_buffer);
                                 passed
                             }
@@ -754,7 +754,7 @@ machine verify_highest_dictionary_entry(
         inspector_executable: @[u8],
         tape_length: u64,
         tape_storage: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -765,14 +765,14 @@ machine verify_highest_dictionary_entry(
             true -> {
                 let highest_bytes: @[u8] = @tape_storage[0..tape_length];
                 let inspection: |reference_lib|::PackedInspection = |reference_lib|::inspect(highest_bytes);
-                let ref_ok: bool = inspection.ok && inspection.expanded_size == 1u64;
+                let ref_ok: bool8 = inspection.ok && inspection.expanded_size == 1u64;
                 |reference_lib|::packed_inspection_close(move inspection);
                 transition ref_ok {
                     false -> fail_message("highest dictionary reference check failed"),
                     true -> {
                         let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(inspector_executable, highest_bytes, 30u64);
                         let output_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
-                        let matched: bool = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length == 1u64
+                        let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length == 1u64
                             && run_result.stdout_buffer.length <= output_view.length && output_view[0] == 0x14u8;
                         |process_lib|::process_run_result_close(move run_result);
                         transition matched {
@@ -789,7 +789,7 @@ machine verify_highest_dictionary_entry(
 machine verify_malformed_tape_suite(
     inspector_executable: @[u8],
     valid_packed: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -927,7 +927,7 @@ machine verify_malformed_tape_suite(
         entries_flat: @[u8],
         entry_count: u64,
         case_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         requires entry_count <= 65536u64 && entries_flat.length == entry_count * 16u64
@@ -950,7 +950,7 @@ machine verify_malformed_tape_suite(
                                 false
                             },
                             true -> {
-                                let rejected: bool = blocks? verify_inspector_rejects(inspector_executable, @tape_storage[0..tape_buffer.length], case_index);
+                                let rejected: bool8 = blocks? verify_inspector_rejects(inspector_executable, @tape_storage[0..tape_buffer.length], case_index);
                                 |buffer_lib|::buffer_close(move tape_buffer);
                                 rejected
                             }
@@ -966,7 +966,7 @@ machine verify_malformed_tape_suite(
         expanded_size: u64,
         encoded_entry: @[u8],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         requires encoded_entry.length <= 15u64
         blocks?
         terminates?
@@ -989,7 +989,7 @@ machine verify_malformed_tape_suite(
                                 false
                             },
                             true -> {
-                                let rejected: bool = blocks? check_tape_case(
+                                let rejected: bool8 = blocks? check_tape_case(
                                     inspector_executable,
                                     tokens,
                                     expanded_size,
@@ -1010,7 +1010,7 @@ machine verify_malformed_tape_suite(
         inspector_executable: @[u8],
         tokens: @[u8],
         encoded_entry: @[u8]
-    ) -> bool
+    ) -> bool8
         requires encoded_entry.length <= 15u64
         blocks?
         terminates?
@@ -1033,7 +1033,7 @@ machine verify_malformed_tape_suite(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? inspect_and_reject_overrun(inspector_executable, tokens, @table_storage[0..16u64]);
+                                let ok: bool8 = blocks? inspect_and_reject_overrun(inspector_executable, tokens, @table_storage[0..16u64]);
                                 |buffer_lib|::buffer_close(move table_buffer);
                                 ok
                             }
@@ -1047,7 +1047,7 @@ machine verify_malformed_tape_suite(
         inspector_executable: @[u8],
         tokens: @[u8],
         table_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         requires table_slice.length == 16u64
         blocks?
         terminates?
@@ -1073,12 +1073,12 @@ machine verify_malformed_tape_suite(
                                 let overrun_bytes: @[u8] = @tape_storage[0..tape_buffer.length];
                                 let inspection: |reference_lib|::PackedInspection = |reference_lib|::inspect(overrun_bytes);
                                 let failure_text: @[u8] = |reference_lib|::inspection_error_message(inspection.error_code);
-                                let has_message: bool = !inspection.ok && |buffer_lib|::bytes_equal(
+                                let has_message: bool8 = !inspection.ok && |buffer_lib|::bytes_equal(
                                     failure_text,
                                     "instruction exceeds the expanded code interval"
                                 );
                                 |reference_lib|::packed_inspection_close(move inspection);
-                                let ok: bool = match has_message {
+                                let ok: bool8 = match has_message {
                                     false -> fail_message("overrun error message mismatch"),
                                     true -> blocks? verify_inspector_rejects(inspector_executable, overrun_bytes, 15u64)
                                 };
@@ -1095,7 +1095,7 @@ machine verify_malformed_tape_suite(
         inspector_executable: @[u8],
         valid_packed: @[u8],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1126,7 +1126,7 @@ machine verify_malformed_tape_suite(
                                                 false
                                             },
                                             true -> {
-                                                let rejected: bool = blocks? verify_inspector_rejects(
+                                                let rejected: bool8 = blocks? verify_inspector_rejects(
                                                     inspector_executable,
                                                     @mutated_storage[0..mutated.length],
                                                     case_index
@@ -1146,7 +1146,7 @@ machine verify_malformed_tape_suite(
         inspector_executable: @[u8],
         valid_packed: @[u8],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1168,7 +1168,7 @@ machine verify_malformed_tape_suite(
                                 false
                             },
                             true -> {
-                                let rejected: bool = blocks? verify_inspector_rejects(inspector_executable, @mutated_storage[0..mutated.length], case_index);
+                                let rejected: bool8 = blocks? verify_inspector_rejects(inspector_executable, @mutated_storage[0..mutated.length], case_index);
                                 |buffer_lib|::buffer_close(move mutated);
                                 rejected
                             }
@@ -1182,7 +1182,7 @@ machine verify_malformed_tape_suite(
         inspector_executable: @[u8],
         valid_packed: @[u8],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1197,7 +1197,7 @@ machine verify_malformed_tape_suite(
     machine check_header_mutations(
         inspector_executable: @[u8],
         valid_packed: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1239,7 +1239,7 @@ machine verify_malformed_tape_suite(
         patch_offset: u64,
         patch_word: u64,
         case_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1267,7 +1267,7 @@ machine verify_malformed_tape_suite(
                                     ((patch_word >> 48u64) & 255u64) as u8,
                                     ((patch_word >> 56u64) & 255u64) as u8
                                 ];
-                                let wrote: bool = |buffer_lib|::buffer_write_bytes_at(@mutable patched, patch_offset, @encoded[..]);
+                                let wrote: bool8 = |buffer_lib|::buffer_write_bytes_at(@mutable patched, patch_offset, @encoded[..]);
                                 let patched_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@patched.run);
                                 transition wrote && patched.length <= patched_storage.length {
                                     false -> {
@@ -1275,7 +1275,7 @@ machine verify_malformed_tape_suite(
                                         false
                                     },
                                     true -> {
-                                        let rejected: bool = blocks? verify_inspector_rejects(
+                                        let rejected: bool8 = blocks? verify_inspector_rejects(
                                             inspector_executable,
                                             @patched_storage[0..patched.length],
                                             case_index
@@ -1298,7 +1298,7 @@ public machine main()
     crashes? Trap
     crashes? Abort {
     let parsed: TestArguments = parse_test_arguments();
-    let passed: bool = match parsed.valid {
+    let passed: bool8 = match parsed.valid {
         false -> false,
         true -> blocks? run_all_tests(@parsed)
     };
@@ -1311,7 +1311,7 @@ public machine main()
 
     machine run_all_tests(
         parsed: @TestArguments
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
@@ -1327,9 +1327,9 @@ public machine main()
 
     machine execute_suite(
         inspector_executable: @[u8],
-        has_cli_path: bool,
+        has_cli_path: bool8,
         cli_executable: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
@@ -1360,7 +1360,7 @@ public machine main()
                                         false
                                     },
                                     true -> {
-                                        let passed: bool = blocks? verify_suite_with_fixtures(
+                                        let passed: bool8 = blocks? verify_suite_with_fixtures(
                                             inspector_executable,
                                             has_cli_path,
                                             cli_executable,
@@ -1541,11 +1541,11 @@ public machine main()
 
     machine verify_suite_with_fixtures(
         inspector_executable: @[u8],
-        has_cli_path: bool,
+        has_cli_path: bool8,
         cli_executable: @[u8],
         plain_bytes: @[u8],
         packed_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
@@ -1565,7 +1565,7 @@ public machine main()
                     error_code as _
                 } = move inspection;
                 let reference_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@insp_expanded_bytes.run);
-                let ref_ok: bool = insp_ok && insp_expanded_size == plain_bytes.length && insp_branch_count == 6u64 && |buffer_lib|::bytes_equal(
+                let ref_ok: bool8 = insp_ok && insp_expanded_size == plain_bytes.length && insp_branch_count == 6u64 && |buffer_lib|::bytes_equal(
                     @actual_sha[..],
                     @expected_hex[..]
                 ) && insp_expanded_bytes.length == plain_bytes.length && insp_expanded_bytes.length <= reference_storage.length && |buffer_lib|::bytes_equal(
@@ -1576,11 +1576,11 @@ public machine main()
                 transition ref_ok {
                     false -> fail_message("independent reader failed 21-opcode fixture"),
                     true -> {
-                        let inspector_ok: bool = blocks? verify_inspector_21_opcodes(inspector_executable, packed_bytes, plain_bytes);
+                        let inspector_ok: bool8 = blocks? verify_inspector_21_opcodes(inspector_executable, packed_bytes, plain_bytes);
                         transition inspector_ok {
                             false -> false,
                             true -> {
-                                let cli_ok: bool = match has_cli_path {
+                                let cli_ok: bool8 = match has_cli_path {
                                     false -> blocks? verify_reference_plain_mismatches(inspector_executable, packed_bytes, plain_bytes),
                                     true ->
                                         blocks? verify_cli_audit_and_mismatches(
@@ -1600,7 +1600,7 @@ public machine main()
                                                 match blocks? verify_highest_dictionary_entry(inspector_executable) {
                                                     false -> false,
                                                     true -> {
-                                                        let bad_ok: bool = blocks? verify_malformed_tape_suite(inspector_executable, packed_bytes);
+                                                        let bad_ok: bool8 = blocks? verify_malformed_tape_suite(inspector_executable, packed_bytes);
                                                         transition bad_ok {
                                                             false -> false,
                                                             true -> {
@@ -1624,7 +1624,7 @@ public machine main()
         inspector_executable: @[u8],
         packed_bytes: @[u8],
         plain_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1633,7 +1633,7 @@ public machine main()
         let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(inspector_executable, packed_bytes, 30u64);
         let output_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
         let stderr_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stderr_buffer.run);
-        let ok: bool = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length == plain_bytes.length
+        let ok: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length == plain_bytes.length
             && run_result.stdout_buffer.length <= output_view.length && run_result.stderr_buffer.length <= stderr_storage.length && |buffer_lib|::bytes_equal(
             @output_view[0..run_result.stdout_buffer.length],
             plain_bytes
@@ -1652,7 +1652,7 @@ public machine main()
         packed_bytes: @[u8],
         plain_bytes: @[u8],
         expected_hex: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
@@ -1701,8 +1701,8 @@ public machine main()
                                                     },
                                                     true -> {
                                                         let work_directory: @[u8] = @work_directory_storage[0..work_directory_buffer.length];
-                                                        let dir_ok: bool = blocks? |source_lib|::host_ensure_dir_all(work_directory);
-                                                        let checked: bool = match dir_ok {
+                                                        let dir_ok: bool8 = blocks? |source_lib|::host_ensure_dir_all(work_directory);
+                                                        let checked: bool8 = match dir_ok {
                                                             false -> false,
                                                             true ->
                                                                 blocks? run_cli_checks_in_dir(
@@ -1803,14 +1803,14 @@ public machine main()
         inspector_executable: @[u8],
         packed_bytes: @[u8],
         plain_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
         let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(inspector_executable, packed_bytes, 30u64);
-        let flipped_differs: bool = compare_expanded_mismatches(@run_result, plain_bytes);
+        let flipped_differs: bool8 = compare_expanded_mismatches(@run_result, plain_bytes);
         |process_lib|::process_run_result_close(move run_result);
         transition flipped_differs {
             true -> true,
@@ -1821,19 +1821,19 @@ public machine main()
     machine compare_expanded_mismatches(
         run_result: @|process_lib|::ProcessRunResult,
         plain_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
         let output_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
-        let inspect_ok: bool = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length == plain_bytes.length
+        let inspect_ok: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length == plain_bytes.length
             && run_result.stdout_buffer.length <= output_view.length && plain_bytes.length >= 1u64;
         match inspect_ok {
             false -> false,
             true -> {
                 let expanded_slice: @[u8] = @output_view[0..run_result.stdout_buffer.length];
-                let truncated_differs: bool = !|buffer_lib|::bytes_equal(expanded_slice, @plain_bytes[0..plain_bytes.length - 1u64]);
-                let appended_differs: bool = match truncated_differs {
+                let truncated_differs: bool8 = !|buffer_lib|::bytes_equal(expanded_slice, @plain_bytes[0..plain_bytes.length - 1u64]);
+                let appended_differs: bool8 = match truncated_differs {
                     false -> false,
                     true ->
                         match |buffer_lib|::buffer_open(plain_bytes.length +% 8u64) {
@@ -1846,7 +1846,7 @@ public machine main()
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as appended_buffer } -> {
                                         let appended_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@appended_buffer.run);
-                                        let ok: bool = appended_buffer.length <= appended_storage.length && !|buffer_lib|::bytes_equal(
+                                        let ok: bool8 = appended_buffer.length <= appended_storage.length && !|buffer_lib|::bytes_equal(
                                             expanded_slice,
                                             @appended_storage[0..appended_buffer.length]
                                         );
@@ -1876,7 +1876,7 @@ public machine main()
                                             },
                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as flipped_buffer } -> {
                                                 let flipped_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flipped_buffer.run);
-                                                let ok: bool = flipped_buffer.length <= flipped_storage.length && !|buffer_lib|::bytes_equal(
+                                                let ok: bool8 = flipped_buffer.length <= flipped_storage.length && !|buffer_lib|::bytes_equal(
                                                     expanded_slice,
                                                     @flipped_storage[0..flipped_buffer.length]
                                                 );
@@ -1914,7 +1914,7 @@ public machine main()
         packed_bytes: @[u8],
         plain_bytes: @[u8],
         expected_hex: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1957,7 +1957,7 @@ public machine main()
                                                 false
                                             },
                                             true -> {
-                                                let passed: bool = blocks? execute_cli_audit_cases(
+                                                let passed: bool8 = blocks? execute_cli_audit_cases(
                                                     inspector_executable,
                                                     cli_executable,
                                                     @packed_path_storage[0..packed_path_buffer.length],
@@ -1986,14 +1986,14 @@ public machine main()
         packed_bytes: @[u8],
         plain_bytes: @[u8],
         expected_hex: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let wrote_packed: bool = blocks? |source_lib|::write_host_file(packed_file, packed_bytes);
-        let wrote_plain: bool = match wrote_packed {
+        let wrote_packed: bool8 = blocks? |source_lib|::write_host_file(packed_file, packed_bytes);
+        let wrote_plain: bool8 = match wrote_packed {
             true -> blocks? |source_lib|::write_host_file(plain_file, plain_bytes),
             false -> false
         };
@@ -2001,9 +2001,9 @@ public machine main()
             false -> false,
             true -> {
                 let with_plain_args: [@[u8]; 4] = ["--inspector", inspector_executable, packed_file, plain_file];
-                let with_plain_ok: bool = blocks? expect_cli_report(cli_executable, @with_plain_args[..], expected_hex);
+                let with_plain_ok: bool8 = blocks? expect_cli_report(cli_executable, @with_plain_args[..], expected_hex);
                 let without_plain_args: [@[u8]; 3] = ["--inspector", inspector_executable, packed_file];
-                let without_plain_ok: bool = match with_plain_ok {
+                let without_plain_ok: bool8 = match with_plain_ok {
                     true -> blocks? expect_cli_report(cli_executable, @without_plain_args[..], expected_hex),
                     false -> false
                 };
@@ -2013,7 +2013,7 @@ public machine main()
                         match plain_bytes.length >= 1u64 {
                             false -> false,
                             true -> {
-                                let truncated_ok: bool = blocks? expect_cli_mismatch(
+                                let truncated_ok: bool8 = blocks? expect_cli_mismatch(
                                     inspector_executable,
                                     cli_executable,
                                     packed_file,
@@ -2042,7 +2042,7 @@ public machine main()
         cli_executable: @[u8],
         arguments: @[@[u8]],
         expected_hex: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2066,7 +2066,7 @@ public machine main()
                                 let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::invoke_command(cli_executable, arguments, 30u64);
                                 let output_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
                                 let expected_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@expected_report.run);
-                                let matched: bool = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length == expected_report.length
+                                let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length == expected_report.length
                                     && run_result.stdout_buffer.length <= output_view.length && expected_report.length <= expected_storage.length
                                     && |buffer_lib|::bytes_equal(@output_view[0..run_result.stdout_buffer.length], @expected_storage[0..expected_report.length]);
                                 |process_lib|::process_run_result_close(move run_result);
@@ -2087,7 +2087,7 @@ public machine main()
         packed_file: @[u8],
         plain_file: @[u8],
         wrong_plain: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -2099,7 +2099,7 @@ public machine main()
                 let arguments: [@[u8]; 4] = ["--inspector", inspector_executable, packed_file, plain_file];
                 let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::invoke_command(cli_executable, @arguments[..], 30u64);
                 let stderr_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stderr_buffer.run);
-                let found_msg: bool = match run_result.stderr_buffer.length <= stderr_storage.length {
+                let found_msg: bool8 = match run_result.stderr_buffer.length <= stderr_storage.length {
                     false -> false,
                     true ->
                         match |buffer_lib|::bytes_find_from(@stderr_storage[0..run_result.stderr_buffer.length], "plain Alpha", 0u64) {
@@ -2107,7 +2107,7 @@ public machine main()
                             |buffer_lib|::FindOutcome::Missing -> false
                         }
                 };
-                let ok: bool = run_result.ok && run_result.exited && run_result.exit_code == 1u32 && found_msg;
+                let ok: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 1u32 && found_msg;
                 |process_lib|::process_run_result_close(move run_result);
                 transition ok {
                     true -> true,
@@ -2123,7 +2123,7 @@ public machine main()
         packed_file: @[u8],
         plain_file: @[u8],
         plain_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -2141,7 +2141,7 @@ public machine main()
         packed_file: @[u8],
         plain_file: @[u8],
         plain_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -2163,7 +2163,7 @@ public machine main()
                                 false
                             },
                             true -> {
-                                let mismatched: bool = blocks? expect_cli_mismatch(
+                                let mismatched: bool8 = blocks? expect_cli_mismatch(
                                     inspector_executable,
                                     cli_executable,
                                     packed_file,
@@ -2185,7 +2185,7 @@ public machine main()
         packed_file: @[u8],
         plain_file: @[u8],
         plain_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -2216,7 +2216,7 @@ public machine main()
                                                 false
                                             },
                                             true -> {
-                                                let mismatched: bool = blocks? expect_cli_mismatch(
+                                                let mismatched: bool8 = blocks? expect_cli_mismatch(
                                                     inspector_executable,
                                                     cli_executable,
                                                     packed_file,

@@ -14,7 +14,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Closed-set `DRW2` packet parser, deployment origin verifier (committed Git
 // revisions and working trees), and historical `construct.py` graph loader.
 public data PacketView [copy] {
-    valid: bool;
+    valid: bool8;
     purpose: u32;
     version: u32;
     package_count: u64;
@@ -34,7 +34,7 @@ public data PacketView [copy] {
 }
 
 public data VerifyOutcome [linear] {
-    passed: bool;
+    passed: bool8;
     detail: |buffer_lib|::ByteBuffer;
 }
 
@@ -73,7 +73,7 @@ public machine invalid_packet_view(
 }
 
 public machine make_verify_outcome(
-    passed: bool,
+    passed: bool8,
     message: @[u8]
 ) -> VerifyOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -108,9 +108,9 @@ public machine parse_packet_view(
             let entry_start: u32 = |buffer_lib|::read_u32_le(packet, 24u64);
             let entry_end: u32 = |buffer_lib|::read_u32_le(packet, 28u64);
             let arena_length: u64 = |buffer_lib|::read_u32_le(packet, 32u64) as u64;
-            let valid_purpose: bool = purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS;
-            let valid_version: bool = version == 1u32 || version == 2u32;
-            let within_caps: bool = package_count <= |wire_v2|::MAX_PACKAGES && edge_count <= |wire_v2|::MAX_EDGES && unit_count <= |wire_v2|::MAX_TOTAL_UNITS;
+            let valid_purpose: bool8 = purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS;
+            let valid_version: bool8 = version == 1u32 || version == 2u32;
+            let within_caps: bool8 = package_count <= |wire_v2|::MAX_PACKAGES && edge_count <= |wire_v2|::MAX_EDGES && unit_count <= |wire_v2|::MAX_TOTAL_UNITS;
             transition valid_purpose && valid_version && within_caps {
                 false -> invalid_packet_view(),
                 true ->
@@ -241,8 +241,8 @@ public machine parse_packet_view(
         let build_source_offset: u64 = build_entry_offset + build_entry_bytes;
         let arena_offset: u64 = build_source_offset + build_source_bytes;
         let expected_length: u64 = arena_offset +| arena_length;
-        let entry_span_ok: bool = (entry_start as u64) <= (entry_end as u64) && (entry_end as u64) <= arena_length;
-        let entry_unit_ok: bool = match purpose == |wire_v2|::PURPOSE_EXECUTABLE {
+        let entry_span_ok: bool8 = (entry_start as u64) <= (entry_end as u64) && (entry_end as u64) <= arena_length;
+        let entry_unit_ok: bool8 = match purpose == |wire_v2|::PURPOSE_EXECUTABLE {
             true -> unit_count > 0u64 && (entry_unit as u64) < unit_count,
             false ->
                 match unit_count > 0u64 {
@@ -250,7 +250,7 @@ public machine parse_packet_view(
                     false -> entry_unit == 0u32
                 }
         };
-        let view_ok: bool = expected_length == packet_length && entry_span_ok && entry_unit_ok && arena_length <= |wire_v2|::MAX_WIRE_WORD;
+        let view_ok: bool8 = expected_length == packet_length && entry_span_ok && entry_unit_ok && arena_length <= |wire_v2|::MAX_WIRE_WORD;
         transition view_ok {
             false -> invalid_packet_view(),
             true -> {
@@ -273,7 +273,7 @@ public machine parse_packet_view(
                     arena_offset: arena_offset,
                     arena_length: arena_length
                 };
-                let structural_ok: bool = validate_packet_tables(packet, candidate);
+                let structural_ok: bool8 = validate_packet_tables(packet, candidate);
                 transition structural_ok {
                     false -> invalid_packet_view(),
                     true -> candidate
@@ -285,16 +285,16 @@ public machine parse_packet_view(
     machine validate_packet_tables(
         packet: @[u8],
         view: PacketView
-    ) -> bool
+    ) -> bool8
         requires view.package_count <= |wire_v2|::MAX_PACKAGES
             && view.edge_count <= |wire_v2|::MAX_EDGES
             && view.unit_count <= |wire_v2|::MAX_TOTAL_UNITS
             && view.build_source_count <= |wire_v2|::MAX_BUILD_UNITS
         reaches none {
-        let packages_ok: bool = validate_package_rows(packet, view, 0u64, 0u64);
-        let edges_ok: bool = validate_edge_rows(packet, view, 0u64);
-        let units_ok: bool = validate_unit_rows(packet, view, 0u64);
-        let v2_ok: bool = match view.version == 2u32 {
+        let packages_ok: bool8 = validate_package_rows(packet, view, 0u64, 0u64);
+        let edges_ok: bool8 = validate_edge_rows(packet, view, 0u64);
+        let units_ok: bool8 = validate_unit_rows(packet, view, 0u64);
+        let v2_ok: bool8 = match view.version == 2u32 {
             false -> true,
             true -> validate_v2_tables(packet, view)
         };
@@ -306,7 +306,7 @@ public machine parse_packet_view(
         view: PacketView,
         package_index: u64,
         core_count: u64
-    ) -> bool
+    ) -> bool8
         requires package_index <= view.package_count && view.package_count <= |wire_v2|::MAX_PACKAGES && core_count <= package_index
         reaches none
         terminates by view.package_count - package_index {
@@ -320,7 +320,7 @@ public machine parse_packet_view(
                         let name_start: u64 = |buffer_lib|::read_u32_le(packet, row_offset) as u64;
                         let name_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 4u64) as u64;
                         let role: u32 = |buffer_lib|::read_u32_le(packet, row_offset + 8u64);
-                        let valid_role: bool = role <= |wire_v2|::ROLE_PRODUCT;
+                        let valid_role: bool8 = role <= |wire_v2|::ROLE_PRODUCT;
                         let next_core: u64 = match role == |wire_v2|::ROLE_CORE {
                             true -> core_count + 1u64,
                             false -> core_count
@@ -339,7 +339,7 @@ public machine parse_packet_view(
         packet: @[u8],
         view: PacketView,
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index <= view.edge_count && view.edge_count <= |wire_v2|::MAX_EDGES
         reaches none
         terminates by view.edge_count - edge_index {
@@ -368,7 +368,7 @@ public machine parse_packet_view(
         packet: @[u8],
         view: PacketView,
         unit_index: u64
-    ) -> bool
+    ) -> bool8
         requires unit_index <= view.unit_count && view.unit_count <= |wire_v2|::MAX_TOTAL_UNITS
         reaches none
         terminates by view.unit_count - unit_index {
@@ -387,7 +387,7 @@ public machine parse_packet_view(
                         let packet_length_value: u64 = packet.length;
                         let abs_path_start: u64 = view.arena_offset +| path_start;
                         let abs_path_end: u64 = view.arena_offset +| path_end;
-                        let bounds_ok: bool = owner < view.package_count && source_start <= source_end && source_end <= view.arena_length && path_start < path_end
+                        let bounds_ok: bool8 = owner < view.package_count && source_start <= source_end && source_end <= view.arena_length && path_start < path_end
                             && path_end <= view.arena_length && view.arena_offset +| view.arena_length <= packet_length_value && abs_path_start <= abs_path_end
                             && abs_path_end <= packet_length_value;
                         transition bounds_ok {
@@ -409,11 +409,11 @@ public machine parse_packet_view(
     machine validate_v2_tables(
         packet: @[u8],
         view: PacketView
-    ) -> bool
+    ) -> bool8
         requires view.package_count <= |wire_v2|::MAX_PACKAGES && view.build_source_count <= |wire_v2|::MAX_BUILD_UNITS
         reaches none {
-        let sources_ok: bool = validate_build_source_rows(packet, view, 0u64);
-        let entries_ok: bool = validate_build_entry_rows(packet, view, 0u64);
+        let sources_ok: bool8 = validate_build_source_rows(packet, view, 0u64);
+        let entries_ok: bool8 = validate_build_entry_rows(packet, view, 0u64);
         sources_ok && entries_ok
     }
 
@@ -421,7 +421,7 @@ public machine parse_packet_view(
         packet: @[u8],
         view: PacketView,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= view.build_source_count && view.build_source_count <= |wire_v2|::MAX_BUILD_UNITS
         reaches none
         terminates by view.build_source_count - row_index {
@@ -440,7 +440,7 @@ public machine parse_packet_view(
                         let packet_length_value: u64 = packet.length;
                         let abs_path_start: u64 = view.arena_offset +| path_start;
                         let abs_path_end: u64 = view.arena_offset +| path_end;
-                        let bounds_ok: bool = supplier < view.package_count && source_start <= source_end && source_end <= view.arena_length && path_start < path_end
+                        let bounds_ok: bool8 = supplier < view.package_count && source_start <= source_end && source_end <= view.arena_length && path_start < path_end
                             && path_end <= view.arena_length && view.arena_offset +| view.arena_length <= packet_length_value && abs_path_start <= abs_path_end
                             && abs_path_end <= packet_length_value;
                         transition bounds_ok {
@@ -463,7 +463,7 @@ public machine parse_packet_view(
         packet: @[u8],
         view: PacketView,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= view.package_count && view.package_count <= |wire_v2|::MAX_PACKAGES && view.build_source_count <= |wire_v2|::MAX_BUILD_UNITS
         reaches none
         terminates by view.package_count - row_index {
@@ -489,7 +489,7 @@ public machine parse_packet_view(
                                         let packet_length_value: u64 = packet.length;
                                         let abs_path_start: u64 = view.arena_offset +| path_start;
                                         let abs_path_end: u64 = view.arena_offset +| path_end;
-                                        let bounds_ok: bool = path_start < path_end && path_end <= view.arena_length && view.arena_offset +| view.arena_length <= packet_length_value
+                                        let bounds_ok: bool8 = path_start < path_end && path_end <= view.arena_length && view.arena_offset +| view.arena_length <= packet_length_value
                                             && abs_path_start <= abs_path_end && abs_path_end <= packet_length_value;
                                         transition bounds_ok {
                                             false -> false,
@@ -516,7 +516,7 @@ public machine parse_packet_view(
             requester: u64,
             owner_pkg: u64,
             build_path: @[u8]
-        ) -> bool
+        ) -> bool8
             reaches none {
             transition owner_pkg == requester {
                 true ->
@@ -533,7 +533,7 @@ public machine parse_packet_view(
             view: PacketView,
             owner_pkg: u64,
             build_path: @[u8]
-        ) -> bool
+        ) -> bool8
             reaches none {
             transition |buffer_lib|::bytes_equal(build_path, "defaults/build.omg") {
                 false -> false,
@@ -559,7 +559,7 @@ public machine verify_deployment_packet_with_roots(
     repo_root: @[u8],
     revision: @[u8],
     roots: @[@[u8]],
-    has_imports_override: bool,
+    has_imports_override: bool8,
     imports_override: @[u8]
 ) -> VerifyOutcome
     blocks?
@@ -584,7 +584,7 @@ public machine verify_deployment_packet_with_roots(
         repo_root: @[u8],
         revision: @[u8],
         roots: @[@[u8]],
-        has_imports_override: bool,
+        has_imports_override: bool8,
         imports_override: @[u8]
     ) -> VerifyOutcome
         blocks?
@@ -626,7 +626,7 @@ public machine verify_deployment_packet_with_roots(
         root_index: u64,
         root_arena: |buffer_lib|::ByteBuffer,
         root_spans: |buffer_lib|::ByteBuffer,
-        has_imports_override: bool,
+        has_imports_override: bool8,
         imports_override: @[u8]
     ) -> VerifyOutcome
         requires root_index <= roots.length
@@ -691,7 +691,7 @@ public machine verify_deployment_packet_with_nul_roots(
     repo_root: @[u8],
     revision: @[u8],
     roots_nul: @[u8],
-    has_imports_override: bool,
+    has_imports_override: bool8,
     imports_override: @[u8]
 ) -> VerifyOutcome
     blocks?
@@ -757,7 +757,7 @@ public machine verify_deployment_packet_with_nul_roots(
         parsed_count: u64,
         root_arena: |buffer_lib|::ByteBuffer,
         root_spans: |buffer_lib|::ByteBuffer,
-        has_imports_override: bool,
+        has_imports_override: bool8,
         imports_override: @[u8]
     ) -> VerifyOutcome
         requires cursor <= roots_nul.length
@@ -870,9 +870,9 @@ public machine verify_deployment_packet(
     packet: @[u8],
     repo_root: @[u8],
     revision: @[u8],
-    has_imports_override: bool,
+    has_imports_override: bool8,
     imports_override: @[u8],
-    has_graph_override: bool,
+    has_graph_override: bool8,
     graph_override: @|hosted_graph|::HostedGraph
 ) -> VerifyOutcome
     blocks?
@@ -891,9 +891,9 @@ public machine verify_deployment_packet(
         view: PacketView,
         repo_root: @[u8],
         revision: @[u8],
-        has_imports_override: bool,
+        has_imports_override: bool8,
         imports_override: @[u8],
-        has_graph_override: bool,
+        has_graph_override: bool8,
         graph_override: @|hosted_graph|::HostedGraph
     ) -> VerifyOutcome
         blocks?
@@ -928,7 +928,7 @@ public machine verify_deployment_packet(
         view: PacketView,
         repo_root: @[u8],
         revision: @[u8],
-        has_imports_override: bool,
+        has_imports_override: bool8,
         imports_override: @[u8],
         active_graph: @|hosted_graph|::HostedGraph
     ) -> VerifyOutcome
@@ -967,7 +967,7 @@ public machine verify_deployment_packet(
         view: PacketView,
         repo_root: @[u8],
         revision: @[u8],
-        has_imports_override: bool,
+        has_imports_override: bool8,
         imports_override: @[u8],
         active_graph: @|hosted_graph|::HostedGraph,
         package_index: u64,
@@ -1089,7 +1089,7 @@ public machine verify_deployment_packet(
 }
 
 data ClaimResult [linear] {
-    ok: bool;
+    ok: bool8;
     claimed_arena: |buffer_lib|::ByteBuffer;
     claimed_spans: |buffer_lib|::ByteBuffer;
 }
@@ -1101,7 +1101,7 @@ machine verify_using_root_table(
     revision: @[u8],
     root_arena: @|buffer_lib|::ByteBuffer,
     root_spans: @|buffer_lib|::ByteBuffer,
-    has_imports_override: bool,
+    has_imports_override: bool8,
     imports_override: @[u8]
 ) -> VerifyOutcome
     blocks?
@@ -1122,7 +1122,7 @@ machine verify_using_root_table(
                 false -> make_verify_outcome(false, "package roots must be distinct canonical relative paths"),
                 true -> {
                     let units_dup_outcome: VerifyOutcome = check_table_unique_and_build_rules(packet, view, root_arena_slice, root_spans_slice, false);
-                    let units_ok: bool = units_dup_outcome.passed;
+                    let units_ok: bool8 = units_dup_outcome.passed;
                     transition units_ok {
                         false -> move units_dup_outcome,
                         true -> {
@@ -1203,7 +1203,7 @@ machine verify_using_root_table(
         root_spans_slice: @[u8],
         package_count: u64,
         package_index: u64
-    ) -> bool
+    ) -> bool8
         requires package_index <= package_count
         reaches none
         terminates by package_count - package_index {
@@ -1230,7 +1230,7 @@ machine verify_using_root_table(
             limit_index: u64,
             target_root: @[u8],
             scan_index: u64
-        ) -> bool
+        ) -> bool8
             requires scan_index <= limit_index
             reaches none
             terminates by limit_index - scan_index {
@@ -1248,7 +1248,7 @@ machine verify_using_root_table(
     machine is_required_build_file(
         package_root: @[u8],
         rel_path: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         |buffer_lib|::bytes_equal(rel_path, "build.omg") || (|buffer_lib|::bytes_equal(package_root, "source/library/core") && |buffer_lib|::bytes_equal(
             rel_path,
@@ -1261,7 +1261,7 @@ machine verify_using_root_table(
         view: PacketView,
         root_arena_slice: @[u8],
         root_spans_slice: @[u8],
-        is_build_table: bool
+        is_build_table: bool8
     ) -> VerifyOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -1281,7 +1281,7 @@ machine verify_using_root_table(
             view: PacketView,
             root_arena_slice: @[u8],
             root_spans_slice: @[u8],
-            is_build_table: bool,
+            is_build_table: bool8,
             rows_start: u64,
             row_count: u64,
             row_index: u64
@@ -1348,7 +1348,7 @@ machine verify_using_root_table(
             target_path: @[u8],
             limit_index: u64,
             scan_index: u64
-        ) -> bool
+        ) -> bool8
             requires scan_index <= limit_index
             reaches none
             terminates by limit_index - scan_index {
@@ -1405,7 +1405,7 @@ machine verify_using_root_table(
         revision: @[u8],
         root_arena_slice: @[u8],
         root_spans_slice: @[u8],
-        has_imports_override: bool,
+        has_imports_override: bool8,
         imports_override: @[u8]
     ) -> VerifyOutcome
         blocks?
@@ -1413,14 +1413,14 @@ machine verify_using_root_table(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        let rev_ok: bool = match revision.length > 0u64 {
+        let rev_ok: bool8 = match revision.length > 0u64 {
             false -> true,
             true -> blocks? |git_ops|::check_revision(repo_root, revision)
         };
         transition rev_ok {
             false -> make_verify_outcome(false, "deployment revision must name a commit"),
             true -> {
-                let first_is_app: bool = view.package_count > 0u64 && |buffer_lib|::bytes_equal(
+                let first_is_app: bool8 = view.package_count > 0u64 && |buffer_lib|::bytes_equal(
                     read_root_at(root_arena_slice, root_spans_slice, 0u64),
                     "source/application"
                 );
@@ -1532,7 +1532,7 @@ machine verify_using_root_table(
         view: PacketView,
         repo_root: @[u8],
         revision: @[u8],
-        has_revision: bool,
+        has_revision: bool8,
         rev_cache: |package_inventory|::RevisionSourceCache,
         root_arena_slice: @[u8],
         root_spans_slice: @[u8],
@@ -1583,7 +1583,7 @@ machine verify_using_root_table(
         root_arena_slice: @[u8],
         root_spans_slice: @[u8],
         package_count: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= imports_tsv.length
         reaches none
         terminates by imports_tsv.length - cursor {
@@ -1681,7 +1681,7 @@ machine verify_using_root_table(
             package_count: u64,
             target_root: @[u8],
             scan_index: u64
-        ) -> bool
+        ) -> bool8
             requires scan_index <= package_count
             reaches none
             terminates by package_count - scan_index {
@@ -1703,7 +1703,7 @@ machine verify_using_root_table(
         self_index: u64,
         self_root: @[u8],
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= package_count
         reaches none
         terminates by package_count - scan_index {
@@ -1715,7 +1715,7 @@ machine verify_using_root_table(
                     false -> {
                         let parent_root: @[u8] = read_root_at(root_arena_slice, root_spans_slice, scan_index);
                         let min_child_len: u64 = parent_root.length +| 1u64;
-                        let is_parent: bool = parent_root.length < self_root.length && self_root.length > min_child_len && |buffer_lib|::bytes_starts_with(
+                        let is_parent: bool8 = parent_root.length < self_root.length && self_root.length > min_child_len && |buffer_lib|::bytes_starts_with(
                             self_root,
                             parent_root
                         ) && self_root[parent_root.length] == 47u8;
@@ -1733,7 +1733,7 @@ machine verify_using_root_table(
         rows_buffer: @|buffer_lib|::ByteBuffer,
         paths_buffer: @|buffer_lib|::ByteBuffer,
         target_path: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let rows_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
         let paths_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
@@ -1749,7 +1749,7 @@ machine verify_using_root_table(
             paths_slice: @[u8],
             offset: u64,
             target_path: @[u8]
-        ) -> bool
+        ) -> bool8
             requires offset <= rows_slice.length
             reaches none
             terminates by rows_slice.length - offset {
@@ -1838,7 +1838,7 @@ machine verify_using_root_table(
                                     },
                                 true -> {
                                     let rel_path: @[u8] = @paths_slice[p_start..p_end];
-                                    let overlap: bool = check_claimed_overlap(@claimed_arena, @claimed_spans, package_root, rel_path);
+                                    let overlap: bool8 = check_claimed_overlap(@claimed_arena, @claimed_spans, package_root, rel_path);
                                     transition overlap {
                                         true -> ClaimResult {
                                                 ok: false,
@@ -1908,7 +1908,7 @@ machine verify_using_root_table(
             claimed_spans: @|buffer_lib|::ByteBuffer,
             package_root: @[u8],
             rel_path: @[u8]
-        ) -> bool
+        ) -> bool8
             reaches none {
             let contents_arena_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@claimed_arena.run);
             let child_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@claimed_spans.run);
@@ -1927,7 +1927,7 @@ machine verify_using_root_table(
                 package_root: @[u8],
                 rel_path: @[u8],
                 expected_len: u64
-            ) -> bool
+            ) -> bool8
                 requires offset <= spans_slice.length
                 reaches none
                 terminates by spans_slice.length - offset {
@@ -1946,7 +1946,7 @@ machine verify_using_root_table(
                                         let candidate: @[u8] = @arena_slice[c_start..c_end];
                                         let sep_pos: u64 = package_root.length;
                                         let rel_start: u64 = sep_pos +| 1u64;
-                                        let matches_here: bool = candidate.length == expected_len && sep_pos < candidate.length && rel_start <= candidate.length
+                                        let matches_here: bool8 = candidate.length == expected_len && sep_pos < candidate.length && rel_start <= candidate.length
                                             && |buffer_lib|::bytes_starts_with(candidate, package_root) && candidate[sep_pos] == 47u8 && |buffer_lib|::bytes_equal(
                                             @candidate[rel_start..candidate.length],
                                             rel_path
@@ -1970,7 +1970,7 @@ machine verify_using_root_table(
         view: PacketView,
         repo_root: @[u8],
         revision: @[u8],
-        has_revision: bool,
+        has_revision: bool8,
         rev_cache: @|package_inventory|::RevisionSourceCache,
         root_arena_slice: @[u8],
         root_spans_slice: @[u8],
@@ -2025,7 +2025,7 @@ machine verify_using_root_table(
                                         make_verify_outcome(false, "failed collecting expected package sources (or symlink detected)")
                                     },
                                     |git_ops|::CollectedSourcesOutcome::Ok { paths_arena, contents_arena, source_rows } -> {
-                                        let nested_needed: bool = is_nested_root(
+                                        let nested_needed: bool8 = is_nested_root(
                                             root_arena_slice,
                                             root_spans_slice,
                                             view.package_count,
@@ -2033,7 +2033,7 @@ machine verify_using_root_table(
                                             package_root,
                                             0u64
                                         );
-                                        let nested_ok: bool = !nested_needed || inventory_has_path(@source_rows, @paths_arena, "build.omg");
+                                        let nested_ok: bool8 = !nested_needed || inventory_has_path(@source_rows, @paths_arena, "build.omg");
                                         transition nested_ok {
                                             false -> {
                                                 |buffer_lib|::buffer_close(move paths_arena);
@@ -2169,7 +2169,7 @@ machine verify_using_root_table(
         crashes? Abort {
         let expected_total: u64 = rows_slice.length / |git_ops|::SOURCE_ROW_BYTES;
         let unit_res: VerifyOutcome = compare_kind(packet, view, package_index, package_name, false, rows_slice, paths_slice, contents_slice, expected_total);
-        let unit_ok: bool = unit_res.passed;
+        let unit_ok: bool8 = unit_res.passed;
         let VerifyOutcome { passed as _, detail as unit_detail } = move unit_res;
         transition unit_ok {
             false -> VerifyOutcome { passed: false, detail: move unit_detail },
@@ -2188,7 +2188,7 @@ machine verify_using_root_table(
         view: PacketView,
         package_index: u64,
         package_name: @[u8],
-        check_build: bool,
+        check_build: bool8,
         rows_slice: @[u8],
         paths_slice: @[u8],
         contents_slice: @[u8],
@@ -2228,7 +2228,7 @@ machine verify_using_root_table(
         view: PacketView,
         package_index: u64,
         package_name: @[u8],
-        check_build: bool,
+        check_build: bool8,
         rows_slice: @[u8],
         paths_slice: @[u8],
         contents_slice: @[u8],
@@ -2258,8 +2258,8 @@ machine verify_using_root_table(
                     false -> {
                         let expected_offset: u64 = next_expected *| |git_ops|::SOURCE_ROW_BYTES;
                         let packet_offset: u64 = packet_rows_start +| (next_packet *| |wire_v2|::UNIT_ROW_BYTES);
-                        let exp_bounds_ok: bool = rows_slice.length >= 32u64 && expected_offset <= rows_slice.length - 32u64;
-                        let pkt_bounds_ok: bool = packet.length >= 20u64 && packet_offset <= packet.length - 20u64;
+                        let exp_bounds_ok: bool8 = rows_slice.length >= 32u64 && expected_offset <= rows_slice.length - 32u64;
+                        let pkt_bounds_ok: bool8 = packet.length >= 20u64 && packet_offset <= packet.length - 20u64;
                         transition exp_bounds_ok && pkt_bounds_ok {
                             false -> make_verify_outcome(false, "row slice out of bounds"),
                             true ->
@@ -2290,7 +2290,7 @@ machine verify_using_root_table(
     machine advance_expected_index(
         rows_slice: @[u8],
         paths_slice: @[u8],
-        want_build: bool,
+        want_build: bool8,
         expected_total: u64,
         scan_index: u64
     ) -> u64
@@ -2311,7 +2311,7 @@ machine verify_using_root_table(
                             false -> expected_total,
                             true -> {
                                 let row_path: @[u8] = @paths_slice[path_start..path_end];
-                                let is_build_row: bool = |package_inventory|::is_build_file_path(row_path);
+                                let is_build_row: bool8 = |package_inventory|::is_build_file_path(row_path);
                                 transition is_build_row == want_build {
                                     true -> scan_index,
                                     false -> advance_expected_index(rows_slice, paths_slice, want_build, expected_total, scan_index + 1u64)
@@ -2357,7 +2357,7 @@ machine verify_using_root_table(
         view: PacketView,
         package_index: u64,
         package_name: @[u8],
-        check_build: bool,
+        check_build: bool8,
         rows_slice: @[u8],
         paths_slice: @[u8],
         contents_slice: @[u8],
@@ -2385,7 +2385,7 @@ machine verify_using_root_table(
         let pkt_data_start: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, packet_offset + 4u64) as u64);
         let pkt_data_end: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, packet_offset + 8u64) as u64);
         let packet_length_value: u64 = packet.length;
-        let exp_bounds_ok: bool = exp_path_start <= exp_path_end && exp_path_end <= paths_length_value && exp_data_start <= exp_data_end && exp_data_end <= contents_length_value
+        let exp_bounds_ok: bool8 = exp_path_start <= exp_path_end && exp_path_end <= paths_length_value && exp_data_start <= exp_data_end && exp_data_end <= contents_length_value
             && pkt_path_start <= pkt_path_end && pkt_path_end <= packet_length_value && pkt_data_start <= pkt_data_end && pkt_data_end <= packet_length_value;
         transition exp_bounds_ok {
             false -> make_verify_outcome(false, "expected or packet inventory offset out of bounds"),

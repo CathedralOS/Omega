@@ -104,7 +104,7 @@ public machine populate_partial_records(
     machine is_table_admitted(
         table_kind: u64,
         byte_value: u64
-    ) -> bool {
+    ) -> bool8 {
         match table_kind {
             0 -> byte_value == 9 || byte_value == 10 || byte_value == 13 || (byte_value >= 32 && byte_value <= 126),
             1 -> byte_value == 9 || byte_value == 10 || byte_value == 13 || byte_value == 32 || byte_value == 44,
@@ -256,7 +256,7 @@ public machine populate_partial_records(
 
     machine add_nibble_split_function(
         catalog: @mutable |encoding|::TheoryCatalog,
-        high_half: bool
+        high_half: bool8
     ) {
         let args: [u32; 1] = [|encoding|::BYTE];
         let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::NIBBLE, @args[..], 1u32, 0u32);
@@ -265,7 +265,7 @@ public machine populate_partial_records(
         machine add_split_clauses(
             catalog: @mutable |encoding|::TheoryCatalog,
             function_index: u64,
-            high_half: bool,
+            high_half: bool8,
             byte_value: u64
         )
             requires byte_value <= 256
@@ -643,9 +643,9 @@ public machine test_fixed_identity()
             mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
             mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
             build_complete_theory(@mutable catalog, buffer, @mutable state);
-            let ok_emit: bool = !catalog.overflow && !state.overflow && state.length == FIXED_PACKAGE_BYTES && state.length <= buffer.length;
+            let ok_emit: bool8 = !catalog.overflow && !state.overflow && state.length == FIXED_PACKAGE_BYTES && state.length <= buffer.length;
             mutable hex_out: [u8; 64];
-            let ok_sha: bool = match ok_emit {
+            let ok_sha: bool8 = match ok_emit {
                 false -> false,
                 true -> compute_sha256_hex(buffer[0..FIXED_PACKAGE_BYTES], @mutable hex_out)
             };
@@ -662,7 +662,7 @@ public machine test_fixed_identity()
     machine compute_sha256_hex(
         bytes: @[u8],
         out_hex: @mutable [u8; 64]
-    ) -> bool {
+    ) -> bool8 {
         transition bytes.length <= 2305843009213693951u64 {
             false -> false,
             true -> {
@@ -718,7 +718,7 @@ public machine test_fixed_identity()
     machine slices_equal(
         left: @[u8],
         right: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition left.length == right.length {
             false -> false,
             true -> eq_step(left, right, 0)
@@ -728,7 +728,7 @@ public machine test_fixed_identity()
             left: @[u8],
             right: @[u8],
             index: u64
-        ) -> bool
+        ) -> bool8
             requires left.length == right.length && index <= left.length
             terminates by left.length - index {
             transition index < left.length {

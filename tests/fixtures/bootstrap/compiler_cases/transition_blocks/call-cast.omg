@@ -1,6 +1,6 @@
 machine value(x: u8) -> u8 { x }
 
-machine choose(first: bool) -> u64 {
+machine choose(first: bool8) -> u64 {
     transition first {
         true -> value(value(42)) as u64,
         _ -> value(7) as u64

@@ -1,6 +1,6 @@
 data Cell { number: u8; }
 
-machine visit(cell: @mutable Cell, done: bool) -> u8 terminates? {
+machine visit(cell: @mutable Cell, done: bool8) -> u8 terminates? {
     mutable local: Cell;
     cell.number = 42;
     transition done {

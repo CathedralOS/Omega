@@ -103,7 +103,7 @@ machine write_line(
 
 // ---------- 1 & 2: Byte Array Boyer-Moore (unmasked & masked) ----------
 machine bench_byte_array(
-    has_mask: bool,
+    has_mask: bool8,
     passes: u64
 ) -> BenchResult
     requires passes <= 10000
@@ -162,7 +162,7 @@ machine bench_byte_array(
     machine plant_hits(
         buf: @mutable [u8; 65536],
         k: u64,
-        masked: bool
+        masked: bool8
     )
         requires k <= 16
         terminates? {
@@ -196,7 +196,7 @@ machine bench_byte_array(
         passes: u64,
         filter: @|reg_filter|::SnapshotRegionFilter,
         plan: @|scan_plan|::SnapshotFilterElementScanPlan,
-        has_mask: bool,
+        has_mask: bool8,
         pattern: @[u8],
         mask: @[u8],
         buf: @[u8],
@@ -261,7 +261,7 @@ machine bench_byte_array(
 
 // ---------- 3 & 4: Element Scan u32 (Scalar & Vector) ----------
 machine bench_element_u32(
-    use_vector: bool,
+    use_vector: bool8,
     passes: u64
 ) -> BenchResult
     requires passes <= 10000

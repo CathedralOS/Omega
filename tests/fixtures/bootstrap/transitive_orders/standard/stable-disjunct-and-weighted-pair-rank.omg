@@ -1,5 +1,5 @@
 
-machine has_dup(arr: @[u64; 8], len: u64, target: u64) -> bool requires len <= 8u64 {
+machine has_dup(arr: @[u64; 8], len: u64, target: u64) -> bool8 requires len <= 8u64 {
     match len > 0u64 {
         true -> arr[0u64] == target,
         false -> false

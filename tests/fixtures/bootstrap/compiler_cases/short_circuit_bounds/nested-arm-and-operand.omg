@@ -1,5 +1,5 @@
 data Table {cells:[u8;3];}
-        machine both(table:@Table,i:u32,j:u32)->bool {
+        machine both(table:@Table,i:u32,j:u32)->bool8 {
             match i<3 {true->j<3 && table.cells[i]==table.cells[j],_->false}
         }
         machine main()->u8 {

@@ -3,7 +3,7 @@ data Flag [copy] {
     case Off;
 }
 
-machine bad(a: Flag, b: Flag, k: bool) -> u8 {
+machine bad(a: Flag, b: Flag, k: bool8) -> u8 {
     match (a, b) {
         (Flag::On, Flag::On) if k -> 1u8,
         (Flag::On, Flag::Off) -> 2u8,

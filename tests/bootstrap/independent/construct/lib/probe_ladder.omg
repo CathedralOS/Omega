@@ -47,14 +47,14 @@ public machine ladder_package_basename(
 
 public machine is_valid_ladder_package_selection(
     candidate: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     check_rung(candidate, 0u64)
 
     machine check_rung(
         candidate: @[u8],
         rung_index: u64
-    ) -> bool
+    ) -> bool8
         requires rung_index <= LADDER_RUNG_COUNT
         reaches none
         terminates by LADDER_RUNG_COUNT - rung_index {
@@ -105,15 +105,15 @@ public machine standalone_request_consistent(
     packet_unit_count: u64,
     packet_build_source_count: u64,
     packet_build_entry_count: u64
-) -> bool
+) -> bool8
     reaches none {
     packet_package_count >= 1u64 && packet_unit_count >= 1u64 && packet_build_source_count >= 1u64 && packet_build_entry_count == packet_package_count
 }
 
 public machine probe_packet_status_label(
     exit_code: i32,
-    timed_out: bool,
-    empty_tape: bool
+    timed_out: bool8,
+    empty_tape: bool8
 ) -> @[u8]
     reaches none {
     match timed_out {

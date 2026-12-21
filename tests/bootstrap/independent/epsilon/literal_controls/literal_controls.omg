@@ -219,13 +219,13 @@ public machine run_literal_controls(
     delta_exe: @[u8],
     gamma_exe: @[u8],
     timeout_milliseconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let dir_ok: bool = blocks? ensure_work_dir(work_dir);
+    let dir_ok: bool8 = blocks? ensure_work_dir(work_dir);
     transition dir_ok {
         false -> false,
         true -> {
@@ -241,7 +241,7 @@ public machine run_literal_controls(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as support_buf } -> {
                             let sup_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@support_buf.run);
                             let sup_length: u64 = |byte_buffer|::min_u64(support_buf.length, sup_raw.length);
-                            let ok: bool = blocks? exercise_all(
+                            let ok: bool8 = blocks? exercise_all(
                                 repo_root,
                                 work_dir,
                                 delta_exe,
@@ -260,7 +260,7 @@ public machine run_literal_controls(
 
     machine ensure_work_dir(
         directory_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition |byte_obs|::no_nul(directory_path) {
@@ -294,7 +294,7 @@ public machine run_literal_controls(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as sup_path } -> {
                         let sp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sup_path.run);
                         let sp_length: u64 = |byte_buffer|::min_u64(sup_path.length, sp_raw.length);
-                        let exists: bool = blocks? |encoder_mod|::file_exists(@sp_raw[0..sp_length]);
+                        let exists: bool8 = blocks? |encoder_mod|::file_exists(@sp_raw[0..sp_length]);
                         let res: |byte_buffer|::BufferGrowOutcome = blocks? choose_support_source(exists, @sp_raw[0..sp_length], repo_root, move output);
                         |byte_buffer|::buffer_close(move sup_path);
                         res
@@ -303,7 +303,7 @@ public machine run_literal_controls(
         }
 
         machine choose_support_source(
-            exists: bool,
+            exists: bool8,
             support_path: @[u8],
             repo_root: @[u8],
             output: |byte_buffer|::ByteBuffer
@@ -328,42 +328,42 @@ public machine run_literal_controls(
         support: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let positives_ok: bool = blocks? check_all_positives(work_dir, delta_exe, gamma_exe, support, host_kind, timeout_milliseconds);
-        let chars_p1_ok: bool = match positives_ok {
+        let positives_ok: bool8 = blocks? check_all_positives(work_dir, delta_exe, gamma_exe, support, host_kind, timeout_milliseconds);
+        let chars_p1_ok: bool8 = match positives_ok {
             false -> false,
             true -> blocks? check_character_profile(work_dir, delta_exe, gamma_exe, support, 1u32, host_kind, timeout_milliseconds)
         };
-        let invalid_p1_ok: bool = match chars_p1_ok {
+        let invalid_p1_ok: bool8 = match chars_p1_ok {
             false -> false,
             true -> blocks? check_invalid_loop(delta_exe, support, 1u32, timeout_milliseconds, 0u64)
         };
-        let chars_p2_ok: bool = match invalid_p1_ok {
+        let chars_p2_ok: bool8 = match invalid_p1_ok {
             false -> false,
             true -> blocks? check_character_profile(work_dir, delta_exe, gamma_exe, support, 2u32, host_kind, timeout_milliseconds)
         };
-        let invalid_p2_ok: bool = match chars_p2_ok {
+        let invalid_p2_ok: bool8 = match chars_p2_ok {
             false -> false,
             true -> blocks? check_invalid_loop(delta_exe, support, 2u32, timeout_milliseconds, 0u64)
         };
-        let dev_ok: bool = match invalid_p2_ok {
+        let dev_ok: bool8 = match invalid_p2_ok {
             false -> false,
             true -> blocks? |encoder_mod|::build_development_driver_control(repo_root, work_dir, gamma_exe, support, host_kind, timeout_milliseconds)
         };
-        let malformed_ok: bool = match dev_ok {
+        let malformed_ok: bool8 = match dev_ok {
             false -> false,
             true -> blocks? check_malformed_loop(delta_exe, support, timeout_milliseconds, 0u64)
         };
-        let role_ok: bool = match malformed_ok {
+        let role_ok: bool8 = match malformed_ok {
             false -> false,
             true -> blocks? check_role_refusals(delta_exe, support, timeout_milliseconds)
         };
-        let enc_ok: bool = match role_ok {
+        let enc_ok: bool8 = match role_ok {
             false -> false,
             true -> blocks? |encoder_mod|::run_encoder_and_report(repo_root, work_dir, delta_exe, gamma_exe, support, host_kind, timeout_milliseconds)
         };
@@ -383,14 +383,14 @@ public machine run_literal_controls(
         support: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let p0: bool = blocks? check_positive_case(work_dir, delta_exe, gamma_exe, support, "\"\"", "", "literal-0", host_kind, timeout_milliseconds);
-        let p1: bool = match p0 {
+        let p0: bool8 = blocks? check_positive_case(work_dir, delta_exe, gamma_exe, support, "\"\"", "", "literal-0", host_kind, timeout_milliseconds);
+        let p1: bool8 = match p0 {
             false -> false,
             true ->
                 blocks? check_positive_case(
@@ -405,7 +405,7 @@ public machine run_literal_controls(
                     timeout_milliseconds
                 )
         };
-        let p2: bool = match p1 {
+        let p2: bool8 = match p1 {
             false -> false,
             true ->
                 blocks? check_positive_case(
@@ -420,11 +420,11 @@ public machine run_literal_controls(
                     timeout_milliseconds
                 )
         };
-        let p3: bool = match p2 {
+        let p3: bool8 = match p2 {
             false -> false,
             true -> blocks? check_repeat_positive_1024(work_dir, delta_exe, gamma_exe, support, host_kind, timeout_milliseconds)
         };
-        let p4: bool = match p3 {
+        let p4: bool8 = match p3 {
             false -> false,
             true ->
                 blocks? check_positive_case(
@@ -463,7 +463,7 @@ public machine run_literal_controls(
         support: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -509,7 +509,7 @@ public machine run_literal_controls(
                                                         let exp_length: u64 = |byte_buffer|::min_u64(exp_buf.length, exp_raw.length);
                                                         let lit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lit_buf.run);
                                                         let lit_length: u64 = |byte_buffer|::min_u64(lit_buf.length, lit_raw.length);
-                                                        let ok: bool = blocks? check_positive_case(
+                                                        let ok: bool8 = blocks? check_positive_case(
                                                             work_dir,
                                                             delta_exe,
                                                             gamma_exe,
@@ -540,7 +540,7 @@ public machine run_literal_controls(
         profile: u32,
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -569,7 +569,7 @@ public machine run_literal_controls(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as d_buf } -> {
-                                        let ok: bool = blocks? compile_and_compare_char_programs(
+                                        let ok: bool8 = blocks? compile_and_compare_char_programs(
                                             work_dir,
                                             delta_exe,
                                             gamma_exe,
@@ -602,7 +602,7 @@ public machine run_literal_controls(
         expected_chars: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -638,8 +638,8 @@ public machine run_literal_controls(
                                         let rq_length: u64 = |byte_buffer|::min_u64(rq_buf.length, rq_raw.length);
                                         let rd_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rd_buf.run);
                                         let rd_length: u64 = |byte_buffer|::min_u64(rd_buf.length, rd_raw.length);
-                                        let receipts_match: bool = |byte_buffer|::bytes_equal(@rq_raw[0..rq_length], @rd_raw[0..rd_length]);
-                                        let ok: bool = match receipts_match {
+                                        let receipts_match: bool8 = |byte_buffer|::bytes_equal(@rq_raw[0..rq_length], @rd_raw[0..rd_length]);
+                                        let ok: bool8 = match receipts_match {
                                             false -> false,
                                             true ->
                                                 blocks? run_gamma_and_check_bytes(
@@ -670,7 +670,7 @@ public machine run_literal_controls(
         expected_stdout: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -697,7 +697,7 @@ public machine run_literal_controls(
                 |byte_buffer|::buffer_close(move err_buf);
                 let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_buf.run);
                 let b_length: u64 = |byte_buffer|::min_u64(bin_buf.length, b_raw.length);
-                let ok: bool = match |byte_buffer|::buffer_open(4096u64) {
+                let ok: bool8 = match |byte_buffer|::buffer_open(4096u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
                         match |byte_buffer|::join_path(work_dir, name, move p_init) {
@@ -709,8 +709,8 @@ public machine run_literal_controls(
                                 let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
                                 let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                                 let exe_slice: @[u8] = @ep_raw[0..ep_length];
-                                let made: bool = blocks? |process_mod|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
-                                let ran_ok: bool = match made {
+                                let made: bool8 = blocks? |process_mod|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
+                                let ran_ok: bool8 = match made {
                                     false -> false,
                                     true -> {
                                         let run_res: |process_mod|::ProcessResult = blocks? |encoder_mod|::run_simple_process(
@@ -720,7 +720,7 @@ public machine run_literal_controls(
                                         );
                                         let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@run_res.stdout.run);
                                         let r_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, r_raw.length);
-                                        let matched: bool = run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(
+                                        let matched: bool8 = run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(
                                             @r_raw[0..r_length],
                                             expected_stdout
                                         );
@@ -744,7 +744,7 @@ public machine run_literal_controls(
         support: @[u8],
         timeout_milliseconds: u64,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -777,7 +777,7 @@ public machine run_literal_controls(
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
                                                 let sr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@src_buf.run);
                                                 let sr_length: u64 = |byte_buffer|::min_u64(src_buf.length, sr_raw.length);
-                                                let refused_ok: bool = blocks? check_refusal_source(
+                                                let refused_ok: bool8 = blocks? check_refusal_source(
                                                     delta_exe,
                                                     support,
                                                     @sr_raw[0..sr_length],
@@ -804,7 +804,7 @@ public machine run_literal_controls(
         profile: u32,
         timeout_milliseconds: u64,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -828,7 +828,7 @@ public machine run_literal_controls(
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as obs_buf } -> {
                                 let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
                                 let o_length: u64 = |byte_buffer|::min_u64(obs_buf.length, o_raw.length);
-                                let matched: bool = |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected[..]);
+                                let matched: bool8 = |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected[..]);
                                 |byte_buffer|::buffer_close(move obs_buf);
                                 match matched {
                                     false -> false,
@@ -845,7 +845,7 @@ public machine run_literal_controls(
         delta_exe: @[u8],
         support: @[u8],
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -854,8 +854,8 @@ public machine run_literal_controls(
         let s0: @[u8] = "(def main ((source Bytes)) Int \"wrong\")";
         let s1: @[u8] = "(def \"name\" ((source Bytes)) Bytes source)";
         let s2: @[u8] = "(def main ((source Bytes)) Bytes (\"head\" source))";
-        let r0: bool = blocks? check_refusal_source(delta_exe, support, s0, 15u32, timeout_milliseconds);
-        let r1: bool = match r0 {
+        let r0: bool8 = blocks? check_refusal_source(delta_exe, support, s0, 15u32, timeout_milliseconds);
+        let r1: bool8 = match r0 {
             false -> false,
             true -> blocks? check_refusal_source(delta_exe, support, s1, 4u32, timeout_milliseconds)
         };
@@ -871,7 +871,7 @@ public machine run_literal_controls(
         source: @[u8],
         code: u32,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -892,7 +892,7 @@ public machine run_literal_controls(
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as obs_buf } -> {
                                 let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
                                 let o_length: u64 = |byte_buffer|::min_u64(obs_buf.length, o_raw.length);
-                                let matched: bool = |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected[..]);
+                                let matched: bool8 = |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected[..]);
                                 |byte_buffer|::buffer_close(move obs_buf);
                                 matched
                             }
@@ -912,7 +912,7 @@ public machine run_literal_controls(
         binary_name: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -941,7 +941,7 @@ public machine run_literal_controls(
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
                                         let sr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@src_buf.run);
                                         let sr_length: u64 = |byte_buffer|::min_u64(src_buf.length, sr_raw.length);
-                                        let ok: bool = blocks? build_and_run_literal(
+                                        let ok: bool8 = blocks? build_and_run_literal(
                                             work_dir,
                                             delta_exe,
                                             gamma_exe,
@@ -971,7 +971,7 @@ public machine run_literal_controls(
         binary_name: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -986,7 +986,7 @@ public machine run_literal_controls(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as bin_path } -> {
-                        let ok: bool = blocks? execute_built_literal(
+                        let ok: bool8 = blocks? execute_built_literal(
                             @bin_path,
                             delta_exe,
                             gamma_exe,
@@ -1012,7 +1012,7 @@ public machine run_literal_controls(
         expected_stdout: @[u8],
         host_kind: u8,
         timeout_milliseconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1020,14 +1020,14 @@ public machine run_literal_controls(
         crashes? Abort {
         let bp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_path.run);
         let bp_length: u64 = |byte_buffer|::min_u64(bin_path.length, bp_raw.length);
-        let built: bool = blocks? |process_mod|::build_delta_native(delta_exe, gamma_exe, support, source, 1u32, @bp_raw[0..bp_length], host_kind);
+        let built: bool8 = blocks? |process_mod|::build_delta_native(delta_exe, gamma_exe, support, source, 1u32, @bp_raw[0..bp_length], host_kind);
         transition built {
             false -> false,
             true -> {
                 let res: |process_mod|::ProcessResult = blocks? |encoder_mod|::run_simple_process(@bp_raw[0..bp_length], "", timeout_milliseconds);
                 let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@res.stdout.run);
                 let out_length: u64 = |byte_buffer|::min_u64(res.stdout.length, out_raw.length);
-                let ok: bool = res.ok && res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@out_raw[0..out_length], expected_stdout);
+                let ok: bool8 = res.ok && res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@out_raw[0..out_length], expected_stdout);
                 |process_mod|::release_process_result(move res);
                 ok
             }

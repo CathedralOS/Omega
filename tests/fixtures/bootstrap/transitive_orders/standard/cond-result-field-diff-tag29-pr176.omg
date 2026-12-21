@@ -1,6 +1,6 @@
 
 public data SpanMatch [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     len: u64;
 }

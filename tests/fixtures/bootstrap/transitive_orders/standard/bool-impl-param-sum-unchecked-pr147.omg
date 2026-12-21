@@ -1,7 +1,7 @@
 data CallArgs { rows: [u64; 16]; }
 data Prog { arguments: CallArgs; }
 data Op { start: u64; count: u64; }
-machine contains_args(table: @CallArgs, start: u64, count: u64) -> bool
+machine contains_args(table: @CallArgs, start: u64, count: u64) -> bool8
     ensures !result || (start <= table.rows.length && count <= table.rows.length - start)
 {
     transition {

@@ -1,5 +1,5 @@
 
-data Res [copy] { ok: bool; val: u64; }
+data Res [copy] { ok: bool8; val: u64; }
 
 machine step18(pos: u64, end: u64) -> u64 requires pos <= end terminates by end - pos {
     transition pos < end {
@@ -73,7 +73,7 @@ machine next_pos(text: @[u8], pos: u64) -> u64 requires pos <= text.length {
     }
 }
 
-machine parse_all(text: @[u8]) -> bool requires text.length >= 1 {
+machine parse_all(text: @[u8]) -> bool8 requires text.length >= 1 {
     let b0: u8 = text[0];
     let start: u64 = match b0 == 45u8 || b0 == 43u8 { true -> 1, _ -> 0 };
     let exp_pos: u64 = find_exp(text, start);
@@ -93,7 +93,7 @@ machine main() -> u8 {
     let digs: [u8; 2] = [52, 50];
     let rc: Res = read_chunk(@digs[0..2], 0, 2, 0, 1);
     let txt: [u8; 6] = [43, 49, 50, 46, 53, 101];
-    let ok: bool = parse_all(@txt[0..6]);
+    let ok: bool8 = parse_all(@txt[0..6]);
     transition (s18 == 36) && rc.ok && (rc.val == 42) && ok {
         true -> 42,
         _ -> 1

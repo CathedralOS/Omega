@@ -1,7 +1,7 @@
 
 const MAX_G: u64 = 4u64;
 public data Out [copy] { len: u64; }
-machine step(out: @mutable Out, flag: bool, rem: u64) -> u64
+machine step(out: @mutable Out, flag: bool8, rem: u64) -> u64
     requires out.len <= MAX_G
     terminates by rem
 {

@@ -7,7 +7,7 @@ use {proofs_support}/wire.omg as wire_mod;
 public const STEPPER_U32_NONE: u32 = 0xFFFFFFFFu32;
 
 public data StepperLayout [copy] {
-    overflow: bool;
+    overflow: bool8;
     max_nodes: u64;
     max_child_words: u64;
     hash_cap: u64;
@@ -41,13 +41,13 @@ public data StepperLayout [copy] {
 }
 
 public data ProveResult [copy] {
-    ok: bool;
+    ok: bool8;
     value_node: u32;
     proof_row: u32;
 }
 
 public data EncodeSummary [copy] {
-    ok: bool;
+    ok: bool8;
     owner_terms: u64;
     witness_terms: u64;
     left_ref: u32;
@@ -160,7 +160,7 @@ public machine reset_stepper(
         base_word: u64,
         index: u64,
         hash_cap: u64,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     )
         requires base_word <= 268435456 && hash_cap <= 16777216 && index <= hash_cap
         terminates by hash_cap - index {
@@ -178,7 +178,7 @@ machine arena_get2(
     arena_buffer: @[u8],
     base: u64,
     offset: u64,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) -> u32 {
     transition base <= 268435455u64 && offset <= 268435455u64 {
         false -> {
@@ -211,7 +211,7 @@ machine arena_get3(
     base: u64,
     offset: u64,
     extra: u64,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) -> u32 {
     transition base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
         false -> {
@@ -244,7 +244,7 @@ machine arena_set2(
     base: u64,
     offset: u64,
     value: u32,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) {
     transition base <= 268435455u64 && offset <= 268435455u64 {
         false -> {
@@ -275,7 +275,7 @@ machine arena_set3(
     offset: u64,
     extra: u64,
     value: u32,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) {
     transition base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
         false -> {
@@ -303,7 +303,7 @@ machine arena_set3(
 machine safe_u32_le(
     data: @[u8],
     offset: u64,
-    read_ok: @mutable bool
+    read_ok: @mutable bool8
 ) -> u32 {
     transition data.length >= 4 && offset <= data.length - 4 {
         true -> |wire_mod|::read_u32_le(data, offset),
@@ -317,9 +317,9 @@ machine safe_u32_le(
 public machine parse_gth1(
     data: @[u8],
     catalog: @mutable |encoding|::TheoryCatalog
-) -> bool {
+) -> bool8 {
     |encoding|::reset_catalog(catalog);
-    mutable parse_ok: bool = true;
+    mutable parse_ok: bool8 = true;
     transition data.length >= 12 {
         false -> false,
         true -> {
@@ -330,7 +330,7 @@ public machine parse_gth1(
                     catalog.sort_count = |wire_mod|::read_u32_le(data, 4);
                     let ctor_count: u64 = |wire_mod|::read_u32_le(data, 8) as u64;
                     mutable position: u64 = 12;
-                    let ok_ctors: bool = match ctor_count <= |encoding|::MAX_CTORS {
+                    let ok_ctors: bool8 = match ctor_count <= |encoding|::MAX_CTORS {
                         true -> parse_ctors(data, ctor_count, 0, @mutable position, catalog, @mutable parse_ok),
                         false -> false
                     };
@@ -343,7 +343,7 @@ public machine parse_gth1(
                                 true -> {
                                     let fn_count: u64 = safe_u32_le(data, parse_pos, @mutable parse_ok) as u64;
                                     position = parse_pos + 4;
-                                    let ok_fns: bool = match parse_ok && fn_count <= |encoding|::MAX_FUNCS {
+                                    let ok_fns: bool8 = match parse_ok && fn_count <= |encoding|::MAX_FUNCS {
                                         true -> parse_fns(data, fn_count, 0, @mutable position, catalog, @mutable parse_ok),
                                         false -> false
                                     };
@@ -363,8 +363,8 @@ public machine parse_gth1(
         index: u64,
         position: @mutable u64,
         catalog: @mutable |encoding|::TheoryCatalog,
-        read_ok: @mutable bool
-    ) -> bool
+        read_ok: @mutable bool8
+    ) -> bool8
         requires index <= count && count <= |encoding|::MAX_CTORS
         terminates by count - index {
         transition index < count {
@@ -408,8 +408,8 @@ public machine parse_gth1(
         index: u64,
         position: @mutable u64,
         catalog: @mutable |encoding|::TheoryCatalog,
-        read_ok: @mutable bool
-    ) -> bool
+        read_ok: @mutable bool8
+    ) -> bool8
         requires index <= count && count <= |encoding|::MAX_FUNCS
         terminates by count - index {
         transition index < count {
@@ -442,7 +442,7 @@ public machine parse_gth1(
                                                 let clause_count: u64 = safe_u32_le(data, meta_off + 8, read_ok) as u64;
                                                 let function_index: u64 = |encoding|::begin_function(catalog, result_sort, @args[0..argc], mode, selected);
                                                 mutable cursor: u64 = meta_off + 12;
-                                                let ok_c: bool = match $read_ok && clause_count <= 2048 {
+                                                let ok_c: bool8 = match $read_ok && clause_count <= 2048 {
                                                     true -> parse_clauses(data, fn_end, clause_count, 0, @mutable cursor, catalog, function_index, read_ok),
                                                     false -> false
                                                 };
@@ -473,8 +473,8 @@ public machine parse_gth1(
         cursor: @mutable u64,
         catalog: @mutable |encoding|::TheoryCatalog,
         function_index: u64,
-        read_ok: @mutable bool
-    ) -> bool
+        read_ok: @mutable bool8
+    ) -> bool8
         requires index <= count && count <= 2048 && fn_end <= data.length
         terminates by count - index {
         transition index < count {
@@ -494,7 +494,7 @@ public machine parse_gth1(
                                 let tmpl_count: u64 = safe_u32_le(data, after_len + 4, read_ok) as u64;
                                 let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, ctor);
                                 mutable inner: u64 = after_len + 8;
-                                let ok_t: bool = match $read_ok && tmpl_count <= 512 && c_end <=
+                                let ok_t: bool8 = match $read_ok && tmpl_count <= 512 && c_end <=
                                 data.length {
                                     true -> parse_tmpls(data, c_end, tmpl_count, 0, @mutable inner, catalog, clause_idx, read_ok), false -> false
                                 }
@@ -524,8 +524,8 @@ public machine parse_gth1(
         inner: @mutable u64,
         catalog: @mutable |encoding|::TheoryCatalog,
         clause_idx: u64,
-        read_ok: @mutable bool
-    ) -> bool
+        read_ok: @mutable bool8
+    ) -> bool8
         requires index <= count && count <= 512 && c_end <= data.length
         terminates by count - index {
         transition index < count {
@@ -589,7 +589,7 @@ public machine parse_gth1(
         count: u64,
         index: u64,
         out: @mutable [u32; 32],
-        read_ok: @mutable bool
+        read_ok: @mutable bool8
     )
         requires count <= 32 && index <= count && base <= 33554432
         terminates by count - index {
@@ -629,7 +629,7 @@ public machine stepper_intern(
         },
         true -> {
             let sym_idx: u64 = (symbol - 1u32) as u64;
-            let valid_sig: bool = match tag == 1u32 {
+            let valid_sig: bool8 = match tag == 1u32 {
                 true -> sym_idx < catalog.ctor_count && sym_idx < |encoding|::MAX_CTORS && (catalog.ctor_arity[sym_idx] as u64) == children.length,
                 false -> sym_idx < catalog.fn_count && sym_idx < |encoding|::MAX_FUNCS && (catalog.fn_argc[sym_idx] as u64) == children.length
             };
@@ -694,7 +694,7 @@ public machine stepper_intern(
                         let cand_sym: u32 = arena_get2(arena_buffer, layout.off_node_sym, node_idx, @mutable layout.overflow);
                         let cand_arity: u64 = arena_get2(arena_buffer, layout.off_node_arity, node_idx, @mutable layout.overflow) as u64;
                         let cand_child_off: u64 = arena_get2(arena_buffer, layout.off_node_child_off, node_idx, @mutable layout.overflow) as u64;
-                        let eq: bool = !layout.overflow && cand_tag == tag && cand_sym == symbol && cand_arity == children.length && children_equal(
+                        let eq: bool8 = !layout.overflow && cand_tag == tag && cand_sym == symbol && cand_arity == children.length && children_equal(
                             arena_buffer,
                             layout.off_child_words,
                             cand_child_off,
@@ -718,8 +718,8 @@ public machine stepper_intern(
         child_off: u64,
         children: @[u32],
         index: u64,
-        overflow: @mutable bool
-    ) -> bool
+        overflow: @mutable bool8
+    ) -> bool8
         requires index <= children.length
         terminates by children.length - index {
         transition index < children.length {
@@ -745,7 +745,7 @@ public machine stepper_intern(
         mask: u64
     ) -> u32
         requires sym_idx < 512 && children.length <= 32 {
-        let sym_in_bounds: bool = match tag == 1u32 {
+        let sym_in_bounds: bool8 = match tag == 1u32 {
             true -> sym_idx < |encoding|::MAX_CTORS,
             false -> sym_idx < |encoding|::MAX_FUNCS
         };
@@ -764,7 +764,7 @@ public machine stepper_intern(
                     true -> catalog.ctor_arg_start[sym_idx] as u64,
                     false -> catalog.fn_arg_start[sym_idx] as u64
                 };
-                let sorts_ok: bool = check_sorts(catalog, arena_buffer, layout, tag, arg_start, children, 0);
+                let sorts_ok: bool8 = check_sorts(catalog, arena_buffer, layout, tag, arg_start, children, 0);
                 transition sorts_ok && !layout.overflow {
                     false -> {
                         layout.overflow = true;
@@ -773,7 +773,7 @@ public machine stepper_intern(
                     true -> {
                         let node_idx: u64 = layout.node_count;
                         let child_base: u64 = layout.child_words_used;
-                        let is_value_node: bool = match tag == 1u32 {
+                        let is_value_node: bool8 = match tag == 1u32 {
                             true -> all_children_values(arena_buffer, layout, children, 0),
                             false -> false
                         };
@@ -820,7 +820,7 @@ public machine stepper_intern(
         arg_start: u64,
         children: @[u32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= children.length
         terminates by children.length - index {
         transition index < children.length {
@@ -831,7 +831,7 @@ public machine stepper_intern(
                     false -> false,
                     true -> {
                         let actual_sort: u32 = arena_get2(arena_buffer, layout.off_node_sort, (child_node - 1u32) as u64, @mutable layout.overflow);
-                        let want_ok: bool = !layout.overflow && index <= 32 && arg_start <= 2048 && match tag == 1u32 {
+                        let want_ok: bool8 = !layout.overflow && index <= 32 && arg_start <= 2048 && match tag == 1u32 {
                             true -> arg_start + index < |encoding|::MAX_CTOR_ARGS && catalog.ctor_args[arg_start + index] == actual_sort,
                             false -> arg_start + index < |encoding|::MAX_FN_ARGS && catalog.fn_args[arg_start + index] == actual_sort
                         };
@@ -850,7 +850,7 @@ public machine stepper_intern(
         layout: @mutable StepperLayout,
         children: @[u32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= children.length
         terminates by children.length - index {
         transition index < children.length {
@@ -875,7 +875,7 @@ public machine stepper_intern(
         child_base: u64,
         children: @[u32],
         index: u64,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     )
         requires index <= children.length
         terminates by children.length - index {
@@ -1196,7 +1196,7 @@ machine stepper_proof(
         word_off: u64,
         fields: @[u32],
         index: u64,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     )
         requires index <= fields.length
         terminates by fields.length - index {
@@ -1269,7 +1269,7 @@ machine stepper_unfold_impl(
     mutable clause_meta: [u64; 2];
     clause_meta[0] = 0;
     clause_meta[1] = 0;
-    let ok_clause: bool = match mode == 0u32 {
+    let ok_clause: bool8 = match mode == 0u32 {
         true -> unfold_mode0(args, clause_start, clause_count, @mutable env[..], @mutable clause_meta[..]),
         false -> unfold_mode1(catalog, arena_buffer, layout, args, selected, clause_start, clause_count, @mutable env[..], @mutable clause_meta[..])
     };
@@ -1287,7 +1287,7 @@ machine stepper_unfold_impl(
                 false -> 0u32,
                 true -> {
                     mutable built: [u32; 256];
-                    let inst_ok: bool = unfold_instantiate_tmpls(catalog, arena_buffer, layout, tmpl_start, tmpl_count, 0, @env[..], @mutable built[..]);
+                    let inst_ok: bool8 = unfold_instantiate_tmpls(catalog, arena_buffer, layout, tmpl_start, tmpl_count, 0, @env[..], @mutable built[..]);
                     transition inst_ok && !layout.overflow && layout.max_stack_words >= 1 {
                         false -> 0u32,
                         true -> {
@@ -1307,7 +1307,7 @@ machine unfold_mode0(
     clause_count: u64,
     env: @mutable [u32],
     clause_meta: @mutable [u64]
-) -> bool
+) -> bool8
     requires env.length >= 64 && clause_meta.length >= 2 {
     transition clause_count >= 1 && args.length <= 64 {
         false -> false,
@@ -1330,7 +1330,7 @@ machine unfold_mode1(
     clause_count: u64,
     env: @mutable [u32],
     clause_meta: @mutable [u64]
-) -> bool
+) -> bool8
     requires env.length >= 64 && clause_meta.length >= 2 {
     transition selected < args.length && args.length <= 32 {
         false -> false,
@@ -1422,7 +1422,7 @@ machine unfold_copy_chosen_children(
     arity: u64,
     index: u64,
     env: @mutable [u32],
-    overflow: @mutable bool
+    overflow: @mutable bool8
 )
     requires env.length >= 64 && env_base <= 64 && arity <= 64 - env_base && index <= arity
     terminates by arity - index {
@@ -1464,7 +1464,7 @@ machine unfold_instantiate_tmpls(
     offset: u64,
     env: @[u32],
     built: @mutable [u32]
-) -> bool
+) -> bool8
     requires env.length >= 64
         && built.length >= 256
         && offset <= tmpl_count
@@ -1496,7 +1496,7 @@ machine unfold_instantiate_tmpls(
                         false -> false,
                         true -> {
                             mutable args: [u32; 32];
-                            let resolved_ok: bool = unfold_resolve_children(catalog, c_start, c_count, 0, offset, built, @mutable args[..]);
+                            let resolved_ok: bool8 = unfold_resolve_children(catalog, c_start, c_count, 0, offset, built, @mutable args[..]);
                             transition resolved_ok {
                                 false -> false,
                                 true -> {
@@ -1526,7 +1526,7 @@ machine unfold_resolve_children(
     built_count: u64,
     built: @[u32],
     out_args: @mutable [u32]
-) -> bool
+) -> bool8
     requires built.length >= 256
         && out_args.length >= 32
         && index <= c_count
@@ -1570,10 +1570,10 @@ public machine stepper_prove(
         mutable sp: u64 = 0;
         mutable top_frame: u64 = STEPPER_U32_NONE as u64;
         mutable current_node: u32 = root_node;
-        mutable has_ret: bool = false;
+        mutable has_ret: bool8 = false;
         mutable returned_node: u32 = 0u32;
         mutable returned_row: u32 = 0u32;
-        let ok: bool = step_loop(
+        let ok: bool8 = step_loop(
             catalog,
             arena_buffer,
             layout,
@@ -1598,11 +1598,11 @@ public machine stepper_prove(
         sp: @mutable u64,
         top_frame: @mutable u64,
         current_node: @mutable u32,
-        has_ret: @mutable bool,
+        has_ret: @mutable bool8,
         returned_node: @mutable u32,
         returned_row: @mutable u32,
         step_budget: u64
-    ) -> bool
+    ) -> bool8
         terminates by step_budget {
         transition step_budget > 0 && !layout.overflow {
             false -> false,
@@ -1669,7 +1669,7 @@ public machine stepper_prove(
                                                             node_idx,
                                                             @mutable layout.overflow
                                                         ) as u64;
-                                                        let all_values: bool = match tag == 2u32 {
+                                                        let all_values: bool8 = match tag == 2u32 {
                                                             true -> check_all_values(arena_buffer, layout, child_offset, arity, 0),
                                                             false -> false
                                                         };
@@ -1717,7 +1717,7 @@ public machine stepper_prove(
                                                                                             (inst - 1u32) as u64,
                                                                                             @mutable layout.overflow
                                                                                         );
-                                                                                        let instance_is_value: bool = !layout.overflow && (instance_flags & 1u32) != 0u32;
+                                                                                        let instance_is_value: bool8 = !layout.overflow && (instance_flags & 1u32) != 0u32;
                                                                                         match instance_is_value {
                                                                                             true -> {
                                                                                                 arena_set2(
@@ -1751,7 +1751,7 @@ public machine stepper_prove(
                                                                                                 )
                                                                                             },
                                                                                             false -> {
-                                                                                                let pushed: bool = push_body_frame(
+                                                                                                let pushed: bool8 = push_body_frame(
                                                                                                     arena_buffer,
                                                                                                     layout,
                                                                                                     sp,
@@ -1794,7 +1794,7 @@ public machine stepper_prove(
                                                                 transition !layout.overflow && arity >= 1 && arity <= 32 {
                                                                     false -> false,
                                                                     true -> {
-                                                                        let pushed: bool = push_children_frame(
+                                                                        let pushed: bool8 = push_children_frame(
                                                                             arena_buffer,
                                                                             layout,
                                                                             sp,
@@ -2015,7 +2015,7 @@ public machine stepper_prove(
                                                                                             (inst - 1u32) as u64,
                                                                                             @mutable layout.overflow
                                                                                         );
-                                                                                        let instance_is_value: bool = !layout.overflow && (instance_flags & 1u32) != 0u32;
+                                                                                        let instance_is_value: bool8 = !layout.overflow && (instance_flags & 1u32) != 0u32;
                                                                                         match instance_is_value {
                                                                                             true -> {
                                                                                                 let t_fields: [u32; 2] = [cong_row, u_row];
@@ -2177,7 +2177,7 @@ public machine stepper_prove(
         child_offset: u64,
         arity: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= arity
         terminates by arity - index {
         transition index < arity {
@@ -2188,7 +2188,7 @@ public machine stepper_prove(
                     true -> arena_get2(arena_buffer, layout.off_node_flags, (child_node - 1u32) as u64, @mutable layout.overflow),
                     false -> 0u32
                 };
-                let is_value_node: bool = !layout.overflow && child_node >= 1u32 && (flags & 1u32) != 0u32;
+                let is_value_node: bool8 = !layout.overflow && child_node >= 1u32 && (flags & 1u32) != 0u32;
                 transition is_value_node {
                     false -> false,
                     true -> check_all_values(arena_buffer, layout, child_offset, arity, index + 1)
@@ -2204,7 +2204,7 @@ public machine stepper_prove(
         arity: u64,
         index: u64,
         out: @mutable [u32; 32],
-        overflow: @mutable bool
+        overflow: @mutable bool8
     )
         requires arity <= 32 && index <= arity
         terminates by arity - index {
@@ -2224,7 +2224,7 @@ public machine stepper_prove(
         arity: u64,
         index: u64,
         out: @mutable [u32; 33],
-        overflow: @mutable bool
+        overflow: @mutable bool8
     )
         requires arity <= 32 && index <= arity
         terminates by arity - index {
@@ -2244,7 +2244,7 @@ public machine stepper_prove(
         top_frame: @mutable u64,
         node: u32,
         arity: u64
-    ) -> bool
+    ) -> bool8
         requires arity <= 32 {
         let frame_words: u64 = 8 + (2 * arity);
         let stack_pos: u64 = $sp;
@@ -2273,7 +2273,7 @@ public machine stepper_prove(
         normalized: u32,
         cong_row: u32,
         u_row: u32
-    ) -> bool {
+    ) -> bool8 {
         let stack_pos: u64 = $sp;
         let prev_top: u64 = $top_frame;
         transition stack_pos <= layout.max_stack_words && 8 <= layout.max_stack_words - stack_pos && stack_pos <= 16777216 && prev_top <= 0xFFFFFFFFu64 {
@@ -2302,7 +2302,7 @@ public machine stepper_encode_and_emit(
     out_buffer: @mutable [u8],
     out_state: @mutable |wire_mod|::ByteBufferState
 ) -> EncodeSummary {
-    let ok_closure: bool = compute_closure(arena_buffer, layout, left_root, right_root);
+    let ok_closure: bool8 = compute_closure(arena_buffer, layout, left_root, right_root);
     transition !layout.overflow && ok_closure && left_root >= 1u32 && (left_root as u64) <= layout.node_count && right_root >= 1u32 && (right_root as u64) <= layout.node_count {
         false -> {
             out_state.overflow = true;
@@ -2385,7 +2385,7 @@ public machine stepper_encode_and_emit(
         layout: @mutable StepperLayout,
         left_root: u32,
         right_root: u32
-    ) -> bool {
+    ) -> bool8 {
         clear_owner_flags(arena_buffer, layout, 0);
         transition !layout.overflow && layout.max_stack_words >= 2 && layout.max_nodes <= 16777216 {
             false -> false,
@@ -2418,7 +2418,7 @@ public machine stepper_encode_and_emit(
             layout: @mutable StepperLayout,
             sp: u64,
             step_budget: u64
-        ) -> bool
+        ) -> bool8
             terminates by step_budget {
             transition !layout.overflow && step_budget > 0 {
                 false -> false,
@@ -2474,7 +2474,7 @@ public machine stepper_encode_and_emit(
             dest_off: u64,
             arity: u64,
             index: u64,
-            overflow: @mutable bool
+            overflow: @mutable bool8
         )
             requires index <= arity
             terminates by arity - index {
@@ -2584,7 +2584,7 @@ public machine stepper_encode_and_emit(
         arena_buffer: @[u8],
         layout: @mutable StepperLayout,
         node_count: u64,
-        want_owner: bool,
+        want_owner: bool8,
         index: u64,
         out_buffer: @mutable [u8],
         out_state: @mutable |wire_mod|::ByteBufferState
@@ -2602,12 +2602,12 @@ public machine stepper_encode_and_emit(
         machine emit_single_term(
             arena_buffer: @[u8],
             layout: @mutable StepperLayout,
-            want_owner: bool,
+            want_owner: bool8,
             index: u64,
             out_buffer: @mutable [u8],
             out_state: @mutable |wire_mod|::ByteBufferState
         ) {
-            let is_owner: bool = (arena_get2(arena_buffer, layout.off_node_flags, index, @mutable layout.overflow) & 2u32) != 0u32;
+            let is_owner: bool8 = (arena_get2(arena_buffer, layout.off_node_flags, index, @mutable layout.overflow) & 2u32) != 0u32;
             match is_owner == want_owner {
                 false -> {},
                 true -> {
@@ -2740,7 +2740,7 @@ public machine stepper_encode_and_emit(
             position: u64,
             out_buffer: @mutable [u8],
             out_state: @mutable |wire_mod|::ByteBufferState,
-            overflow: @mutable bool
+            overflow: @mutable bool8
         )
             requires position <= count
             terminates by count - position {
@@ -2782,7 +2782,7 @@ public machine stepper_source_tree(
         sp: u64,
         slice_lo: u64,
         slice_hi: u64,
-        has_ret: bool,
+        has_ret: bool8,
         returned_node: u32,
         budget: u64
     ) -> u32
@@ -3025,7 +3025,7 @@ public machine stepper_encode_mutated(
     out_buffer: @mutable [u8],
     out_state: @mutable |wire_mod|::ByteBufferState,
     out_coordinate: @mutable u64
-) -> bool {
+) -> bool8 {
     let summary: EncodeSummary = stepper_encode_and_emit(arena_buffer, layout, definitions, left_root, right_root, out_buffer, out_state);
     transition summary.ok && !out_state.overflow && !layout.overflow {
         false -> false,
@@ -3100,7 +3100,7 @@ public machine stepper_encode_mutated(
         out_buffer: @mutable [u8],
         out_state: @mutable |wire_mod|::ByteBufferState,
         out_coordinate: @mutable u64
-    ) -> bool {
+    ) -> bool8 {
         // Rewind out_state.length to right after witness terms in GCE1 and re-emit proof table.
         transition definitions_bytes <= 16777216 && owner_bytes <= 268435456 && witness_terms <= 16777216 && layout.proof_count <= 16777216 {
             false -> {
@@ -3127,7 +3127,7 @@ public machine stepper_encode_mutated(
                                     },
                                     true -> {
                                         let new_cert_bytes: u64 = out_state.length - cert_start;
-                                        let ok_hdr: bool = |wire_mod|::patch_u32_le(out_buffer, 16u64, new_cert_bytes as u32);
+                                        let ok_hdr: bool8 = |wire_mod|::patch_u32_le(out_buffer, 16u64, new_cert_bytes as u32);
                                         $out_coordinate = witness_end;
                                         ok_hdr && !out_state.overflow
                                     }
@@ -3163,7 +3163,7 @@ public machine stepper_encode_mutated(
                                             },
                                             true -> {
                                                 let new_cert_bytes: u64 = out_state.length - cert_start;
-                                                let ok_hdr: bool = |wire_mod|::patch_u32_le(out_buffer, 16u64, new_cert_bytes as u32);
+                                                let ok_hdr: bool8 = |wire_mod|::patch_u32_le(out_buffer, 16u64, new_cert_bytes as u32);
                                                 $out_coordinate = coord;
                                                 ok_hdr && !out_state.overflow && !layout.overflow
                                             }
@@ -3201,7 +3201,7 @@ public machine stepper_encode_mutated(
                                             },
                                             true -> {
                                                 let new_cert_bytes: u64 = out_state.length - cert_start;
-                                                let ok_hdr: bool = |wire_mod|::patch_u32_le(out_buffer, 16u64, new_cert_bytes as u32);
+                                                let ok_hdr: bool8 = |wire_mod|::patch_u32_le(out_buffer, 16u64, new_cert_bytes as u32);
                                                 $out_coordinate = coord;
                                                 ok_hdr && !out_state.overflow && !layout.overflow
                                             }
@@ -3318,7 +3318,7 @@ public machine stepper_encode_mutated(
                 },
                 true -> {
                     let row_start: u64 = out_state.length;
-                    let is_target: bool = match mut_mode == 1 {
+                    let is_target: bool8 = match mut_mode == 1 {
                         true -> proof_index + 1 == target_1based,
                         false -> proof_index + 1 == proof_count
                     };
@@ -3398,7 +3398,7 @@ public machine stepper_encode_mutated(
             position: u64,
             out_buffer: @mutable [u8],
             out_state: @mutable |wire_mod|::ByteBufferState,
-            overflow: @mutable bool
+            overflow: @mutable bool8
         )
             requires position <= count
             terminates by count - position {

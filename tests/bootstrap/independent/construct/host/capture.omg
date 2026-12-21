@@ -39,9 +39,9 @@ public machine capture_packet_outcome_close(
 }
 
 public data ReplayObservationOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     exit_code: i32;
-    has_location: bool;
+    has_location: bool8;
     location: |wire_v2|::SourceLocation;
     tape_or_detail: |buffer_lib|::ByteBuffer;
 }
@@ -63,14 +63,14 @@ public machine replay_observation_close(
 }
 
 data ClosureOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     fail_reason: u32;
     selected_indices: |buffer_lib|::ByteBuffer;
     reverse_map: |buffer_lib|::ByteBuffer;
 }
 
 data CaptureUnitsOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     fail_reason: u32;
     encoder: |wire_v2|::DeploymentEncoder;
     own_builds: |buffer_lib|::ByteBuffer;
@@ -130,7 +130,7 @@ public machine capture_deployment_packet(
     active_graph: @|hosted_graph|::HostedGraph,
     target_package: @[u8],
     purpose: u32,
-    include_build_sources: bool,
+    include_build_sources: bool8,
     entry_relative_path: @[u8],
     entry_symbol: @[u8],
     imports_tsv: @[u8]
@@ -160,7 +160,7 @@ public machine capture_probe_driver_packet(
     repo_root: @[u8],
     active_graph: @|hosted_graph|::HostedGraph,
     subject_package: @[u8],
-    include_core_library: bool,
+    include_core_library: bool8,
     driver_source: @[u8],
     imports_tsv: @[u8]
 ) -> CapturePacketOutcome
@@ -191,12 +191,12 @@ machine capture_packet_core(
     active_graph: @|hosted_graph|::HostedGraph,
     target_package: @[u8],
     purpose: u32,
-    include_build_sources: bool,
+    include_build_sources: bool8,
     entry_relative_path: @[u8],
     entry_symbol: @[u8],
     imports_tsv: @[u8],
-    has_synthetic_driver: bool,
-    include_core_library: bool,
+    has_synthetic_driver: bool8,
+    include_core_library: bool8,
     driver_source: @[u8]
 ) -> CapturePacketOutcome
     blocks?
@@ -245,12 +245,12 @@ machine capture_packet_core(
         target_index: u32,
         total_graph_packages: u64,
         purpose: u32,
-        include_build_sources: bool,
+        include_build_sources: bool8,
         entry_relative_path: @[u8],
         entry_symbol: @[u8],
         imports_tsv: @[u8],
-        has_synthetic_driver: bool,
-        include_core_library: bool,
+        has_synthetic_driver: bool8,
+        include_core_library: bool8,
         driver_source: @[u8],
         encoder: |wire_v2|::DeploymentEncoder,
         selected_indices: |buffer_lib|::ByteBuffer,
@@ -321,7 +321,7 @@ machine capture_packet_core(
         entry_relative_path: @[u8],
         entry_symbol: @[u8],
         imports_tsv: @[u8],
-        include_core_library: bool,
+        include_core_library: bool8,
         driver_source: @[u8],
         encoder: |wire_v2|::DeploymentEncoder,
         selected_indices: |buffer_lib|::ByteBuffer,
@@ -349,7 +349,7 @@ machine capture_packet_core(
                                         fail_capture(move enc_unit, move kept_sel, move ready_rev, "failed reserving synthetic app slot"),
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as sel_reserved } -> {
                                         let core_signed: i64 = |hosted_graph|::hosted_graph_find_package(active_graph, "omega_language_core");
-                                        let has_core: bool = include_core_library && core_signed >= 0i64 && core_signed <= (|wire_v2|::MAX_WIRE_WORD as i64);
+                                        let has_core: bool8 = include_core_library && core_signed >= 0i64 && core_signed <= (|wire_v2|::MAX_WIRE_WORD as i64);
                                         let safe_core_index: u32 = match core_signed >= 0i64 && core_signed <= (|wire_v2|::MAX_WIRE_WORD as i64) {
                                             true -> core_signed as u32,
                                             false -> 0u32
@@ -387,11 +387,11 @@ machine capture_packet_core(
         revision: @[u8],
         active_graph: @|hosted_graph|::HostedGraph,
         purpose: u32,
-        include_build_sources: bool,
+        include_build_sources: bool8,
         entry_relative_path: @[u8],
         entry_symbol: @[u8],
         imports_tsv: @[u8],
-        has_synthetic_driver: bool,
+        has_synthetic_driver: bool8,
         encoder: |wire_v2|::DeploymentEncoder,
         closure_res: ClosureOutcome
     ) -> CapturePacketOutcome
@@ -439,7 +439,7 @@ machine capture_packet_core(
     machine compute_synthetic_closure(
         active_graph: @|hosted_graph|::HostedGraph,
         subject_index: u32,
-        include_core: bool,
+        include_core: bool8,
         core_index: u32,
         selected_indices: |buffer_lib|::ByteBuffer,
         reverse_map: |buffer_lib|::ByteBuffer
@@ -559,7 +559,7 @@ machine capture_packet_core(
                                         let off_b1: u64 = rev_offset +| 1u64;
                                         let off_b2: u64 = rev_offset +| 2u64;
                                         let off_b3: u64 = rev_offset +| 3u64;
-                                        let can_write: bool = working_length <= working_slice.length && working_length >= 4u64 && rev_offset <= working_length - 4u64
+                                        let can_write: bool8 = working_length <= working_slice.length && working_length >= 4u64 && rev_offset <= working_length - 4u64
                                             && off_b1 < working_slice.length && off_b2 < working_slice.length && off_b3 < working_slice.length
                                             && rev_offset < working_slice.length;
                                         transition can_write {
@@ -596,7 +596,7 @@ machine capture_packet_core(
     machine compute_closure(
         active_graph: @|hosted_graph|::HostedGraph,
         root_index: u32,
-        include_build_edges: bool,
+        include_build_edges: bool8,
         selected_indices: |buffer_lib|::ByteBuffer,
         reverse_map: |buffer_lib|::ByteBuffer,
         unused_cursor: u64,
@@ -609,7 +609,7 @@ machine capture_packet_core(
         let _ignore_cursor: u64 = unused_cursor;
         let _ignore_bytes: u64 = unused_bytes;
         let enqueued: ClosureOutcome = enqueue_package(root_index, move selected_indices, move reverse_map);
-        let enq_ok: bool = enqueued.ok;
+        let enq_ok: bool8 = enqueued.ok;
         let enq_fail_reason: u32 = enqueued.fail_reason;
         let ClosureOutcome {
             ok as _,
@@ -694,7 +694,7 @@ machine capture_packet_core(
 
     machine bfs_step(
         active_graph: @|hosted_graph|::HostedGraph,
-        include_build_edges: bool,
+        include_build_edges: bool8,
         selected_indices: |buffer_lib|::ByteBuffer,
         reverse_map: |buffer_lib|::ByteBuffer,
         queue_index: u64
@@ -767,7 +767,7 @@ machine capture_packet_core(
 
     machine scan_edges_for_owner(
         active_graph: @|hosted_graph|::HostedGraph,
-        is_build: bool,
+        is_build: bool8,
         owner_pkg: u32,
         edge_total: u64,
         edge_index: u64,
@@ -908,11 +908,11 @@ machine capture_packet_core(
         revision: @[u8],
         active_graph: @|hosted_graph|::HostedGraph,
         purpose: u32,
-        include_build_sources: bool,
+        include_build_sources: bool8,
         entry_relative_path: @[u8],
         entry_symbol: @[u8],
         imports_tsv: @[u8],
-        has_synthetic_driver: bool,
+        has_synthetic_driver: bool8,
         encoder: |wire_v2|::DeploymentEncoder,
         selected_indices: |buffer_lib|::ByteBuffer,
         reverse_map: |buffer_lib|::ByteBuffer
@@ -1138,15 +1138,15 @@ machine capture_packet_core(
     machine emit_with_cache(
         repo_root: @[u8],
         revision: @[u8],
-        has_revision: bool,
+        has_revision: bool8,
         rev_cache: |package_inventory|::RevisionSourceCache,
         active_graph: @|hosted_graph|::HostedGraph,
         purpose: u32,
-        include_build_sources: bool,
+        include_build_sources: bool8,
         entry_relative_path: @[u8],
         entry_symbol: @[u8],
         imports_tsv: @[u8],
-        has_synthetic_driver: bool,
+        has_synthetic_driver: bool8,
         encoder: |wire_v2|::DeploymentEncoder,
         selected_indices: |buffer_lib|::ByteBuffer,
         reverse_map: |buffer_lib|::ByteBuffer
@@ -1385,7 +1385,7 @@ machine capture_packet_core(
     machine continue_after_build_entries(
         active_graph: @|hosted_graph|::HostedGraph,
         purpose: u32,
-        emit_v1: bool,
+        emit_v1: bool8,
         captured_entry_unit: u32,
         entry_symbol: @[u8],
         selected_indices: |buffer_lib|::ByteBuffer,
@@ -1484,11 +1484,11 @@ machine capture_packet_core(
     machine append_packages_and_units(
         repo_root: @[u8],
         revision: @[u8],
-        has_revision: bool,
-        skip_test_files: bool,
+        has_revision: bool8,
+        skip_test_files: bool8,
         rev_cache: @|package_inventory|::RevisionSourceCache,
         active_graph: @|hosted_graph|::HostedGraph,
-        include_build_sources: bool,
+        include_build_sources: bool8,
         entry_relative_path: @[u8],
         imports_tsv: @[u8],
         selected_indices: @|buffer_lib|::ByteBuffer,
@@ -1624,10 +1624,10 @@ machine capture_packet_core(
     machine capture_one_package(
         repo_root: @[u8],
         revision: @[u8],
-        has_revision: bool,
-        skip_test_files: bool,
+        has_revision: bool8,
+        skip_test_files: bool8,
         rev_cache: @|package_inventory|::RevisionSourceCache,
-        include_build_sources: bool,
+        include_build_sources: bool8,
         entry_relative_path: @[u8],
         imports_tsv: @[u8],
         packet_pkg_index: u64,
@@ -1701,8 +1701,8 @@ machine capture_packet_core(
     machine add_inventory_rows(
         packet_pkg_index: u64,
         pkg_role: u32,
-        include_build_sources: bool,
-        skip_test_files: bool,
+        include_build_sources: bool8,
+        skip_test_files: bool8,
         entry_relative_path: @[u8],
         source_rows: @|buffer_lib|::ByteBuffer,
         paths_arena: @|buffer_lib|::ByteBuffer,
@@ -1751,8 +1751,8 @@ machine capture_packet_core(
     machine add_row_loop(
         packet_pkg_index: u64,
         pkg_role: u32,
-        include_build_sources: bool,
-        skip_test_files: bool,
+        include_build_sources: bool8,
+        skip_test_files: bool8,
         entry_relative_path: @[u8],
         rows_slice: @[u8],
         paths_slice: @[u8],
@@ -1776,7 +1776,7 @@ machine capture_packet_core(
                 let off_path_end: u64 = row_offset +| 8u64;
                 let off_data_start: u64 = row_offset +| 16u64;
                 let off_data_end: u64 = row_offset +| 24u64;
-                let row_range_ok: bool = rows_slice.length >= 32u64 && row_offset <= rows_slice.length - 32u64 && off_path_end <= rows_slice.length - 8u64
+                let row_range_ok: bool8 = rows_slice.length >= 32u64 && row_offset <= rows_slice.length - 32u64 && off_path_end <= rows_slice.length - 8u64
                     && off_data_start <= rows_slice.length - 8u64 && off_data_end <= rows_slice.length - 8u64;
                 transition row_range_ok {
                     false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
@@ -1788,15 +1788,15 @@ machine capture_packet_core(
                         let rows_length_value: u64 = rows_slice.length;
                         let paths_length_value: u64 = paths_slice.length;
                         let contents_length_value: u64 = contents_slice.length;
-                        let bounds_ok: bool = path_start <= path_end && path_end <= paths_length_value && data_start <= data_end && data_end <= contents_length_value;
+                        let bounds_ok: bool8 = path_start <= path_end && path_end <= paths_length_value && data_start <= data_end && data_end <= contents_length_value;
                         let _ignore_rows_len: u64 = rows_length_value;
                         transition bounds_ok {
                             false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
                             true -> {
                                 let relative_path: @[u8] = @paths_slice[path_start..path_end];
                                 let file_bytes: @[u8] = @contents_slice[data_start..data_end];
-                                let is_build_file: bool = |package_inventory|::is_build_file_path(relative_path);
-                                let is_test_suffix: bool = relative_path.length >= 9u64 && |buffer_lib|::bytes_equal(
+                                let is_build_file: bool8 = |package_inventory|::is_build_file_path(relative_path);
+                                let is_test_suffix: bool8 = relative_path.length >= 9u64 && |buffer_lib|::bytes_equal(
                                     @relative_path[(relative_path.length - 9u64)..relative_path.length],
                                     "_test.omg"
                                 );
@@ -1822,9 +1822,9 @@ machine capture_packet_core(
                                                 ),
                                             true -> {
                                                 let current_build_index: u64 = |wire_v2|::encoder_build_source_count(@encoder);
-                                                let is_pkg_build_omg: bool = |buffer_lib|::bytes_equal(relative_path, "build.omg");
-                                                let is_core_pkg: bool = pkg_role == |wire_v2|::ROLE_CORE;
-                                                let is_core_default: bool = match is_core_pkg {
+                                                let is_pkg_build_omg: bool8 = |buffer_lib|::bytes_equal(relative_path, "build.omg");
+                                                let is_core_pkg: bool8 = pkg_role == |wire_v2|::ROLE_CORE;
+                                                let is_core_default: bool8 = match is_core_pkg {
                                                     true -> |buffer_lib|::bytes_equal(relative_path, "defaults/build.omg"),
                                                     false -> false
                                                 };
@@ -1856,8 +1856,8 @@ machine capture_packet_core(
                                     },
                                     false -> {
                                         let current_unit_index: u64 = |wire_v2|::encoder_unit_count(@encoder);
-                                        let entry_path_matched: bool = is_matching_entry_unit(relative_path, entry_relative_path);
-                                        let matches_entry: bool = match packet_pkg_index == 0u64 {
+                                        let entry_path_matched: bool8 = is_matching_entry_unit(relative_path, entry_relative_path);
+                                        let matches_entry: bool8 = match packet_pkg_index == 0u64 {
                                             true -> entry_path_matched,
                                             false -> false
                                         };
@@ -1894,7 +1894,7 @@ machine capture_packet_core(
     }
 
     machine choose_recorded_index(
-        should_record: bool,
+        should_record: bool8,
         previous_index: u32,
         candidate_index: u64
     ) -> u32
@@ -1916,14 +1916,14 @@ machine capture_packet_core(
     machine is_matching_entry_unit(
         relative_path: @[u8],
         entry_relative_path: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition entry_relative_path.length > 0u64 {
             true -> |buffer_lib|::bytes_equal(relative_path, entry_relative_path),
             false -> {
-                let is_main: bool = |buffer_lib|::bytes_equal(relative_path, "main.omg");
-                let is_driver: bool = |buffer_lib|::bytes_equal(relative_path, "driver/driver.omg");
-                let is_alpha_main: bool = |buffer_lib|::bytes_equal(relative_path, "alpha_main.omg");
+                let is_main: bool8 = |buffer_lib|::bytes_equal(relative_path, "main.omg");
+                let is_driver: bool8 = |buffer_lib|::bytes_equal(relative_path, "driver/driver.omg");
+                let is_alpha_main: bool8 = |buffer_lib|::bytes_equal(relative_path, "alpha_main.omg");
                 is_main || is_driver || is_alpha_main
             }
         }
@@ -1958,7 +1958,7 @@ machine capture_packet_core(
                         let rev_len: u64 = reverse_map.length;
                         let owner_off: u64 = (owner_box[0] as u64) *| 4u64;
                         let target_off: u64 = (target_box[0] as u64) *| 4u64;
-                        let mapped_ok: bool = rev_len <= rev_cap && rev_len >= 4u64 && owner_off <= rev_len - 4u64 && target_off <= rev_len - 4u64;
+                        let mapped_ok: bool8 = rev_len <= rev_cap && rev_len >= 4u64 && owner_off <= rev_len - 4u64 && target_off <= rev_len - 4u64;
                         transition mapped_ok {
                             false -> {
                                 |buffer_lib|::buffer_close(move alias_buffer);
@@ -2125,7 +2125,7 @@ public machine locate_epsilon_reported_location(
     machine search_table(
         packet: @[u8],
         arena_offset: u32,
-        is_build: bool,
+        is_build: bool8,
         table_offset: u64,
         table_count: u64,
         row_index: u64,

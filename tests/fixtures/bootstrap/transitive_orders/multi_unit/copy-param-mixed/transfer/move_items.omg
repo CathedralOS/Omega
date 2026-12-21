@@ -4,7 +4,7 @@ public machine copy_items<Item [copy]>(
     first: u64,
     destination: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         first > input.length || count > input.length - first -> false,

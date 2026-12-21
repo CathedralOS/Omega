@@ -29,12 +29,12 @@ data PendingAddOutcome {
 }
 
 data WorkingFileMeta [copy] {
-    is_symlink: bool;
+    is_symlink: bool8;
     byte_length: u64;
 }
 
 data WorkingContentReadStep [linear] {
-    ok: bool;
+    ok: bool8;
     rows_buffer: |buffer_lib|::ByteBuffer;
     contents_arena: |buffer_lib|::ByteBuffer;
 }
@@ -188,7 +188,7 @@ public machine imports_tsv_contains(
     imports_tsv: @[u8],
     target_root: @[u8],
     target_rel_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     scan_line(imports_tsv, 0u64, target_root, target_rel_path)
 
@@ -197,7 +197,7 @@ public machine imports_tsv_contains(
         cursor: u64,
         target_root: @[u8],
         target_rel_path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires cursor <= imports_tsv.length
         reaches none
         terminates by imports_tsv.length - cursor {
@@ -215,8 +215,8 @@ public machine imports_tsv_contains(
                 transition tab_pos < line.length && rel_start <= line.length {
                     false -> scan_line(imports_tsv, next_cursor, target_root, target_rel_path),
                     true -> {
-                        let root_match: bool = |buffer_lib|::bytes_equal(@line[0..tab_pos], target_root);
-                        let path_match: bool = |buffer_lib|::bytes_equal(@line[rel_start..line.length], target_rel_path);
+                        let root_match: bool8 = |buffer_lib|::bytes_equal(@line[0..tab_pos], target_root);
+                        let path_match: bool8 = |buffer_lib|::bytes_equal(@line[rel_start..line.length], target_rel_path);
                         transition root_match && path_match {
                             true -> true,
                             false -> scan_line(imports_tsv, next_cursor, target_root, target_rel_path)
@@ -229,7 +229,7 @@ public machine imports_tsv_contains(
 }
 
 data PathSpanPair {
-    valid: bool;
+    valid: bool8;
     start: u64;
     end: u64;
 }
@@ -237,7 +237,7 @@ data PathSpanPair {
 machine sort_40b_rows_by_path(
     rows_buffer: @mutable |buffer_lib|::ByteBuffer,
     paths_arena: @|buffer_lib|::ByteBuffer
-) -> bool
+) -> bool8
     reaches none {
     let rows_len: u64 = rows_buffer.length;
     transition (rows_len % |git_ops|::SOURCE_ROW_BYTES) == 0u64 {
@@ -390,11 +390,11 @@ machine sort_40b_rows_by_path(
 
 public machine is_build_file_path(
     relative_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
-    let is_build: bool = |buffer_lib|::bytes_equal(relative_path, "build.omg");
-    let is_default: bool = |buffer_lib|::bytes_equal(relative_path, "defaults/build.omg");
-    let is_product: bool = |buffer_lib|::bytes_equal(relative_path, "product.omg");
+    let is_build: bool8 = |buffer_lib|::bytes_equal(relative_path, "build.omg");
+    let is_default: bool8 = |buffer_lib|::bytes_equal(relative_path, "defaults/build.omg");
+    let is_product: bool8 = |buffer_lib|::bytes_equal(relative_path, "product.omg");
     is_build || is_default || is_product
 }
 
@@ -402,7 +402,7 @@ machine has_row_for_path(
     rows_buffer: @|buffer_lib|::ByteBuffer,
     paths_buffer: @|buffer_lib|::ByteBuffer,
     target_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
     let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
@@ -420,7 +420,7 @@ machine has_row_for_path(
         paths: @[u8],
         row_offset: u64,
         target_path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires row_offset <= rows.length
         reaches none
         terminates by rows.length - row_offset {
@@ -449,7 +449,7 @@ machine verify_all_explicit_imports_present(
     package_root: @[u8],
     rows_buffer: @|buffer_lib|::ByteBuffer,
     paths_buffer: @|buffer_lib|::ByteBuffer
-) -> bool
+) -> bool8
     reaches none {
     check_step(imports_tsv, 0u64, package_root, rows_buffer, paths_buffer)
 
@@ -459,7 +459,7 @@ machine verify_all_explicit_imports_present(
         package_root: @[u8],
         rows_buffer: @|buffer_lib|::ByteBuffer,
         paths_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         requires cursor <= imports_tsv.length
         reaches none
         terminates by imports_tsv.length - cursor {
@@ -497,7 +497,7 @@ machine is_owned_committed_path(
     package_root: @[u8],
     relative_path: @[u8],
     imports_tsv: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition imports_tsv_contains(imports_tsv, package_root, relative_path) {
         true -> true,
@@ -510,7 +510,7 @@ machine is_owned_committed_path(
         package_root: @[u8],
         relative_path: @[u8],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= relative_path.length
         reaches none
         terminates by relative_path.length - cursor {
@@ -519,7 +519,7 @@ machine is_owned_committed_path(
             true -> true,
             false -> {
                 let parent_dir: @[u8] = @relative_path[0..slash_pos];
-                let has_build_here: bool = has_build_omg_under(pending_buffer, paths_buffer, parent_dir);
+                let has_build_here: bool8 = has_build_omg_under(pending_buffer, paths_buffer, parent_dir);
                 transition |wire_v2|::is_owned_directory(package_root, parent_dir, has_build_here) {
                     false -> false,
                     true -> check_parents(pending_buffer, paths_buffer, package_root, relative_path, slash_pos + 1u64)
@@ -532,7 +532,7 @@ machine is_owned_committed_path(
         pending_buffer: @|buffer_lib|::ByteBuffer,
         paths_buffer: @|buffer_lib|::ByteBuffer,
         parent_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pending_buffer.run);
         let slice_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
@@ -550,7 +550,7 @@ machine is_owned_committed_path(
             paths: @[u8],
             row_offset: u64,
             parent_dir: @[u8]
-        ) -> bool
+        ) -> bool8
             requires row_offset <= rows.length
             reaches none
             terminates by rows.length - row_offset {
@@ -568,12 +568,12 @@ machine is_owned_committed_path(
                             let plen: u64 = parent_dir.length;
                             let cand_len: u64 = candidate.length;
                             let tail_start: u64 = plen +| 1u64;
-                            let matches_prefix: bool = |buffer_lib|::bytes_starts_with(candidate, parent_dir);
+                            let matches_prefix: bool8 = |buffer_lib|::bytes_starts_with(candidate, parent_dir);
                             transition matches_prefix && cand_len == plen +| 10u64 && cand_len > plen && tail_start <= cand_len {
                                 false -> scan_build(rows, paths, next_offset, parent_dir),
                                 true -> {
-                                    let has_slash: bool = candidate[plen] == 47u8;
-                                    let tail_is_build: bool = |buffer_lib|::bytes_equal(@candidate[tail_start..cand_len], "build.omg");
+                                    let has_slash: bool8 = candidate[plen] == 47u8;
+                                    let tail_is_build: bool8 = |buffer_lib|::bytes_equal(@candidate[tail_start..cand_len], "build.omg");
                                     transition has_slash && tail_is_build {
                                         true -> true,
                                         false -> scan_build(rows, paths, next_offset, parent_dir)
@@ -611,7 +611,7 @@ machine filter_owned_rows(
             let off_oid_start: u64 = row_offset +| 16u64;
             let off_oid_end: u64 = row_offset +| 24u64;
             let off_exec_flag: u64 = row_offset +| 32u64;
-            let bounds_ok: bool = next_offset > row_offset && next_offset <= rows_view.length && rows_view.length >= 40u64 && row_offset <= rows_view.length - 8u64
+            let bounds_ok: bool8 = next_offset > row_offset && next_offset <= rows_view.length && rows_view.length >= 40u64 && row_offset <= rows_view.length - 8u64
                 && off_path_end <= rows_view.length - 8u64 && off_oid_start <= rows_view.length - 8u64 && off_oid_end <= rows_view.length - 8u64
                 && off_exec_flag <= rows_view.length - 8u64;
             transition bounds_ok {
@@ -625,7 +625,7 @@ machine filter_owned_rows(
                     transition path_start <= path_end && path_end <= paths.length {
                         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move out_rows },
                         true -> {
-                            let owned: bool = is_owned_committed_path(pending_buffer, paths_buffer, package_root, @paths[path_start..path_end], imports_tsv);
+                            let owned: bool8 = is_owned_committed_path(pending_buffer, paths_buffer, package_root, @paths[path_start..path_end], imports_tsv);
                             transition owned {
                                 false ->
                                     filter_owned_rows(pending_buffer, paths_buffer, package_root, imports_tsv, rows_view, paths, next_offset, move out_rows),
@@ -657,7 +657,7 @@ machine filter_owned_rows(
 public machine collect_package_sources(
     snapshot_dir: @[u8],
     revision: @[u8],
-    has_revision: bool,
+    has_revision: bool8,
     package_root: @[u8],
     imports_tsv: @[u8]
 ) -> |git_ops|::CollectedSourcesOutcome
@@ -695,10 +695,10 @@ public machine measure_working_package_bytes(
 machine collect_package_sources_with_mode(
     snapshot_dir: @[u8],
     revision: @[u8],
-    has_revision: bool,
+    has_revision: bool8,
     package_root: @[u8],
     imports_tsv: @[u8],
-    skip_content_reads: bool
+    skip_content_reads: bool8
 ) -> |git_ops|::CollectedSourcesOutcome
     blocks?
     terminates?
@@ -828,7 +828,7 @@ machine collect_package_sources_with_mode(
                                 let root_len: u64 = package_root.length;
                                 let full_len: u64 = full_path.length;
                                 let rel_start: u64 = root_len +| 1u64;
-                                let has_root_prefix: bool = |buffer_lib|::bytes_starts_with(full_path, package_root);
+                                let has_root_prefix: bool8 = |buffer_lib|::bytes_starts_with(full_path, package_root);
                                 transition root_len < full_len && rel_start <= full_len && full_len > rel_start && has_root_prefix {
                                     false -> PendingAddOutcome::Failed { acc: move acc },
                                     true -> {
@@ -849,11 +849,11 @@ machine collect_package_sources_with_mode(
                                                     false -> space2
                                                 };
                                                 let oid: @[u8] = @meta[after_s2..meta.length];
-                                                let is_regular: bool = |buffer_lib|::bytes_equal(mode, "100644");
-                                                let is_exec: bool = |buffer_lib|::bytes_equal(mode, "100755");
-                                                let is_blob: bool = |buffer_lib|::bytes_equal(kind, "blob");
-                                                let oid_len_ok: bool = oid.length == 40u64 || oid.length == 64u64;
-                                                let valid_entry: bool = (is_regular || is_exec) && is_blob && oid_len_ok;
+                                                let is_regular: bool8 = |buffer_lib|::bytes_equal(mode, "100644");
+                                                let is_exec: bool8 = |buffer_lib|::bytes_equal(mode, "100755");
+                                                let is_blob: bool8 = |buffer_lib|::bytes_equal(kind, "blob");
+                                                let oid_len_ok: bool8 = oid.length == 40u64 || oid.length == 64u64;
+                                                let valid_entry: bool8 = (is_regular || is_exec) && is_blob && oid_len_ok;
                                                 transition valid_entry {
                                                     false -> PendingAddOutcome::Failed { acc: move acc },
                                                     true ->
@@ -1028,9 +1028,9 @@ machine collect_package_sources_with_mode(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as sorted_target } -> {
                         mutable sorted_rows: |buffer_lib|::ByteBuffer = move sorted_target;
-                        let imports_ok: bool = verify_all_explicit_imports_present(imports_tsv, package_root, @sorted_rows, @paths_arena);
-                        let sorted_ok: bool = sort_40b_rows_by_path(@mutable sorted_rows, @paths_arena);
-                        let non_empty: bool = sorted_rows.length > 0u64;
+                        let imports_ok: bool8 = verify_all_explicit_imports_present(imports_tsv, package_root, @sorted_rows, @paths_arena);
+                        let sorted_ok: bool8 = sort_40b_rows_by_path(@mutable sorted_rows, @paths_arena);
+                        let non_empty: bool8 = sorted_rows.length > 0u64;
                         transition imports_ok && sorted_ok && non_empty {
                             false -> {
                                 |buffer_lib|::buffer_close(move paths_arena);
@@ -1264,9 +1264,9 @@ machine collect_package_sources_with_mode(
                     let off_path_end: u64 = oid_offset +| 8u64;
                     let off_exec_flag: u64 = oid_offset +| 32u64;
                     let off_data_end: u64 = span_offset +| 8u64;
-                    let oid_bounds_ok: bool = next_oid_off > oid_offset && next_oid_off <= oid_rows.length && oid_rows.length >= 40u64 && oid_offset <= oid_rows.length - 8u64
+                    let oid_bounds_ok: bool8 = next_oid_off > oid_offset && next_oid_off <= oid_rows.length && oid_rows.length >= 40u64 && oid_offset <= oid_rows.length - 8u64
                         && off_path_end <= oid_rows.length - 8u64 && off_exec_flag <= oid_rows.length - 8u64;
-                    let span_bounds_ok: bool = next_span_off > span_offset && next_span_off <= spans.length && spans.length >= 16u64 && span_offset <= spans.length - 8u64
+                    let span_bounds_ok: bool8 = next_span_off > span_offset && next_span_off <= spans.length && spans.length >= 16u64 && span_offset <= spans.length - 8u64
                         && off_data_end <= spans.length - 8u64;
                     transition oid_bounds_ok && span_bounds_ok {
                         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move out },
@@ -1291,7 +1291,7 @@ machine collect_package_sources_with_mode(
     machine finalize_working_inventory(
         pkg_base_slice: @[u8],
         acc: InventoryAccumulator,
-        skip_content_reads: bool
+        skip_content_reads: bool8
     ) -> |git_ops|::CollectedSourcesOutcome
         blocks?
         terminates?
@@ -1309,7 +1309,7 @@ machine collect_package_sources_with_mode(
         |buffer_lib|::buffer_close(move pending_rows);
         |buffer_lib|::buffer_close(move contents_arena);
         mutable writable_rows: |buffer_lib|::ByteBuffer = move source_rows;
-        let sorted_ok: bool = sort_40b_rows_by_path(@mutable writable_rows, @paths_arena);
+        let sorted_ok: bool8 = sort_40b_rows_by_path(@mutable writable_rows, @paths_arena);
         let total_content_bytes: u64 = sum_row_file_bytes(@writable_rows, 0u64, 0u64);
         transition sorted_ok && writable_rows.length > 0u64 {
             false -> {
@@ -1551,7 +1551,7 @@ machine collect_package_sources_with_mode(
                             },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_contents } -> {
                             mutable writable_rows: |buffer_lib|::ByteBuffer = move rows_buffer;
-                            let written: bool = patch_row_data_span(@mutable writable_rows, row_offset, data_start, data_end);
+                            let written: bool8 = patch_row_data_span(@mutable writable_rows, row_offset, data_start, data_end);
                             WorkingContentReadStep {
                                 ok: written,
                                 rows_buffer: move writable_rows,
@@ -1567,7 +1567,7 @@ machine collect_package_sources_with_mode(
             row_offset: u64,
             data_start: u64,
             data_end: u64
-        ) -> bool
+        ) -> bool8
             reaches none {
             let rows_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable rows_buffer.run);
             let start_off: u64 = row_offset +| 16u64;
@@ -1605,7 +1605,7 @@ machine collect_package_sources_with_mode(
         snapshot_dir: @[u8],
         package_root: @[u8],
         imports_tsv: @[u8],
-        skip_content_reads: bool
+        skip_content_reads: bool8
     ) -> |git_ops|::CollectedSourcesOutcome
         blocks?
         terminates?
@@ -2017,7 +2017,7 @@ machine collect_package_sources_with_mode(
                     let pending_len: u64 = acc.pending_rows.length;
                     let oids_len: u64 = acc.oids_arena.length;
                     let end_offset: u64 = row_offset +| 8u64;
-                    let bounds_ok: bool = pending_len <= pending_cap && oids_len <= oids_cap && pending_len >= 16u64 && row_offset <= pending_len - 16u64
+                    let bounds_ok: bool8 = pending_len <= pending_cap && oids_len <= oids_cap && pending_len >= 16u64 && row_offset <= pending_len - 16u64
                         && end_offset <= pending_len - 8u64;
                     transition bounds_ok {
                         false -> PendingAddOutcome::Failed { acc: move acc },
@@ -2158,8 +2158,8 @@ machine collect_package_sources_with_mode(
                         false -> PendingAddOutcome::Failed { acc: move acc },
                         true -> {
                             let entry_name: @[u8] = @entry.name[0..entry.name_len];
-                            let is_dot: bool = |buffer_lib|::bytes_equal(entry_name, ".");
-                            let is_dotdot: bool = |buffer_lib|::bytes_equal(entry_name, "..");
+                            let is_dot: bool8 = |buffer_lib|::bytes_equal(entry_name, ".");
+                            let is_dotdot: bool8 = |buffer_lib|::bytes_equal(entry_name, "..");
                             transition is_dot || is_dotdot {
                                 true -> blocks? read_entries(directory, host_dir, package_root, rel_dir, move acc),
                                 false ->
@@ -2215,7 +2215,7 @@ machine collect_package_sources_with_mode(
             package_root: @[u8],
             rel_dir: @[u8],
             entry_name: @[u8],
-            is_dir: bool,
+            is_dir: bool8,
             acc: InventoryAccumulator
         ) -> PendingAddOutcome
             blocks?
@@ -2223,7 +2223,7 @@ machine collect_package_sources_with_mode(
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let is_omg_entry: bool = |buffer_lib|::bytes_ends_with(entry_name, ".omg");
+            let is_omg_entry: bool8 = |buffer_lib|::bytes_ends_with(entry_name, ".omg");
             transition !is_dir && !is_omg_entry {
                 true -> PendingAddOutcome::Ok { acc: move acc },
                 false ->
@@ -2286,7 +2286,7 @@ machine collect_package_sources_with_mode(
             child_host_path: @[u8],
             package_root: @[u8],
             child_rel_path: @[u8],
-            is_dir: bool,
+            is_dir: bool8,
             acc: InventoryAccumulator
         ) -> PendingAddOutcome
             blocks?
@@ -2319,7 +2319,7 @@ machine collect_package_sources_with_mode(
                                                     PendingAddOutcome::Failed { acc: move acc }
                                                 },
                                                 true -> {
-                                                    let has_build_here: bool = blocks? |source_lib|::host_path_exists(@pr_storage[0..pr_len]);
+                                                    let has_build_here: bool8 = blocks? |source_lib|::host_path_exists(@pr_storage[0..pr_len]);
                                                     |buffer_lib|::buffer_close(move probe_buffer);
                                                     match |wire_v2|::is_owned_directory(package_root, child_rel_path, has_build_here) {
                                                         false -> PendingAddOutcome::Ok { acc: move acc },
@@ -2338,7 +2338,7 @@ machine collect_package_sources_with_mode(
 }
 
 public data RevisionSourceCache [linear] {
-    valid: bool;
+    valid: bool8;
     paths_arena: |buffer_lib|::ByteBuffer;
     blobs_arena: |buffer_lib|::ByteBuffer;
     entry_rows: |buffer_lib|::ByteBuffer;
@@ -2442,7 +2442,7 @@ public machine revision_source_cache_build_for_roots(
     transition revision.length == 0u64 || revision[0] == 45u8 {
         true -> revision_source_cache_empty(),
         false -> {
-            let use_source_prefix: bool = root_spans_slice.length > 0u64 && all_roots_under_source(root_arena_slice, root_spans_slice, 0u64);
+            let use_source_prefix: bool8 = root_spans_slice.length > 0u64 && all_roots_under_source(root_arena_slice, root_spans_slice, 0u64);
             let ls_res: |process_lib|::ProcessRunResult = match use_source_prefix {
                 true -> {
                     let ls_args_src: [@[u8]; 5] = ["ls-tree", "-rzl", revision, "--", "source"];
@@ -2496,7 +2496,7 @@ public machine revision_source_cache_build_for_roots(
         root_arena_slice: @[u8],
         root_spans_slice: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= root_spans_slice.length
         reaches none
         terminates by root_spans_slice.length - offset {
@@ -2517,7 +2517,7 @@ public machine revision_source_cache_build_for_roots(
                                     false -> false,
                                     true -> {
                                         let root_bytes: @[u8] = @root_arena_slice[start_pos..end_pos];
-                                        let is_src: bool = |buffer_lib|::bytes_equal(root_bytes, "source") || |buffer_lib|::bytes_starts_with(
+                                        let is_src: bool8 = |buffer_lib|::bytes_equal(root_bytes, "source") || |buffer_lib|::bytes_starts_with(
                                             root_bytes,
                                             "source/"
                                         );
@@ -2540,7 +2540,7 @@ public machine revision_source_cache_build_for_roots(
         root_arena_slice: @[u8],
         root_spans_slice: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= root_spans_slice.length
         reaches none
         terminates by root_spans_slice.length - offset {
@@ -2564,7 +2564,7 @@ public machine revision_source_cache_build_for_roots(
                                             false -> false,
                                             true -> {
                                                 let root_bytes: @[u8] = @root_arena_slice[start_pos..end_pos];
-                                                let matched: bool = full_path.length > root_bytes.length +| 1u64 && root_bytes.length < full_path.length
+                                                let matched: bool8 = full_path.length > root_bytes.length +| 1u64 && root_bytes.length < full_path.length
                                                     && |buffer_lib|::bytes_starts_with(full_path, root_bytes) && full_path[root_bytes.length] == 47u8;
                                                 match matched {
                                                     true -> true,
@@ -2756,10 +2756,10 @@ public machine revision_source_cache_build_for_roots(
                                             false -> meta.length
                                         };
                                         let blob_size: u64 = parse_decimal_default_zero(@meta[after_s3..meta.length]);
-                                        let is_regular: bool = |buffer_lib|::bytes_equal(mode, "100644");
-                                        let is_exec: bool = |buffer_lib|::bytes_equal(mode, "100755");
-                                        let is_blob: bool = |buffer_lib|::bytes_equal(kind, "blob");
-                                        let oid_ok: bool = oid.length == 40u64 || oid.length == 64u64;
+                                        let is_regular: bool8 = |buffer_lib|::bytes_equal(mode, "100644");
+                                        let is_exec: bool8 = |buffer_lib|::bytes_equal(mode, "100755");
+                                        let is_blob: bool8 = |buffer_lib|::bytes_equal(kind, "blob");
+                                        let oid_ok: bool8 = oid.length == 40u64 || oid.length == 64u64;
                                         transition (is_regular || is_exec) && is_blob {
                                             false ->
                                                 match append_non_regular_entry(move acc, full_path) {
@@ -3101,8 +3101,8 @@ public machine revision_source_cache_build_for_roots(
             false -> {
                 let next_omg: u64 = omg_offset +| |git_ops|::SOURCE_ROW_BYTES;
                 let next_span: u64 = span_offset +| |git_ops|::BLOB_SPAN_BYTES;
-                let omg_ok: bool = next_omg > omg_offset && next_omg <= omg_rows.length && omg_rows.length >= 40u64 && omg_offset <= omg_rows.length - 40u64;
-                let span_ok: bool = next_span > span_offset && next_span <= spans.length && spans.length >= 16u64 && span_offset <= spans.length - 16u64;
+                let omg_ok: bool8 = next_omg > omg_offset && next_omg <= omg_rows.length && omg_rows.length >= 40u64 && omg_offset <= omg_rows.length - 40u64;
+                let span_ok: bool8 = next_span > span_offset && next_span <= spans.length && spans.length >= 16u64 && span_offset <= spans.length - 16u64;
                 transition omg_ok && span_ok {
                     false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move out },
                     true -> {
@@ -3234,9 +3234,9 @@ public machine collect_package_sources_from_cache(
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as sorted_target } -> {
                         |buffer_lib|::buffer_close(move pending_rows);
                         mutable sorted_rows: |buffer_lib|::ByteBuffer = move sorted_target;
-                        let imports_ok: bool = verify_all_explicit_imports_present(imports_tsv, package_root, @sorted_rows, @paths_arena);
-                        let sorted_ok: bool = sort_40b_rows_by_path(@mutable sorted_rows, @paths_arena);
-                        let non_empty: bool = sorted_rows.length > 0u64;
+                        let imports_ok: bool8 = verify_all_explicit_imports_present(imports_tsv, package_root, @sorted_rows, @paths_arena);
+                        let sorted_ok: bool8 = sort_40b_rows_by_path(@mutable sorted_rows, @paths_arena);
+                        let non_empty: bool8 = sorted_rows.length > 0u64;
                         transition imports_ok && sorted_ok && non_empty {
                             false -> {
                                 |buffer_lib|::buffer_close(move paths_arena);
@@ -3281,7 +3281,7 @@ public machine collect_package_sources_from_cache(
                                 let full_path: @[u8] = @cache_paths[path_start..path_end];
                                 let root_len: u64 = package_root.length;
                                 let rel_start: u64 = root_len +| 1u64;
-                                let under_pkg: bool = root_len < full_path.length && full_path.length > rel_start && |buffer_lib|::bytes_starts_with(
+                                let under_pkg: bool8 = root_len < full_path.length && full_path.length > rel_start && |buffer_lib|::bytes_starts_with(
                                     full_path,
                                     package_root
                                 ) && full_path[root_len] == 47u8;
@@ -3499,8 +3499,8 @@ public machine collect_package_sources_from_cache(
 public machine collect_package_sources_cached(
     snapshot_dir: @[u8],
     revision: @[u8],
-    has_revision: bool,
-    has_cache: bool,
+    has_revision: bool8,
+    has_cache: bool8,
     cache: @RevisionSourceCache,
     package_root: @[u8],
     imports_tsv: @[u8]

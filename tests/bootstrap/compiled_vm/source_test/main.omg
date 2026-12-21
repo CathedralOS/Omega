@@ -20,16 +20,16 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Beta/Gamma (or --accelerated host Gamma), rebuild to a byte-exact fixed
 // point, and run requested controls/customers (`compiled_vm/source_test.py`).
 data SourceTestOptions [copy] {
-    valid: bool;
+    valid: bool8;
     exit_code: i32;
-    accelerated: bool;
-    omega: bool;
-    omega_values: bool;
-    omega_control: bool;
-    omega_storage: bool;
-    omega_utf8: bool;
-    large_alpha: bool;
-    compiler_only: bool;
+    accelerated: bool8;
+    omega: bool8;
+    omega_values: bool8;
+    omega_control: bool8;
+    omega_storage: bool8;
+    omega_utf8: bool8;
+    large_alpha: bool8;
+    compiler_only: bool8;
     timeout_seconds: u64;
 }
 
@@ -132,14 +132,14 @@ machine parse_source_test_options(
 
     machine parse_step(
         argument_index: u64,
-        accelerated: bool,
-        omega: bool,
-        omega_values: bool,
-        omega_control: bool,
-        omega_storage: bool,
-        omega_utf8: bool,
-        large_alpha: bool,
-        compiler_only: bool,
+        accelerated: bool8,
+        omega: bool8,
+        omega_values: bool8,
+        omega_control: bool8,
+        omega_storage: bool8,
+        omega_utf8: bool8,
+        large_alpha: bool8,
+        compiler_only: bool8,
         timeout_seconds: u64
     ) -> SourceTestOptions
         terminates?
@@ -150,7 +150,7 @@ machine parse_source_test_options(
         transition |process_lib|::read_argument_dynamic(argument_index, move scratch_init) {
             |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
-                let any_omega: bool = omega || omega_values || omega_control || omega_storage || omega_utf8;
+                let any_omega: bool8 = omega || omega_values || omega_control || omega_storage || omega_utf8;
                 transition compiler_only && any_omega {
                     true -> bad_options("--compiler-only and Omega customers select incompatible scopes"),
                     false ->
@@ -247,14 +247,14 @@ machine parse_source_test_options(
     machine dispatch_token(
         argument_index: u64,
         flag_kind: u8,
-        accelerated: bool,
-        omega: bool,
-        omega_values: bool,
-        omega_control: bool,
-        omega_storage: bool,
-        omega_utf8: bool,
-        large_alpha: bool,
-        compiler_only: bool,
+        accelerated: bool8,
+        omega: bool8,
+        omega_values: bool8,
+        omega_control: bool8,
+        omega_storage: bool8,
+        omega_utf8: bool8,
+        large_alpha: bool8,
+        compiler_only: bool8,
         timeout_seconds: u64
     ) -> SourceTestOptions
         terminates?
@@ -323,7 +323,7 @@ machine stamp_file_bytes(
     repository_root: @[u8],
     tape_slice: @[u8],
     executable_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -351,7 +351,7 @@ machine run_large_tape_control(
     target_kind: u8,
     compiler_executable: @[u8],
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -367,7 +367,7 @@ machine run_large_tape_control(
             transition build_doubled_body(move body_initial, 0u64) {
                 |buffer_lib|::BufferOpenOutcome::Failed -> false,
                 |buffer_lib|::BufferOpenOutcome::Ok { buffer as doubled_body } -> {
-                    let ok: bool = blocks? assemble_and_check_guest(
+                    let ok: bool8 = blocks? assemble_and_check_guest(
                         repository_root,
                         work_directory,
                         target_kind,
@@ -458,7 +458,7 @@ machine run_large_tape_control(
         compiler_executable: @[u8],
         timeout_seconds: u64,
         body_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -482,7 +482,7 @@ machine run_large_tape_control(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_guest } -> {
-                                let ok: bool = blocks? compile_and_verify_large_guest(
+                                let ok: bool8 = blocks? compile_and_verify_large_guest(
                                     repository_root,
                                     work_directory,
                                     target_kind,
@@ -549,7 +549,7 @@ machine run_large_tape_control(
         compiler_executable: @[u8],
         timeout_seconds: u64,
         guest_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -561,7 +561,7 @@ machine run_large_tape_control(
             true -> {
                 let guest_slice: @[u8] = @guest_bytes[0..guest_buffer.length];
                 let compile_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(compiler_executable, guest_slice, timeout_seconds);
-                let ok: bool = blocks? verify_large_program_and_refusal(
+                let ok: bool8 = blocks? verify_large_program_and_refusal(
                     repository_root,
                     work_directory,
                     target_kind,
@@ -584,7 +584,7 @@ machine run_large_tape_control(
         timeout_seconds: u64,
         guest_slice: @[u8],
         compile_run: @|process_lib|::ProcessRunResult
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -597,16 +597,16 @@ machine run_large_tape_control(
             true -> {
                 let program_slice: @[u8] = @program_bytes[0..compile_run.stdout_buffer.length];
                 let inspection: |packed_reference|::PackedInspection = |packed_reference|::inspect(program_slice);
-                let expanded_exceeds: bool = inspection.ok && inspection.expanded_size > 16777212u64;
+                let expanded_exceeds: bool8 = inspection.ok && inspection.expanded_size > 16777212u64;
                 |packed_reference|::packed_inspection_close(move inspection);
                 transition !expanded_exceeds {
                     true -> false,
                     false -> {
-                        let guests_ok: bool = blocks? write_stamp_and_run_guests(repository_root, work_directory, target_kind, timeout_seconds, program_slice);
+                        let guests_ok: bool8 = blocks? write_stamp_and_run_guests(repository_root, work_directory, target_kind, timeout_seconds, program_slice);
                         transition !guests_ok {
                             true -> false,
                             false -> {
-                                let late_ok: bool = blocks? check_late_refusal(compiler_executable, timeout_seconds, guest_slice);
+                                let late_ok: bool8 = blocks? check_late_refusal(compiler_executable, timeout_seconds, guest_slice);
                                 match late_ok {
                                     true -> {
                                         |console|::Console::write("Large Alpha tape used ");
@@ -630,7 +630,7 @@ machine run_large_tape_control(
         target_kind: u8,
         timeout_seconds: u64,
         program_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -650,7 +650,7 @@ machine run_large_tape_control(
                         false
                     },
                     true -> {
-                        let wrote: bool = blocks? |source_lib|::write_host_file(@tape_path_storage[0..tape_path.length], program_slice);
+                        let wrote: bool8 = blocks? |source_lib|::write_host_file(@tape_path_storage[0..tape_path.length], program_slice);
                         |buffer_lib|::buffer_close(move tape_path);
                         transition !wrote {
                             true -> false,
@@ -670,7 +670,7 @@ machine run_large_tape_control(
                                             },
                                             true -> {
                                                 let exec_slice: @[u8] = @executable_storage[0..exec_path.length];
-                                                let ok: bool = match blocks? stamp_file_bytes(repository_root, program_slice, exec_slice) {
+                                                let ok: bool8 = match blocks? stamp_file_bytes(repository_root, program_slice, exec_slice) {
                                                     false -> false,
                                                     true -> blocks? run_three_guest_probes(exec_slice, timeout_seconds)
                                                 };
@@ -691,14 +691,14 @@ machine run_large_tape_control(
     machine run_three_guest_probes(
         executable_path: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let probe_one: bool = blocks? check_guest_probe(executable_path, "\x00Z", 42u32, "Z", timeout_seconds);
-        let probe_two: bool = match probe_one {
+        let probe_one: bool8 = blocks? check_guest_probe(executable_path, "\x00Z", 42u32, "Z", timeout_seconds);
+        let probe_two: bool8 = match probe_one {
             true -> blocks? check_guest_probe(executable_path, "\x01", 17u32, "", timeout_seconds),
             false -> false
         };
@@ -714,7 +714,7 @@ machine run_large_tape_control(
         expected_exit: u32,
         expected_stdout: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -722,7 +722,7 @@ machine run_large_tape_control(
         crashes? Abort {
         let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(executable_path, stdin_bytes, timeout_seconds);
         let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
-        let matched: bool = run_result.ok && run_result.exited && run_result.exit_code == expected_exit && run_result.stderr_buffer.length == 0u64
+        let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == expected_exit && run_result.stderr_buffer.length == 0u64
             && run_result.stdout_buffer.length == expected_stdout.length && run_result.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
             @output_storage[0..run_result.stdout_buffer.length],
             expected_stdout
@@ -735,7 +735,7 @@ machine run_large_tape_control(
         compiler_executable: @[u8],
         timeout_seconds: u64,
         guest_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -760,7 +760,7 @@ machine run_large_tape_control(
                             @invalid_storage[0..invalid_buffer.length],
                             timeout_seconds
                         );
-                        let ok: bool = run_result.ok && run_result.exited && run_result.exit_code == 249u32 && run_result.stdout_buffer.length == 0u64;
+                        let ok: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 249u32 && run_result.stdout_buffer.length == 0u64;
                         |process_lib|::process_run_result_close(move run_result);
                         |buffer_lib|::buffer_close(move invalid_buffer);
                         ok
@@ -816,7 +816,7 @@ machine run_source_test(
                                 },
                                 true -> {
                                     let work_directory: @[u8] = @work_storage[0..work_buffer.length];
-                                    let ok: bool = blocks? drive_source_test(repository_root, work_directory, options);
+                                    let ok: bool8 = blocks? drive_source_test(repository_root, work_directory, options);
                                     |buffer_lib|::buffer_close(move work_buffer);
                                     |buffer_lib|::buffer_close(move repo_buffer);
                                     match ok {
@@ -836,7 +836,7 @@ machine run_source_test(
         repository_root: @[u8],
         work_directory: @[u8],
         options: SourceTestOptions
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -860,7 +860,7 @@ machine run_source_test(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? reconstruct_and_build(
+                                let ok: bool8 = blocks? reconstruct_and_build(
                                     repository_root,
                                     work_directory,
                                     target_kind,
@@ -883,7 +883,7 @@ machine run_source_test(
         target_kind: u8,
         options: SourceTestOptions,
         compiler_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -909,7 +909,7 @@ machine run_source_test(
                                         false
                                     },
                                     true -> {
-                                        let ok: bool = blocks? construct_compiler_generations(
+                                        let ok: bool8 = blocks? construct_compiler_generations(
                                             repository_root,
                                             work_directory,
                                             target_kind,
@@ -933,7 +933,7 @@ machine run_source_test(
         work_directory: @[u8],
         leaf_name: @[u8],
         contents: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -953,7 +953,7 @@ machine run_source_test(
                         false
                     },
                     true -> {
-                        let wrote: bool = blocks? |source_lib|::write_host_file(@path_storage[0..file_path.length], contents);
+                        let wrote: bool8 = blocks? |source_lib|::write_host_file(@path_storage[0..file_path.length], contents);
                         |buffer_lib|::buffer_close(move file_path);
                         wrote
                     }
@@ -969,7 +969,7 @@ machine run_source_test(
         options: SourceTestOptions,
         compiler_source: @[u8],
         construction_request: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1050,7 +1050,7 @@ machine run_source_test(
         ticks_per_second: u64,
         started_ticks: u64,
         built_zero: |source_lib|::ReadFileOutcome
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1068,7 +1068,7 @@ machine run_source_test(
                     true -> 0u64,
                     false -> (elapsed_ticks *% 1000u64) / ticks_per_second
                 };
-                let ok: bool = blocks? verify_rebuilds_and_suites(
+                let ok: bool8 = blocks? verify_rebuilds_and_suites(
                     repository_root,
                     work_directory,
                     target_kind,
@@ -1277,7 +1277,7 @@ machine run_source_test(
         mode_name: @[u8],
         elapsed_millis: u64,
         tape_zero_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1344,7 +1344,7 @@ machine run_source_test(
         tape_leaf: @[u8],
         exec_leaf: @[u8],
         tape_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1363,7 +1363,7 @@ machine run_source_test(
                         let executable_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exec_path.run);
                         transition exec_path.length <= executable_storage.length {
                             true -> {
-                                let ok: bool = blocks? stamp_file_bytes(repository_root, tape_slice, @executable_storage[0..exec_path.length]);
+                                let ok: bool8 = blocks? stamp_file_bytes(repository_root, tape_slice, @executable_storage[0..exec_path.length]);
                                 |buffer_lib|::buffer_close(move exec_path);
                                 ok
                             },
@@ -1387,7 +1387,7 @@ machine run_source_test(
         previous_exec_path: @[u8],
         next_tape_leaf: @[u8],
         next_exec_leaf: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1401,7 +1401,7 @@ machine run_source_test(
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as rebuilt_buffer } -> {
                 let rebuilt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rebuilt_buffer.run);
-                let byte_exact: bool = rebuilt_buffer.length == expected_tape.length && rebuilt_buffer.length <= rebuilt_storage.length && |buffer_lib|::bytes_equal(
+                let byte_exact: bool8 = rebuilt_buffer.length == expected_tape.length && rebuilt_buffer.length <= rebuilt_storage.length && |buffer_lib|::bytes_equal(
                     @rebuilt_storage[0..rebuilt_buffer.length],
                     expected_tape
                 );
@@ -1423,7 +1423,7 @@ machine run_source_test(
         previous_exec_leaf: @[u8],
         next_tape_leaf: @[u8],
         next_exec_leaf: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1443,7 +1443,7 @@ machine run_source_test(
                         false
                     },
                     true -> {
-                        let ok: bool = blocks? run_fixed_point_check(
+                        let ok: bool8 = blocks? run_fixed_point_check(
                             repository_root,
                             work_directory,
                             compiler_source,
@@ -1467,7 +1467,7 @@ machine run_source_test(
         target_kind: u8,
         options: SourceTestOptions,
         mode_name: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1497,7 +1497,7 @@ machine run_source_test(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? invoke_post_construction_suites(
+                                let ok: bool8 = blocks? invoke_post_construction_suites(
                                     repository_root,
                                     work_directory,
                                     target_kind,
@@ -1525,7 +1525,7 @@ machine run_source_test(
         mode_name: @[u8],
         compiler_two: @[u8],
         reference_evaluator: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1544,7 +1544,7 @@ machine run_source_test(
         transition !controls_result.ok {
             true -> false,
             false -> {
-                let depth_ok: bool = blocks? |case_lib|::run_call_depth_controls(
+                let depth_ok: bool8 = blocks? |case_lib|::run_call_depth_controls(
                     repository_root,
                     work_directory,
                     target_kind,
@@ -1596,7 +1596,7 @@ machine run_source_test(
         mode_name: @[u8],
         compiler_two: @[u8],
         reference_evaluator: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1620,7 +1620,7 @@ machine run_source_test(
         mode_name: @[u8],
         compiler_two: @[u8],
         reference_evaluator: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1668,7 +1668,7 @@ machine run_source_test(
         work_directory: @[u8],
         target_kind: u8,
         options: SourceTestOptions
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1690,7 +1690,7 @@ machine run_source_test(
         work_directory: @[u8],
         target_kind: u8,
         options: SourceTestOptions
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1712,7 +1712,7 @@ machine run_source_test(
         work_directory: @[u8],
         target_kind: u8,
         options: SourceTestOptions
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1734,7 +1734,7 @@ machine run_source_test(
         work_directory: @[u8],
         target_kind: u8,
         options: SourceTestOptions
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation

@@ -1,8 +1,8 @@
 
 data State { a: u64; }
-data OutA [copy] { ok: bool; pos: u64; }
-data OutB [copy] { ok: bool; pos: u64; }
-machine bad(flag: bool, s: @mutable State) -> u64 {
+data OutA [copy] { ok: bool8; pos: u64; }
+data OutB [copy] { ok: bool8; pos: u64; }
+machine bad(flag: bool8, s: @mutable State) -> u64 {
     let r: OutA = match flag {
         true -> { s.a = 1u64; OutA { ok: true, pos: 1u64 } },
         _ -> { s.a = 2u64; OutB { ok: false, pos: 2u64 } }

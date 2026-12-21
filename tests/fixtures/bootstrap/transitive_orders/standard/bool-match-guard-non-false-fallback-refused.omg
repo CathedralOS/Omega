@@ -1,5 +1,5 @@
-machine bad(s: @[u32], x: u64, flag: bool) -> u32 {
-    let ok: bool = match x < s.length { true -> s[x] == 1u32, false -> flag };
+machine bad(s: @[u32], x: u64, flag: bool8) -> u32 {
+    let ok: bool8 = match x < s.length { true -> s[x] == 1u32, false -> flag };
     match ok { true -> s[x], false -> 0u32 }
 }
 machine main() -> u8 { let a: [u32; 2] = [1u32, 2u32]; let _r: u32 = bad(@a[0..2], 2u64, true); 42 }

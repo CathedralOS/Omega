@@ -4,10 +4,10 @@ data PrepStack {
 }
 
 data PrepState {
-    ok: bool;
+    ok: bool8;
 }
 
-machine state_is_ok(st: @PrepState) -> bool {
+machine state_is_ok(st: @PrepState) -> bool8 {
     st.ok
 }
 

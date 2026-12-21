@@ -5,10 +5,10 @@ public data Cursor [copy] {
 public data Stream [copy] {
     kinds: [u8; 16];
 }
-public machine is_head(kinds: @[u8], word: @[u8]) -> bool {
+public machine is_head(kinds: @[u8], word: @[u8]) -> bool8 {
     kinds.length > 0u64 && word.length > 0u64
 }
-public machine check_row(stream: @Stream, cursor: Cursor, word: @[u8], count: u32, flag: bool, offset: u64) -> bool {
+public machine check_row(stream: @Stream, cursor: Cursor, word: @[u8], count: u32, flag: bool8, offset: u64) -> bool8 {
     mutable row: Cursor = cursor;
     match flag && cursor.pos <= cursor.end && offset < cursor.end - cursor.pos {
         true -> {

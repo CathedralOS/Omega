@@ -1,6 +1,6 @@
 machine read_common(
     placed: @[u64],
-    use_common: bool,
+    use_common: bool8,
     start: u64,
     count: u64,
     pos: u64
