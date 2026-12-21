@@ -1,0 +1,540 @@
+use {hardware}/simd/i8x64.omg;
+use {hardware}/simd/u16x16.omg;
+use {hardware}/simd/u16x32.omg;
+use {hardware}/simd/i64x4.omg;
+use {hardware}/simd/i64x8.omg;
+
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/mask.omg;
+
+trait StandardInteger {
+    machine check()
+        terminates?
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> done(),
+        false -> wrong()
+    }
+
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
+}
+
+machine check_i8x64()
+    satisfies StandardInteger::check
+    terminates?
+    crashes? Trap {
+    let input: |simd|::Lanes<i8, 64> = |i8x64|::load(@[
+        -128i8,
+        127i8,
+        0i8,
+        3i8,
+        127i8,
+        -128i8,
+        1i8,
+        5i8,
+        -128i8,
+        127i8,
+        0i8,
+        3i8,
+        127i8,
+        -128i8,
+        1i8,
+        5i8,
+        -128i8,
+        127i8,
+        0i8,
+        3i8,
+        127i8,
+        -128i8,
+        1i8,
+        5i8,
+        -128i8,
+        127i8,
+        0i8,
+        3i8,
+        127i8,
+        -128i8,
+        1i8,
+        5i8,
+        127i8,
+        127i8,
+        0i8,
+        3i8,
+        127i8,
+        -128i8,
+        1i8,
+        5i8,
+        -128i8,
+        127i8,
+        0i8,
+        3i8,
+        127i8,
+        -128i8,
+        1i8,
+        5i8,
+        -128i8,
+        127i8,
+        0i8,
+        3i8,
+        127i8,
+        -128i8,
+        1i8,
+        5i8,
+        -128i8,
+        127i8,
+        0i8,
+        3i8,
+        127i8,
+        -128i8,
+        1i8,
+        -128i8
+    ]);
+    let lower: |simd|::Lanes<i8, 32> = |i8x64|::low(@input);
+    let upper: |simd|::Lanes<i8, 32> = |i8x64|::high(@input);
+    let joined: |simd|::Lanes<i8, 64> = |i8x64|::from_halves(@lower, @upper);
+    mutable output: [i8; 64];
+    |i8x64|::store(@mutable output, @joined);
+    let one: |simd|::Lanes<i8, 64> = |i8x64|::splat(1i8);
+    let wrapping_add: |simd|::Lanes<i8, 64> = |i8x64|::wrapping_add(@joined, @one);
+    let wrapping_sub: |simd|::Lanes<i8, 64> = |i8x64|::wrapping_sub(@joined, @one);
+    let min: |simd|::Lanes<i8, 64> = |i8x64|::min(@joined, @one);
+    let max: |simd|::Lanes<i8, 64> = |i8x64|::max(@joined, @one);
+    let bit_and: |simd|::Lanes<i8, 64> = |i8x64|::bit_and(@joined, @one);
+    let bit_or: |simd|::Lanes<i8, 64> = |i8x64|::bit_or(@joined, @one);
+    let bit_xor: |simd|::Lanes<i8, 64> = |i8x64|::bit_xor(@joined, @one);
+    let cmp_eq: |mask|::Mask<u8, 64> = |i8x64|::cmp_eq(@joined, @one);
+    let cmp_gt: |mask|::Mask<u8, 64> = |i8x64|::cmp_gt(@joined, @one);
+    let cmp_lt: |mask|::Mask<u8, 64> = |i8x64|::cmp_lt(@joined, @one);
+    let cmp_ne: |mask|::Mask<u8, 64> = |i8x64|::cmp_ne(@joined, @one);
+    let cmp_ge: |mask|::Mask<u8, 64> = |i8x64|::cmp_ge(@joined, @one);
+    let cmp_le: |mask|::Mask<u8, 64> = |i8x64|::cmp_le(@joined, @one);
+    let saturating_add: |simd|::Lanes<i8, 64> = |i8x64|::saturating_add(@joined, @one);
+    let saturating_sub: |simd|::Lanes<i8, 64> = |i8x64|::saturating_sub(@joined, @one);
+    let selected: |simd|::Lanes<i8, 64> = |i8x64|::select(@cmp_gt, @joined, @one);
+    let equal: |mask|::Mask<u8, 64> = |i8x64|::cmp_eq(@joined, @input);
+    let absolute: |simd|::Lanes<i8, 64> = |i8x64|::wrapping_abs(@joined);
+    expect(absolute.values[0] == -128i8);
+    expect(absolute.values[1] == 127i8);
+    expect(output[0] == -128i8);
+    expect(output[1] == 127i8);
+    expect(output[2] == 0i8);
+    expect(output[3] == 3i8);
+    expect(output[4] == 127i8);
+    expect(output[5] == -128i8);
+    expect(output[6] == 1i8);
+    expect(output[7] == 5i8);
+    expect(output[8] == -128i8);
+    expect(output[9] == 127i8);
+    expect(output[10] == 0i8);
+    expect(output[11] == 3i8);
+    expect(output[12] == 127i8);
+    expect(output[13] == -128i8);
+    expect(output[14] == 1i8);
+    expect(output[15] == 5i8);
+    expect(output[16] == -128i8);
+    expect(output[17] == 127i8);
+    expect(output[18] == 0i8);
+    expect(output[19] == 3i8);
+    expect(output[20] == 127i8);
+    expect(output[21] == -128i8);
+    expect(output[22] == 1i8);
+    expect(output[23] == 5i8);
+    expect(output[24] == -128i8);
+    expect(output[25] == 127i8);
+    expect(output[26] == 0i8);
+    expect(output[27] == 3i8);
+    expect(output[28] == 127i8);
+    expect(output[29] == -128i8);
+    expect(output[30] == 1i8);
+    expect(output[31] == 5i8);
+    expect(output[32] == 127i8);
+    expect(output[33] == 127i8);
+    expect(output[34] == 0i8);
+    expect(output[35] == 3i8);
+    expect(output[36] == 127i8);
+    expect(output[37] == -128i8);
+    expect(output[38] == 1i8);
+    expect(output[39] == 5i8);
+    expect(output[40] == -128i8);
+    expect(output[41] == 127i8);
+    expect(output[42] == 0i8);
+    expect(output[43] == 3i8);
+    expect(output[44] == 127i8);
+    expect(output[45] == -128i8);
+    expect(output[46] == 1i8);
+    expect(output[47] == 5i8);
+    expect(output[48] == -128i8);
+    expect(output[49] == 127i8);
+    expect(output[50] == 0i8);
+    expect(output[51] == 3i8);
+    expect(output[52] == 127i8);
+    expect(output[53] == -128i8);
+    expect(output[54] == 1i8);
+    expect(output[55] == 5i8);
+    expect(output[56] == -128i8);
+    expect(output[57] == 127i8);
+    expect(output[58] == 0i8);
+    expect(output[59] == 3i8);
+    expect(output[60] == 127i8);
+    expect(output[61] == -128i8);
+    expect(output[62] == 1i8);
+    expect(output[63] == -128i8);
+    expect(wrapping_add.values[32] == -128i8);
+    expect(wrapping_sub.values[63] == 127i8);
+    expect(min.values[0] == -128i8);
+    expect(max.values[32] == 127i8);
+    expect(selected.values[0] == 1i8);
+    expect(selected.values[32] == 127i8);
+    expect(bit_and.values[1] == 1i8);
+    expect(bit_or.values[0] == -127i8);
+    expect(bit_xor.values[32] == 126i8);
+    expect(cmp_gt.lanes[0] == 0u8);
+    expect(cmp_gt.lanes[32] == 255u8);
+    expect(cmp_lt.lanes[63] == 255u8);
+    expect(cmp_ne.lanes[0] == 255u8);
+    expect(cmp_ge.lanes[1] == 255u8);
+    expect(cmp_le.lanes[1] == 0u8);
+    expect(cmp_eq.lanes[0] == 0u8);
+    expect(equal.lanes[63] == 255u8);
+    expect(saturating_add.values[32] == 127i8);
+    expect(saturating_sub.values[0] == -128i8);
+}
+
+machine check_u16x16()
+    satisfies StandardInteger::check
+    terminates?
+    crashes? Trap {
+    let input: |simd|::Lanes<u16, 16> = |u16x16|::load(@[
+        0u16,
+        65535u16,
+        0u16,
+        3u16,
+        65535u16,
+        0u16,
+        1u16,
+        5u16,
+        65535u16,
+        65535u16,
+        0u16,
+        3u16,
+        65535u16,
+        0u16,
+        1u16,
+        0u16
+    ]);
+    let lower: |simd|::Lanes<u16, 8> = |u16x16|::low(@input);
+    let upper: |simd|::Lanes<u16, 8> = |u16x16|::high(@input);
+    let joined: |simd|::Lanes<u16, 16> = |u16x16|::from_halves(@lower, @upper);
+    mutable output: [u16; 16];
+    |u16x16|::store(@mutable output, @joined);
+    let one: |simd|::Lanes<u16, 16> = |u16x16|::splat(1u16);
+    let wrapping_add: |simd|::Lanes<u16, 16> = |u16x16|::wrapping_add(@joined, @one);
+    let wrapping_sub: |simd|::Lanes<u16, 16> = |u16x16|::wrapping_sub(@joined, @one);
+    let min: |simd|::Lanes<u16, 16> = |u16x16|::min(@joined, @one);
+    let max: |simd|::Lanes<u16, 16> = |u16x16|::max(@joined, @one);
+    let bit_and: |simd|::Lanes<u16, 16> = |u16x16|::bit_and(@joined, @one);
+    let bit_or: |simd|::Lanes<u16, 16> = |u16x16|::bit_or(@joined, @one);
+    let bit_xor: |simd|::Lanes<u16, 16> = |u16x16|::bit_xor(@joined, @one);
+    let cmp_eq: |mask|::Mask<u16, 16> = |u16x16|::cmp_eq(@joined, @one);
+    let cmp_gt: |mask|::Mask<u16, 16> = |u16x16|::cmp_gt(@joined, @one);
+    let cmp_lt: |mask|::Mask<u16, 16> = |u16x16|::cmp_lt(@joined, @one);
+    let cmp_ne: |mask|::Mask<u16, 16> = |u16x16|::cmp_ne(@joined, @one);
+    let cmp_ge: |mask|::Mask<u16, 16> = |u16x16|::cmp_ge(@joined, @one);
+    let cmp_le: |mask|::Mask<u16, 16> = |u16x16|::cmp_le(@joined, @one);
+    let saturating_add: |simd|::Lanes<u16, 16> = |u16x16|::saturating_add(@joined, @one);
+    let saturating_sub: |simd|::Lanes<u16, 16> = |u16x16|::saturating_sub(@joined, @one);
+    let wrapping_mul: |simd|::Lanes<u16, 16> = |u16x16|::wrapping_mul(@joined, @one);
+    let selected: |simd|::Lanes<u16, 16> = |u16x16|::select(@cmp_gt, @joined, @one);
+    let equal: |mask|::Mask<u16, 16> = |u16x16|::cmp_eq(@joined, @input);
+    expect(output[0] == 0u16);
+    expect(output[1] == 65535u16);
+    expect(output[2] == 0u16);
+    expect(output[3] == 3u16);
+    expect(output[4] == 65535u16);
+    expect(output[5] == 0u16);
+    expect(output[6] == 1u16);
+    expect(output[7] == 5u16);
+    expect(output[8] == 65535u16);
+    expect(output[9] == 65535u16);
+    expect(output[10] == 0u16);
+    expect(output[11] == 3u16);
+    expect(output[12] == 65535u16);
+    expect(output[13] == 0u16);
+    expect(output[14] == 1u16);
+    expect(output[15] == 0u16);
+    expect(wrapping_add.values[8] == 0u16);
+    expect(wrapping_sub.values[15] == 65535u16);
+    expect(min.values[0] == 0u16);
+    expect(max.values[8] == 65535u16);
+    expect(selected.values[0] == 1u16);
+    expect(selected.values[8] == 65535u16);
+    expect(bit_and.values[1] == 1u16);
+    expect(bit_or.values[0] == 1u16);
+    expect(bit_xor.values[8] == 65534u16);
+    expect(cmp_gt.lanes[0] == 0u16);
+    expect(cmp_gt.lanes[8] == 65535u16);
+    expect(cmp_lt.lanes[15] == 65535u16);
+    expect(cmp_ne.lanes[0] == 65535u16);
+    expect(cmp_ge.lanes[1] == 65535u16);
+    expect(cmp_le.lanes[1] == 0u16);
+    expect(cmp_eq.lanes[0] == 0u16);
+    expect(equal.lanes[15] == 65535u16);
+    expect(saturating_add.values[8] == 65535u16);
+    expect(saturating_sub.values[0] == 0u16);
+    expect(wrapping_mul.values[1] == 65535u16);
+}
+
+machine check_u16x32()
+    satisfies StandardInteger::check
+    terminates?
+    crashes? Trap {
+    let input: |simd|::Lanes<u16, 32> = |u16x32|::load(@[
+        0u16,
+        65535u16,
+        0u16,
+        3u16,
+        65535u16,
+        0u16,
+        1u16,
+        5u16,
+        0u16,
+        65535u16,
+        0u16,
+        3u16,
+        65535u16,
+        0u16,
+        1u16,
+        5u16,
+        65535u16,
+        65535u16,
+        0u16,
+        3u16,
+        65535u16,
+        0u16,
+        1u16,
+        5u16,
+        0u16,
+        65535u16,
+        0u16,
+        3u16,
+        65535u16,
+        0u16,
+        1u16,
+        0u16
+    ]);
+    let lower: |simd|::Lanes<u16, 16> = |u16x32|::low(@input);
+    let upper: |simd|::Lanes<u16, 16> = |u16x32|::high(@input);
+    let joined: |simd|::Lanes<u16, 32> = |u16x32|::from_halves(@lower, @upper);
+    mutable output: [u16; 32];
+    |u16x32|::store(@mutable output, @joined);
+    let one: |simd|::Lanes<u16, 32> = |u16x32|::splat(1u16);
+    let wrapping_add: |simd|::Lanes<u16, 32> = |u16x32|::wrapping_add(@joined, @one);
+    let wrapping_sub: |simd|::Lanes<u16, 32> = |u16x32|::wrapping_sub(@joined, @one);
+    let min: |simd|::Lanes<u16, 32> = |u16x32|::min(@joined, @one);
+    let max: |simd|::Lanes<u16, 32> = |u16x32|::max(@joined, @one);
+    let bit_and: |simd|::Lanes<u16, 32> = |u16x32|::bit_and(@joined, @one);
+    let bit_or: |simd|::Lanes<u16, 32> = |u16x32|::bit_or(@joined, @one);
+    let bit_xor: |simd|::Lanes<u16, 32> = |u16x32|::bit_xor(@joined, @one);
+    let cmp_eq: |mask|::Mask<u16, 32> = |u16x32|::cmp_eq(@joined, @one);
+    let cmp_gt: |mask|::Mask<u16, 32> = |u16x32|::cmp_gt(@joined, @one);
+    let cmp_lt: |mask|::Mask<u16, 32> = |u16x32|::cmp_lt(@joined, @one);
+    let cmp_ne: |mask|::Mask<u16, 32> = |u16x32|::cmp_ne(@joined, @one);
+    let cmp_ge: |mask|::Mask<u16, 32> = |u16x32|::cmp_ge(@joined, @one);
+    let cmp_le: |mask|::Mask<u16, 32> = |u16x32|::cmp_le(@joined, @one);
+    let saturating_add: |simd|::Lanes<u16, 32> = |u16x32|::saturating_add(@joined, @one);
+    let saturating_sub: |simd|::Lanes<u16, 32> = |u16x32|::saturating_sub(@joined, @one);
+    let wrapping_mul: |simd|::Lanes<u16, 32> = |u16x32|::wrapping_mul(@joined, @one);
+    let selected: |simd|::Lanes<u16, 32> = |u16x32|::select(@cmp_gt, @joined, @one);
+    let equal: |mask|::Mask<u16, 32> = |u16x32|::cmp_eq(@joined, @input);
+    expect(output[0] == 0u16);
+    expect(output[1] == 65535u16);
+    expect(output[2] == 0u16);
+    expect(output[3] == 3u16);
+    expect(output[4] == 65535u16);
+    expect(output[5] == 0u16);
+    expect(output[6] == 1u16);
+    expect(output[7] == 5u16);
+    expect(output[8] == 0u16);
+    expect(output[9] == 65535u16);
+    expect(output[10] == 0u16);
+    expect(output[11] == 3u16);
+    expect(output[12] == 65535u16);
+    expect(output[13] == 0u16);
+    expect(output[14] == 1u16);
+    expect(output[15] == 5u16);
+    expect(output[16] == 65535u16);
+    expect(output[17] == 65535u16);
+    expect(output[18] == 0u16);
+    expect(output[19] == 3u16);
+    expect(output[20] == 65535u16);
+    expect(output[21] == 0u16);
+    expect(output[22] == 1u16);
+    expect(output[23] == 5u16);
+    expect(output[24] == 0u16);
+    expect(output[25] == 65535u16);
+    expect(output[26] == 0u16);
+    expect(output[27] == 3u16);
+    expect(output[28] == 65535u16);
+    expect(output[29] == 0u16);
+    expect(output[30] == 1u16);
+    expect(output[31] == 0u16);
+    expect(wrapping_add.values[16] == 0u16);
+    expect(wrapping_sub.values[31] == 65535u16);
+    expect(min.values[0] == 0u16);
+    expect(max.values[16] == 65535u16);
+    expect(selected.values[0] == 1u16);
+    expect(selected.values[16] == 65535u16);
+    expect(bit_and.values[1] == 1u16);
+    expect(bit_or.values[0] == 1u16);
+    expect(bit_xor.values[16] == 65534u16);
+    expect(cmp_gt.lanes[0] == 0u16);
+    expect(cmp_gt.lanes[16] == 65535u16);
+    expect(cmp_lt.lanes[31] == 65535u16);
+    expect(cmp_ne.lanes[0] == 65535u16);
+    expect(cmp_ge.lanes[1] == 65535u16);
+    expect(cmp_le.lanes[1] == 0u16);
+    expect(cmp_eq.lanes[0] == 0u16);
+    expect(equal.lanes[31] == 65535u16);
+    expect(saturating_add.values[16] == 65535u16);
+    expect(saturating_sub.values[0] == 0u16);
+    expect(wrapping_mul.values[1] == 65535u16);
+}
+
+machine check_i64x4()
+    satisfies StandardInteger::check
+    terminates?
+    crashes? Trap {
+    let input: |simd|::Lanes<i64, 4> = |i64x4|::load(@[-9223372036854775808i64, 9223372036854775807i64, 9223372036854775807i64, -9223372036854775808i64]);
+    let lower: |simd|::Lanes<i64, 2> = |i64x4|::low(@input);
+    let upper: |simd|::Lanes<i64, 2> = |i64x4|::high(@input);
+    let joined: |simd|::Lanes<i64, 4> = |i64x4|::from_halves(@lower, @upper);
+    mutable output: [i64; 4];
+    |i64x4|::store(@mutable output, @joined);
+    let one: |simd|::Lanes<i64, 4> = |i64x4|::splat(1i64);
+    let wrapping_add: |simd|::Lanes<i64, 4> = |i64x4|::wrapping_add(@joined, @one);
+    let wrapping_sub: |simd|::Lanes<i64, 4> = |i64x4|::wrapping_sub(@joined, @one);
+    let min: |simd|::Lanes<i64, 4> = |i64x4|::min(@joined, @one);
+    let max: |simd|::Lanes<i64, 4> = |i64x4|::max(@joined, @one);
+    let bit_and: |simd|::Lanes<i64, 4> = |i64x4|::bit_and(@joined, @one);
+    let bit_or: |simd|::Lanes<i64, 4> = |i64x4|::bit_or(@joined, @one);
+    let bit_xor: |simd|::Lanes<i64, 4> = |i64x4|::bit_xor(@joined, @one);
+    let cmp_eq: |mask|::Mask<u64, 4> = |i64x4|::cmp_eq(@joined, @one);
+    let cmp_gt: |mask|::Mask<u64, 4> = |i64x4|::cmp_gt(@joined, @one);
+    let cmp_lt: |mask|::Mask<u64, 4> = |i64x4|::cmp_lt(@joined, @one);
+    let cmp_ne: |mask|::Mask<u64, 4> = |i64x4|::cmp_ne(@joined, @one);
+    let cmp_ge: |mask|::Mask<u64, 4> = |i64x4|::cmp_ge(@joined, @one);
+    let cmp_le: |mask|::Mask<u64, 4> = |i64x4|::cmp_le(@joined, @one);
+    let selected: |simd|::Lanes<i64, 4> = |i64x4|::select(@cmp_gt, @joined, @one);
+    let equal: |mask|::Mask<u64, 4> = |i64x4|::cmp_eq(@joined, @input);
+    let absolute: |simd|::Lanes<i64, 4> = |i64x4|::wrapping_abs(@joined);
+    expect(absolute.values[0] == -9223372036854775808i64);
+    expect(absolute.values[1] == 9223372036854775807i64);
+    expect(output[0] == -9223372036854775808i64);
+    expect(output[1] == 9223372036854775807i64);
+    expect(output[2] == 9223372036854775807i64);
+    expect(output[3] == -9223372036854775808i64);
+    expect(wrapping_add.values[2] == -9223372036854775808i64);
+    expect(wrapping_sub.values[3] == 9223372036854775807i64);
+    expect(min.values[0] == -9223372036854775808i64);
+    expect(max.values[2] == 9223372036854775807i64);
+    expect(selected.values[0] == 1i64);
+    expect(selected.values[2] == 9223372036854775807i64);
+    expect(bit_and.values[1] == 1i64);
+    expect(bit_or.values[0] == -9223372036854775807i64);
+    expect(bit_xor.values[2] == 9223372036854775806i64);
+    expect(cmp_gt.lanes[0] == 0u64);
+    expect(cmp_gt.lanes[2] == 18446744073709551615u64);
+    expect(cmp_lt.lanes[3] == 18446744073709551615u64);
+    expect(cmp_ne.lanes[0] == 18446744073709551615u64);
+    expect(cmp_ge.lanes[1] == 18446744073709551615u64);
+    expect(cmp_le.lanes[1] == 0u64);
+    expect(cmp_eq.lanes[0] == 0u64);
+    expect(equal.lanes[3] == 18446744073709551615u64);
+}
+
+machine check_i64x8()
+    satisfies StandardInteger::check
+    terminates?
+    crashes? Trap {
+    let input: |simd|::Lanes<i64, 8> = |i64x8|::load(@[
+        -9223372036854775808i64,
+        9223372036854775807i64,
+        0i64,
+        3i64,
+        9223372036854775807i64,
+        -9223372036854775808i64,
+        1i64,
+        -9223372036854775808i64
+    ]);
+    let lower: |simd|::Lanes<i64, 4> = |i64x8|::low(@input);
+    let upper: |simd|::Lanes<i64, 4> = |i64x8|::high(@input);
+    let joined: |simd|::Lanes<i64, 8> = |i64x8|::from_halves(@lower, @upper);
+    mutable output: [i64; 8];
+    |i64x8|::store(@mutable output, @joined);
+    let one: |simd|::Lanes<i64, 8> = |i64x8|::splat(1i64);
+    let wrapping_add: |simd|::Lanes<i64, 8> = |i64x8|::wrapping_add(@joined, @one);
+    let wrapping_sub: |simd|::Lanes<i64, 8> = |i64x8|::wrapping_sub(@joined, @one);
+    let min: |simd|::Lanes<i64, 8> = |i64x8|::min(@joined, @one);
+    let max: |simd|::Lanes<i64, 8> = |i64x8|::max(@joined, @one);
+    let bit_and: |simd|::Lanes<i64, 8> = |i64x8|::bit_and(@joined, @one);
+    let bit_or: |simd|::Lanes<i64, 8> = |i64x8|::bit_or(@joined, @one);
+    let bit_xor: |simd|::Lanes<i64, 8> = |i64x8|::bit_xor(@joined, @one);
+    let cmp_eq: |mask|::Mask<u64, 8> = |i64x8|::cmp_eq(@joined, @one);
+    let cmp_gt: |mask|::Mask<u64, 8> = |i64x8|::cmp_gt(@joined, @one);
+    let cmp_lt: |mask|::Mask<u64, 8> = |i64x8|::cmp_lt(@joined, @one);
+    let cmp_ne: |mask|::Mask<u64, 8> = |i64x8|::cmp_ne(@joined, @one);
+    let cmp_ge: |mask|::Mask<u64, 8> = |i64x8|::cmp_ge(@joined, @one);
+    let cmp_le: |mask|::Mask<u64, 8> = |i64x8|::cmp_le(@joined, @one);
+    let selected: |simd|::Lanes<i64, 8> = |i64x8|::select(@cmp_gt, @joined, @one);
+    let equal: |mask|::Mask<u64, 8> = |i64x8|::cmp_eq(@joined, @input);
+    let absolute: |simd|::Lanes<i64, 8> = |i64x8|::wrapping_abs(@joined);
+    expect(absolute.values[0] == -9223372036854775808i64);
+    expect(absolute.values[1] == 9223372036854775807i64);
+    expect(output[0] == -9223372036854775808i64);
+    expect(output[1] == 9223372036854775807i64);
+    expect(output[2] == 0i64);
+    expect(output[3] == 3i64);
+    expect(output[4] == 9223372036854775807i64);
+    expect(output[5] == -9223372036854775808i64);
+    expect(output[6] == 1i64);
+    expect(output[7] == -9223372036854775808i64);
+    expect(wrapping_add.values[4] == -9223372036854775808i64);
+    expect(wrapping_sub.values[7] == 9223372036854775807i64);
+    expect(min.values[0] == -9223372036854775808i64);
+    expect(max.values[4] == 9223372036854775807i64);
+    expect(selected.values[0] == 1i64);
+    expect(selected.values[4] == 9223372036854775807i64);
+    expect(bit_and.values[1] == 1i64);
+    expect(bit_or.values[0] == -9223372036854775807i64);
+    expect(bit_xor.values[4] == 9223372036854775806i64);
+    expect(cmp_gt.lanes[0] == 0u64);
+    expect(cmp_gt.lanes[4] == 18446744073709551615u64);
+    expect(cmp_lt.lanes[7] == 18446744073709551615u64);
+    expect(cmp_ne.lanes[0] == 18446744073709551615u64);
+    expect(cmp_ge.lanes[1] == 18446744073709551615u64);
+    expect(cmp_le.lanes[1] == 0u64);
+    expect(cmp_eq.lanes[0] == 0u64);
+    expect(equal.lanes[7] == 18446744073709551615u64);
+}
+
+public machine main()
+    terminates?
+    crashes? Trap {
+    check_i8x64();
+    check_u16x16();
+    check_u16x32();
+    check_i64x4();
+    check_i64x8();
+}

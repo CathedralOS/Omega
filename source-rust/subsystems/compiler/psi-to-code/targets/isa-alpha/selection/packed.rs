@@ -370,6 +370,48 @@ impl Selector<'_> {
                     | BinaryOp::WrappingSubU8x32
                     | BinaryOp::SaturatingAddU8x32
                     | BinaryOp::SaturatingAddI8x32
+                    | BinaryOp::WrappingAddU16x16
+                    | BinaryOp::WrappingSubU16x16
+                    | BinaryOp::WrappingMulU16x16
+                    | BinaryOp::SaturatingAddU16x16
+                    | BinaryOp::SaturatingSubU16x16
+                    | BinaryOp::MinU16x16
+                    | BinaryOp::MaxU16x16
+                    | BinaryOp::CmpEqU16x16
+                    | BinaryOp::BitAndU16x16
+                    | BinaryOp::BitOrU16x16
+                    | BinaryOp::BitXorU16x16
+                    | BinaryOp::WrappingAddI64x4
+                    | BinaryOp::WrappingSubI64x4
+                    | BinaryOp::CmpEqI64x4
+                    | BinaryOp::CmpGtI64x4
+                    | BinaryOp::BitAndI64x4
+                    | BinaryOp::BitOrI64x4
+                    | BinaryOp::BitXorI64x4
+                    | BinaryOp::WrappingAddU16x32
+                    | BinaryOp::WrappingSubU16x32
+                    | BinaryOp::WrappingMulU16x32
+                    | BinaryOp::SaturatingAddU16x32
+                    | BinaryOp::SaturatingSubU16x32
+                    | BinaryOp::MinU16x32
+                    | BinaryOp::MaxU16x32
+                    | BinaryOp::BitAndU16x32
+                    | BinaryOp::BitOrU16x32
+                    | BinaryOp::BitXorU16x32
+                    | BinaryOp::WrappingAddI64x8
+                    | BinaryOp::WrappingSubI64x8
+                    | BinaryOp::BitAndI64x8
+                    | BinaryOp::BitOrI64x8
+                    | BinaryOp::BitXorI64x8
+                    | BinaryOp::WrappingAddI8x64
+                    | BinaryOp::WrappingSubI8x64
+                    | BinaryOp::SaturatingAddI8x64
+                    | BinaryOp::SaturatingSubI8x64
+                    | BinaryOp::MinI8x64
+                    | BinaryOp::MaxI8x64
+                    | BinaryOp::BitAndI8x64
+                    | BinaryOp::BitOrI8x64
+                    | BinaryOp::BitXorI8x64
                     | BinaryOp::SaturatingSubI8x32
                     | BinaryOp::MinI8x32
                     | BinaryOp::MaxI8x32
@@ -670,6 +712,48 @@ impl Selector<'_> {
             | BinaryOp::WrappingSubU8x32
             | BinaryOp::SaturatingAddU8x32
             | BinaryOp::SaturatingAddI8x32
+            | BinaryOp::WrappingAddU16x16
+            | BinaryOp::WrappingSubU16x16
+            | BinaryOp::WrappingMulU16x16
+            | BinaryOp::SaturatingAddU16x16
+            | BinaryOp::SaturatingSubU16x16
+            | BinaryOp::MinU16x16
+            | BinaryOp::MaxU16x16
+            | BinaryOp::CmpEqU16x16
+            | BinaryOp::BitAndU16x16
+            | BinaryOp::BitOrU16x16
+            | BinaryOp::BitXorU16x16
+            | BinaryOp::WrappingAddI64x4
+            | BinaryOp::WrappingSubI64x4
+            | BinaryOp::CmpEqI64x4
+            | BinaryOp::CmpGtI64x4
+            | BinaryOp::BitAndI64x4
+            | BinaryOp::BitOrI64x4
+            | BinaryOp::BitXorI64x4
+            | BinaryOp::WrappingAddU16x32
+            | BinaryOp::WrappingSubU16x32
+            | BinaryOp::WrappingMulU16x32
+            | BinaryOp::SaturatingAddU16x32
+            | BinaryOp::SaturatingSubU16x32
+            | BinaryOp::MinU16x32
+            | BinaryOp::MaxU16x32
+            | BinaryOp::BitAndU16x32
+            | BinaryOp::BitOrU16x32
+            | BinaryOp::BitXorU16x32
+            | BinaryOp::WrappingAddI64x8
+            | BinaryOp::WrappingSubI64x8
+            | BinaryOp::BitAndI64x8
+            | BinaryOp::BitOrI64x8
+            | BinaryOp::BitXorI64x8
+            | BinaryOp::WrappingAddI8x64
+            | BinaryOp::WrappingSubI8x64
+            | BinaryOp::SaturatingAddI8x64
+            | BinaryOp::SaturatingSubI8x64
+            | BinaryOp::MinI8x64
+            | BinaryOp::MaxI8x64
+            | BinaryOp::BitAndI8x64
+            | BinaryOp::BitOrI8x64
+            | BinaryOp::BitXorI8x64
             | BinaryOp::SaturatingSubI8x32
             | BinaryOp::MinI8x32
             | BinaryOp::MaxI8x32

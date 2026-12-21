@@ -42,6 +42,18 @@ fn operation(kind: Kind) -> Option<Operation> {
         Kind::PackedSubI16x16Reg => Pair(Binary::SubWord),
         Kind::PackedAddI32x8Reg => Pair(Binary::AddDword),
         Kind::PackedSubI32x8Reg => Pair(Binary::SubDword),
+        Kind::PackedSaturatingAddU16x16Reg => Pair(Binary::AddUnsignedWordSaturating),
+        Kind::PackedSaturatingSubU16x16Reg => Pair(Binary::SubUnsignedWordSaturating),
+        Kind::PackedMinU16x16Reg => Pair(Binary::MinUnsignedWord),
+        Kind::PackedMaxU16x16Reg => Pair(Binary::MaxUnsignedWord),
+        Kind::PackedAddI64x4Reg => Pair(Binary::AddQword),
+        Kind::PackedSubI64x4Reg => Pair(Binary::SubQword),
+        Kind::PackedSaturatingAddI8x32Reg => Pair(Binary::AddSignedByteSaturating),
+        Kind::PackedSaturatingSubI8x32Reg => Pair(Binary::SubSignedByteSaturating),
+        Kind::PackedMinI8x32Reg => Pair(Binary::MinSignedByte),
+        Kind::PackedMaxI8x32Reg => Pair(Binary::MaxSignedByte),
+        Kind::PackedAbsI8x32Reg => Single(Unary::AbsByte),
+        Kind::PackedMulI16x16Reg => Pair(Binary::MulLowWord),
         Kind::PackedMinU8x32Reg => Pair(Binary::MinUnsignedByte),
         Kind::PackedMaxU8x32Reg => Pair(Binary::MaxUnsignedByte),
         Kind::PackedAddU8x32Reg => Pair(Binary::AddByte),
@@ -279,6 +291,8 @@ pub(super) fn promote(
                         Operation::Binary(
                             Binary::MinSignedDword
                                 | Binary::MaxSignedDword
+                                | Binary::AddQword
+                                | Binary::SubQword
                                 | Binary::AddDword
                                 | Binary::SubDword
                                 | Binary::And

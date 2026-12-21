@@ -537,6 +537,13 @@ impl SelectedInstructionKind {
             | Self::PackedAndU8x32Reg
             | Self::PackedOrU8x32Reg
             | Self::PackedSaturatingAddI8x32Reg
+            | Self::PackedSaturatingAddU16x16Reg
+            | Self::PackedSaturatingSubU16x16Reg
+            | Self::PackedCmpEqI16x16Reg
+            | Self::PackedAddI64x4Reg
+            | Self::PackedSubI64x4Reg
+            | Self::PackedCmpEqI64x4Reg
+            | Self::PackedCmpGtI64x4Reg
             | Self::PackedSaturatingSubI8x32Reg
             | Self::PackedMinI8x32Reg
             | Self::PackedMaxI8x32Reg
@@ -1672,6 +1679,13 @@ impl SelectedInstructionKind {
             | Self::PackedAndU8x32Reg
             | Self::PackedOrU8x32Reg
             | Self::PackedSaturatingAddI8x32Reg
+            | Self::PackedSaturatingAddU16x16Reg
+            | Self::PackedSaturatingSubU16x16Reg
+            | Self::PackedCmpEqI16x16Reg
+            | Self::PackedAddI64x4Reg
+            | Self::PackedSubI64x4Reg
+            | Self::PackedCmpEqI64x4Reg
+            | Self::PackedCmpGtI64x4Reg
             | Self::PackedSaturatingSubI8x32Reg
             | Self::PackedMinI8x32Reg
             | Self::PackedMaxI8x32Reg

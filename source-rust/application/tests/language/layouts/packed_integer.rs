@@ -142,7 +142,7 @@ fn counted_integer_maps_follow_x86_deployment() {
                     "vpsrad",
                     "vpackssdw",
                     "vpermq",
-                    "psllw",
+                    "vpsllw",
                 ]
             } else {
                 &[
@@ -150,7 +150,7 @@ fn counted_integer_maps_follow_x86_deployment() {
                 ]
             };
             for &mnemonic in expected {
-                let register = if wide && mnemonic.starts_with('v') {
+                let register = if wide && mnemonic != "vpsllw" {
                     "ymm"
                 } else {
                     "xmm"
@@ -241,10 +241,40 @@ fn packed_rows_keep_resident_and_copied_slice_descriptors() {
 }
 
 #[test]
-fn cache_memory_hints_and_streaming_stores_agree_in_psi_and_native() {
-    assert_silent_return_under_each_selection(include_str!(
-        "../../fixtures/simd/positive/cache_memory_hints/main.omg"
-    ));
+fn cache_memory_hints_require_native_execution_and_streaming_stores_agree() {
+    let source = include_str!("../../fixtures/simd/positive/cache_memory_hints/main.omg");
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let (interpreted, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(!interpreted.status.success(), "{report}");
+        assert!(
+            report.contains("native synchronization admission refused")
+                && report.contains("tag 141"),
+            "{report}"
+        );
+        let native = observations::project::build_and_run(scratch.path(), &["build.omg"]);
+        assert!(
+            native.status.success() && native.stdout.is_empty() && native.stderr.is_empty(),
+            "{native:?}"
+        );
+
+        // Reached processor hints are native-only. Exercise the identical
+        // store checks through a second entry that doesn't reach the hints.
+        observations::assert_silent_return(
+            || {
+                let project = selected_project_source(source, selected);
+                let path = project.path().join("build.omg");
+                let plan = fs::read_to_string(&path).unwrap();
+                fs::write(
+                    path,
+                    plan.replace("|app|::main", "|app|::check_streaming_stores"),
+                )
+                .unwrap();
+                project
+            },
+            &["build.omg"],
+        );
+    }
 }
 
 #[test]
@@ -9940,4 +9970,75 @@ public machine main()
         output.status.success(),
         "linux_x86_64 build failed: {report}"
     );
+}
+
+fn standard_integer_project() -> TemporaryDirectory {
+    observations::project::stage(
+        "standard-integer",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/simd/positive/standard_integer/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("../../fixtures/simd/positive/standard_integer/main.omg"),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn standard_integer_widths_return_silently_in_psi_and_native() {
+    #[cfg(target_arch = "x86_64")]
+    if !std::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    observations::assert_silent_return(standard_integer_project, &["build.omg"]);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn standard_integer_widths_follow_the_deployment_guarantee() {
+    for (profile, narrow_register, qword_register) in [
+        ("", "ymm", "ymm"),
+        ("foundation", "ymm", "zmm"),
+        ("avx512", "zmm", "zmm"),
+    ] {
+        let scratch = standard_integer_project();
+        let mut build = vec![
+            "build",
+            "--offline",
+            "--every-validator",
+            "--build-dir",
+            "images",
+        ];
+        if !profile.is_empty() {
+            build.extend(["--profile", profile]);
+        }
+        build.extend(["--target", "linux_x86_64", "--target", "linux_arm64"]);
+        let (output, report) = observations::run(&scratch, &build, &["build.omg"]);
+        assert!(output.status.success(), "{report}");
+        let assembly =
+            disassemble_linux_x86_64(&scratch.path().join("images/linux_x86_64/omega-program"));
+        for mnemonic in [
+            "vpaddsb", "vpsubsb", "vpminsb", "vpmaxsb", "vpaddusw", "vpsubusw", "vpminuw",
+            "vpmaxuw", "vpaddq", "vpsubq", "vpcmpeqq", "vpcmpgtq",
+        ] {
+            let register = match mnemonic {
+                "vpaddq" | "vpsubq" => qword_register,
+                "vpcmpeqq" | "vpcmpgtq" => "ymm",
+                _ => narrow_register,
+            };
+            assert!(
+                assembly
+                    .lines()
+                    .any(|line| line.contains(mnemonic) && line.contains(register)),
+                "missing {mnemonic} {register}"
+            );
+        }
+        if profile.is_empty() {
+            assert!(!assembly.contains("zmm"));
+        }
+    }
 }

@@ -264,6 +264,37 @@ pub fn packed_integer_array_type<'types>(
             | AlignRightBytesU8x32 { count: 0..=15 },
             _,
         ) => (IntegerSign::Unsigned, 8, 32),
+        (
+            WrappingAddU16x16 | WrappingSubU16x16 | WrappingMulU16x16 | SaturatingAddU16x16
+            | SaturatingSubU16x16 | MinU16x16 | MaxU16x16 | CmpEqU16x16 | BitAndU16x16
+            | BitOrU16x16 | BitXorU16x16,
+            PackedArrayRole::Input | PackedArrayRole::RightInput | PackedArrayRole::Result,
+        ) => (IntegerSign::Unsigned, 16, 16),
+        (CmpEqI64x4 | CmpGtI64x4, PackedArrayRole::Result) => (IntegerSign::Unsigned, 64, 4),
+        (
+            WrappingAddI64x4 | WrappingSubI64x4 | CmpEqI64x4 | CmpGtI64x4 | BitAndI64x4
+            | BitOrI64x4 | BitXorI64x4,
+            PackedArrayRole::Input | PackedArrayRole::RightInput,
+        )
+        | (
+            WrappingAddI64x4 | WrappingSubI64x4 | BitAndI64x4 | BitOrI64x4 | BitXorI64x4,
+            PackedArrayRole::Result,
+        ) => (IntegerSign::Signed, 64, 4),
+        (
+            WrappingAddU16x32 | WrappingSubU16x32 | WrappingMulU16x32 | SaturatingAddU16x32
+            | SaturatingSubU16x32 | MinU16x32 | MaxU16x32 | BitAndU16x32 | BitOrU16x32
+            | BitXorU16x32,
+            PackedArrayRole::Input | PackedArrayRole::RightInput | PackedArrayRole::Result,
+        ) => (IntegerSign::Unsigned, 16, 32),
+        (
+            WrappingAddI64x8 | WrappingSubI64x8 | BitAndI64x8 | BitOrI64x8 | BitXorI64x8,
+            PackedArrayRole::Input | PackedArrayRole::RightInput | PackedArrayRole::Result,
+        ) => (IntegerSign::Signed, 64, 8),
+        (
+            WrappingAddI8x64 | WrappingSubI8x64 | SaturatingAddI8x64 | SaturatingSubI8x64
+            | MinI8x64 | MaxI8x64 | BitAndI8x64 | BitOrI8x64 | BitXorI8x64,
+            PackedArrayRole::Input | PackedArrayRole::RightInput | PackedArrayRole::Result,
+        ) => (IntegerSign::Signed, 8, 64),
         (ShuffleI16x8 { .. } | AlignRightBytesU8x16 { .. } | AlignRightBytesU8x32 { .. }, _)
         | (_, PackedArrayRole::ThirdInput) => return None,
     };

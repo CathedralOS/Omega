@@ -10,3 +10,156 @@ public data Rows4x4 {
     row2: Lanes<i16, 8>;
     row3: Lanes<i16, 8>;
 }
+
+public machine i8x64(
+    value: i8
+) -> Lanes<i8, 64> {
+    Lanes {
+        values: [
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value
+        ]
+    }
+}
+
+public machine u16x16(
+    value: u16
+) -> Lanes<u16, 16> {
+    Lanes {
+        values: [
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value
+        ]
+    }
+}
+
+public machine u16x32(
+    value: u16
+) -> Lanes<u16, 32> {
+    Lanes {
+        values: [
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value
+        ]
+    }
+}
+
+public machine i64x4(
+    value: i64
+) -> Lanes<i64, 4> {
+    Lanes { values: [value, value, value, value] }
+}
+
+public machine i64x8(
+    value: i64
+) -> Lanes<i64, 8> {
+    Lanes {
+        values: [value, value, value, value, value, value, value, value]
+    }
+}
