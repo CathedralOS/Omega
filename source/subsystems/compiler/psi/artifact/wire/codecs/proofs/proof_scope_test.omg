@@ -1,7 +1,6 @@
 // Unit & parity tests for `proof_scope.omg`.
 
 use codecs/proofs/proof_scope.omg as ps;
-use wire_entrypoints.omg as wep;
 
 public data ProofScopeTestBufs {
     model: |ps|::ProofScopeModel;
@@ -325,7 +324,7 @@ public machine test_proof_scope_unbounded_slices()
     dirty_scratch(@mutable decl_flags[..], @mutable state_owners[..], 0u64);
 
     // Positive: full 40-decl / 20-component scope validates cleanly.
-    assert_ok(|wep|::ps_validate_scope_slice(
+    assert_ok(|ps|::ps_validate_scope_slice(
         @identity_nonempty[..],
         @decls[..],
         @headers[..],
@@ -349,7 +348,7 @@ public machine test_proof_scope_unbounded_slices()
     ) == |ps|::PS_OK);
 
     // Fail-closed on undersized decl_flags, state_owners, or emitted_callables.
-    assert_ok(|wep|::ps_validate_scope_slice(
+    assert_ok(|ps|::ps_validate_scope_slice(
         @identity_nonempty[..],
         @decls[..],
         @headers[..],
@@ -371,7 +370,7 @@ public machine test_proof_scope_unbounded_slices()
         @mutable state_owners[..],
         @mutable emitted_callables[..]
     ) == |ps|::PS_ERR_SPAN);
-    assert_ok(|wep|::ps_validate_scope_slice(
+    assert_ok(|ps|::ps_validate_scope_slice(
         @identity_nonempty[..],
         @decls[..],
         @headers[..],
@@ -393,7 +392,7 @@ public machine test_proof_scope_unbounded_slices()
         @mutable state_owners[..39u64],
         @mutable emitted_callables[..]
     ) == |ps|::PS_ERR_SPAN);
-    assert_ok(|wep|::ps_validate_scope_slice(
+    assert_ok(|ps|::ps_validate_scope_slice(
         @identity_nonempty[..],
         @decls[..],
         @headers[..],
@@ -419,7 +418,7 @@ public machine test_proof_scope_unbounded_slices()
     // Negative: duplicate callable_key beyond index 32 is rejected.
     let saved_key: u64 = callables[39u64].callable_key;
     callables[39u64].callable_key = callables[5u64].callable_key;
-    assert_ok(|wep|::ps_validate_scope_slice(
+    assert_ok(|ps|::ps_validate_scope_slice(
         @identity_nonempty[..],
         @decls[..],
         @headers[..],
@@ -445,7 +444,7 @@ public machine test_proof_scope_unbounded_slices()
 
     // Negative: competing recursive component membership at component 19 (> 16) is rejected.
     rec_members[39u64] = rec_members[0u64];
-    assert_ok(|wep|::ps_validate_scope_slice(
+    assert_ok(|ps|::ps_validate_scope_slice(
         @identity_nonempty[..],
         @decls[..],
         @headers[..],

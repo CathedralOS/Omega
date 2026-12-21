@@ -1,7 +1,6 @@
 // Unit & parity tests for `target_layouts.omg`.
 
 use codecs/layout/target_layouts.omg as tl;
-use wire_entrypoints.omg as wep;
 
 public data TargetLayoutsTestBufs {
     model: |tl|::TargetLayoutsModel;
@@ -385,7 +384,7 @@ public machine test_target_layouts_unbounded_slices()
     fill_bool_true(@mutable captured[..], 0u64);
 
     // Positive: 40 apps + 40-live-field ABI 6 overlay passes cleanly with dirty captured buffer.
-    assert_ok(|wep|::tl_validate_module_slice(
+    assert_ok(|tl|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -406,7 +405,7 @@ public machine test_target_layouts_unbounded_slices()
     ) == |tl|::TL_OK);
 
     // Fail-closed on undersized records, keys, live_rep, live_sem, and captured slices.
-    assert_ok(|wep|::tl_validate_module_slice(
+    assert_ok(|tl|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -425,7 +424,7 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_sem[..],
         @mutable captured[..]
     ) == |tl|::TL_ERR_SPAN);
-    assert_ok(|wep|::tl_validate_module_slice(
+    assert_ok(|tl|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -444,7 +443,7 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_sem[..],
         @mutable captured[..]
     ) == |tl|::TL_ERR_SPAN);
-    assert_ok(|wep|::tl_validate_module_slice(
+    assert_ok(|tl|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -463,7 +462,7 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_sem[..],
         @mutable captured[..]
     ) == |tl|::TL_ERR_SPAN);
-    assert_ok(|wep|::tl_validate_module_slice(
+    assert_ok(|tl|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -482,7 +481,7 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_sem[..39u64],
         @mutable captured[..]
     ) == |tl|::TL_ERR_SPAN);
-    assert_ok(|wep|::tl_validate_module_slice(
+    assert_ok(|tl|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -505,7 +504,7 @@ public machine test_target_layouts_unbounded_slices()
     // Negative: duplicate record_field beyond index 32 (captured[38] set twice, lifting 32-bit mask!) rejected.
     schema_fields[39u64].record_field = schema_fields[38u64].record_field;
     schema_fields[39u64].schema_field = schema_fields[38u64].schema_field;
-    assert_ok(|wep|::tl_validate_module_slice(
+    assert_ok(|tl|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],

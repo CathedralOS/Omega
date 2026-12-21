@@ -1,5 +1,3 @@
-use wire_subpackages.omg as sub;
-use wire_entrypoints.omg as entry;
 use codecs/layout/target_layouts.omg as tlay;
 use codecs/machines/task_activation.omg as tact;
 use codecs/proofs/math_proof_slots.omg as mproof;
@@ -25,6 +23,33 @@ use {psi_wire_atomic_operations}/atomic_operations.omg as w_atm;
 use {psi_wire_structural_signature_wire}/structural_signature_wire.omg as w_ssw;
 use {psi_wire_contract_forms}/contract_forms.omg as w_cf;
 use {psi_wire_storage_foundations}/storage_foundations.omg as w_stf;
+use codecs/scalars/scalar_module_declarations.omg as smd;
+use foundation_validation/values/declaration_foundations/entry_contracts.omg as econtract;
+use {psi_wire_boundary_application_wire}/boundary_application_wire.omg as w_baw;
+use {psi_wire_proof_params_and_borrows}/proof_params_and_borrows.omg as w_ppb;
+use {psi_wire_module_wire}/module_wire.omg as w_mod;
+use {psi_wire_scalar_boundary_contracts}/scalar_boundary_contracts.omg as w_sbc;
+use {psi_wire_call_foundations}/call_foundations.omg as w_callf;
+use {psi_wire_callable_contracts}/callable_contracts.omg as w_callc;
+use {psi_wire_calling_signatures}/calling_signatures.omg as w_csig;
+use {psi_wire_native_layouts}/native_layouts.omg as w_nlay;
+use {psi_wire_unoptimized_behavior}/unoptimized_behavior.omg as w_unopt;
+use {psi_wire_machine_foundations}/machine_foundations.omg as w_mcf;
+use {psi_wire_operation_validation}/operation_validation.omg as w_opv;
+use {psi_wire_scalar_applications}/scalar_applications.omg as w_sapp;
+use {psi_wire_scalar_fields}/scalar_fields.omg as w_sfld;
+use {psi_wire_element_views}/element_views.omg as w_eview;
+use {psi_wire_structural_fields}/structural_fields.omg as w_strf;
+use {psi_wire_structural_transfers}/structural_transfers.omg as w_strt;
+use {psi_wire_byte_sequences}/byte_sequences.omg as w_bseq;
+use {psi_wire_case_path_foundations}/case_path_foundations.omg as w_cpf;
+use {psi_wire_opaque_representations}/opaque_representations.omg as w_opaq;
+use {psi_wire_value_foundations}/value_foundations.omg as w_valf;
+use {psi_wire_canonical_order}/canonical_order.omg as w_cord;
+use {psi_wire_provider_candidate_wire}/provider_candidate_wire.omg as w_pcw;
+use {psi_wire_obligation_evidence}/obligation_evidence.omg as w_obev;
+use {psi_wire_theorem_citations}/theorem_citations.omg as w_thmc;
+use {psi_wire_identity_formations}/identity_formations.omg as w_idf;
 
 public trait WireSubpackagesTests {
     machine run()
@@ -47,173 +72,173 @@ public machine test_artifact_wire_nested_subpackages()
     satisfies WireSubpackagesTests::run
     crashes? Trap {
     // boundary_application_wire
-    assert_true(|sub|::wire_validate_candidate_selection(1u32, true, 4u32) == 0u32);
-    assert_true(|sub|::wire_validate_candidate_selection(0u32, false, 0u32) != 0u32);
+    assert_true(|w_baw|::validate_candidate_selection(1u32, true, 4u32) == 0u32);
+    assert_true(|w_baw|::validate_candidate_selection(0u32, false, 0u32) != 0u32);
 
     // assembly_exit
-    assert_true(|sub|::wire_validate_exit_tag(|w_aex|::TAG_ADJACENT) == 0u32);
-    assert_true(|sub|::wire_validate_exit_tag(255u8) != 0u32);
+    assert_true(|w_aex|::validate_exit_wire_tag(|w_aex|::TAG_ADJACENT) == 0u32);
+    assert_true(|w_aex|::validate_exit_wire_tag(255u8) != 0u32);
 
     // suspension_wire
-    assert_true(|sub|::wire_validate_call_target_tag(|w_susp|::TARGET_MACHINE) == 0u32);
-    assert_true(|sub|::wire_validate_call_target_tag(255u8) != 0u32);
+    assert_true(|w_susp|::validate_call_target_tag(|w_susp|::TARGET_MACHINE) == 0u32);
+    assert_true(|w_susp|::validate_call_target_tag(255u8) != 0u32);
 
     // proof_params_and_borrows
-    assert_true(|sub|::wire_is_valid_cc_param_kind(1u8));
-    assert_true(!|sub|::wire_is_valid_cc_param_kind(255u8));
+    assert_true(|w_ppb|::is_valid_cc_param_kind(1u8));
+    assert_true(!|w_ppb|::is_valid_cc_param_kind(255u8));
 
     // proof_scope_wire
-    assert_true(|sub|::wire_validate_declaration_tag(|w_psw|::TAG_DECL_NOMINAL) == 0u32);
-    assert_true(|sub|::wire_validate_declaration_tag(0u8) != 0u32);
+    assert_true(|w_psw|::validate_declaration_tag(|w_psw|::TAG_DECL_NOMINAL) == 0u32);
+    assert_true(|w_psw|::validate_declaration_tag(0u8) != 0u32);
 
     // scalar_condition_wire
-    assert_true(|sub|::wire_validate_condition_role_tag(|w_scw|::ROLE_PREREQUISITE) == 0u32);
-    assert_true(|sub|::wire_validate_condition_role_tag(255u8) != 0u32);
+    assert_true(|w_scw|::validate_role_tag(|w_scw|::ROLE_PREREQUISITE) == 0u32);
+    assert_true(|w_scw|::validate_role_tag(255u8) != 0u32);
 
     // scalar_predicate_wire
-    assert_true(|sub|::wire_validate_predicate_op_tag(|w_spw|::OP_AND) == 0u32);
-    assert_true(|sub|::wire_validate_predicate_op_tag(255u8) != 0u32);
+    assert_true(|w_spw|::validate_operator_tag(|w_spw|::OP_AND) == 0u32);
+    assert_true(|w_spw|::validate_operator_tag(255u8) != 0u32);
 
     // atomic_operations
-    assert_true(|sub|::wire_is_valid_rmw_op(|w_atm|::TAG_RMW_FETCH_ADD));
-    assert_true(!|sub|::wire_is_valid_rmw_op(255u8));
+    assert_true(|w_atm|::is_valid_rmw_op(|w_atm|::TAG_RMW_FETCH_ADD));
+    assert_true(!|w_atm|::is_valid_rmw_op(255u8));
 
     // structural_signature_wire
-    assert_true(|sub|::wire_is_valid_activation_op(|w_ssw|::TAG_ACT_PARK));
-    assert_true(!|sub|::wire_is_valid_activation_op(255u8));
+    assert_true(|w_ssw|::is_valid_activation_op(|w_ssw|::TAG_ACT_PARK));
+    assert_true(!|w_ssw|::is_valid_activation_op(255u8));
 
     // module_wire
     let asms: [u32; 1] = [1u32];
-    assert_true(|sub|::wire_validate_indexed_theorem_root(1u32, @asms[..]) == 0u32);
-    assert_true(|sub|::wire_validate_indexed_theorem_root(0u32, @asms[..]) != 0u32);
+    assert_true(|w_mod|::validate_indexed_theorem_root(1u32, @asms[..]) == 0u32);
+    assert_true(|w_mod|::validate_indexed_theorem_root(0u32, @asms[..]) != 0u32);
 
     // contract_forms
-    assert_true(|sub|::wire_formal_same_location_view(|w_cf|::ACCESS_SHARED_BORROW, 0u64));
-    assert_true(!|sub|::wire_formal_same_location_view(|w_cf|::ACCESS_SHARED_BORROW, 1u64));
+    assert_true(|w_cf|::formal_same_location_view(|w_cf|::ACCESS_SHARED_BORROW, 0u64));
+    assert_true(!|w_cf|::formal_same_location_view(|w_cf|::ACCESS_SHARED_BORROW, 1u64));
 
     // scalar_boundary_contracts
-    assert_true(|sub|::wire_validate_empty_scalar_boundary_provider() == 0u32);
+    assert_true(validate_empty_scalar_boundary_provider() == 0u32);
 
     // call_foundations
     let distinct: [u64; 3] = [1u64, 2u64, 3u64];
     let dup: [u64; 3] = [1u64, 2u64, 1u64];
-    assert_true(|sub|::wire_all_distinct_u64(@distinct[..]));
-    assert_true(!|sub|::wire_all_distinct_u64(@dup[..]));
+    assert_true(|w_callf|::all_distinct_u64(@distinct[..]));
+    assert_true(!|w_callf|::all_distinct_u64(@dup[..]));
 
     // callable_contracts
     let b_ids: [u64; 1] = [10u64];
     let b_app: [bool; 1] = [false];
     let d_ids_ok: [u64; 1] = [20u64];
     let d_ids_bad: [u64; 1] = [10u64];
-    assert_true(|sub|::wire_validate_body_decl_disjoint(@b_ids[..], @b_app[..], @d_ids_ok[..]) == 0u32);
-    assert_true(|sub|::wire_validate_body_decl_disjoint(@b_ids[..], @b_app[..], @d_ids_bad[..]) != 0u32);
+    assert_true(validate_body_decl_disjoint(@b_ids[..], @b_app[..], @d_ids_ok[..]) == 0u32);
+    assert_true(validate_body_decl_disjoint(@b_ids[..], @b_app[..], @d_ids_bad[..]) != 0u32);
 
     // calling_signatures
-    assert_true(|sub|::wire_validate_policy_instance(true, true, true) == 0u32);
-    assert_true(|sub|::wire_validate_policy_instance(true, false, true) != 0u32);
+    assert_true(validate_policy_instance(true, true, true) == 0u32);
+    assert_true(validate_policy_instance(true, false, true) != 0u32);
 
     // native_layouts
     let ord: [u64; 2] = [1u64, 2u64];
     let rev: [u64; 2] = [2u64, 1u64];
-    assert_true(|sub|::wire_validate_ordered_record_inventory(@ord[..], @ord[..]) == 0u32);
-    assert_true(|sub|::wire_validate_ordered_record_inventory(@ord[..], @rev[..]) != 0u32);
+    assert_true(|w_nlay|::validate_ordered_record_inventory(@ord[..], @ord[..]) == 0u32);
+    assert_true(|w_nlay|::validate_ordered_record_inventory(@ord[..], @rev[..]) != 0u32);
 
     // unoptimized_behavior
-    assert_true(|sub|::wire_same_unoptimized_contribution(1u8, 42u64, 1u8, 42u64));
-    assert_true(!|sub|::wire_same_unoptimized_contribution(1u8, 42u64, 1u8, 43u64));
+    assert_true(same_unoptimized_contribution(1u8, 42u64, 1u8, 42u64));
+    assert_true(!same_unoptimized_contribution(1u8, 42u64, 1u8, 43u64));
 
     // machine_foundations
-    assert_true(|sub|::wire_validate_privilege_exit(true, true) == 0u32);
-    assert_true(|sub|::wire_validate_privilege_exit(false, false) != 0u32);
+    assert_true(validate_privilege_exit(true, true) == 0u32);
+    assert_true(validate_privilege_exit(false, false) != 0u32);
 
     // operation_validation
-    assert_true(|sub|::wire_validate_atomic_access(false, true) != 0u32);
-    assert_true(|sub|::wire_validate_atomic_access(true, false) != 0u32);
+    assert_true(validate_atomic_access(false, true) != 0u32);
+    assert_true(validate_atomic_access(true, false) != 0u32);
 
     // scalar_applications
-    assert_true(|sub|::wire_validate_empty_scalar_apps() == 0u32);
+    assert_true(validate_empty_scalar_apps() == 0u32);
 
     // scalar_fields
-    assert_true(|sub|::wire_find_field_qual_row(20u64) == 1u64);
-    assert_true(|sub|::wire_find_field_qual_row(99u64) == 2u64);
+    assert_true(find_field_qual_row(20u64) == 1u64);
+    assert_true(find_field_qual_row(99u64) == 2u64);
 
     // element_views
-    assert_true(|sub|::wire_element_view_result_slot_ok(true, 1u32, 1u32));
-    assert_true(!|sub|::wire_element_view_result_slot_ok(false, 1u32, 1u32));
+    assert_true(element_view_result_slot_ok(true, 1u32, 1u32));
+    assert_true(!element_view_result_slot_ok(false, 1u32, 1u32));
 
     // storage_foundations
-    assert_true(|sub|::wire_storage_access_matches_direction(true, |w_stf|::ACCESS_MUTABLE_BORROW));
-    assert_true(!|sub|::wire_storage_access_matches_direction(true, |w_stf|::ACCESS_SHARED_BORROW));
+    assert_true(|w_stf|::access_matches_direction(true, |w_stf|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|w_stf|::access_matches_direction(true, |w_stf|::ACCESS_SHARED_BORROW));
 
     // structural_fields
-    assert_true(|sub|::wire_validate_structural_case_membership(true, true, true) == 0u32);
-    assert_true(|sub|::wire_validate_structural_case_membership(false, true, true) != 0u32);
+    assert_true(|w_strf|::validate_structural_case_membership(true, true, true) == 0u32);
+    assert_true(|w_strf|::validate_structural_case_membership(false, true, true) != 0u32);
 
     // structural_transfers
-    assert_true(|sub|::wire_validate_structural_leaf_copy(true, true) == 0u32);
-    assert_true(|sub|::wire_validate_structural_leaf_copy(false, true) != 0u32);
+    assert_true(validate_structural_leaf_copy(true, true) == 0u32);
+    assert_true(validate_structural_leaf_copy(false, true) != 0u32);
 
     // byte_sequences
-    assert_true(|sub|::wire_validate_structural_byte_view_store(true, true, true, true) == 0u32);
-    assert_true(|sub|::wire_validate_structural_byte_view_store(false, true, true, true) != 0u32);
+    assert_true(validate_structural_byte_view_store(true, true, true, true) == 0u32);
+    assert_true(validate_structural_byte_view_store(false, true, true, true) != 0u32);
 
     // case_path_foundations
-    assert_true(!|sub|::wire_has_case_step(0u32));
+    assert_true(!has_case_step(0u32));
 
     // opaque_representations
-    assert_true(|sub|::wire_validate_empty_opaque_relations() == 0u32);
+    assert_true(validate_empty_opaque_relations() == 0u32);
 
     // value_foundations
-    assert_true(|sub|::wire_validate_empty_constructor_claims() == 0u32);
+    assert_true(validate_empty_constructor_claims() == 0u32);
 
     // canonical_order
-    assert_true(|sub|::wire_strictly_increasing_u64(@ord[..]));
-    assert_true(!|sub|::wire_strictly_increasing_u64(@rev[..]));
+    assert_true(|w_cord|::strictly_increasing_u64(@ord[..]));
+    assert_true(!|w_cord|::strictly_increasing_u64(@rev[..]));
 
     // provider_candidate_wire
-    assert_true(|sub|::wire_empty_candidate_boundary_id() == 0u32);
+    assert_true(empty_candidate_boundary_id() == 0u32);
 
     // obligation_evidence
-    assert_true(|sub|::wire_obligation_seal_intact(77u64, 77u64));
-    assert_true(!|sub|::wire_obligation_seal_intact(77u64, 78u64));
+    assert_true(obligation_seal_intact(77u64, 77u64));
+    assert_true(!obligation_seal_intact(77u64, 78u64));
 
     // theorem_citations (fail-closed when derivation_count != 3)
-    assert_true(|sub|::wire_validate_empty_theorem_roles() != 0u8);
+    assert_true(validate_empty_theorem_roles() != 0u8);
 
     // identity_formations
-    assert_true(|sub|::wire_validate_empty_identity_catalog() == 0u64);
+    assert_true(validate_empty_identity_catalog() == 0u64);
 }
 
-public machine test_wire_root_entrypoints_wiring()
+public machine test_wire_codecs()
     satisfies WireSubpackagesTests::run
     crashes? Trap {
     // 1. interface_summary: valid machine summary passes; zero machine_id fails closed.
     mutable ms: |sec6|::MachineSummary = |sec6|::machine_summary_zero();
-    assert_true(!|entry|::machine_summary_valid(ms));
+    assert_true(!|sec6|::machine_summary_valid(ms));
     ms.machine_id = 1u64;
-    assert_true(|entry|::machine_summary_valid(ms));
-    assert_true(|entry|::encoded_interface_summary_len(0u64, 0u64, 0u64) > 0u64);
+    assert_true(|sec6|::machine_summary_valid(ms));
+    assert_true(|sec6|::encoded_interface_summary_len(0u64, 0u64, 0u64) > 0u64);
 
     // 2. loading_and_sections: default limits admit input; exceeded cap fails closed.
-    mutable lim: |loading|::PsiLoadLimits = |entry|::psi_load_limits_default();
-    let ok_open: |loading|::LoadAccountOpenResult = |entry|::load_account_open(lim, 64u64);
+    mutable lim: |loading|::PsiLoadLimits = |loading|::psi_load_limits_default();
+    let ok_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(lim, 64u64);
     assert_true(ok_open.status == |loading|::LOAD_OK);
-    let ok_charge: |loading|::LoadChargeResult = |entry|::load_account_charge(ok_open.account, 10u64);
+    let ok_charge: |loading|::LoadChargeResult = |loading|::load_account_charge(ok_open.account, 10u64);
     assert_true(ok_charge.status == |loading|::LOAD_OK && ok_charge.account.used == 10u64);
     lim.has_max_input_bytes = true;
     lim.max_input_bytes = 32u64;
-    let bad_open: |loading|::LoadAccountOpenResult = |entry|::load_account_open(lim, 64u64);
+    let bad_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(lim, 64u64);
     assert_true(bad_open.status == |loading|::LOAD_ERR_INPUT_TOO_LARGE);
 
     // 3. modular_interface: empty emission has zero lengths.
-    let em: |modular|::Emission = |entry|::modular_interface_empty();
+    let em: |modular|::Emission = |modular|::empty();
     assert_true(em.summary_bytes == 0u64 && em.container_bytes == 0u64);
 
     // 4. observation_profile: bool schema passes; zero-bit unsigned fails closed.
-    assert_true(|entry|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_BOOL, 1u16) == |obs|::OBS_OK);
-    assert_true(|entry|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    assert_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_BOOL, 1u16) == |obs|::OBS_OK);
+    assert_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
     let empty_args: [|obs|::ObservationInputArg; 0] = [];
-    assert_true(!|entry|::obs_is_port_write_arguments(@empty_args[..]));
+    assert_true(!|obs|::obs_is_port_write_arguments(@empty_args[..]));
 
     // 5. verification: strictly increasing citation keys pass; unsorted fails closed.
     let ok_keys: [|ver|::TheoremCitationKey; 2] = [
@@ -224,29 +249,29 @@ public machine test_wire_root_entrypoints_wiring()
         |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 2u64, proof_position: 0u32 },
         |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 0u32 }
     ];
-    assert_true(|entry|::validate_citation_order(@ok_keys[..]) == |ver|::VERIFY_OK);
-    assert_true(|entry|::validate_citation_order(@bad_keys[..]) != |ver|::VERIFY_OK);
+    assert_true(|ver|::validate_citation_order(@ok_keys[..]) == |ver|::VERIFY_OK);
+    assert_true(|ver|::validate_citation_order(@bad_keys[..]) != |ver|::VERIFY_OK);
 
-    // 6. wire_subpackages: matching seal passes; mismatched seal fails closed.
-    assert_true(|entry|::wire_obligation_seal_intact(42u64, 42u64));
-    assert_true(!|entry|::wire_obligation_seal_intact(42u64, 43u64));
+    // 6. obligation evidence: matching seal passes; mismatched seal fails closed.
+    assert_true(obligation_seal_intact(42u64, 42u64));
+    assert_true(!obligation_seal_intact(42u64, 43u64));
 
     // 7. target_layouts: empty model validates cleanly.
     let tl_mod: |tlay|::TargetLayoutsModel = zero_value::<|tlay|::TargetLayoutsModel>();
     mutable tl_scratch: |tlay|::TargetLayoutsScratch = zero_value::<|tlay|::TargetLayoutsScratch>();
-    assert_true(|entry|::tl_validate_module(@tl_mod, @mutable tl_scratch) == |tlay|::TL_OK);
+    assert_true(|tlay|::tl_validate_module(@tl_mod, @mutable tl_scratch) == |tlay|::TL_OK);
 
     // 8. task_activation: empty module validates cleanly.
     let ta_mod: |tact|::TaskActivationModule = zero_value::<|tact|::TaskActivationModule>();
     mutable ta_scratch: |tact|::TaskActivationScratch = zero_value::<|tact|::TaskActivationScratch>();
-    assert_true(|entry|::ta_validate_module(@ta_mod, @mutable ta_scratch) == |tact|::TA_OK);
+    assert_true(|tact|::ta_validate_module(@ta_mod, @mutable ta_scratch) == |tact|::TA_OK);
 
     // 9. math_proof_slots: sentinel-only table [0] passes; empty table fails closed.
     mutable mp_scratch: |mproof|::MpSlotScratch = zero_value::<|mproof|::MpSlotScratch>();
     let valid_ids: [u64; 1] = [0u64];
     let empty_ids: [u64; 0] = [];
-    assert_true(|entry|::mp_validate_identity_table(@valid_ids[..], @mutable mp_scratch) == 0u8);
-    assert_true(|entry|::mp_validate_identity_table(@empty_ids[..], @mutable mp_scratch) != 0u8);
+    assert_true(|mproof|::mp_validate_identity_table(@valid_ids[..], @mutable mp_scratch) == 0u8);
+    assert_true(|mproof|::mp_validate_identity_table(@empty_ids[..], @mutable mp_scratch) != 0u8);
 
     // 10. installed_interrupts: empty install/reg/callback tables pass cleanly.
     mutable ii_scratch: |iint|::InstalledInterruptsScratch = zero_value::<|iint|::InstalledInterruptsScratch>();
@@ -254,25 +279,25 @@ public machine test_wire_root_entrypoints_wiring()
     let empty_cb_ids: [u32; 0] = [];
     let empty_regs: [|iint|::InterruptRegistrationSpec; 0] = [];
     let empty_cbs: [|iint|::InterruptCallbackSpec; 0] = [];
-    assert_true(|entry|::ii_validate_installed_interrupts(@empty_calls[..], @empty_cb_ids[..], @empty_regs[..], @empty_cbs[..], @mutable ii_scratch) == |iint|::II_OK);
+    assert_true(|iint|::ii_validate_installed_interrupts(@empty_calls[..], @empty_cb_ids[..], @empty_regs[..], @empty_cbs[..], @mutable ii_scratch) == |iint|::II_OK);
 
     // 11. scalar_module_declarations: zero count succeeds; truncated buffer fails closed.
     let empty_bytes: [u8; 0] = [];
     mutable widths: [u16; 1] = [0u16];
-    assert_true(|entry|::fixed_unsigned_widths(@empty_bytes[..], 0u64, @mutable widths[..]));
-    assert_true(!|entry|::fixed_unsigned_widths(@empty_bytes[..], 1u64, @mutable widths[..]));
+    assert_true(|smd|::fixed_unsigned_widths(@empty_bytes[..], 0u64, @mutable widths[..]));
+    assert_true(!|smd|::fixed_unsigned_widths(@empty_bytes[..], 1u64, @mutable widths[..]));
 
     // 12-13. element_view_reads & establish_reference: empty buffer decode fails closed.
     mutable reader: |dwire|::WireReader = zero_value::<|dwire|::WireReader>();
     mutable evr_op: |evr|::ElementViewRead = zero_value::<|evr|::ElementViewRead>();
     mutable est_op: |estref|::EstablishReference = zero_value::<|estref|::EstablishReference>();
-    assert_true(|entry|::decode_element_view_read(@mutable reader, @empty_bytes[..], @mutable evr_op) != 0u8);
-    assert_true(|entry|::decode_establish_reference(@mutable reader, @empty_bytes[..], @mutable est_op) != 0u8);
+    assert_true(|evr|::decode_element_view_read(@mutable reader, @empty_bytes[..], @mutable evr_op) != 0u8);
+    assert_true(|estref|::decode_establish_reference(@mutable reader, @empty_bytes[..], @mutable est_op) != 0u8);
 
     // 14. declaration_foundations: empty domains/routes/types validate cleanly.
     let empty_doms: [|dfound|::DomainDecl; 0] = [];
     let empty_routes: [|dfound|::IssuerRoute; 0] = [];
-    assert_true(|entry|::validate_domains(@empty_doms[..], @empty_routes[..], @empty_ids[..]) == |dfound|::OK);
+    assert_true(|dfound|::validate_domains(@empty_doms[..], @empty_routes[..], @empty_ids[..]) == |dfound|::OK);
 
     // 15. entry_contracts: empty reference tables validate cleanly.
     let empty_names: [|prefix|::IdentitySlot; 0] = [];
@@ -280,7 +305,7 @@ public machine test_wire_root_entrypoints_wiring()
     let empty_entries: [|providers|::ProgramEntryContractRow; 0] = [];
     let empty_selections: [|providers|::ProviderSelectionRow; 0] = [];
     let empty_machines: [|catalog|::MachineEntryRow; 0] = [];
-    assert_true(|entry|::validate_entry_references(
+    assert_true(|econtract|::validate_references(
         @empty_bytes[..],
         @empty_names[..],
         @empty_schemas[..],
@@ -288,4 +313,229 @@ public machine test_wire_root_entrypoints_wiring()
         @empty_selections[..],
         @empty_machines[..]
     ));
+}
+
+// Data for the small positive and negative cases above.
+machine validate_empty_scalar_boundary_provider(
+) -> u32 {
+    let reqs: [|w_sbc|::ScalarReqRow; 0] = [];
+    let psets: [u64; 0] = [];
+    let sets: [|w_sbc|::QualSetRow; 0] = [];
+    let doms: [u64; 0] = [];
+    |w_sbc|::validate_provider(@reqs[..], @psets[..], @sets[..], @doms[..])
+}
+
+machine validate_body_decl_disjoint(
+    body_ids: @[u64],
+    body_has_app: @[bool],
+    decl_ids: @[u64]
+) -> u32 {
+    mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    |w_callc|::validate_body_decl_contract_disjointness(body_ids, body_has_app, decl_ids, @mutable scratch[..])
+}
+
+machine validate_policy_instance(
+    has_decl: bool,
+    decl_known: bool,
+    signatures_ok: bool
+) -> u32 {
+    |w_csig|::validate_calling_policy_instance(|w_csig|::PolicyInstanceSpec {
+        has_policy_decl: has_decl,
+        policy_decl_known: decl_known,
+        policy_decl_id: 1u64,
+        policy_decl_refusal_nonempty: false,
+        has_policy_callable: true,
+        policy_callable_known: true,
+        policy_callable_decl_id: 1u64,
+        policy_callable_refusal_nonempty: false,
+        has_declaring_application: true,
+        signatures_ok: signatures_ok
+    })
+}
+
+machine same_unoptimized_contribution(
+    k1: u8,
+    t1: u64,
+    k2: u8,
+    t2: u64
+) -> bool {
+    |w_unopt|::same_contribution(
+        |w_unopt|::UnoptimizedOp { kind: k1, site_role: 0u8, target_id: t1 },
+        |w_unopt|::UnoptimizedOp { kind: k2, site_role: 0u8, target_id: t2 }
+    )
+}
+
+machine validate_privilege_exit(
+    has_machine_control: bool,
+    has_interrupt_control: bool
+) -> u32 {
+    let ops: [bool; 0] = [];
+    |w_mcf|::validate_privilege_exit(has_machine_control, has_interrupt_control, 0u64, @ops[..], false, false, 0u32)
+}
+
+machine validate_atomic_access(
+    ordering_legal: bool,
+    cell_found: bool
+) -> u32 {
+    let ops: [u64; 0] = [];
+    |w_opv|::validate_atomic_access(
+        |w_opv|::AtomicAccessSpec {
+            ordering_legal: ordering_legal,
+            cell_found: cell_found,
+            resident_scalar_type: 1u64,
+            cell_bounded: false,
+            modifies_resident: false,
+            has_resident_obligation: false,
+            observes_resident: true,
+            is_compare_exchange_once: false,
+            result_kind: 0u8,
+            result_scalar_type: 1u64,
+            once_result_plain_and_valid: true
+        },
+        @ops[..]
+    )
+}
+
+machine validate_empty_scalar_apps(
+) -> u32 {
+    let apps: [|w_sapp|::ScalarAppSpec; 0] = [];
+    |w_sapp|::validate_scalar_application_catalog(@apps[..])
+}
+
+machine find_field_qual_row(
+    target_field_id: u64
+) -> u64 {
+    let rows: [|w_sfld|::FieldQualRow; 2] = [
+        |w_sfld|::FieldQualRow {
+            field_id: 10u64,
+            scalar_type: 1u64,
+            qual_set_id: 1u64,
+            dom_start: 0u64,
+            dom_count: 0u64,
+            qual_set_present: true
+        },
+        |w_sfld|::FieldQualRow {
+            field_id: 20u64,
+            scalar_type: 1u64,
+            qual_set_id: 2u64,
+            dom_start: 0u64,
+            dom_count: 0u64,
+            qual_set_present: true
+        }
+    ];
+    |w_sfld|::find_field_qual_row(@rows[..], target_field_id)
+}
+
+machine element_view_result_slot_ok(
+    is_structural: bool,
+    multiplicity: u32,
+    expected_multiplicity: u32
+) -> bool {
+    |w_eview|::element_view_result_slot(
+        |w_eview|::ViewResultSpec {
+            is_structural: is_structural,
+            multiplicity: multiplicity,
+            quals_empty: true,
+            projected_all_elements_only: true,
+            projected_empty: true,
+            establishments_empty: true,
+            claims_empty: true,
+            shape_kind: |w_eview|::SHAPE_ELEMENT_VIEW,
+            has_view_access: false,
+            view_access: 0u32,
+            fixed_descriptor_ok: true,
+            is_fresh_op_result: true,
+            element_type: 1u64
+        },
+        expected_multiplicity
+    )
+}
+
+machine validate_structural_leaf_copy(
+    copyable: bool,
+    memberships_ok: bool
+) -> u32 {
+    |w_strt|::validate_structural_leaf_copy(|w_strt|::LeafCopySpec {
+        has_structural_result: true,
+        is_structural_leaf_copy: true,
+        result_multiplicity: |w_strt|::MULT_AFFINE,
+        carrier_copyable: copyable,
+        result_has_establishments: false,
+        result_has_claims: false,
+        result_has_quals: false,
+        result_has_projected_quals: false,
+        current_source_memberships_ok: memberships_ok,
+        byte_transfer_ok: true
+    })
+}
+
+machine validate_structural_byte_view_store(
+    is_unit_result: bool,
+    has_field: bool,
+    field_is_shared_view: bool,
+    source_is_borrowed_byte_view: bool
+) -> u32 {
+    |w_bseq|::validate_structural_byte_view_field_store(is_unit_result, 1u64, 2u64, has_field, field_is_shared_view, true, true, source_is_borrowed_byte_view)
+}
+
+machine has_case_step(
+    kind: u32
+) -> bool {
+    let steps: [|w_cpf|::StepEntry; 1] = [|w_cpf|::StepEntry { kind: kind, id: 1u64 }];
+    |w_cpf|::has_case_step(@steps[..], 0u64, 1u64)
+}
+
+machine validate_empty_opaque_relations(
+) -> u32 {
+    let rels: [|w_opaq|::OpaqueRelationSpec; 0] = [];
+    |w_opaq|::validate_opaque_relations(@rels[..])
+}
+
+machine validate_empty_constructor_claims(
+) -> u32 {
+    let claims: [|w_valf|::ConstructorClaimItem; 0] = [];
+    |w_valf|::validate_constructor_claims(@claims[..])
+}
+
+machine empty_candidate_boundary_id(
+) -> u32 {
+    let head: |w_pcw|::CandidateRecordHead = |w_pcw|::empty_candidate_record();
+    head.boundary_id
+}
+
+machine obligation_seal_intact(
+    fingerprint: u64,
+    expected_fingerprint: u64
+) -> bool {
+    |w_obev|::seal_intact(|w_obev|::ObligationEvidenceSeal {
+        machine_id: 1u64,
+        obligation_id: 2u64,
+        goal_digest: 3u64,
+        assumptions_count: 1u64,
+        axioms_count: 0u64,
+        fingerprint: fingerprint,
+        expected_fingerprint: expected_fingerprint
+    })
+}
+
+machine validate_empty_theorem_roles(
+) -> u8 {
+    let derivs: [|w_thmc|::DerivationHeader; 0] = [];
+    let goals: [u64; 3] = [0u64, 0u64, 0u64];
+    |w_thmc|::validate_recorded_roles(@derivs[..], 0u64, @goals[..])
+}
+
+machine validate_empty_identity_catalog(
+) -> u64 {
+    mutable cat: |w_idf|::IdentityCatalog;
+    cat.row_count = 0u64;
+    cat.proof_evidence_present = 0u64;
+    cat.level_arity = 0u64;
+    cat.context_len = 0u64;
+    cat.root_term = 0u64;
+    cat.root_expected = 0u64;
+    cat.kernel_check_ok = 1u64;
+    cat.signature_count = 0u64;
+    cat.term_count = 0u64;
+    |w_idf|::validate_identity_formations(@cat)
 }
