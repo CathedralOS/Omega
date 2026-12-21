@@ -1514,10 +1514,7 @@ impl<'a> SideTableContext<'a> {
 
     // A product and a dependency can each import the same toolchain marker.
     // Only identical authenticated declarations share the published service.
-    fn core_marker(
-        &self,
-        key: &ServiceKey,
-    ) -> Option<(&std::path::Path, &str, source_text::SourceSpan)> {
+    fn core_marker(&self, key: &ServiceKey) -> Option<(&std::path::Path, &str, source_text::Span)> {
         let ServiceKey::Declaration(owner) = key else {
             return None;
         };
@@ -1532,7 +1529,7 @@ impl<'a> SideTableContext<'a> {
             && declaration.is_public
             && declaration.machines.is_empty()
             && declaration.type_parameters.is_empty())
-        .then_some((file.path.as_path(), file.source.as_ref(), span))
+        .then_some((file.path.as_path(), file.source.as_ref(), span.span))
     }
 
     pub(in super::super) fn resolve_assembly_service_key(
@@ -1545,10 +1542,24 @@ impl<'a> SideTableContext<'a> {
             IntrinsicService::PortIo => Intrinsic::AssemblyPortIo,
             IntrinsicService::InterruptControl => Intrinsic::AssemblyInterruptControl,
         };
-        self.resolved
-            .unique_intrinsic(kind)
-            .map(ServiceKey::Declaration)
-            .unwrap_or(ServiceKey::Intrinsic(service))
+        // A product and one of its dependencies can resolve distinct symbols
+        // for the same service. Apply the identity used for authored reaches.
+        let mut keys = self
+            .resolved
+            .intrinsics
+            .iter()
+            .filter_map(|&(symbol, item)| {
+                (item == kind).then_some(ServiceKey::Declaration(symbol))
+            });
+        let Some(first) = keys.next() else {
+            return ServiceKey::Intrinsic(service);
+        };
+        let marker = self.core_marker(&first);
+        if keys.all(|key| marker.is_some() && self.core_marker(&key) == marker) {
+            first
+        } else {
+            ServiceKey::Intrinsic(service)
+        }
     }
 
     pub(in super::super) fn intern_service_key(
@@ -1556,13 +1567,11 @@ impl<'a> SideTableContext<'a> {
         key: ServiceKey,
     ) -> semantic_vocabulary::ServiceId {
         if let ServiceKey::Declaration(owner) = &key
-            && let Some((path, text, span)) = self.core_marker(&key)
-            && let Some(position) = self.service_keys.iter().position(|candidate| {
-                self.core_marker(candidate)
-                    .is_some_and(|(other_path, other_text, other_span)| {
-                        path == other_path && span.span == other_span.span && text == other_text
-                    })
-            })
+            && let Some(marker) = self.core_marker(&key)
+            && let Some(position) = self
+                .service_keys
+                .iter()
+                .position(|candidate| self.core_marker(candidate) == Some(marker))
         {
             let id = semantic_vocabulary::ServiceId::new(position as u64 + 1)
                 .expect("nonzero service id");
