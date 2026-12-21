@@ -304,24 +304,44 @@ machine select_case(
     transition remaining == 0 {
         true -> CaseLookup::Absent,
         false -> {
-            let header: CaseHeader = read_case_header(reader, bytes);
-            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
-            let start: u64 = reader.offset;
+            let item: CaseDeclaration = read_case(reader, bytes);
             transition {
-                header.status != |codec|::CODEC_OK || header.identity == 0 || count.status != |codec|::CODEC_OK -> CaseLookup::Invalid,
-                header.case_id > selected -> CaseLookup::Absent,
-                !skip_payload(reader, bytes, count.value) -> CaseLookup::Invalid,
-                remaining == 1 && reader.offset != bytes.length -> CaseLookup::Invalid,
-                header.case_id == selected ->
-                    CaseLookup::Found {
-                        identity: header.identity,
-                        field_count: count.value,
-                        fields_start: start,
-                        fields_end: reader.offset
-                    },
+                item.selection in CaseLookup::Invalid || (remaining == 1 && reader.offset != bytes.length) -> CaseLookup::Invalid,
+                item.case_id > selected -> CaseLookup::Absent,
+                item.case_id == selected -> item.selection,
                 _ -> select_case(reader, bytes, selected, remaining - 1)
             }
         }
+    }
+}
+
+// Walk an admitted case list from declaration_fields. Keep the published
+// ID distinct from both the name identity and the position in the list.
+public data CaseDeclaration [copy] {
+    case_id: u64;
+    selection: CaseLookup;
+}
+
+public machine read_case(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> CaseDeclaration {
+    let header: CaseHeader = read_case_header(reader, bytes);
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
+    let start: u64 = reader.offset;
+    transition {
+        header.status != |codec|::CODEC_OK || header.case_id == 0 || header.identity == 0 || count.status != |codec|::CODEC_OK || !skip_payload(reader, bytes, count.value) ->
+            CaseDeclaration { case_id: 0, selection: CaseLookup::Invalid },
+        _ ->
+            CaseDeclaration {
+                case_id: header.case_id,
+                selection: CaseLookup::Found {
+                    identity: header.identity,
+                    field_count: count.value,
+                    fields_start: start,
+                    fields_end: reader.offset
+                }
+            }
     }
 
     machine skip_payload(
