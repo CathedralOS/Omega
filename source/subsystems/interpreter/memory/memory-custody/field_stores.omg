@@ -1,8 +1,5 @@
-// 1:1 Omega port of
-// source-rust/subsystems/interpreter/memory/custody/field_stores.rs.
-// Mirrors `restore_store_frontier`: referent skip, owned-affine check,
-// single-pass place-scoped ancestor/descendant check, and sibling collapse.
-
+// Restore a store into the sorted live affine frontier. Declaration traversal
+// is shared with projection so the same siblings are split and coalesced.
 use affine_frontier.omg as af;
 
 public const STORE_RESTORE_SKIP: u8 = 0u8;
@@ -15,166 +12,81 @@ public data RestoreStoreResult [copy] {
     resulting_count: u64;
 }
 
-data PlaceScan [copy] {
-    has_ancestor: bool8;
-    has_descendant: bool8;
-    sibling_count: u64;
+data Coverage [copy] {
+    covered: bool8;
+    descendants: u64;
 }
 
-// Keep scanning after a descendant so an ancestor can still take precedence.
-machine scan_place(
+machine coverage(
     entries: @[|af|::FrontierEntry],
+    target: |af|::FrontierEntry,
     index: u64,
-    place: u64,
-    selected_path: |af|::PathKey,
-    has_descendant: bool8,
-    sibling_count: u64
-) -> PlaceScan
-    requires index <= entries.length && sibling_count <= index
+    descendants: u64
+) -> Coverage
+    requires descendants <= index && index <= entries.length
     terminates by entries.length - index {
     transition {
-        index == entries.length || entries[index].place != place ->
-            PlaceScan {
-                has_ancestor: false,
-                has_descendant: has_descendant,
-                sibling_count: sibling_count
-            },
-        |af|::path_starts_with(selected_path, entries[index].path) ->
-            PlaceScan {
-                has_ancestor: true,
-                has_descendant: has_descendant,
-                sibling_count: sibling_count
-            },
-        _ -> {
-            let path: |af|::PathKey = entries[index].path;
-            let descendant: bool8 = has_descendant || |af|::path_starts_with(path, selected_path);
-            transition (path.len == 1u64) {
-                true -> scan_place(entries, index + 1u64, place, selected_path, descendant, sibling_count + 1u64),
-                false -> scan_place(entries, index + 1u64, place, selected_path, descendant, sibling_count)
-            }
-        }
+        index >= entries.length || entries[index].place != target.place -> Coverage { covered: false, descendants: descendants },
+        |af|::path_starts_with(target.path, entries[index].path) -> Coverage { covered: true, descendants: descendants },
+        |af|::path_starts_with(entries[index].path, target.path) -> coverage(entries, target, index + 1, descendants + 1),
+        _ -> coverage(entries, target, index + 1, descendants)
     }
 }
 
 public machine restore_store_frontier(
-    table: @|af|::FrontierTable,
-    destination: u64,
-    has_referent_in_path: bool8,
-    is_owned_affine: bool8,
-    selected_path: |af|::PathKey,
-    parent_expected_children: u64
-) -> RestoreStoreResult {
-    let count: u64 = table.count;
-    transition (count > |af|::MAX_FRONTIER) {
-        true -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count },
-        false -> {
-            transition (has_referent_in_path || !is_owned_affine) {
-                true -> RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: count },
-                false -> {
-                    let entries: @[|af|::FrontierEntry] = @table.entries[..count];
-                    let start: u64 = |af|::lower_bound_place(entries, destination);
-                    transition (start > count) {
-                        true -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count },
-                        false -> {
-                            let scan: PlaceScan = scan_place(entries, start, destination, selected_path, false, 0u64);
-                            transition {
-                                scan.has_ancestor -> RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: count },
-                                scan.has_descendant -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count },
-                                selected_path.len == 1u64 && scan.sibling_count <= count && scan.sibling_count + 1u64 == parent_expected_children -> {
-                                    transition (scan.sibling_count == 0u64) {
-                                        true -> {
-                                            transition (count >= |af|::MAX_FRONTIER) {
-                                                true -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count },
-                                                false -> RestoreStoreResult {
-                                                        outcome: STORE_RESTORE_COLLAPSED,
-                                                        resulting_count: count + 1u64
-                                                    }
-                                            }
-                                        },
-                                        false -> RestoreStoreResult {
-                                                outcome: STORE_RESTORE_COLLAPSED,
-                                                resulting_count: count - (scan.sibling_count - 1u64)
-                                            }
-                                    }
-                                },
-                                count >= |af|::MAX_FRONTIER -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count },
-                                _ -> RestoreStoreResult {
-                                        outcome: STORE_RESTORE_INSERTED,
-                                        resulting_count: count + 1u64
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine restore_store_frontier_slice(
-    entries: @[|af|::FrontierEntry],
-    entry_count: u64,
-    capacity: u64,
-    destination: u64,
-    has_referent_in_path: bool8,
-    is_owned_affine: bool8,
-    selected_path: |af|::PathKey,
-    parent_expected_children: u64
+    types: @[|af|::FrontierTypeDecl],
+    fields: @[|af|::FrontierFieldDecl],
+    cases: @[|af|::ActiveCaseBinding],
+    entries: @mutable [|af|::FrontierEntry],
+    count: u64,
+    root_type: u64,
+    selected: |af|::FrontierEntry,
+    through_referent: bool8,
+    owned_affine: bool8
 ) -> RestoreStoreResult
-    requires entry_count <= entries.length {
-    transition (entry_count > capacity) {
-        true -> RestoreStoreResult {
-                outcome: STORE_RESTORE_MISMATCH,
-                resulting_count: entry_count
-            },
-        false -> {
-            transition (has_referent_in_path || !is_owned_affine) {
-                true -> RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: entry_count },
-                false -> {
-                    let active_entries: @[|af|::FrontierEntry] = @entries[..entry_count];
-                    let start: u64 = |af|::lower_bound_place(active_entries, destination);
-                    transition (start > entry_count) {
-                        true -> RestoreStoreResult {
-                                outcome: STORE_RESTORE_MISMATCH,
-                                resulting_count: entry_count
-                            },
-                        false -> {
-                            let scan: PlaceScan = scan_place(active_entries, start, destination, selected_path, false, 0u64);
-                            transition {
-                                scan.has_ancestor -> RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: entry_count },
-                                scan.has_descendant -> RestoreStoreResult {
-                                        outcome: STORE_RESTORE_MISMATCH,
-                                        resulting_count: entry_count
-                                    },
-                                selected_path.len == 1u64 && scan.sibling_count <= entry_count && scan.sibling_count < 18446744073709551615u64 && scan.sibling_count + 1u64 == parent_expected_children -> {
-                                    transition (scan.sibling_count == 0u64) {
-                                        true -> {
-                                            transition (entry_count >= capacity) {
-                                                true -> RestoreStoreResult {
-                                                        outcome: STORE_RESTORE_MISMATCH,
-                                                        resulting_count: entry_count
-                                                    },
-                                                false -> RestoreStoreResult {
-                                                        outcome: STORE_RESTORE_COLLAPSED,
-                                                        resulting_count: entry_count + 1u64
-                                                    }
-                                            }
-                                        },
-                                        false ->
-                                            RestoreStoreResult {
-                                                outcome: STORE_RESTORE_COLLAPSED,
-                                                resulting_count: entry_count - (scan.sibling_count - 1u64)
-                                            }
+    requires count <= entries.length
+    ensures result.resulting_count <= entries.length {
+    let skip: RestoreStoreResult = RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: count };
+    let bad: RestoreStoreResult = RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count };
+    let start: u64 = |af|::lower_bound_place(@entries[..count], selected.place);
+    transition {
+        through_referent || !owned_affine -> skip,
+        start > count || selected.path.len > 2 -> bad,
+        _ -> {
+            let current: Coverage = coverage(@entries[..count], selected, start, 0);
+            match {
+                current.covered -> skip,
+                current.descendants != 0 -> bad,
+                _ -> {
+                    let root: |af|::FrontierEntry = |af|::FrontierEntry {
+                        place: selected.place,
+                        path: |af|::empty_path(),
+                        structural_type: root_type
+                    };
+                    let plan: |af|::FrontierProjection = |af|::store_projection(types, fields, cases, @entries[..count], root, selected.path);
+                    let replaced: Coverage = coverage(@entries[..count], plan.replacement, start, 0);
+                    match {
+                        plan.status != |af|::FRONTIER_OK || plan.leaf.structural_type != selected.structural_type -> bad,
+                        replaced.covered || replaced.descendants != plan.removed -> bad,
+                        plan.removed == 0 && count >= entries.length -> bad,
+                        _ -> {
+                            let remaining: u64 = match plan.removed == 0 {
+                                true -> count,
+                                false -> |af|::remove_frontier_entries_for_place_prefix(entries, count, selected.place, plan.replacement.path).count
+                            };
+                            match remaining < entries.length {
+                                false -> bad,
+                                true -> {
+                                    let added: |af|::FrontierInsertResult = |af|::frontier_insert(entries, remaining, plan.replacement);
+                                    let outcome: u8 = match |af|::path_eq(plan.replacement.path, selected.path) {
+                                        true -> STORE_RESTORE_INSERTED,
+                                        false -> STORE_RESTORE_COLLAPSED
+                                    };
+                                    match added.ok && added.inserted && added.count <= entries.length {
+                                        false -> bad,
+                                        true -> RestoreStoreResult { outcome: outcome, resulting_count: added.count }
                                     }
-                                },
-                                entry_count >= capacity -> RestoreStoreResult {
-                                        outcome: STORE_RESTORE_MISMATCH,
-                                        resulting_count: entry_count
-                                    },
-                                _ -> RestoreStoreResult {
-                                        outcome: STORE_RESTORE_INSERTED,
-                                        resulting_count: entry_count + 1u64
-                                    }
+                                }
                             }
                         }
                     }

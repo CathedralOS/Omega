@@ -507,10 +507,7 @@ machine valid_memory_custody_request(
             result_multiplicity_matches: true,
             result_establishments_empty: true,
             result_qualifications_covered: true
-        },
-        frontier_place_id: 5u64,
-        restore_place_id: 6u64,
-        restore_is_owned_affine: true
+        }
     }
 }
 
@@ -1127,7 +1124,7 @@ public machine test_memory_extents_custody_homes_references_and_slots_twins()
 
     let cust_req: |memrec|::MemoryCustodyAndSlotsRequest = valid_memory_custody_request();
     let cust_ok: |memrec|::MemoryCustodyAndSlotsOutcome = |memrec|::execute_memory_custody_and_slots(@cust_req);
-    assert_true(cust_ok.status == |memrec|::MEMORY_OK && cust_ok.stored_slot_value == 777u64 && cust_ok.loans_alias && cust_ok.frontier_removed);
+    assert_true(cust_ok.status == |memrec|::MEMORY_OK && cust_ok.stored_slot_value == 777u64 && cust_ok.loans_alias);
 
     // Negative twin 1: out-of-bounds extent loan fails closed.
     mutable ext_oob: |memrec|::MemoryExtentAndHomeRequest = ext_req;

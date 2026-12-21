@@ -13,9 +13,7 @@
 //   - structural-copy-observe
 //   - structural-establish-mutate
 
-use {interpreter_memory_custody}/affine_frontier.omg as mcust_af;
 use {interpreter_memory_custody}/argument_binding.omg as mcust_bind;
-use {interpreter_memory_custody}/field_stores.omg as mcust_store;
 use {interpreter_memory_extents}/extent.omg as mext;
 use {interpreter_memory_extents}/loans_and_claims.omg as mext_lc;
 use {interpreter_memory_extents}/mapping.omg as mext_map;
@@ -54,7 +52,6 @@ public const MEMORY_ERR_REFERENCE_OR_RAM_ACCESS: u8 = 5u8;
 public const MEMORY_ERR_ARGUMENT_BINDING: u8 = 6u8;
 public const MEMORY_ERR_SCALAR_SLOT_OR_LOAN: u8 = 7u8;
 public const MEMORY_ERR_IDENTITY_OR_RESIDENT_CUSTODY: u8 = 8u8;
-public const MEMORY_ERR_AFFINE_FRONTIER: u8 = 9u8;
 public const MEMORY_ERR_RECORD_STAGING: u8 = 10u8;
 public const MEMORY_ERR_RECORD_ESTABLISH: u8 = 11u8;
 public const MEMORY_ERR_RECORD_BYTE_LAYOUT: u8 = 12u8;
@@ -111,9 +108,6 @@ public data MemoryCustodyAndSlotsRequest [copy] {
     second_loan: |mstor_scalar|::ScalarLoanAccess;
     host_identity: u64;
     resident_transfer: |mstor_res|::ResidentTransferInput;
-    frontier_place_id: u64;
-    restore_place_id: u64;
-    restore_is_owned_affine: bool8;
 }
 
 public data MemoryCustodyAndSlotsOutcome [copy] {
@@ -121,8 +115,6 @@ public data MemoryCustodyAndSlotsOutcome [copy] {
     detail_code: u8;
     stored_slot_value: u64;
     loans_alias: bool8;
-    frontier_removed: bool8;
-    restore_outcome: u8;
 }
 
 public data RecordConstructionRequest [copy] {
@@ -386,8 +378,7 @@ machine admit_extent_home(
 }
 
 // Executes checked memory custody: scalar argument binding, dense scalar slot storage,
-// loan aliasing check, structural identity reservation, resident custody transfer,
-// and affine frontier root removal + field-store restoration.
+// loan aliasing, structural identity reservation and resident custody transfer.
 public machine execute_memory_custody_and_slots(
     request: @MemoryCustodyAndSlotsRequest
 ) -> MemoryCustodyAndSlotsOutcome {
@@ -396,14 +387,11 @@ public machine execute_memory_custody_and_slots(
     mutable bound_ids: [u64; 1] = [0u64];
     let bind_res: |mcust_bind|::ScalarBindResult = |mcust_bind|::bind_scalar_arguments(@scalar_params[..], @scalar_args[..], @mutable bound_ids[..]);
     match bind_res.status != |mcust_bind|::BIND_OK {
-        true ->
-            MemoryCustodyAndSlotsOutcome {
+        true -> MemoryCustodyAndSlotsOutcome {
                 status: MEMORY_ERR_ARGUMENT_BINDING,
                 detail_code: bind_res.status,
                 stored_slot_value: 0u64,
-                loans_alias: false,
-                frontier_removed: false,
-                restore_outcome: |mcust_store|::STORE_RESTORE_MISMATCH
+                loans_alias: false
             },
         false -> {
             mutable slot_table: [|mstor_slots|::SlotEntry; 4] = [
@@ -427,9 +415,7 @@ public machine execute_memory_custody_and_slots(
                         status: MEMORY_ERR_SCALAR_SLOT_OR_LOAN,
                         detail_code: ins_res.status,
                         stored_slot_value: 0u64,
-                        loans_alias: loans_alias,
-                        frontier_removed: false,
-                        restore_outcome: |mcust_store|::STORE_RESTORE_MISMATCH
+                        loans_alias: loans_alias
                     },
                 false -> {
                     let read_slot: |mstor_slots|::SlotEntry = |mstor_slots|::scalar_slot_get_dense(@slot_table[..], request.slot_index);
@@ -455,61 +441,15 @@ public machine execute_memory_custody_and_slots(
                                     false -> resident_status
                                 },
                                 stored_slot_value: read_slot.value,
-                                loans_alias: loans_alias,
-                                frontier_removed: false,
-                                restore_outcome: |mcust_store|::STORE_RESTORE_MISMATCH
+                                loans_alias: loans_alias
                             },
-                        false -> {
-                            let empty_entry: |mcust_af|::FrontierEntry = |mcust_af|::empty_frontier_entry();
-                            let root_entry: |mcust_af|::FrontierEntry = |mcust_af|::FrontierEntry {
-                                place: request.frontier_place_id,
-                                path: |mcust_af|::empty_path(),
-                                structural_type: 1u64
-                            };
-                            let table: |mcust_af|::FrontierTable = |mcust_af|::FrontierTable {
-                                count: 1u64,
-                                entries: [
-                                    root_entry,
-                                    empty_entry,
-                                    empty_entry,
-                                    empty_entry,
-                                    empty_entry,
-                                    empty_entry,
-                                    empty_entry,
-                                    empty_entry
-                                ]
-                            };
-                            let removed: |mcust_af|::RemoveRootResult = |mcust_af|::remove_affine_root(table, request.frontier_place_id);
-                            let field_path: |mcust_af|::PathKey = |mcust_af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
-                            let restore_res: |mcust_store|::RestoreStoreResult = |mcust_store|::restore_store_frontier(
-                                @removed.table,
-                                request.restore_place_id,
-                                false,
-                                request.restore_is_owned_affine,
-                                field_path,
-                                2u64
-                            );
-                            match !removed.removed || restore_res.outcome == |mcust_store|::STORE_RESTORE_MISMATCH {
-                                true ->
-                                    MemoryCustodyAndSlotsOutcome {
-                                        status: MEMORY_ERR_AFFINE_FRONTIER,
-                                        detail_code: restore_res.outcome,
-                                        stored_slot_value: read_slot.value,
-                                        loans_alias: loans_alias,
-                                        frontier_removed: removed.removed,
-                                        restore_outcome: restore_res.outcome
-                                    },
-                                false ->
-                                    MemoryCustodyAndSlotsOutcome {
-                                        status: MEMORY_OK,
-                                        detail_code: 0u8,
-                                        stored_slot_value: read_slot.value,
-                                        loans_alias: loans_alias,
-                                        frontier_removed: removed.removed,
-                                        restore_outcome: restore_res.outcome
-                                    }
+                        false ->
+                            MemoryCustodyAndSlotsOutcome {
+                                status: MEMORY_OK,
+                                detail_code: 0,
+                                stored_slot_value: read_slot.value,
+                                loans_alias: loans_alias
                             }
-                        }
                     }
                 }
             }

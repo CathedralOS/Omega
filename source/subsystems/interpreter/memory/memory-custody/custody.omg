@@ -1,5 +1,9 @@
 // 1:1 Omega port of `source-rust/subsystems/interpreter/memory/custody/custody.rs`.
 //
+// The affine frontier and field stores own structural cleanup. Argument
+// binding and complete-value checks consume that frontier. This module owns
+// claim movement across calls, returns and window stores.
+//
 // Core structural custody machinery: sorted live-claim tables, entry claim
 // binding, ordered content merging, call-boundary
 // claim transfer, structural result claim rebinding, completion receipt
@@ -818,8 +822,11 @@ machine merge_claim_rows(
     let malformed: ClaimOutcome = ClaimOutcome { status: CUSTODY_ERR_MALFORMED, count: 0 };
     let full: ClaimOutcome = ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: 0 };
     transition {
-        i == entries.length && j == contents.length -> ClaimOutcome { status: CUSTODY_OK, count: count },
-        remaining == 0 -> malformed,
+        remaining == 0 ->
+            match i == entries.length && j == contents.length {
+                true -> ClaimOutcome { status: CUSTODY_OK, count: count },
+                false -> malformed
+            },
         j < contents.length && (i >= entries.length || contents[j].claim_id <= entries[i].claim_id) -> {
             let content: ContentEntryClaimSpec = contents[j];
             match {
