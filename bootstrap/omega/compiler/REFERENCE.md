@@ -1176,6 +1176,23 @@ its value is immutable. The lexer uses both facts to classify integer suffixes.
 A `u64` count can also equal the length of a specific slice. A call checks
 that equality in both directions. Inside the callee, `index < count` then
 suffices to read the slice. See the [slice length equality cases](../../../tests/fixtures/bootstrap/compiler_cases/slice_length_equality).
+
+At a call, an immutable record projection can inherit an upper bound from
+its initializer when every arm proves the same field lies below the same
+immutable parameter, with the requested strictness. A failed conjunction
+can also establish an order. For instance, if either cursor has work and
+the first cursor was not selected whenever the second was exhausted, the
+second cursor must have work. Each alternative needs its own proof.
+
+The checker keeps `items.length <= limit || items.length <= backing.length`
+as a disjunction. Only after excluding the inline case can an index into
+`items` use that contract to access `backing`. A conditional requirement
+`items.length <= slots.length / 2u64` uses the mathematical sum of two
+copies of the item count. Truncating division gives no converse lower bound
+on that sum. A full view of an immutable descriptor keeps its length even
+when the elements are mutable. A partial view needs its own length proof.
+See the [call and slice cases](../../../tests/fixtures/bootstrap/transitive_orders/standard/cases.tsv).
+
 The certificate scanner tests a cursor against a shared slice's length before
 passing the indexed byte to a predicate. That guard remains valid across calls
 when both the cursor and descriptor are immutable. Its saturating cursor advance

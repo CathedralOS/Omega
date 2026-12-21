@@ -123,6 +123,7 @@ data OmegaEntryBoundKind {
     case ConditionalSliceExtent(flag_slot: i32, flag_want: i32, term: i32, relation: OmegaSumRelation, width: i32);
     case PlaceBool(want: i32);
     case SumUpper(strict: i32);
+    case SliceCapacity(inline_limit: i32);
     case NoNul;
 }
 

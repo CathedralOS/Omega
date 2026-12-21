@@ -2747,3 +2747,36 @@ machine OmegaScalarCompiler::offset_order_matches_term(
         }
     }
 }
+
+// Only the forward inequality follows from division with truncation.
+// In particular floor(length / 2) <= count cannot establish length <= 2 * count.
+machine OmegaScalarCompiler::guard_doubled_extent(
+    @mutable self, state: i32, term: i32, slot: i32, bindings: OmegaEquationBindings,
+    subject: i32, other: i32
+) -> i32 {
+    transition self.value_kinds[other] {
+        OmegaCheckedValueKind::WordOperation -> operation(self.parser.binary_expressions[self.parser.expressions[other].payload0])
+        _ -> 0
+    }
+    machine operation(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Divide -> quotient(row)
+            _ -> 0
+        }
+    }
+    machine quotient(row: OmegaBinaryExpressionSyntax) {
+        transition (self.cell_types[98304 + other] == 64) && (self.interval_literal(row.right) == 2) &&
+            (self.slice_length_operand(row.left, slot) == 1) {
+            true -> sum()
+            _ -> 0
+        }
+    }
+    machine sum() {
+        transition self.equation_terms[term] {
+            OmegaEquationTerm::Addition{left, right} ->
+                (self.match_equation_term(state, left, OmegaEquationValue::Checked(subject), bindings) == 1) &&
+                (self.match_equation_term(state, right, OmegaEquationValue::Checked(subject), bindings) == 1)
+            _ -> 0
+        }
+    }
+}
