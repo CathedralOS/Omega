@@ -81,7 +81,7 @@ machine align_and_add(
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
     let align_u64: u64 = alignment as u64;
-    transition (align_u64 == 0u64) {
+    transition (align_u64 == 0u64 || !|grd|::is_power_of_two_u32(alignment)) {
         true -> max_u64,
         false -> {
             let mask: u64 = align_u64 - 1u64;
@@ -108,7 +108,7 @@ machine align_and_add_ok(
 ) -> bool8 {
     let max_u64: u64 = 18446744073709551615u64;
     let align_u64: u64 = alignment as u64;
-    transition (align_u64 == 0u64) {
+    transition (align_u64 == 0u64 || !|grd|::is_power_of_two_u32(alignment)) {
         true -> false,
         false -> {
             let mask: u64 = align_u64 - 1u64;
@@ -707,6 +707,71 @@ machine any_req_has_arrival_iter(
     }
 }
 
+machine entries_have_dup_placement_iter(
+    entries: @[ArrivalEntryInput],
+    outer_idx: u64
+) -> bool8
+    requires outer_idx <= entries.length
+    terminates by entries.length - outer_idx {
+    transition outer_idx >= entries.length {
+        true -> false,
+        false -> {
+            match has_placement_after(entries, entries[outer_idx].placement_index, outer_idx + 1u64) {
+                true -> true,
+                false -> entries_have_dup_placement_iter(entries, outer_idx + 1u64)
+            }
+        }
+    }
+
+    machine has_placement_after(
+        rows: @[ArrivalEntryInput],
+        placement: u64,
+        inner_idx: u64
+    ) -> bool8
+        requires inner_idx <= rows.length
+        terminates by rows.length - inner_idx {
+        transition inner_idx >= rows.length {
+            true -> false,
+            false ->
+                match rows[inner_idx].placement_index == placement {
+                    true -> true,
+                    false -> has_placement_after(rows, placement, inner_idx + 1u64)
+                }
+        }
+    }
+}
+
+machine check_entries_match_scope_and_reqs_iter(
+    scope: ArrivalScopeSpec,
+    entries: @[ArrivalEntryInput],
+    reqs: @[|grd|::InstalledStackRequirement],
+    idx: u64,
+    strictly_sorted: bool8
+) -> bool8
+    requires entries.length == reqs.length && idx <= entries.length
+    terminates by entries.length - idx {
+    transition idx >= entries.length {
+        true ->
+            match strictly_sorted {
+                true -> true,
+                false -> !entries_have_dup_placement_iter(entries, 0u64)
+            },
+        false -> {
+            let entry: ArrivalEntryInput = entries[idx];
+            let req: |grd|::InstalledStackRequirement = reqs[idx];
+            let row_ok: bool8 = req.installation_machine == scope.machine_id && req.operation_id == scope.operation_id && req.placement_index == entry.placement_index
+                && req.psi == scope.delivery_psi && req.has_fault_exclusion;
+            transition !row_ok {
+                true -> false,
+                false -> {
+                    let next_sorted: bool8 = strictly_sorted && (idx == 0u64 || entries[idx - 1u64].placement_index < entry.placement_index);
+                    check_entries_match_scope_and_reqs_iter(scope, entries, reqs, idx + 1u64, next_sorted)
+                }
+            }
+        }
+    }
+}
+
 public machine compose_arrival_domains(
     scope: ArrivalScopeSpec,
     entries: @[ArrivalEntryInput],
@@ -736,31 +801,43 @@ public machine compose_arrival_domains(
                                     transition (!scope.has_context_anchor) {
                                         true -> ARRIVAL_ERR_MISSING_ANCHOR,
                                         false -> {
-                                            clear_seen_iter(@mutable scratch.seen_vectors[..], 0u64);
-                                            let vec_st: u32 = check_vectors_iter(entries, 0u64, @mutable scratch.seen_vectors[..]);
-                                            transition (vec_st != ARRIVAL_OK) {
-                                                true -> vec_st,
+                                            let entries_ok: bool8 = check_entries_match_scope_and_reqs_iter(scope, entries, @requirements[..], 0u64, true);
+                                            transition (!entries_ok) {
+                                                true -> ARRIVAL_ERR_ENTRY_MISMATCH,
                                                 false -> {
-                                                    let arch_ok: bool8 = check_arch_exceptions_iter(@scratch.seen_vectors[..], 0u64);
-                                                    transition (!arch_ok) {
-                                                        true -> ARRIVAL_ERR_INCOMPLETE_EXCEPTIONS,
+                                                    clear_seen_iter(@mutable scratch.seen_vectors[..], 0u64);
+                                                    let vec_st: u32 = check_vectors_iter(entries, 0u64, @mutable scratch.seen_vectors[..]);
+                                                    transition (vec_st != ARRIVAL_OK) {
+                                                        true -> vec_st,
                                                         false -> {
-                                                            transition (!physical_root.present || physical_root.semantic_entry != scope.delivery_entry) {
-                                                                true -> ARRIVAL_ERR_MISSING_PHYSICAL_ROOT,
+                                                            let arch_ok: bool8 = check_arch_exceptions_iter(@scratch.seen_vectors[..], 0u64);
+                                                            transition (!arch_ok) {
+                                                                true -> ARRIVAL_ERR_INCOMPLETE_EXCEPTIONS,
                                                                 false -> {
-                                                                    domain_peak_table_clear(@mutable scratch.domain_peaks);
-                                                                    let nmi_idx: u64 = find_vector_iter(entries, 2u16, 0u64);
-                                                                    let mc_idx: u64 = find_vector_iter(entries, 18u16, 0u64);
-                                                                    let eval_status: u32 = run_all_histories_iter(
-                                                                        entries,
-                                                                        0u64,
-                                                                        nmi_idx,
-                                                                        mc_idx,
-                                                                        @mutable scratch.domain_peaks
-                                                                    );
-                                                                    transition (eval_status != ARRIVAL_OK) {
-                                                                        true -> eval_status,
-                                                                        false -> apply_results_to_reqs_iter(entries, @scratch.domain_peaks, 0u64, requirements)
+                                                                    transition (!physical_root.present || physical_root.semantic_entry != scope.delivery_entry) {
+                                                                        true -> ARRIVAL_ERR_MISSING_PHYSICAL_ROOT,
+                                                                        false -> {
+                                                                            domain_peak_table_clear(@mutable scratch.domain_peaks);
+                                                                            let nmi_idx: u64 = find_vector_iter(entries, 2u16, 0u64);
+                                                                            let mc_idx: u64 = find_vector_iter(entries, 18u16, 0u64);
+                                                                            let eval_status: u32 = run_all_histories_iter(
+                                                                                entries,
+                                                                                0u64,
+                                                                                nmi_idx,
+                                                                                mc_idx,
+                                                                                @mutable scratch.domain_peaks
+                                                                            );
+                                                                            transition (eval_status != ARRIVAL_OK) {
+                                                                                true -> eval_status,
+                                                                                false ->
+                                                                                    apply_results_to_reqs_iter(
+                                                                                        entries,
+                                                                                        @scratch.domain_peaks,
+                                                                                        0u64,
+                                                                                        requirements
+                                                                                    )
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -798,45 +875,52 @@ public machine compute_simultaneous_placements_csr(
         false -> {
             let nmi_idx: u64 = find_vector_iter(entries, 2u16, 0u64);
             let mc_idx: u64 = find_vector_iter(entries, 18u16, 0u64);
-            let no_collision: bool8 = check_nested_collisions(entries, nmi_idx, mc_idx, 0u64);
-            transition !no_collision {
-                true -> ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
+            let dup_nmi: bool8 = nmi_idx < entries.length && find_vector_iter(entries, 2u16, nmi_idx + 1u64) < entries.length;
+            let dup_mc: bool8 = mc_idx < entries.length && find_vector_iter(entries, 18u16, mc_idx + 1u64) < entries.length;
+            transition dup_nmi || dup_mc {
+                true -> ARRIVAL_ERR_DUPLICATE_VECTOR,
                 false -> {
-                    let has_nmi_dom: bool8 = nmi_idx < entries.length && entries[nmi_idx].has_dedicated_domain;
-                    let has_mc_dom: bool8 = mc_idx < entries.length && entries[mc_idx].has_dedicated_domain;
-                    let nmi_p: u64 = match nmi_idx < entries.length {
-                        true -> entries[nmi_idx].placement_index,
-                        false -> 0u64
-                    };
-                    let mc_p: u64 = match mc_idx < entries.length {
-                        true -> entries[mc_idx].placement_index,
-                        false -> 0u64
-                    };
-                    let nested_count: u64 = match has_nmi_dom && has_mc_dom {
-                        true -> 2u64,
-                        false ->
-                            match has_nmi_dom || has_mc_dom {
-                                true -> 1u64,
+                    let no_collision: bool8 = check_nested_collisions(entries, nmi_idx, mc_idx, 0u64);
+                    transition !no_collision {
+                        true -> ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
+                        false -> {
+                            let has_nmi_dom: bool8 = nmi_idx < entries.length && entries[nmi_idx].has_dedicated_domain;
+                            let has_mc_dom: bool8 = mc_idx < entries.length && entries[mc_idx].has_dedicated_domain;
+                            let nmi_p: u64 = match nmi_idx < entries.length {
+                                true -> entries[nmi_idx].placement_index,
                                 false -> 0u64
-                            }
-                    };
-                    let nested_first: u64 = match has_nmi_dom && has_mc_dom {
-                        true ->
-                            match nmi_p <= mc_p {
-                                true -> nmi_p,
-                                false -> mc_p
-                            },
-                        false ->
-                            match has_nmi_dom {
-                                true -> nmi_p,
-                                false -> mc_p
-                            }
-                    };
-                    let nested_second: u64 = match nmi_p <= mc_p {
-                        true -> mc_p,
-                        false -> nmi_p
-                    };
-                    fill_sim_rows(entries, nmi_idx, mc_idx, nested_count, nested_first, nested_second, 0u64, 0u64, sim_offsets, sim_placements)
+                            };
+                            let mc_p: u64 = match mc_idx < entries.length {
+                                true -> entries[mc_idx].placement_index,
+                                false -> 0u64
+                            };
+                            let nested_count: u64 = match has_nmi_dom && has_mc_dom {
+                                true -> 2u64,
+                                false ->
+                                    match has_nmi_dom || has_mc_dom {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    }
+                            };
+                            let nested_first: u64 = match has_nmi_dom && has_mc_dom {
+                                true ->
+                                    match nmi_p <= mc_p {
+                                        true -> nmi_p,
+                                        false -> mc_p
+                                    },
+                                false ->
+                                    match has_nmi_dom {
+                                        true -> nmi_p,
+                                        false -> mc_p
+                                    }
+                            };
+                            let nested_second: u64 = match nmi_p <= mc_p {
+                                true -> mc_p,
+                                false -> nmi_p
+                            };
+                            fill_sim_rows(entries, nmi_idx, mc_idx, nested_count, nested_first, nested_second, 0u64, 0u64, sim_offsets, sim_placements)
+                        }
+                    }
                 }
             }
         }

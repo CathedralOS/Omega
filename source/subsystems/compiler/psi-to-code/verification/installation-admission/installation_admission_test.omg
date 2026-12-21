@@ -266,7 +266,23 @@ public machine test_arrival_domain_composition(
     // Putting NMI (vector 2) and MC (vector 18) on the SAME dedicated stack domain must be rejected!
     bufs.arr_entries[18u64].domain_class = 42u16;
     let collide: u32 = |arr|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch);
-    require_true(collide == |arr|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP)
+    require_true(collide == |arr|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
+
+    // Restored valid fixture rejects requirement scope/placement/fault-exclusion drift and duplicate placements.
+    bufs.arr_entries[18u64].domain_class = 200u16;
+    bufs.reqs[5u64].has_fault_exclusion = false;
+    require_true(|arr|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch) == |arr|::ARRIVAL_ERR_ENTRY_MISMATCH);
+    bufs.reqs[5u64].has_fault_exclusion = true;
+
+    bufs.reqs[5u64].psi = 9999u64;
+    require_true(|arr|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch) == |arr|::ARRIVAL_ERR_ENTRY_MISMATCH);
+    bufs.reqs[5u64].psi = 6666u64;
+
+    bufs.reqs[5u64].placement_index = 999u64;
+    require_true(|arr|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch) == |arr|::ARRIVAL_ERR_ENTRY_MISMATCH);
+    bufs.arr_entries[5u64].placement_index = bufs.arr_entries[4u64].placement_index;
+    bufs.reqs[5u64].placement_index = bufs.arr_entries[4u64].placement_index;
+    require_true(|arr|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch) == |arr|::ARRIVAL_ERR_ENTRY_MISMATCH)
 }
 
 // Test 3: RAM source validation, CPU footprint & mask checks, and selected dominators/correlation/termination.
@@ -579,6 +595,35 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         |tp|::PROFILE_LINUX_X64
     );
     require_true(bad_placement.status == |grd|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+
+    // Negative 4: parallel stack requirement row drifting on placement or required_bytes fails closed.
+    stack_reqs[0u64].placement_index = 9u64;
+    let drifted_req: |grd|::BoundGuardAdmissionOutcome = |grd|::admit_bound_interrupt_helper_and_stack_requirement(
+        @helpers[..],
+        @stack_keys[..],
+        @stack_reqs[..],
+        7u64,
+        19u64,
+        |bound_inst|::INTERRUPT_OP_CONTEXT,
+        2u64,
+        |tp|::PROFILE_LINUX_X64
+    );
+    require_true(drifted_req.status == |grd|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+    stack_reqs[0u64].placement_index = 2u64;
+
+    stack_reqs[0u64].arrival.domain_bytes = 1024u64;
+    let drifted_bytes: |grd|::BoundGuardAdmissionOutcome = |grd|::admit_bound_interrupt_helper_and_stack_requirement(
+        @helpers[..],
+        @stack_keys[..],
+        @stack_reqs[..],
+        7u64,
+        19u64,
+        |bound_inst|::INTERRUPT_OP_CONTEXT,
+        2u64,
+        |tp|::PROFILE_LINUX_X64
+    );
+    require_true(drifted_bytes.status == |grd|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+    stack_reqs[0u64].arrival.domain_bytes = 512u64;
 
     // 2. `selected_control_and_spills` + `selected_expressions` wired through `verify_selected_control_spill_and_expression_equivalence`.
     mutable cfg_blocks: [|ctrl_spills|::SelectedBlockInput; 2];
@@ -1039,6 +1084,15 @@ public machine test_simultaneous_placements_csr_above_256_entries(
     entries[299u64].placement_index = entries[298u64].placement_index;
     let st_ord: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
     require_true(st_ord == |arr|::ARRIVAL_ERR_LOST_ROSTER);
+
+    // Negative twin 4: duplicate NMI (2) or MC (18) vector fails closed with ARRIVAL_ERR_DUPLICATE_VECTOR.
+    entries[299u64].placement_index = 299u64 * 10u64 + 5u64;
+    entries[299u64].vector = 2u16;
+    let st_dup_nmi: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
+    require_true(st_dup_nmi == |arr|::ARRIVAL_ERR_DUPLICATE_VECTOR);
+    entries[299u64].vector = 18u16;
+    let st_dup_mc: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
+    require_true(st_dup_mc == |arr|::ARRIVAL_ERR_DUPLICATE_VECTOR);
 }
 
 public machine test_with_generated_effects_composes_and_preserves_opaque_control(
