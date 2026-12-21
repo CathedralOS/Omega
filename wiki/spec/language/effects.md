@@ -886,17 +886,17 @@ checks, empty reach does not rule out waiting, and an atomic retry protocol
 may wait on another participant without either marker while still owing its
 synchronization proof.
 
-A call written with `suspend` (even redundantly) may appear only as a complete
+A call marked `suspends` or `suspends?` may appear only as a complete
 statement, simple `let` right-hand side, transition subject, or terminal
-expression—including a
+expression, including a
 [terminal machine call in a transition arm](state_contracts.md#terminal-calls-in-transition-arms).
 Such arms acknowledge every required effect even when targeting a nested
-machine; nesting and jump/frame-reuse lowering grant no exemption.
-`suspend`-marked calls cannot nest inside arguments, operators, aggregate
-literals, or conditions, whereas a call marked only `block` may nest when its
-checked envelope forbids suspension. Keeping a redundant `suspend` reserves a
-legal suspension slot without promising live values would survive a future
-envelope change.
+machine. Nesting and jump/frame-reuse lowering grant no exemption.
+Calls with either suspension marker cannot nest inside arguments, operators,
+aggregate literals, or conditions. A call marked only `blocks` or `blocks?`
+may nest when its checked envelope forbids suspension. Keeping a redundant
+`suspends?` reserves a legal suspension slot without promising live values
+would survive a future envelope change.
 
 Opt-in [source rewriting](../build/command_line.md#source-rewriting) can strip
 unnecessary markers from checked source; formatting and normal compilation

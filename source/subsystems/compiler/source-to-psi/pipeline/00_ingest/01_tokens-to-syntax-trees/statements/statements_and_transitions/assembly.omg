@@ -488,7 +488,7 @@ machine read_operands(
                     transition (slot as u64) < table.statements.targets.length && slot < 4294967295u32 {
                         false -> Result::Incomplete,
                         true -> {
-                            table.statements.targets[slot as u64] = |transitions|::target_node(stream, cursor, @table.expressions, handle);
+                            table.statements.targets[slot as u64] = |transitions|::target_node(source, stream, cursor, @table.expressions, handle);
                             table.statements.target_count = slot + 1u32;
                             item.operands = |ir|::AssemblyOperands::Transition {
                                 target: |spans|::PageHandle { arena_index: slot + 1u32, generation: generation }

@@ -435,7 +435,7 @@ machine continue_operand(
                                 handle
                             )),
                         Assignment::Target { frame } -> {
-                            let node: |flow|::TransitionTargetNode = |construction|::target_node(stream, operand.site, @table.expressions, handle);
+                            let node: |flow|::TransitionTargetNode = |construction|::target_node(source, stream, operand.site, @table.expressions, handle);
                             dispatch_step(|blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.parser, frame, node))
                         },
                         Assignment::Statement -> expression_statement(source, stream, operand.site, generation, table, handle, rest),

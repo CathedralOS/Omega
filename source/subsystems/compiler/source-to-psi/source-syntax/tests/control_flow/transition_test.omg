@@ -55,6 +55,42 @@ public machine test_transition_subjects_and_successors()
     check(file.roots.tables.statements.targets[2] in |flow|::TransitionTargetNode::Terminal);
 }
 
+public machine test_terminal_acknowledgements_preserve_named_and_parenthesized_call_forms()
+    satisfies TransitionTests::run
+    crashes? Trap {
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine run(input: u32) -> u32 { transition input { 0 -> blocks(input; proof), 1 -> blocks(next) /* gap */ (input; proof), 2 -> suspends? blocks? (next)(input; proof), _ -> suspends? blocks? next(input; proof) } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.target_count == 4);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    let statements: @|flow|::StatementTable = @file.roots.tables.statements;
+    check(statements.targets[0] in |flow|::TransitionTargetNode::Named);
+    check(statements.targets[1] in |flow|::TransitionTargetNode::Value);
+    check(statements.targets[2] in |flow|::TransitionTargetNode::Value);
+    check(statements.targets[3] in |flow|::TransitionTargetNode::Named);
+    check_call(table, statements.targets[0], |semantics|::MODALITY_NEVER, |semantics|::MODALITY_NEVER);
+    check_call(table, statements.targets[1], |semantics|::MODALITY_NEVER, |semantics|::MODALITY_MUST);
+    check_call(table, statements.targets[2], |semantics|::MODALITY_MAY, |semantics|::MODALITY_MAY);
+    check_call(table, statements.targets[3], |semantics|::MODALITY_MAY, |semantics|::MODALITY_MAY);
+
+    machine check_call(
+        table: @|values|::ExpressionTable,
+        target: |flow|::TransitionTargetNode,
+        suspend: u8,
+        block: u8
+    )
+        crashes? Trap {
+        match expression_node(table, |flow|::target_expression(target)) {
+            |values|::ExpressionNode::Call { value } -> {
+                check(value.operational_acknowledgement.suspend_modality == suspend);
+                check(value.operational_acknowledgement.block_modality == block);
+                check(value.evidence_arguments.count == 1);
+            },
+            _ -> check(false)
+        }
+    }
+}
+
 public machine test_anonymous_transition_conditions_and_value_calls()
     satisfies TransitionTests::run
     crashes? Trap {
@@ -622,7 +658,8 @@ public machine test_transition_rows_fill_across_machine_bodies()
     satisfies TransitionTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    mutable source: [u8; 12288];
+    // Eight bytes per arm plus room for the machine and dispatch headers.
+    mutable source: [u8; |flow|::TRANSITION_TARGET_CAPACITY * 8 + 4096];
     let capacity: u64 = |flow|::TRANSITION_TARGET_CAPACITY;
     let last: u32 = capacity as u32;
     // Leave exactly one slot for each dispatch in the second machine.
@@ -633,6 +670,7 @@ public machine test_transition_rows_fill_across_machine_bodies()
     let end: u64 = repeat_text(@mutable source[..], second, " transition 1 { 0 -> 0 }", 127);
     let full: u64 = |src|::append_bytes(@mutable source[..], end, " }");
     let extra: u64 = |src|::append_bytes(@mutable source[..], full, "machine extra() { transition 1 { 0 -> 0 } }");
+    check(extra < source.length);
     check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.count == 0 && file.roots.tables.statements.dispatches.used.arms == 0);
     check(file.roots.tables.statements.target_count == 0 && file.roots.tables.expressions.subject_count == 0);
