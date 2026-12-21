@@ -6,6 +6,7 @@
 use admission_and_funding.omg as admit;
 use dispatch_and_frames.omg as disp;
 use memory_and_records.omg as memrec;
+use {interpreter_memory_references}/placed/placed.omg;
 
 public const STATUS_RUNNING: u8 = 0u8;
 public const STATUS_COMPLETED: u8 = 1u8;
@@ -577,6 +578,7 @@ public machine embedded_runtime_execute_memory_record_step(
     session: @mutable EmbeddedRuntimeSession,
     quantum_steps: u64,
     extent_request: @|memrec|::MemoryExtentAndHomeRequest,
+    private_entries: @[|placed|::PrivateEntryRecord],
     custody_request: @|memrec|::MemoryCustodyAndSlotsRequest,
     record_request: @|memrec|::RecordConstructionRequest,
     structural_request: @|memrec|::StructuralStorageAndMutateRequest
@@ -592,7 +594,7 @@ public machine embedded_runtime_execute_memory_record_step(
                 steps_executed: session.base_session.steps_executed
             },
         false -> {
-            let extent_outcome: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(extent_request);
+            let extent_outcome: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(extent_request, private_entries);
             let custody_outcome: |memrec|::MemoryCustodyAndSlotsOutcome = |memrec|::execute_memory_custody_and_slots(custody_request);
             match extent_outcome.status != |memrec|::MEMORY_OK || custody_outcome.status != |memrec|::MEMORY_OK {
                 true -> {

@@ -844,12 +844,32 @@ public machine test_placed_authorization_and_backing()
         contents_byte_length: 8u64
     };
     let pe_table: [|placed|::PrivateEntryRecord; 4] = [pe_entry, empty_pe, empty_pe, empty_pe];
-    assert_condition(|placed|::validate_access_backing(ram_ref, false, false, 11u64, true, true, pe_table, 1u64) == |placed|::PLACED_ERR_OK);
-    assert_condition(|placed|::validate_access_backing(ram_ref, false, false, 99u64, true, true, pe_table, 1u64) == |placed|::PLACED_ERR_MALFORMED);
+    let no_entries: [|placed|::PrivateEntryRecord; 0] = [];
+    let frame: |placed|::AccessBacking = |placed|::AccessBacking::Frame {
+        depth: 0u64,
+        machine_id: 11u64,
+        place_id: 0u64,
+        allocation_identity: 500u64
+    };
+    assert_condition(|placed|::validate_access_backing(ram_ref, frame, @no_entries[..]) == |placed|::PLACED_ERR_OK);
+    mutable stale: |placed|::AccessReference = ram_ref;
+    stale.home_machine_id = 99u64;
+    assert_condition(|placed|::validate_access_backing(stale, frame, @no_entries[..]) == |placed|::PLACED_ERR_MALFORMED);
 
     mutable resident_ref: |placed|::AccessReference = ram_ref;
     resident_ref.storage_kind = |placed|::ACCESS_STORAGE_RESIDENT;
-    assert_condition(|placed|::validate_access_backing(resident_ref, true, false, 0u64, false, true, pe_table, 0u64) == |placed|::PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH);
+    resident_ref.owner_identity = 41u64;
+    resident_ref.binding_handle = 53u64;
+    let descriptor: |placed|::AccessBacking = |placed|::AccessBacking::Provider { owner_identity: 41u64, binding_handle: 53u64 };
+    assert_condition(|placed|::validate_access_backing(resident_ref, descriptor, @no_entries[..]) == |placed|::PLACED_ERR_OK);
+    assert_condition(|placed|::validate_access_backing(resident_ref, |placed|::AccessBacking::Missing, @no_entries[..]) == |placed|::PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH);
+    resident_ref.storage_kind = |placed|::ACCESS_STORAGE_EXTERNAL;
+    assert_condition(|placed|::validate_access_backing(resident_ref, descriptor, @no_entries[..]) == |placed|::PLACED_ERR_OK);
+    resident_ref.binding_handle = 54u64;
+    assert_condition(|placed|::validate_access_backing(resident_ref, descriptor, @no_entries[..]) == |placed|::PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH);
+    resident_ref.binding_handle = 53u64;
+    resident_ref.owner_identity = 42u64;
+    assert_condition(|placed|::validate_access_backing(resident_ref, descriptor, @no_entries[..]) == |placed|::PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH);
 
     assert_condition(|placed|::should_retain_returned_access(
         ram_ref,
@@ -1665,13 +1685,18 @@ public machine test_placed_transfer_geometry_overlap_and_custody()
     bad_slot.observation = 99u8;
     assert_condition(|placed|::authorize_ram_transfer(bad_ref, bad_slot, |placed|::ACCESSOR_READ, 0u64, 64u16) == |placed|::PLACED_ERR_MALFORMED);
 
-    let empty_priv: |placed|::PrivateEntryRecord = |placed|::empty_private_entry_record();
-    let priv_table: [|placed|::PrivateEntryRecord; 4] = [empty_priv, empty_priv, empty_priv, empty_priv];
+    let no_entries: [|placed|::PrivateEntryRecord; 0] = [];
+    let frame: |placed|::AccessBacking = |placed|::AccessBacking::Frame {
+        depth: 0u64,
+        machine_id: 0u64,
+        place_id: 0u64,
+        allocation_identity: 0u64
+    };
     bad_ref.storage_kind = 99u8;
-    assert_condition(|placed|::validate_access_backing(bad_ref, true, true, 0u64, true, true, priv_table, 0u64) == |placed|::PLACED_ERR_MALFORMED);
+    assert_condition(|placed|::validate_access_backing(bad_ref, frame, @no_entries[..]) == |placed|::PLACED_ERR_MALFORMED);
     bad_ref.storage_kind = |placed|::ACCESS_STORAGE_RAM;
     bad_ref.ram_home_kind = 99u8;
-    assert_condition(|placed|::validate_access_backing(bad_ref, true, true, 0u64, true, true, priv_table, 0u64) == |placed|::PLACED_ERR_MALFORMED);
+    assert_condition(|placed|::validate_access_backing(bad_ref, frame, @no_entries[..]) == |placed|::PLACED_ERR_MALFORMED);
 
     let empty_ram_field: |placed|::AccessRamFieldRow = |placed|::empty_ram_field_row();
     let ram_fields: [|placed|::AccessRamFieldRow; 1] = [empty_ram_field];

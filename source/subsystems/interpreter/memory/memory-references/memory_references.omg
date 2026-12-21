@@ -412,27 +412,12 @@ public machine mref_resident_array_cell_matches_slice(
     |cap|::resident_array_cell_matches_slice(backing_identity, backing_path, element_index, cell_identity, cell_path, referent_identity, referent_path)
 }
 
-public machine mref_validate_access_backing_slice(
+public machine mref_validate_access_backing(
     captured: |pl|::AccessReference,
-    provider_descriptor_matches: bool8,
-    provider_descriptor_is_live: bool8,
-    frame_machine_id: u64,
-    frame_allocation_matches: bool8,
-    execution_result_is_none: bool8,
-    private_entries: @[|pl|::PrivateEntryRecord],
-    private_entry_count: u64
-) -> u8
-    requires private_entry_count <= private_entries.length {
-    |pl|::validate_access_backing_slice(
-        captured,
-        provider_descriptor_matches,
-        provider_descriptor_is_live,
-        frame_machine_id,
-        frame_allocation_matches,
-        execution_result_is_none,
-        private_entries,
-        private_entry_count
-    )
+    backing: |pl|::AccessBacking,
+    private_entries: @[|pl|::PrivateEntryRecord]
+) -> u8 {
+    |pl|::validate_access_backing(captured, backing, private_entries)
 }
 
 public machine mref_validate_private_entry_ram_recipe_slice(

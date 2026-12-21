@@ -20,9 +20,7 @@ use {interpreter_memory_custody}/field_stores.omg as mcust_store;
 use {interpreter_memory_extents}/extent.omg as mext;
 use {interpreter_memory_extents}/loans_and_claims.omg as mext_lc;
 use {interpreter_memory_extents}/mapping.omg as mext_map;
-use {interpreter_memory_references}/views/aggregate_views.omg as mref_av;
 use {interpreter_memory_references}/placed/placed.omg as mref_placed;
-use {interpreter_memory_references}/views/reference_returns.omg as mref_ret;
 use {interpreter_memory_storage}/scalars/scalar_slots.omg as mstor_slots;
 use {interpreter_memory_storage}/scalars/scalar_storage.omg as mstor_scalar;
 use {interpreter_memory_storage}/structures/structural_identities.omg as mstor_id;
@@ -86,7 +84,7 @@ public data MemoryExtentAndHomeRequest [copy] {
     ram_accessor_kind: u8;
     ram_offset: u64;
     ram_width_bits: u16;
-    backing_is_live: bool8;
+    backing: |mref_placed|::AccessBacking;
 }
 
 public data MemoryExtentAndHomeOutcome [copy] {
@@ -95,7 +93,6 @@ public data MemoryExtentAndHomeOutcome [copy] {
     lower_extent_length: u64;
     active_claim_count: u64;
     translated_native_fd: i32;
-    resident_referent_count: u64;
 }
 
 public data MemoryCustodyAndSlotsRequest [copy] {
@@ -174,10 +171,25 @@ public data StructuralStorageAndMutateOutcome [copy] {
     mutation_route: u64;
 }
 
-// Admits memory extents, split/loan bounds, activation claim ledger, mapping activation,
-// original homes + guest FD translation, and RAM/aggregate-view reference checks.
+// Validate the captured home against the caller's live storage before authorizing the transfer.
+machine validate_ram_access(
+    request: @MemoryExtentAndHomeRequest,
+    private_entries: @[|mref_placed|::PrivateEntryRecord]
+) -> u8 {
+    let reference: |mref_placed|::AccessReference = request.ram_reference;
+    let status: u8 = |mref_placed|::validate_access_backing(reference, request.backing, private_entries);
+    transition {
+        status != |mref_placed|::PLACED_ERR_OK -> status,
+        reference.storage_kind != |mref_placed|::ACCESS_STORAGE_RAM -> |mref_placed|::PLACED_ERR_MALFORMED,
+        _ -> |mref_placed|::authorize_ram_transfer(reference, request.ram_slot, request.ram_accessor_kind, request.ram_offset, request.ram_width_bits)
+    }
+}
+
+// Admit the extent, loan, claim, mapping, guest descriptor and original home,
+// then check the requested RAM access.
 public machine admit_memory_extent_and_home(
-    request: @MemoryExtentAndHomeRequest
+    request: @MemoryExtentAndHomeRequest,
+    private_entries: @[|mref_placed|::PrivateEntryRecord]
 ) -> MemoryExtentAndHomeOutcome {
     let root_extent: |mext|::Extent = |mext|::Extent {
         base: request.root_base,
@@ -203,8 +215,7 @@ public machine admit_memory_extent_and_home(
                 },
                 lower_extent_length: split_result.lower.length,
                 active_claim_count: 0u64,
-                translated_native_fd: -1i32,
-                resident_referent_count: 0u64
+                translated_native_fd: -1i32
             },
         false -> {
             let empty_claim: |mext_lc|::ActivationClaim = |mext_lc|::ActivationClaim {
@@ -235,8 +246,7 @@ public machine admit_memory_extent_and_home(
                         detail_code: establish_res.status,
                         lower_extent_length: split_result.lower.length,
                         active_claim_count: 0u64,
-                        translated_native_fd: -1i32,
-                        resident_referent_count: 0u64
+                        translated_native_fd: -1i32
                     },
                 false -> {
                     let grant: |mext_map|::MappingGrant = |mext_map|::MappingGrant {
@@ -283,8 +293,7 @@ public machine admit_memory_extent_and_home(
                                 },
                                 lower_extent_length: split_result.lower.length,
                                 active_claim_count: establish_res.new_len,
-                                translated_native_fd: -1i32,
-                                resident_referent_count: 0u64
+                                translated_native_fd: -1i32
                             },
                         false -> {
                             mutable fd_slots: [|ohomes|::GuestDescriptorSlot; 4] = [
@@ -332,78 +341,19 @@ public machine admit_memory_extent_and_home(
                                         detail_code: fd_trans.status,
                                         lower_extent_length: split_result.lower.length,
                                         active_claim_count: establish_res.new_len,
-                                        translated_native_fd: fd_trans.native_fd,
-                                        resident_referent_count: 0u64
+                                        translated_native_fd: fd_trans.native_fd
                                     },
                                 false -> {
-                                    let ram_auth: u8 = |mref_placed|::authorize_ram_transfer(
-                                        request.ram_reference,
-                                        request.ram_slot,
-                                        request.ram_accessor_kind,
-                                        request.ram_offset,
-                                        request.ram_width_bits
-                                    );
-                                    let empty_entry: |mref_placed|::PrivateEntryRecord = |mref_placed|::empty_private_entry_record();
-                                    let priv_entries: [|mref_placed|::PrivateEntryRecord; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
-                                    let backing_status: u8 = |mref_placed|::validate_access_backing(
-                                        request.ram_reference,
-                                        true,
-                                        request.backing_is_live,
-                                        request.ram_reference.home_machine_id,
-                                        request.backing_is_live,
-                                        true,
-                                        priv_entries,
-                                        0u64
-                                    );
-                                    let view_region: |mref_av|::AggregateViewRegion = |mref_av|::AggregateViewRegion {
-                                        structural_type: 1u64,
-                                        byte_offset: 0u64,
-                                        byte_length: 8u64
-                                    };
-                                    let view_fits: bool8 = |mref_av|::region_fits(view_region, 8u64, 16u64);
-                                    let empty_ref: |mref_ret|::ReferentKey = |mref_ret|::empty_referent_key();
-                                    let ref_keys: [|mref_ret|::ReferentKey; 8] = [
-                                        empty_ref,
-                                        empty_ref,
-                                        empty_ref,
-                                        empty_ref,
-                                        empty_ref,
-                                        empty_ref,
-                                        empty_ref,
-                                        empty_ref
-                                    ];
-                                    let ret_check: |mref_ret|::ReturnValidationResult = |mref_ret|::validate_return_counts(
-                                        ref_keys,
-                                        0u64,
-                                        empty_ref,
-                                        0u64,
-                                        false,
-                                        0u64,
-                                        0u64
-                                    );
-                                    match ram_auth != |mref_placed|::PLACED_ERR_OK || backing_status != |mref_placed|::PLACED_ERR_OK || !view_fits
-                                            || !ret_check.ok {
-                                        true ->
-                                            MemoryExtentAndHomeOutcome {
-                                                status: MEMORY_ERR_REFERENCE_OR_RAM_ACCESS,
-                                                detail_code: match ram_auth != |mref_placed|::PLACED_ERR_OK {
-                                                    true -> ram_auth,
-                                                    false -> backing_status
-                                                },
-                                                lower_extent_length: split_result.lower.length,
-                                                active_claim_count: establish_res.new_len,
-                                                translated_native_fd: fd_trans.native_fd,
-                                                resident_referent_count: ret_check.resident_count
-                                            },
-                                        false ->
-                                            MemoryExtentAndHomeOutcome {
-                                                status: MEMORY_OK,
-                                                detail_code: 0u8,
-                                                lower_extent_length: split_result.lower.length,
-                                                active_claim_count: establish_res.new_len,
-                                                translated_native_fd: fd_trans.native_fd,
-                                                resident_referent_count: ret_check.resident_count
-                                            }
+                                    let access_status: u8 = validate_ram_access(request, private_entries);
+                                    MemoryExtentAndHomeOutcome {
+                                        status: match access_status == |mref_placed|::PLACED_ERR_OK {
+                                            true -> MEMORY_OK,
+                                            false -> MEMORY_ERR_REFERENCE_OR_RAM_ACCESS
+                                        },
+                                        detail_code: access_status,
+                                        lower_extent_length: split_result.lower.length,
+                                        active_claim_count: establish_res.new_len,
+                                        translated_native_fd: fd_trans.native_fd
                                     }
                                 }
                             }
