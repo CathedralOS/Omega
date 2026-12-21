@@ -568,11 +568,7 @@ machine prepare_targets(
             false
         },
         true -> {
-            transition |page_slabs|::allocate_project(
-                    |page_slabs|::DEFAULT_PAGE_CAPACITY,
-                    |page_slabs|::DEFAULT_PAGE_CAPACITY,
-                    |page_slabs|::DEFAULT_PAGE_CAPACITY
-                ) {
+            transition |page_slabs|::allocate_project() {
                 |page_slabs|::ProjectAllocation::Failed -> {
                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                     false

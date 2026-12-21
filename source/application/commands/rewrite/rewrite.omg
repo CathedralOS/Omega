@@ -655,7 +655,7 @@ machine build_and_rewrite_with_slabs(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |page_slabs|::allocate_project(|page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY) {
+    transition |page_slabs|::allocate_project() {
         |page_slabs|::ProjectAllocation::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
