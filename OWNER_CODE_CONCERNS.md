@@ -103,13 +103,6 @@ framework or a list of unimplemented features.
 - Cost: Reusing a cache can break valid projects. Replan when restoration cannot support the requested product opening; preserve admission checks.
 - Reported: 2026-12-20, Codex, while checking Linux clipboard transfers.
 
-### Native selection refuses an inline zero record with a nested u128
-- Category: Branch per shape.
-- Where: [clear_plan_outputs](source/subsystems/compiler/build/manifest-planner/manifest_planner.omg#L2101), [instruction selection](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/model.rs#L46).
-- Saw: In a linux_x86_64 comparison, assign `output.record = Record { .. }` through a mutable view with `Record [copy] { count: u64; selections: Selections; }` and `Selections [copy] { mask: u128; }`. Reading back the cleared count fails native staging with `SourceCustodyMismatch`. Changing only the mask to u64 or assigning a zero-initialized local passes both engines.
-- Cost: Callers must know the widths inside a nested record to choose a working reset expression. Test both forms through instruction selection.
-- Reported: 2026-12-20, Codex, while clearing failed manifest plans.
-
 ### Field-entry assignments collapse to a flag before access policy publication
 - Category: A verdict with nothing behind it.
 - Where: [policy.rs:325](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/views/policy.rs#L325), [views.rs:126](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/views.rs#L126), [qualifications.rs:698](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/qualifications.rs#L698).

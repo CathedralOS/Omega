@@ -429,3 +429,21 @@ machine main() {}
         "expected unproved u257 addition overflow to be refused:\n{ovf_detail}"
     );
 }
+
+const NESTED_WIDE_ZERO: &str =
+    include_str!("../../../fixtures/numbers/positive/nested_wide_zero/main.omg");
+
+#[test]
+fn nested_wide_zero_inline() {
+    program::assert_silent_return(NESTED_WIDE_ZERO);
+}
+
+#[test]
+fn nested_wide_zero_local() {
+    let (before, after) = NESTED_WIDE_ZERO
+        .split_once("output.record = Record { .. };")
+        .expect("inline record reset");
+    program::assert_silent_return(&format!(
+        "{before}mutable empty: Record; output.record = empty;{after}"
+    ));
+}
