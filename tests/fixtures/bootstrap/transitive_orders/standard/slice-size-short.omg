@@ -1,0 +1,12 @@
+data Roots { items: [u8; 8]; }
+
+machine check_size(roots: @Roots, output: @mutable [u8]) -> u8
+    requires roots.items.length == output.length {
+    42
+}
+
+machine main() -> u8 {
+    mutable roots: Roots;
+    mutable short: [u8; 7];
+    check_size(@roots, @mutable short[..])
+}

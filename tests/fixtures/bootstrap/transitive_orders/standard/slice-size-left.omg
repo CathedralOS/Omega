@@ -1,0 +1,33 @@
+data Roots {
+    count: u64;
+    items: [u8; 8];
+}
+public machine main() -> u8 {
+    mutable roots: Roots;
+    roots.count = 1;
+    roots.items[0] = 42;
+    prepare(@roots)
+}
+machine prepare(roots: @Roots) -> u8
+    requires roots.count <= roots.items.length {
+    mutable constants: [u8; 8];
+    let count: u64 = collect(roots, 0, @mutable constants[..], 0);
+    match count == 1 { true -> constants[0], false -> 0u8 }
+    machine collect(roots: @Roots, index: u64, constants: @mutable [u8], count: u64) -> u64
+        requires count <= index && index <= roots.count && roots.count <= roots.items.length && roots.items.length == constants.length
+        terminates by roots.count - index {
+        transition index < roots.count {
+            false -> count,
+            true -> {
+                let root: u8 = roots.items[index];
+                match root == 42 {
+                    true -> {
+                        constants[count] = root;
+                        collect(roots, index + 1, constants, count + 1)
+                    },
+                    false -> collect(roots, index + 1, constants, count)
+                }
+            }
+        }
+    }
+}

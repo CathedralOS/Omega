@@ -1,0 +1,11 @@
+const width: u64 = 8;
+
+machine check_size(width: u64, output: @mutable [u8]) -> u8
+    requires width == output.length {
+    42
+}
+
+machine main() -> u8 {
+    mutable output: [u8; 8];
+    check_size(7, @mutable output[..])
+}
