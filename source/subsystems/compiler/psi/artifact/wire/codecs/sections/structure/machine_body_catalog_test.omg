@@ -1864,3 +1864,44 @@ public machine test_element_view_write_binds_obligation()
     buffer[write_obligation_offset] = 0u8;
     require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..encoded_len], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
 }
+
+public machine test_mixed_proof_application_consumes_each_argument()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 96];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_len(@mutable writer, @mutable bytes[..], 1)); // one proof term
+    require_ok(|wire|::write_len(@mutable writer, @mutable bytes[..], 1)); // one row
+    require_ok(|wire|::write_u8(@mutable writer, @mutable bytes[..], 8)); // MixedMathematicalApplication
+    require_ok(|wire|::write_string(@mutable writer, @mutable bytes[..], "Two"));
+    // PSICORE v5 with one Two node, empty signature and context, and both roots at node zero.
+    require_ok(|wire|::write_len(@mutable writer, @mutable bytes[..], 35));
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable bytes[..], "PSICORE\0"));
+    require_ok(|wire|::write_u16(@mutable writer, @mutable bytes[..], 5));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable bytes[..], 0));
+    require_ok(|wire|::write_len(@mutable writer, @mutable bytes[..], 1));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable bytes[..], 10));
+    require_ok(|wire|::write_len(@mutable writer, @mutable bytes[..], 0));
+    require_ok(|wire|::write_len(@mutable writer, @mutable bytes[..], 0));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable bytes[..], 0));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable bytes[..], 0));
+    // Block formal zero followed by a boolean scalar argument.
+    require_ok(|wire|::write_u8(@mutable writer, @mutable bytes[..], 0));
+    require_ok(|wire|::write_len(@mutable writer, @mutable bytes[..], 2));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable bytes[..], 0));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable bytes[..], 0));
+    let second: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable bytes[..], 1));
+    require_ok(|wire|::write_string(@mutable writer, @mutable bytes[..], "bool"));
+    require_ok(|wire|::write_len(@mutable writer, @mutable bytes[..], 1));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable bytes[..], 2));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable bytes[..], true));
+
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    require_ok(|catalog|::skip_proof_terms_pub(@mutable reader, @bytes[..]));
+    require_true(reader.offset == writer.offset);
+    writer.offset = second;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable bytes[..], 2));
+    reader.offset = 0;
+    require_true(|catalog|::skip_proof_terms_pub(@mutable reader, @bytes[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+}

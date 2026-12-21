@@ -4932,7 +4932,7 @@ machine skip_mathematical_arguments(
                 false -> |wire|::read_u32(reader, bytes).status,
                 true -> {
                     let kind_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    transition {
+                    match {
                         kind_tag.status != |codec|::CODEC_OK -> kind_tag.status,
                         kind_tag.value == 0u8 -> |wire|::read_u32(reader, bytes).status,
                         kind_tag.value == 1u8 -> {
