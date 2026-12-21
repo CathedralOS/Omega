@@ -211,39 +211,6 @@ machine validate_measurements_step(
     }
 }
 
-machine row_key_matches_later_step(
-    input_rows: @[HandlerRow],
-    target: HandlerRow,
-    other_index: u64
-) -> bool8
-    requires other_index <= input_rows.length
-    terminates by input_rows.length - other_index {
-    match other_index < input_rows.length {
-        false -> false,
-        true ->
-            match handler_key_eq(target, input_rows[other_index]) {
-                true -> true,
-                false -> row_key_matches_later_step(input_rows, target, other_index + 1u64)
-            }
-    }
-}
-
-machine has_duplicate_keys_step(
-    input_rows: @[HandlerRow],
-    row_index: u64
-) -> bool8
-    requires row_index <= input_rows.length
-    terminates by input_rows.length - row_index {
-    match row_index < input_rows.length {
-        false -> false,
-        true ->
-            match row_key_matches_later_step(input_rows, input_rows[row_index], row_index + 1u64) {
-                true -> true,
-                false -> has_duplicate_keys_step(input_rows, row_index + 1u64)
-            }
-    }
-}
-
 machine catalog_strictly_sorted_step(
     rows: @[HandlerRow],
     count: u64,
@@ -275,7 +242,7 @@ machine catalog_strictly_sorted(
 
 // End-to-end O(n log n) builder using caller-supplied `scratch_rows` so `out_rows` is
 // never mutated on error and duplicate keys are detected in one adjacent O(n) pass.
-public machine build_retained_handler_measurements_with_scratch(
+public machine build_retained_handler_measurements(
     input_rows: @[HandlerRow],
     out_rows: @mutable [HandlerRow],
     scratch_rows: @mutable [HandlerRow]
@@ -302,34 +269,6 @@ public machine build_retained_handler_measurements_with_scratch(
                                     BuildCatalogResult { status: BIND_OK, count: n }
                                 }
                             }
-                        }
-                    }
-            }
-    }
-}
-
-// Validate finite uncomposed measurements, sort by HandlerKey, and reject duplicates
-// without partially mutating `out_rows` on error.
-public machine build_retained_handler_measurements(
-    input_rows: @[HandlerRow],
-    out_rows: @mutable [HandlerRow]
-) -> BuildCatalogResult {
-    let n: u64 = input_rows.length;
-    match n > out_rows.length || !validate_measurements_step(input_rows, 0u64) {
-        true -> BuildCatalogResult { status: ERR_INVALID_MEASUREMENT, count: 0u64 },
-        false ->
-            match catalog_strictly_sorted(input_rows, n) {
-                true -> {
-                    copy_rows_step(input_rows, out_rows, n, 0u64);
-                    BuildCatalogResult { status: BIND_OK, count: n }
-                },
-                false ->
-                    match has_duplicate_keys_step(input_rows, 0u64) {
-                        true -> BuildCatalogResult { status: ERR_DUPLICATE_HANDLER, count: 0u64 },
-                        false -> {
-                            copy_rows_step(input_rows, out_rows, n, 0u64);
-                            heapsort_rows(out_rows, n);
-                            BuildCatalogResult { status: BIND_OK, count: n }
                         }
                     }
             }
