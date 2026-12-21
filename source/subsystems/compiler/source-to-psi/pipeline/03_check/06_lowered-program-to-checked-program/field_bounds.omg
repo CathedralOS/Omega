@@ -272,7 +272,7 @@ machine ref_param_unmodified_in_entry_block(
             param_local,
             field_offset_plus_one - 1u64
         );
-        let safe_call: bool8 = cand.op == |lpir|::OP_CALL && |projection_bounds|::call_only_non_exclusive_params(program, facts, cand);
+        let safe_call: bool8 = cand.op == |lpir|::OP_CALL && |projection_bounds|::call_preserves_parameter(program, facts, cand, param_local);
         let mutating: bool8 = ((cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE) && !safe_local_write && !safe_field_write)
             || (cand.op == |lpir|::OP_CALL && !safe_call) || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_AUTHORED_ASSEMBLY
             || cand.op == |lpir|::OP_ATOMIC_OP || (cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == param_local) || (cand.op == |lpir|::OP_BORROW

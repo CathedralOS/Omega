@@ -1,3 +1,5 @@
+use call_progress.omg;
+use proofs/bounds/projection_bounds.omg as projections;
 use fixture_types.omg;
 // Focused wiring tests exercising all wired Stage 06 subsystems (`calls`,
 // `discharge`, `effects/effects_check`, `obligations`, `proofs/{equality,
@@ -470,4 +472,57 @@ public machine test_wired_byte_writes_and_sum_vacancy_rules()
     require_ok(|s6_entrypoints|::stage06_classify_sum_case_vacancy_equalization(false, true) == 2u8);
     require_ok(|s6_entrypoints|::stage06_multi_case_sum_is_fully_vacated(false, 0u64, false, true, 0u64));
     require_ok(!|s6_entrypoints|::stage06_multi_case_sum_is_fully_vacated(false, 0u64, false, true, 1u64));
+}
+
+public machine test_exclusive_call_preserves_only_separate_inputs()
+    satisfies Stage06WiringTests::run
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let reference: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::REF_ACCESS_MUTABLE,
+        0
+    );
+    _ = |lpir|::append_local(@mutable program, 1, reference, true, true);
+    let observed: u32 = |lpir|::append_local(@mutable program, 2, reference, true, true);
+    let separate: u32 = |lpir|::append_local(@mutable program, 3, reference, true, true);
+    program.machines[0] = |lpir|::LoweredMachine { spec_id: 1, param_count: 1, local_count: 1, .. };
+    program.machine_count = 1;
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let call: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: 1, imm_u64: 1, .. };
+    let other: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, reference, separate, 0, 0);
+    let same: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, reference, observed, 0, 0);
+    program.arg_count = 1;
+    program.args[0] = other;
+    require_ok(|projections|::call_preserves_parameter(@program, @program.types, call, observed));
+    require_ok(!|projections|::call_only_non_exclusive_params(@program, @program.types, call));
+    program.args[0] = same;
+    require_ok(!|projections|::call_preserves_parameter(@program, @program.types, call, observed));
+    program.args[0] = other;
+    program.arg_count = 0;
+    require_ok(!|projections|::call_preserves_parameter(@program, @program.types, call, observed));
+}
+
+public machine test_boundary_termination_requires_caller_coverage()
+    satisfies Stage06WiringTests::run
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    program.machine_count = 1;
+    program.types.boundary_count = 1;
+    program.types.boundary_applications[0].symbol = 1;
+    program.types.callable_contracts[0].may_diverge = true;
+    require_ok(!|call_progress|::permits_requirement(@program, @program.types, 1, 1));
+    program.progress[0].may_diverge = true;
+    require_ok(|call_progress|::permits_requirement(@program, @program.types, 1, 1));
+    program.progress[0].may_diverge = false;
+    program.types.callable_contracts[0].may_diverge = false;
+    require_ok(|call_progress|::permits_requirement(@program, @program.types, 1, 1));
+    program.types.boundary_count = 0;
+    require_ok(!|call_progress|::permits_requirement(@program, @program.types, 1, 1));
 }

@@ -62,6 +62,18 @@ public machine call_only_non_exclusive_params(
     facts: @|types|::LoweredTypes,
     call: |ir|::LoweredInst
 ) -> bool8 {
+    call_preserves_parameter(program, facts, call, 0)
+}
+
+// With no protected parameter, every exclusive argument is a barrier.
+// Otherwise only a direct load of a different exclusive input proves
+// separation. A local copy or projection may alias the protected root.
+public machine call_preserves_parameter(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    call: |ir|::LoweredInst,
+    protected_local: u32
+) -> bool8 {
     let callee: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
     transition call.op == |ir|::OP_CALL && callee > 0u64 && callee <= (program.machine_count as u64) && callee <= program.machines.length {
         false -> false,
@@ -73,7 +85,7 @@ public machine call_only_non_exclusive_params(
             transition start <= program.locals.length && count <= program.locals.length - start && call.imm_u64 == count && live <= program.locals.length
                     && start <= live && count <= live - start && (count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count)) {
                 false -> false,
-                true -> check_params(program, facts, start, 0u64, count)
+                true -> check_params(program, facts, call, protected_local, start, 0u64, count)
             }
         }
     }
@@ -81,6 +93,8 @@ public machine call_only_non_exclusive_params(
     machine check_params(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
+        call: |ir|::LoweredInst,
+        protected_local: u32,
         start: u64,
         offset: u64,
         count: u64
@@ -102,10 +116,33 @@ public machine call_only_non_exclusive_params(
                         true,
                     _ -> false
                 };
-                transition !parameter.is_param || !shared_or_value {
+                let separate: bool8 = !shared_or_value && protected_local != 0 && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                    @facts.pool,
+                    parameter.type_id
+                ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, facts, call, offset, parameter.type_id, protected_local);
+                transition !parameter.is_param || !(shared_or_value || separate) {
                     true -> false,
-                    false -> check_params(program, facts, start, offset + 1u64, count)
+                    false -> check_params(program, facts, call, protected_local, start, offset + 1u64, count)
                 }
+            }
+        }
+    }
+
+    machine separate_input(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        call: |ir|::LoweredInst,
+        offset: u64,
+        formal_type: u32,
+        protected_local: u32
+    ) -> bool8 {
+        let index: u64 = (call.arg_b as u64) +| offset;
+        transition {
+            index >= program.args.length || index >= program.arg_count as u64 -> false,
+            _ -> {
+                let root: u64 = |bounds|::loaded_local(program, program.args[index]) as u64;
+                root > 0 && root <= program.locals.length && program.locals[root - 1].is_param && program.locals[root - 1].type_id == formal_type
+                    && is_disjoint_write_root(program, facts, root as u32, protected_local)
             }
         }
     }

@@ -120,9 +120,18 @@ machine plain_integer_operand(
             true -> {
                 let row: u64 = (field - 1) as u64;
                 let owner: u32 = resolved.symbol_parent[row];
+                let owner_slot: u64 = (owner as u64) -| 1;
                 let slot: u64 = resolved.symbol_decl_index[row] as u64;
                 match {
-                    resolved.symbol_kind[row] != |rside|::KIND_FIELD || !local_record(resolved, owner) -> false,
+                    resolved.symbol_kind[row] != |rside|::KIND_FIELD || owner == 0 || owner > resolved.symbol_count || owner_slot >= resolved.symbol_kind.length || owner_slot >= resolved.symbol_parent.length ->
+                        false,
+                    // Saved case projections use the variant's payload page,
+                    // not the record member page. Check the original type so
+                    // a domain-qualified payload cannot select a builtin.
+                    resolved.symbol_kind[owner_slot] == |rside|::KIND_VARIANT ->
+                        local_record(resolved, resolved.symbol_parent[owner_slot]) && slot < tables.payload_field_count && slot < tables.payload_fields.length
+                            && plain_type(tables, resolved, tables.payload_fields[slot].type_reference),
+                    !local_record(resolved, owner) -> false,
                     slot >= tables.data_member_count || slot >= tables.data_members.length -> false,
                     _ ->
                         match tables.data_members[slot] {

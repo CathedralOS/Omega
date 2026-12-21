@@ -483,7 +483,7 @@ machine type_signatures(
                     true -> {
                         type_signature(roots, resolved, roots.signatures.items[slot], symbol, headers_only, typed);
                         let id: u64 = symbol as u64;
-                        match boundary && id > 0 && id <= typed.boundary_owner.length && id <= typed.boundary_crashes.length {
+                        match boundary && id > 0 && id <= typed.boundary_owner.length && id <= typed.boundary_crashes.length && id <= typed.callable_contracts.length {
                             true -> {
                                 let crash_mask: u8 = supported_requirement_crash_mask(
                                     roots,
@@ -495,6 +495,7 @@ machine type_signatures(
                                         |declared|::retain(source, roots, roots.signatures.items[slot], symbol, @mutable typed.boundary_types);
                                         typed.boundary_owner[id - 1] = owner;
                                         typed.boundary_crashes[id - 1] = crash_mask;
+                                        typed.callable_contracts[id - 1].may_diverge = !roots.signatures.items[slot].terminates_guarantee;
                                     },
                                     false -> {}
                                 };
@@ -598,6 +599,8 @@ machine type_signatures(
                         _ -> 255u8
                     },
                 facts != 0 -> 255u8,
+                // The retained method carries its termination guarantee to Stage 06.
+                kind in |machine_decl|::ClauseKind::TerminatesQuestion -> 0u8,
                 kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Reaches || kind in |machine_decl|::ClauseKind::Suspends || kind in |machine_decl|::ClauseKind::Blocks ->
                     0u8,
                 _ -> 255u8
