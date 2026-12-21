@@ -34,7 +34,7 @@ machine OmegaScalarCompiler::signature_result(@mutable self, source: @[u8], row:
 machine OmegaScalarCompiler::collect_inline_members(@mutable self, source: @[u8],
     machines: i32, implementations: i32, first: i32, free_start: i32, services: i32) {
     self.construction.collected_blocks = 0;
-    transition (self.parser.machine_count <= 16384 - machines) &&
+    transition (self.parser.machine_count <= self.construction.member_contracts.len - machines) &&
         (self.parser.implementation_count <= 4096 - implementations) {
         true -> free(free_start)
         _ -> {}
@@ -106,7 +106,7 @@ machine OmegaScalarCompiler::collect_inline_members(@mutable self, source: @[u8]
 machine OmegaScalarCompiler::collect_requirement_members(@mutable self, source: @[u8],
     row: OmegaImplementationSyntax, machines: i32, services: i32, owner: i32) -> i32 {
     let unit: i32 = self.parser.sources.unit_at(row.start);
-    transition row.member_count <= 16384 - machines - self.parser.machine_count {
+    transition row.member_count <= self.construction.member_contracts.len - machines - self.parser.machine_count {
         true -> kind(unit)
         _ -> 0
     }
@@ -230,7 +230,7 @@ machine OmegaScalarCompiler::local_ordinary_requirement(@mutable self, source: @
 }
 
 machine OmegaScalarCompiler::inline_member(@mutable self, index: i32) -> i32 {
-    transition (self.build.checking_scope == 0) && (index >= 0) && (index < 16384) &&
+    transition (self.build.checking_scope == 0) && (index >= 0) && (index < self.construction.member_contracts.len) &&
         ((self.construction.active == 1) || (self.construction.pooled_inline_count > 0)) {
         true -> kind()
         _ -> 0
