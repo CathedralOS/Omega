@@ -94,6 +94,111 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
 }
 
 #[test]
+fn repeated_float_scratch_argument_gets_independent_fixed_views() {
+    use selected_instructions::{SelectedCallTarget, SelectedOperand};
+    use semantic_vocabulary::IeeeFloatFormat;
+
+    let environment = register_environment::baseline_target_register_environment(
+        target::NativeTarget::linux_x64(),
+    )
+    .unwrap();
+    let keys = environment.selected_keys();
+    let float_copy = environment.constraint(keys.copy_float64.unwrap()).unwrap();
+    let scratch = VirtualRegister {
+        id: VirtualRegisterId(0),
+        scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+        class: float_copy.operands[0].class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(0),
+            operand: 2,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let argument = |operand, name: &str| SelectedOperand {
+        operand,
+        virtual_register: scratch.id,
+        access: RegisterOperandAccess::Use,
+        class: scratch.class,
+        fixed_view: Some(environment.physical().model().view_named(name).unwrap().id),
+        tied_to: None,
+        early_clobber: false,
+    };
+    let mut call = SelectedInstruction {
+        id: SelectedInstructionId(1),
+        kind: SelectedInstructionKind::CallUnit {
+            target: SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
+        },
+        constraint: keys.call_unit[0],
+        operands: vec![argument(0, "xmm0"), argument(1, "xmm1")],
+        implicit_uses: vec![],
+        implicit_defs: vec![],
+        clobbers: vec![],
+        provenance: Default::default(),
+    };
+    let original = call.clone();
+    let occurrences = OccurrencePlan {
+        registers: vec![PreparedOccurrenceRegister {
+            id: scratch.id,
+            source_index: 0,
+            instruction_local: false,
+        }],
+        instructions: vec![PreparedInstruction {
+            id: call.id,
+            operand_start: 0,
+            operand_len: 2,
+        }],
+        prepared_operands: vec![0, 0],
+    };
+    let mut registers = vec![scratch.clone()];
+    let (before, after) = materialize(
+        &mut call,
+        &mut registers,
+        &occurrences,
+        &occurrences.instructions[0],
+        CopyRows {
+            i64_row: environment.constraint(keys.copy_i64).unwrap(),
+            float64: Some(float_copy),
+            packed128: None,
+            packed256: None,
+            packed512: None,
+        },
+        &mut FixedCopies {
+            next_register: 1,
+            next_instruction: 2,
+            foreign_inputs: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert_eq!(registers[0], scratch);
+    assert!(after.is_empty());
+    assert_eq!(before.len(), 2);
+    assert_ne!(
+        call.operands[0].virtual_register,
+        call.operands[1].virtual_register
+    );
+    for (index, copy) in before.iter().enumerate() {
+        assert_eq!(copy.kind, SelectedInstructionKind::CopyFloat64);
+        assert_eq!(copy.operands[0].virtual_register, scratch.id);
+        assert_eq!(
+            copy.operands[1].virtual_register,
+            call.operands[index].virtual_register
+        );
+        assert_eq!(
+            call.operands[index].fixed_view,
+            original.operands[index].fixed_view
+        );
+        assert_eq!(
+            registers[index + 1].origin,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: copy.id,
+                operand: copy.operands[1].operand,
+            }
+        );
+    }
+}
+
+#[test]
 fn copy_recovery_requires_a_known_supported_payload_width() {
     let row = RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
