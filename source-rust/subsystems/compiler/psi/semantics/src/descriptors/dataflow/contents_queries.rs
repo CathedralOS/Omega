@@ -407,7 +407,7 @@ impl DescriptorDataflow<'_> {
             return Some(OriginSet::singleton(Origin::Backing(origin)));
         }
         let Some(targets) = self.contents_targets_with_depth(machine, state, query, depth) else {
-            return self.access_view_provider_contents(machine, state, query, depth);
+            return self.borrowed_view_contents(machine, state, query, depth);
         };
         let mut origins = OriginSet::new();
         for target in targets {
@@ -434,12 +434,10 @@ impl DescriptorDataflow<'_> {
         Some(origins)
     }
 
-    /// An element slice or element reference returned by a checked access-view
-    /// provider (such as `Run::as_slice` / `Run::as_mut_slice`) points into
-    /// run-backed storage rather than a local stack place. When a query crosses
-    /// that view/reference boundary and every remaining step stays inline inside
-    /// the element, the provider origin remains the backing for those fields.
-    fn access_view_provider_contents(
+    /// An access-view provider or native slice can lend storage with no
+    /// local stack place. Keep the origin of the view when an access stays
+    /// inline. Permission checking still verifies the lender and projection.
+    fn borrowed_view_contents(
         &self,
         machine: &DescriptorMachine,
         state: &State,
@@ -461,14 +459,35 @@ impl DescriptorDataflow<'_> {
             steps: query.steps[..index].to_vec(),
         };
         let origins = self.read_contents_with_depth(machine, state, &prefix, depth)?;
-        if origins.is_empty()
-            || !origins.iter().all(
-                |origin| matches!(origin, Origin::Provider(provider) if provider.is_access_view),
-            )
-        {
-            return None;
+        for origin in origins.iter() {
+            match origin {
+                Origin::Provider(provider) if provider.is_access_view => {}
+                Origin::Backing(DescriptorCallOrigin::NativeAddress { carrier, .. })
+                    if self.slot_kind == DescriptorSlotKind::BorrowedStorage =>
+                {
+                    // A borrowed field inside the element has its own lender.
+                    // Never substitute the enclosing address for that field.
+                    let StructuralTypeShape::ElementView {
+                        access: Some(StructuralAccess::SharedBorrow),
+                        element,
+                    } = self.type_index.find(*carrier)?.shape
+                    else {
+                        return None;
+                    };
+                    let DescriptorContentsStep::Element {
+                        element: selected, ..
+                    } = query.steps[index]
+                    else {
+                        return None;
+                    };
+                    if selected != element || self.type_index.has_borrowed_storage(element) {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
         }
-        Some(origins)
+        (!origins.is_empty()).then_some(origins)
     }
 
     fn initialized_native_reference(
