@@ -3,10 +3,7 @@
 use crate::errors::expected as diagnostics;
 use crate::errors::parse_error::ParseError;
 use crate::literals::numbers::{parse_integer_literal, validate_float_literal};
-use crate::token_input::delimiters::{
-    LEFT_BRACE, LEFT_BRACKET, LEFT_PAREN, RIGHT_BRACE, RIGHT_BRACKET, RIGHT_PAREN,
-    find_top_level_punctuation,
-};
+use crate::token_input::delimiters::{BraceRole, closing_angle, find_top_level_punctuation};
 use arena::{Handle, HandleSpan};
 use language_core::ReferenceAccess;
 use numeric_literals::IntegerLiteral;
@@ -737,39 +734,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     /// nested list on each attempt, which is exponential in the nesting; a
     /// caller asks this first and parses only a list whose end has the
     /// expected follower.
-    ///
-    /// Outside parentheses, brackets and braces, a `<` in the list only opens
-    /// a nested list and a `>` only closes one: a value argument is an
-    /// arithmetic chain with no comparison, and there is no `>>` token. So
-    /// counting them finds the end; a block such as a `match` arm list is a
-    /// group like parentheses. `None` when the list does not close before a
-    /// `;` outside every group, an unmatched closer, or the end.
     pub(crate) fn after_static_argument_list(&self) -> Option<Self> {
-        if !self.at_punctuation(PunctuationKind::Less) {
-            return None;
-        }
-        const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
-        const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
-        const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
-
-        let mut angles = 0usize;
-        let mut groups = 0usize;
-        for (offset, &code) in self.compact_kinds().iter().enumerate() {
-            match code {
-                LEFT_PAREN | LEFT_BRACKET | LEFT_BRACE => groups += 1,
-                RIGHT_PAREN | RIGHT_BRACKET | RIGHT_BRACE => groups = groups.checked_sub(1)?,
-                SEMICOLON if groups == 0 => return None,
-                LESS if groups == 0 => angles += 1,
-                GREATER if groups == 0 => {
-                    angles -= 1;
-                    if angles == 0 {
-                        return Some(self.advanced_range(self.start + offset as u32 + 1, self.end));
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
+        let closing = closing_angle(self.compact_kinds(), BraceRole::OperandGroup)?;
+        Some(self.after_raw_prefix(closing + 1))
     }
 
     /// A file qualifier can only begin a name. The lexer keeps `||` and
