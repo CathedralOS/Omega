@@ -90,54 +90,120 @@ public machine closure_verdict(
 machine find_machine_index(
     machines: @[MachineBehaviorNode],
     id: u64,
-    i: u64
+    start_index: u64
 ) -> u64
-    requires i <= machines.length
-    terminates by machines.length - i {
-    transition i < machines.length {
-        true -> {
-            transition machines[i].machine_id == id {
-                true -> i,
-                _ -> find_machine_index(machines, id, i + 1u64)
-            }
-        },
-        _ -> machines.length
+    requires start_index <= machines.length {
+    transition id == 0u64 {
+        true -> machines.length,
+        _ -> scan(machines, id, start_index, false, machines.length)
+    }
+
+    machine scan(
+        machines: @[MachineBehaviorNode],
+        id: u64,
+        i: u64,
+        found: bool8,
+        found_index: u64
+    ) -> u64
+        requires i <= machines.length
+        terminates by machines.length - i {
+        transition i < machines.length {
+            true -> {
+                transition machines[i].machine_id == id {
+                    true -> {
+                        transition found {
+                            true -> machines.length,
+                            _ -> scan(machines, id, i + 1u64, true, i)
+                        }
+                    },
+                    _ -> scan(machines, id, i + 1u64, found, found_index)
+                }
+            },
+            _ ->
+                match found {
+                    true -> found_index,
+                    _ -> machines.length
+                }
+        }
     }
 }
 
 machine find_boundary_index(
     boundaries: @[BoundaryNode],
     id: u64,
-    i: u64
+    start_index: u64
 ) -> u64
-    requires i <= boundaries.length
-    terminates by boundaries.length - i {
-    transition i < boundaries.length {
-        true -> {
-            transition boundaries[i].id == id {
-                true -> i,
-                _ -> find_boundary_index(boundaries, id, i + 1u64)
-            }
-        },
-        _ -> boundaries.length
+    requires start_index <= boundaries.length {
+    transition id == 0u64 {
+        true -> boundaries.length,
+        _ -> scan(boundaries, id, start_index, false, boundaries.length)
+    }
+
+    machine scan(
+        boundaries: @[BoundaryNode],
+        id: u64,
+        i: u64,
+        found: bool8,
+        found_index: u64
+    ) -> u64
+        requires i <= boundaries.length
+        terminates by boundaries.length - i {
+        transition i < boundaries.length {
+            true -> {
+                transition boundaries[i].id == id {
+                    true -> {
+                        transition found {
+                            true -> boundaries.length,
+                            _ -> scan(boundaries, id, i + 1u64, true, i)
+                        }
+                    },
+                    _ -> scan(boundaries, id, i + 1u64, found, found_index)
+                }
+            },
+            _ ->
+                match found {
+                    true -> found_index,
+                    _ -> boundaries.length
+                }
+        }
     }
 }
 
-machine find_service_index(
+data ServiceIndexResult [copy] {
+    found: bool8;
+    ambiguous: bool8;
+    index: u64;
+}
+
+machine find_service_index_unique(
     services: @[ServiceParentsNode],
-    id: u64,
-    i: u64
-) -> u64
-    requires i <= services.length
-    terminates by services.length - i {
-    transition i < services.length {
-        true -> {
-            transition services[i].service_id == id {
-                true -> i,
-                _ -> find_service_index(services, id, i + 1u64)
-            }
-        },
-        _ -> services.length
+    id: u64
+) -> ServiceIndexResult {
+    scan(services, id, 0u64, false, services.length)
+
+    machine scan(
+        services: @[ServiceParentsNode],
+        id: u64,
+        i: u64,
+        found: bool8,
+        found_index: u64
+    ) -> ServiceIndexResult
+        requires i <= services.length
+        terminates by services.length - i {
+        transition i < services.length {
+            true -> {
+                transition services[i].service_id == id {
+                    true -> {
+                        transition found {
+                            true -> ServiceIndexResult { found: false, ambiguous: true, index: services.length },
+                            _ -> scan(services, id, i + 1u64, true, i)
+                        }
+                    },
+                    _ -> scan(services, id, i + 1u64, found, found_index)
+                }
+            },
+            _ -> ServiceIndexResult { found: found, ambiguous: false, index: found_index }
+        }
     }
 }
 
@@ -264,33 +330,38 @@ machine service_reaches_excluded_into(
                                             true -> {
                                                 visited[v_count] = cur;
                                                 let new_v: u64 = v_count + 1u64;
-                                                let sidx: u64 = find_service_index(services, cur, 0u64);
-                                                transition sidx >= services.length {
-                                                    true -> dfs(services, parent_edges, excluded_services, visited, new_v, stack, next_top, rem - 1u64),
+                                                let service_lookup: ServiceIndexResult = find_service_index_unique(services, cur);
+                                                transition service_lookup.ambiguous {
+                                                    true -> ServiceReachResult { reached: false, overflowed: true },
                                                     _ -> {
-                                                        let node: ServiceParentsNode = services[sidx];
-                                                        let ps: u64 = node.parents_start;
-                                                        let pl: u64 = node.parents_len;
-                                                        transition ps <= parent_edges.length && pl <= parent_edges.length - ps {
-                                                            true -> {
-                                                                transition pl <= stack.length - next_top {
+                                                        transition !service_lookup.found || service_lookup.index >= services.length {
+                                                            true -> dfs(services, parent_edges, excluded_services, visited, new_v, stack, next_top, rem - 1u64),
+                                                            _ -> {
+                                                                let node: ServiceParentsNode = services[service_lookup.index];
+                                                                let ps: u64 = node.parents_start;
+                                                                let pl: u64 = node.parents_len;
+                                                                transition ps <= parent_edges.length && pl <= parent_edges.length - ps {
                                                                     true -> {
-                                                                        let pushed: u64 = push_parents(parent_edges, ps, pl, 0u64, stack, next_top);
-                                                                        dfs(
-                                                                            services,
-                                                                            parent_edges,
-                                                                            excluded_services,
-                                                                            visited,
-                                                                            new_v,
-                                                                            stack,
-                                                                            pushed,
-                                                                            rem - 1u64
-                                                                        )
+                                                                        transition pl <= stack.length - next_top {
+                                                                            true -> {
+                                                                                let pushed: u64 = push_parents(parent_edges, ps, pl, 0u64, stack, next_top);
+                                                                                dfs(
+                                                                                    services,
+                                                                                    parent_edges,
+                                                                                    excluded_services,
+                                                                                    visited,
+                                                                                    new_v,
+                                                                                    stack,
+                                                                                    pushed,
+                                                                                    rem - 1u64
+                                                                                )
+                                                                            },
+                                                                            _ -> ServiceReachResult { reached: false, overflowed: true }
+                                                                        }
                                                                     },
                                                                     _ -> ServiceReachResult { reached: false, overflowed: true }
                                                                 }
-                                                            },
-                                                            _ -> ServiceReachResult { reached: false, overflowed: true }
+                                                            }
                                                         }
                                                     }
                                                 }

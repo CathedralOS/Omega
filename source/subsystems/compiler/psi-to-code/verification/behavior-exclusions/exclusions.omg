@@ -713,12 +713,15 @@ public machine exclusions_union(
     exclusions_union_checked(left, right).exclusions
 }
 
-// Mirrors `service_for_exclusion`: requires exactly one matching service declaration.
+// Mirrors `service_for_exclusion`: requires exactly one non-zero matching service declaration.
 public machine service_for_exclusion(
     services: @[ServiceDeclRow],
     identity_token: u64
 ) -> ServiceLookupResult {
-    scan(services, identity_token, 0u64, false, 0u64)
+    transition identity_token == 0u64 {
+        true -> ServiceLookupResult { status: SVC_LOOKUP_MISSING, service_id: 0u64 },
+        _ -> scan(services, identity_token, 0u64, false, 0u64)
+    }
 
     machine scan(
         services: @[ServiceDeclRow],
@@ -743,7 +746,7 @@ public machine service_for_exclusion(
                 }
             },
             _ ->
-                match found {
+                match found && found_id != 0u64 {
                     true -> ServiceLookupResult { status: SVC_LOOKUP_OK, service_id: found_id },
                     _ -> ServiceLookupResult { status: SVC_LOOKUP_MISSING, service_id: 0u64 }
                 }

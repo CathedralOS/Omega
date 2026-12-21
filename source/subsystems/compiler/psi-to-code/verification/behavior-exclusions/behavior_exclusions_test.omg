@@ -1525,3 +1525,251 @@ public machine test_behavior_exclusions_hardening_cycles_ordering_and_canonical_
     let empty_req: [|rcpt|::ByteSpan; 0] = [];
     require_true(!|rcpt|::canonical_set_covers_slice(hdr.exclusion_masks, @oob_super[..], @pool[..], hdr.exclusion_masks, @empty_req[..], @pool[..]));
 }
+
+public machine test_unique_nonzero_lookups_fail_closed(
+    _bufs: @mutable BehaviorExclusionsTestBufs
+)
+    satisfies BehaviorExclusionsTests::run
+    crashes? Trap {
+    // 1. `service_for_exclusion` rejects zero identity tokens and zero service IDs.
+    let service_decl_rows: [|ex|::ServiceDeclRow; 3] = [
+        |ex|::ServiceDeclRow { id: 7u64, identity_token: 0u64 },
+        |ex|::ServiceDeclRow { id: 0u64, identity_token: 41u64 },
+        |ex|::ServiceDeclRow { id: 9u64, identity_token: 42u64 }
+    ];
+    require_true(|ex|::service_for_exclusion(@service_decl_rows[..], 0u64).status == |ex|::SVC_LOOKUP_MISSING);
+    require_true(|ex|::service_for_exclusion(@service_decl_rows[..], 41u64).status == |ex|::SVC_LOOKUP_MISSING);
+    let valid_service_lookup: |ex|::ServiceLookupResult = |ex|::service_for_exclusion(@service_decl_rows[..], 42u64);
+    require_true(valid_service_lookup.status == |ex|::SVC_LOOKUP_OK && valid_service_lookup.service_id == 9u64);
+
+    let duplicate_token_rows: [|ex|::ServiceDeclRow; 2] = [
+        |ex|::ServiceDeclRow { id: 0u64, identity_token: 41u64 },
+        |ex|::ServiceDeclRow { id: 10u64, identity_token: 41u64 }
+    ];
+    require_true(|ex|::service_for_exclusion(@duplicate_token_rows[..], 41u64).status == |ex|::SVC_LOOKUP_AMBIGUOUS);
+
+    // Shared empty tables and scratch buffers.
+    let empty_ops: [|clo|::BehaviorOpNode; 0] = [];
+    let empty_boundaries: [|clo|::BoundaryNode; 0] = [];
+    let empty_services: [|clo|::ServiceParentsNode; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let trap_counts: |ex|::ExclusionCounts = |ex|::ExclusionCounts {
+        crash_mask: |ex|::CRASH_BIT_TRAP,
+        physical_mask: 0u16,
+        service_count: 0u64,
+        absent_service_count: 0u64
+    };
+    mutable visited: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable queue: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable service_visited: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable service_stack: [u64; 8] = zero_value::<[u64; 8]>();
+
+    // 2. Zero machine ID and duplicate entry machine ID both fail closed as GAP_UNKNOWN_ENTRY.
+    let zero_machine: [|clo|::MachineBehaviorNode; 1] = [|clo|::MachineBehaviorNode { machine_id: 0u64, has_unoptimized_behavior: true, ops_start: 0u64, ops_len: 0u64 }];
+    let zero_entry: [u64; 1] = [0u64];
+    let zero_entry_report: |clo|::ClosureReport = |clo|::establish_behavior_exclusions_into(
+        @zero_machine[..],
+        @empty_ops[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @zero_entry[..],
+        trap_counts,
+        @empty_u64[..],
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable service_visited[..],
+        @mutable service_stack[..]
+    );
+    require_true(|clo|::closure_verdict(zero_entry_report) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE);
+    require_true(zero_entry_report.first_gap_kind == |clo|::GAP_UNKNOWN_ENTRY);
+
+    let crash_ops: [|clo|::BehaviorOpNode; 1] = [|clo|::BehaviorOpNode { kind: |clo|::BOP_CRASH, target_id: 1u64 }];
+    let duplicate_entry_machines: [|clo|::MachineBehaviorNode; 2] = [
+        |clo|::MachineBehaviorNode {
+            machine_id: 5u64,
+            has_unoptimized_behavior: true,
+            ops_start: 0u64,
+            ops_len: 0u64
+        },
+        |clo|::MachineBehaviorNode {
+            machine_id: 5u64,
+            has_unoptimized_behavior: true,
+            ops_start: 0u64,
+            ops_len: 1u64
+        }
+    ];
+    let entry_five: [u64; 1] = [5u64];
+    let duplicate_entry_report: |clo|::ClosureReport = |clo|::establish_behavior_exclusions_into(
+        @duplicate_entry_machines[..],
+        @crash_ops[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @entry_five[..],
+        trap_counts,
+        @empty_u64[..],
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable service_visited[..],
+        @mutable service_stack[..]
+    );
+    require_true(|clo|::closure_verdict(duplicate_entry_report) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE);
+    require_true(duplicate_entry_report.first_gap_kind == |clo|::GAP_UNKNOWN_ENTRY);
+
+    // 3. Duplicate callee machine ID fails closed as GAP_UNKNOWN_CALLEE.
+    let call_duplicate_ops: [|clo|::BehaviorOpNode; 2] = [
+        |clo|::BehaviorOpNode { kind: |clo|::BOP_INVOCATION, target_id: 6u64 },
+        |clo|::BehaviorOpNode { kind: |clo|::BOP_CRASH, target_id: 1u64 }
+    ];
+    let duplicate_callee_machines: [|clo|::MachineBehaviorNode; 3] = [
+        |clo|::MachineBehaviorNode {
+            machine_id: 5u64,
+            has_unoptimized_behavior: true,
+            ops_start: 0u64,
+            ops_len: 1u64
+        },
+        |clo|::MachineBehaviorNode {
+            machine_id: 6u64,
+            has_unoptimized_behavior: true,
+            ops_start: 0u64,
+            ops_len: 0u64
+        },
+        |clo|::MachineBehaviorNode {
+            machine_id: 6u64,
+            has_unoptimized_behavior: true,
+            ops_start: 1u64,
+            ops_len: 1u64
+        }
+    ];
+    let duplicate_callee_report: |clo|::ClosureReport = |clo|::establish_behavior_exclusions_into(
+        @duplicate_callee_machines[..],
+        @call_duplicate_ops[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @entry_five[..],
+        trap_counts,
+        @empty_u64[..],
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable service_visited[..],
+        @mutable service_stack[..]
+    );
+    require_true(|clo|::closure_verdict(duplicate_callee_report) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE);
+    require_true(duplicate_callee_report.first_gap_kind == |clo|::GAP_UNKNOWN_CALLEE);
+
+    // 4. Zero boundary ID and duplicate boundary ID both fail closed as GAP_UNKNOWN_BOUNDARY.
+    let call_zero_boundary_ops: [|clo|::BehaviorOpNode; 1] = [|clo|::BehaviorOpNode { kind: |clo|::BOP_BOUNDARY_INVOCATION, target_id: 0u64 }];
+    let caller_machine: [|clo|::MachineBehaviorNode; 1] = [|clo|::MachineBehaviorNode { machine_id: 5u64, has_unoptimized_behavior: true, ops_start: 0u64, ops_len: 1u64 }];
+    let zero_boundary: [|clo|::BoundaryNode; 1] = [|clo|::BoundaryNode { id: 0u64, is_trait: false, has_owning_service: false, fixed_reach_start: 0u64, fixed_reach_len: 0u64, ceiling_reach_start: 0u64, ceiling_reach_len: 0u64, crash_mask: 0u8, component_verified: true, provider_error: false, needs_contract: false, realizations_start: 0u64, realizations_len: 0u64 }];
+    let zero_boundary_report: |clo|::ClosureReport = |clo|::establish_behavior_exclusions_into(
+        @caller_machine[..],
+        @call_zero_boundary_ops[..],
+        @zero_boundary[..],
+        @empty_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @entry_five[..],
+        trap_counts,
+        @empty_u64[..],
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable service_visited[..],
+        @mutable service_stack[..]
+    );
+    require_true(|clo|::closure_verdict(zero_boundary_report) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE);
+    require_true(zero_boundary_report.first_gap_kind == |clo|::GAP_UNKNOWN_BOUNDARY);
+
+    let call_dup_boundary_ops: [|clo|::BehaviorOpNode; 1] = [|clo|::BehaviorOpNode { kind: |clo|::BOP_BOUNDARY_INVOCATION, target_id: 77u64 }];
+    let duplicate_boundaries: [|clo|::BoundaryNode; 2] = [
+        |clo|::BoundaryNode {
+            id: 77u64,
+            is_trait: false,
+            has_owning_service: false,
+            fixed_reach_start: 0u64,
+            fixed_reach_len: 0u64,
+            ceiling_reach_start: 0u64,
+            ceiling_reach_len: 0u64,
+            crash_mask: 0u8,
+            component_verified: true,
+            provider_error: false,
+            needs_contract: false,
+            realizations_start: 0u64,
+            realizations_len: 0u64
+        },
+        |clo|::BoundaryNode {
+            id: 77u64,
+            is_trait: false,
+            has_owning_service: false,
+            fixed_reach_start: 0u64,
+            fixed_reach_len: 0u64,
+            ceiling_reach_start: 0u64,
+            ceiling_reach_len: 0u64,
+            crash_mask: |ex|::CRASH_BIT_TRAP,
+            component_verified: false,
+            provider_error: false,
+            needs_contract: true,
+            realizations_start: 0u64,
+            realizations_len: 0u64
+        }
+    ];
+    let duplicate_boundary_report: |clo|::ClosureReport = |clo|::establish_behavior_exclusions_into(
+        @caller_machine[..],
+        @call_dup_boundary_ops[..],
+        @duplicate_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @entry_five[..],
+        trap_counts,
+        @empty_u64[..],
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable service_visited[..],
+        @mutable service_stack[..]
+    );
+    require_true(|clo|::closure_verdict(duplicate_boundary_report) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE);
+    require_true(duplicate_boundary_report.first_gap_kind == |clo|::GAP_UNKNOWN_BOUNDARY);
+
+    // 5. Duplicate service parent rows fail closed as VERDICT_INSUFFICIENT_EVIDENCE instead of ignoring the second row.
+    let use_service_ops: [|clo|::BehaviorOpNode; 1] = [|clo|::BehaviorOpNode { kind: |clo|::BOP_INSTRUCTION_SERVICE, target_id: 10u64 }];
+    let duplicate_service_parents: [|clo|::ServiceParentsNode; 2] = [
+        |clo|::ServiceParentsNode { service_id: 10u64, parents_start: 0u64, parents_len: 0u64 },
+        |clo|::ServiceParentsNode { service_id: 10u64, parents_start: 0u64, parents_len: 1u64 }
+    ];
+    let parent_edges: [u64; 1] = [99u64];
+    let excluded_services: [u64; 1] = [99u64];
+    let service_exclusion_counts: |ex|::ExclusionCounts = |ex|::ExclusionCounts {
+        crash_mask: 0u8,
+        physical_mask: 0u16,
+        service_count: 1u64,
+        absent_service_count: 0u64
+    };
+    let duplicate_service_report: |clo|::ClosureReport = |clo|::establish_behavior_exclusions_into(
+        @caller_machine[..],
+        @use_service_ops[..],
+        @empty_boundaries[..],
+        @duplicate_service_parents[..],
+        @parent_edges[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @entry_five[..],
+        service_exclusion_counts,
+        @excluded_services[..],
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable service_visited[..],
+        @mutable service_stack[..]
+    );
+    require_true(|clo|::closure_verdict(duplicate_service_report) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE);
+    require_true(duplicate_service_report.first_gap_kind == |clo|::GAP_SCRATCH_CAPACITY);
+}
