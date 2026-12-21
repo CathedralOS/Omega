@@ -1578,7 +1578,7 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
     use std::sync::Arc;
     let expected = CheckedFloatMachine {
         file: BundledFile::CoreFloatOperations,
-        machine: "core::float::float_operations::add_f32",
+        machine: "FloatSoftware::multiply_then_add_f32",
     };
     let core_text = std::str::from_utf8(bundled_declarations::bytes(expected.file))
         .expect("bundled core float_operations source must be UTF-8");
@@ -1586,6 +1586,7 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
 
     let core_id = source_text::SourceId(0);
     let spoof_id = source_text::SourceId(1);
+    let build_id = source_text::SourceId(2);
     let sources = SourceMap::from_files(vec![
         SourceFile {
             source_id: core_id,
@@ -1607,11 +1608,30 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
             resolution_stratum: SourceResolutionStratum::Base,
             source: Arc::from("machine add_f32() -> u64 { 0 }"),
         },
+        SourceFile {
+            source_id: build_id,
+            path: PathBuf::from("core").join(core_path),
+            package_root: PathBuf::from("core"),
+            package_identity: None,
+            dependency_scope: DependencyScope::Build,
+            origin: SourceOrigin::Toolchain,
+            resolution_stratum: SourceResolutionStratum::Base,
+            source: Arc::from(core_text),
+        },
     ]);
 
+    assert!(!checked_numeric_body(
+        &sources,
+        expected,
+        core_id,
+        build_id,
+        expected.machine,
+        false
+    ));
     assert!(checked_numeric_body(
         &sources,
         expected,
+        core_id,
         core_id,
         expected.machine,
         false
@@ -1620,6 +1640,7 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
         &sources,
         expected,
         spoof_id,
+        spoof_id,
         expected.machine,
         false
     ));
@@ -1627,12 +1648,14 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
         &sources,
         expected,
         core_id,
+        core_id,
         expected.machine,
         true
     ));
     assert!(!checked_numeric_body(
         &sources,
         expected,
+        core_id,
         core_id,
         "different",
         false

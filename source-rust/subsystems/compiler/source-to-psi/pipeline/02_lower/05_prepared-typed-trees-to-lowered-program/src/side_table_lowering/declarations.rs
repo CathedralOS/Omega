@@ -85,11 +85,15 @@ use self::signatures::*;
 fn checked_numeric_body(
     sources: &source_symbol_table::source_inputs::SourceMap,
     expected: language_core::float_operations::CheckedFloatMachine,
+    requirement_source: source_text::SourceId,
     source: source_text::SourceId,
     name: &str,
     bodyless: bool,
 ) -> bool {
-    !bodyless
+    // Build and Product can admit separate copies of the same Core revision.
+    // A numeric boundary owns the body from its own declaration unit.
+    source == requirement_source
+        && !bodyless
         && name == expected.machine
         && sources
             .get(source)
@@ -448,6 +452,7 @@ pub(crate) fn lower_declarations_and_signatures(
                     checked_numeric_body(
                         files,
                         expected,
+                        boundary.name.source_span().source_id,
                         machine.name.source_span().source_id,
                         machine.name.as_str(context.syntax),
                         machine.bodyless,
