@@ -1,154 +1,16 @@
 // Support module classifying reviewed Windows PE imports by physical API
 // behavior rather than authored source names.
 
-use std::sync::OnceLock;
-
 #[cfg(test)]
 use semantic_vocabulary::PortableFilesystemAuthorityFacet as Facet;
-use semantic_vocabulary::{TerminalAuthorityClass as Class, TerminalAuthorityDisposition};
+#[cfg(test)]
+use semantic_vocabulary::TerminalAuthorityClass as Class;
+use semantic_vocabulary::TerminalAuthorityDisposition;
 use terminal_authority_receipts::{
     NormalizedForeignArgumentContract, NormalizedForeignTerminalMechanismIdentity,
 };
 
 use super::TerminalAuthorityPolicyRow;
-
-const FILESYSTEM_ALL: &[Class] = &[
-    Class::FilesystemContentRead,
-    Class::FilesystemContentWrite,
-    Class::FilesystemMetadataQuery,
-    Class::DirectoryEnumeration,
-    Class::FilesystemNamespaceMutation,
-    Class::FilesystemMetadataMutation,
-];
-
-struct ReviewedImport {
-    locator: target::ForeignLocatorIdentityDigest, // Target-specific, case-sensitive PE library + export digest; sorted for binary search.
-    classes: &'static [Class], // Conservative physical authority classes for unconstrained calls to this export.
-}
-
-// Fixed native API meanings, not grants derived from source effects.
-// Generic `ReadFile` can consume and echo console input, and `WriteFile` can
-// write to a console, so both carry process I/O classes alongside filesystem
-// content access. `CreateFileW` and `NtOpenFile` conservatively take all six
-// filesystem facets. `DuplicateHandle`, `CloseHandle`, and CRT `_read`/`_write`
-// stay unclassified here because they operate on arbitrary handles/descriptors
-// (and CRT invalid-parameter handlers can run application callbacks) without
-// checked lifecycle or argument evidence.
-fn reviewed_imports() -> &'static [ReviewedImport] {
-    static IMPORTS: OnceLock<Vec<ReviewedImport>> = OnceLock::new();
-    IMPORTS.get_or_init(|| {
-        let imports: &[(&[u8], &[u8], &[Class])] = &[
-            (b"kernel32.dll", b"GetLastError", &[]),
-            (b"kernel32.dll", b"SetLastError", &[]),
-            (b"kernel32.dll", b"GetCurrentProcess", &[]),
-            (b"kernel32.dll", b"GetCommandLineA", &[]),
-            (b"kernel32.dll", b"lstrcpynA", &[]),
-            (b"ntdll.dll", b"RtlNtStatusToDosError", &[]),
-            (b"kernel32.dll", b"WideCharToMultiByte", &[]),
-            // Preserve the existing Time and Console cohort coverage while
-            // closing the Windows path to method-name classification.
-            (b"kernel32.dll", b"Sleep", &[]),
-            (b"kernel32.dll", b"CreateThread", &[]),
-            (b"kernel32.dll", b"WaitForSingleObject", &[]),
-            (b"kernel32.dll", b"GetSystemInfo", &[]),
-            (b"kernel32.dll", b"GetLogicalProcessorInformation", &[]),
-            (b"api-ms-win-core-synch-l1-2-0.dll", b"WaitOnAddress", &[]),
-            (
-                b"api-ms-win-core-synch-l1-2-0.dll",
-                b"WakeByAddressSingle",
-                &[],
-            ),
-            (
-                b"api-ms-win-core-synch-l1-2-0.dll",
-                b"WakeByAddressAll",
-                &[],
-            ),
-            (
-                b"kernel32.dll",
-                b"ExitProcess",
-                &[Class::ProcessTermination],
-            ),
-            (b"kernel32.dll", b"CreateFileW", FILESYSTEM_ALL),
-            (b"ntdll.dll", b"NtOpenFile", FILESYSTEM_ALL),
-            (
-                b"kernel32.dll",
-                b"ReadFile",
-                &[
-                    Class::FilesystemContentRead,
-                    Class::ProcessInput,
-                    Class::ProcessOutput,
-                ],
-            ),
-            (
-                b"kernel32.dll",
-                b"WriteFile",
-                &[Class::FilesystemContentWrite, Class::ProcessOutput],
-            ),
-            (
-                b"ntdll.dll",
-                b"NtQueryInformationFile",
-                &[Class::FilesystemMetadataQuery],
-            ),
-            (
-                b"kernel32.dll",
-                b"GetFinalPathNameByHandleW",
-                &[Class::FilesystemMetadataQuery],
-            ),
-            (
-                b"kernel32.dll",
-                b"CreateDirectoryW",
-                &[
-                    Class::FilesystemNamespaceMutation,
-                    Class::FilesystemMetadataMutation,
-                ],
-            ),
-            (
-                b"kernel32.dll",
-                b"DeleteFileW",
-                &[Class::FilesystemNamespaceMutation],
-            ),
-            (
-                b"kernel32.dll",
-                b"RemoveDirectoryW",
-                &[Class::FilesystemNamespaceMutation],
-            ),
-        ];
-        // The same exports mean the same operation on every Windows target;
-        // each target's locator is a distinct reviewed key.
-        let pe_targets = target::TargetProfile::ALL
-            .into_iter()
-            .filter(|profile| profile.imports_through_pe());
-        let pe_target_count = target::TargetProfile::ALL
-            .into_iter()
-            .filter(|profile| profile.imports_through_pe())
-            .count();
-        let mut entries = Vec::with_capacity(imports.len() * pe_target_count);
-        for profile in pe_targets {
-            for &(library, export, classes) in imports {
-                let locator = target::normalize_foreign_locator(
-                    target::ForeignLocatorCandidate::PeByName {
-                        library: library.to_vec(),
-                        export: export.to_vec(),
-                    },
-                    profile,
-                )
-                .expect("reviewed Windows API locator");
-                entries.push(ReviewedImport {
-                    locator: locator.identity_digest(),
-                    classes,
-                });
-            }
-        }
-        entries.sort_unstable_by_key(|entry| entry.locator.as_bytes());
-        debug_assert!(
-            entries
-                .windows(2)
-                .all(|pair| pair[0].locator.as_bytes() < pair[1].locator.as_bytes()),
-            "reviewed Windows import table must have unique sorted locators"
-        );
-        entries
-    })
-}
 
 pub(super) fn mechanism_row(
     foreign: NormalizedForeignTerminalMechanismIdentity,
@@ -159,15 +21,14 @@ pub(super) fn mechanism_row(
     {
         return None;
     }
-    let imports = reviewed_imports();
-    let index = imports
-        .binary_search_by_key(&foreign.locator_identity().as_bytes(), |import| {
-            import.locator.as_bytes()
-        })
-        .ok()?;
+    let classes = host_provider_inputs::capabilities::HostImport::new(
+        foreign.target(),
+        foreign.locator_identity(),
+    )
+    .reviewed_classes()?;
     Some(TerminalAuthorityPolicyRow::new(
         foreign.into(),
-        TerminalAuthorityDisposition::from_classes(imports[index].classes.iter().copied()),
+        TerminalAuthorityDisposition::from_classes(classes.iter().copied()),
     ))
 }
 

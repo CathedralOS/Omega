@@ -1883,6 +1883,7 @@ dependencies = [
  "calling-conventions",
  "component-description",
  "diagnostics",
+ "host-provider-inputs",
  "installation-conditions",
  "language-core",
  "native-binding-admission",

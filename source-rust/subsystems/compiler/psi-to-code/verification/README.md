@@ -11,3 +11,5 @@ These packages verify the records that allow a native program to call a provider
 - [Runtime publication](runtime-publication/publication.rs) compares an accepted component call, its permissions, and its exact ABI against the emitted image's export slot and [measured stack](../representations/machine-code/stack-demand/physical_stack.rs), handing the interpreter the checked component list and host provisions.
 
 [Machine-code checks](../representations/machine-code/) verify frames, instruction encodings, and layouts against their contracts. [Stage validators](stage_validators.rs) run [published-object verification](published-objects/) against the emitted object and any retained originals; normal emission hands off the finished image directly.
+
+Provider admission reads reviewed classes, confined effects and file handle lifetimes from the [host import capabilities](../representations/admitted-native-inputs/host-providers/src/capabilities.rs). The verifier checks argument evidence and grants for the requested execution scope.

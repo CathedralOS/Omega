@@ -2,6 +2,8 @@
 
 Stage 01 resolves target provider selections, binds accepted programs and separately compiled supplier exports to target calling contracts, and computes the reachable target code before native lowering.
 
+The [host import manifest](../../../representations/admitted-native-inputs/host-providers/src/capabilities.rs) binds normalized target locators to physical authority classes and handle effects. An unknown locator supplies no capability.
+
 ## Single Production Entry
 
 All production callers enter through [`bind`](src/bind_target_program.rs) with one of five sealed [`BindingRequest`](src/bind_target_program.rs) variants:
