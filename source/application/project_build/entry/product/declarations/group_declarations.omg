@@ -247,7 +247,7 @@ machine select_imported(
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     transition {
-        session.host.registrations.count != 0 || index >= session.groups.rows.length -> Selection::Refused,
+        !|groups|::owns_imports(session, build) || index >= session.groups.rows.length -> Selection::Refused,
         !|requirements|::selected(build, file, product, typed, text) -> Selection::Refused,
         !local_module(product, module_scope, file, |deferred|::selected_path(request)) -> Selection::Refused,
         start > product_pool.length || size > product_pool.length - start || root >= roots.length -> Selection::Refused,

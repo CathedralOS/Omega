@@ -1,6 +1,7 @@
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // Check the imports and typed declarations using only a returned Build session.
 use product/group_imports.omg as groups;
+use activation/returned_groups.omg as returned;
 use product/declarations/group_declarations_test.omg as declarations;
 use product/product_imports.omg as deferred;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
@@ -151,6 +152,30 @@ machine resolve(
     let activation: u64 = session.last_activation;
     session.last_activation = 2;
     selects(session, @page, source, requirement, "", @mutable refused);
+    session.host.registrations.count = 1;
+    check(!|groups|::owns_imports(session, @page.file));
+    page.file.has_package_identity = true;
+    page.file.package_identity.digest[0] = 7;
+    session.groups.package = |returned|::CheckedPackage {
+        issuer: activation,
+        last_child: 2,
+        dependencies: 1,
+        root: page.file.package_identity
+    };
+    check(|groups|::owns_imports(session, @page.file));
+    selects(session, @page, source, requirement, "suite.omg", @mutable refused);
+    session.last_activation = 3;
+    selects(session, @page, source, requirement, "", @mutable refused);
+    session.last_activation = 2;
+    session.host.registrations.count = 2;
+    selects(session, @page, source, requirement, "", @mutable refused);
+    session.host.registrations.count = 1;
+    page.file.package_identity.digest[0] = 8;
+    selects(session, @page, source, requirement, "", @mutable refused);
+    page.file.package_identity = |provenance|::PackageKeyIdentity { .. };
+    page.file.has_package_identity = false;
+    session.groups.package = |returned|::CheckedPackage { .. };
+    session.host.registrations.count = 0;
     session.last_activation = activation;
     batch(session, @mutable page, @mutable refused.request);
 }

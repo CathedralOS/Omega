@@ -5464,17 +5464,189 @@ machine returned_name_length(
     }
 }
 
-// Prepare the local Product page referenced by registered Build test groups.
-machine prepare_registered_test_product(
-    command: SourceCommand,
-    display_path: @[u8],
+// The Build command and the Psi runner borrow one completed activation.
+// Child Builds use separate storage and cannot replace its registrations.
+public data RegisteredBuild<'a> [copy] {
+    command: SourceCommand;
+    display_path: @'a [u8];
+    logical_path: @'a [u8];
+    prefix: @'a [u8];
+    root: @'a [u8];
+    target: u8;
+    work_budget: u64;
+    request: |planner|::BuildPlanRequest;
+    outcome: BuildInputResult;
+}
+
+// Only a completed local Package may authorize additional file owners.
+// Its checked graph belongs to the Product capture, never the Build source.
+machine prepare_test_sources<'a>(
+    build: RegisteredBuild<'a>,
+    inputs: @|build_sources|::Workspace,
+    build_workspace: @|frontend|::Stage06Workspace,
+    inventory: @|capture|::Inventory,
+    file: |custody|::SourceFile,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    children: @mutable |bundled|::Workspace,
+    child: @mutable ChildWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
+    product: @mutable |bound|::Workspace
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    // Select the root's deferred imports while its registration tickets
+    // are current. Visiting a child advances the activation counter.
+    |bound|::begin(product);
+    let frozen: bool8 = child.library_count != 0;
+    let package: bool8 = match build.outcome {
+        BuildInputResult::Activation { result,.. } -> |children|::package_length(result) != 0,
+        _ -> false
+    };
+    let registered: bool8 = package && !frozen && |installed|::pending(@execution.dependencies) != 0;
+    transition {
+        !select_registered_imports(inputs, file, build_workspace, execution, product) ->
+            fail_child(build.command, build.display_path, "registered test group requires a local Product import"),
+        registered && execution.dependencies.query_serial != 0 ->
+            fail_child(build.command, build.display_path, "cannot reopen package dependencies after a Build query"),
+        registered && !blocks? acquire_children(build.command, build.display_path, build.outcome, inputs, execution, children, build.target, build.root, child, @mutable slabs.child, @mutable slabs.query) ->
+            false,
+        registered && !close_test_package(build, inputs, build_workspace, file, execution, child, @mutable product.planning) -> false,
+        _ -> {
+            // The backing stays fixed across both routes. Only a checked
+            // graph may enable reads from non-local owners.
+            let access: |build_sources|::Access = |build_sources|::Access::Application {
+                registered: registered,
+                library: |bundled|::View {
+                    snapshot: match registered && children.opened {
+                        true -> children.library,
+                        false -> |toolchain|::Snapshot::Unavailable
+                    },
+                    bytes: @children.bytes[..],
+                    records: @children.audit.records[..]
+                }
+            };
+            blocks? prepare_registered_test_product(
+                build.command,
+                build.display_path,
+                inputs,
+                file,
+                inventory,
+                build.prefix,
+                frozen,
+                access,
+                @mutable child.query.inputs,
+                @mutable slabs.query,
+                product
+            )
+        }
+    }
+}
+
+machine close_test_package<'a>(
+    build: RegisteredBuild<'a>,
+    inputs: @|build_sources|::Workspace,
+    build_workspace: @|frontend|::Stage06Workspace,
+    file: |custody|::SourceFile,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    child: @mutable ChildWorkspace,
+    planning: @mutable |local|::Planning
+) -> bool8
+    reaches |process|::StandardError {
+    let length: u64 = inputs.source_length;
+    transition {
+        !file.has_package_identity || length == 0 || length > inputs.pool.length ->
+            fail_child(build.command, build.display_path, "missing local Build source for registered tests"),
+        _ -> {
+            let entries: |planner|::EntryDeclarations = entered_declarations(@inputs.pool[..length], @build_workspace.parsed, inputs.entered_machine);
+            mutable stage: |planner|::BuildPlanRequest = build.request;
+            stage.base_directory_depth = enclosing_depth(build.root);
+            let plan: |local|::PlanResult = match build.outcome {
+                BuildInputResult::Activation { result,.. } ->
+                    |local|::plan_test_package(
+                        entries,
+                        build.logical_path,
+                        stage,
+                        build.target,
+                        result,
+                        @execution.product_text[..],
+                        @execution.dependencies.host,
+                        @mutable child.candidates,
+                        planning
+                    ),
+                _ -> |local|::PlanResult::Refused
+            };
+            transition plan {
+                |local|::PlanResult::InvalidDependencies { reason } -> fail_child(build.command, build.display_path, child_reason(reason)),
+                |local|::PlanResult::Invalid { status } -> fail_child(build.command, build.display_path, |planner|::plan_status_message(status)),
+                |local|::PlanResult::NeedsPackages -> {
+                    let status: |packages|::Status = |packages|::finish_test_package(
+                        @mutable child.query.inputs.packages,
+                        build.root,
+                        @execution.dependencies.host,
+                        @child.candidates,
+                        @mutable planning.validated
+                    );
+                    transition {
+                        child.query.inputs.packages.requires_admission ->
+                            fail_child(build.command, build.display_path, |packages|::admission_reason_message(child.query.inputs.packages.admission_reason)),
+                        !(status in |packages|::Status::Closed) || !|packages|::readable(@child.query.inputs.packages) ->
+                            fail_child(build.command, build.display_path, "registered test package requires a closed graph of ordinary dependencies"),
+                        !|provenance|::package_key_eq(file.package_identity, |packages|::identity(@child.query.inputs.packages, 0)) ->
+                            fail_child(build.command, build.display_path, "registered test package does not match its Build issuer"),
+                        _ -> {
+                            execution.dependencies.groups.package = |registrations|::CheckedPackage {
+                                issuer: execution.dependencies.host.registrations.owner.activation_id,
+                                last_child: execution.dependencies.last_activation,
+                                dependencies: planning.validated.dependency_count,
+                                root: file.package_identity
+                            };
+                            true
+                        }
+                    }
+                },
+                _ -> fail_child(build.command, build.display_path, "invalid package manifest for registered tests")
+            }
+        }
+    }
+}
+
+machine select_registered_imports(
     inputs: @|build_sources|::Workspace,
     author: |custody|::SourceFile,
     build_workspace: @|frontend|::Stage06Workspace,
     execution: @|activation|::InterpreterWorkspace,
+    product: @mutable |bound|::Workspace
+) -> bool8 {
+    let roots: @|parser|::ParsedRootItems = @build_workspace.parsed.roots;
+    let imports: u64 = roots.import_count;
+    let members: u64 = roots.used as u64;
+    inputs.source_length != 0 && inputs.source_length <= inputs.pool.length && imports <= roots.imports.length && members <= roots.members.length
+        && |group_imports|::select_requirements(
+        @execution.dependencies,
+        @author,
+        @inputs.pool[..],
+        @build_workspace.resolved,
+        |symbols|::ROOT_SYMBOL,
+        roots.tables.text.sources[0].generation,
+        @roots.imports[..imports],
+        @roots.members[..members],
+        @mutable product.imports
+    ) && product.imports.local_count != 0 && product.imports.local_count <= product.files.files.length
+}
+
+// Prepare the local Product page referenced by registered Build test groups.
+machine prepare_registered_test_product<'library>(
+    command: SourceCommand,
+    display_path: @[u8],
+    inputs: @|build_sources|::Workspace,
+    author: |custody|::SourceFile,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     frozen: bool8,
+    access: |build_sources|::Access<'library>,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |bound|::Workspace
@@ -5484,27 +5656,15 @@ machine prepare_registered_test_product(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let roots: @|parser|::ParsedRootItems = @build_workspace.parsed.roots;
-    let imports: u64 = roots.import_count;
-    let members: u64 = roots.used as u64;
     let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
         entries: |build_sources|::Entries::Empty,
         inputs: inputs,
         author: author,
         frozen: frozen,
-        access: |build_sources|::Access::Local
+        access: access
     };
-    |bound|::begin(product);
     transition {
-        inputs.source_length == 0 || inputs.source_length > inputs.pool.length || imports > roots.imports.length || members > roots.members.length -> {
-            source_error(command, "", display_path, "", ": ", "invalid Build source for registered test groups");
-            false
-        },
-        !|group_imports|::select_requirements(@execution.dependencies, @author, @inputs.pool[..], @build_workspace.resolved, |symbols|::ROOT_SYMBOL, roots.tables.text.sources[0].generation, @roots.imports[..imports], @roots.members[..members], @mutable product.imports) || product.imports.local_count == 0 || product.imports.local_count > product.files.files.length -> {
-            source_error(command, "", display_path, "", ": ", "registered test group requires a local Product import");
-            false
-        },
-        !blocks? |build_sources|::read(origin, @inputs.packages, @product.imports, inventory, prefix, @mutable product.pool[..], @mutable product.files, 0) -> {
+        !blocks? |build_sources|::read(origin, @pages.packages, @product.imports, inventory, prefix, @mutable product.pool[..], @mutable product.files, 0) -> {
             source_error(command, "", display_path, "", ": ", "could not read registered test Product source");
             false
         },
@@ -5593,31 +5753,26 @@ data TestStart [copy] {
     case Complete(result: TestGroupOutcome);
 }
 
-machine prepare_test_run(
+machine prepare_test_run<'a>(
     roster: @mutable |roster|::Plan,
     route: |preflight|::Route,
-    target: u8,
-    root: @[u8],
-    command: SourceCommand,
-    display_path: @[u8],
-    outcome: BuildInputResult,
+    build: RegisteredBuild<'a>,
     inputs: @|build_sources|::Workspace,
     build_workspace: @|frontend|::Stage06Workspace,
-    execution: @mutable |activation|::InterpreterWorkspace,
     inventory: @|capture|::Inventory,
-    prefix: @[u8],
-    frozen: bool8,
-    pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    children: @mutable |bundled|::Workspace,
+    child: @mutable ChildWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     product: @mutable |bound|::Workspace
 ) -> TestStart
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |auth|::DirectoryEnumeration + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
     mutable selected: [bool8; 512];
-    let start: TestStart = match outcome {
+    let start: TestStart = match build.outcome {
         BuildInputResult::Activation { result,.. } -> {
             match result {
                 |initial|::Invocation::Completed { tests_disabled,.. } -> {
@@ -5643,13 +5798,13 @@ machine prepare_test_run(
                     }
                 },
                 _ -> {
-                    report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
+                    report_build_input_error(build.command, build.display_path, build.outcome, inputs, @execution.product_text[..]);
                     TestStart::Complete { result: TestGroupOutcome::Failed }
                 }
             }
         },
         _ -> {
-            report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
+            report_build_input_error(build.command, build.display_path, build.outcome, inputs, @execution.product_text[..]);
             TestStart::Complete { result: TestGroupOutcome::Failed }
         }
     };
@@ -5659,46 +5814,47 @@ machine prepare_test_run(
     };
     transition start {
         TestStart::Complete { result } -> {
-            report_test_notes(result, @execution.dependencies.groups, target, compare, "test plan: ");
+            report_test_notes(result, @execution.dependencies.groups, build.target, compare, "test plan: ");
             start
         },
         TestStart::Ready -> {
-            let length: u64 = returned_name_length(outcome);
+            let length: u64 = returned_name_length(build.outcome);
             let used: u64 = inputs.prepared.byte_count;
             let issuer: |local_pages|::Issuer = match {
                 used > inputs.pool.length || length == 0 || length > execution.product_text.length -> |local_pages|::Issuer::Refused,
-                _ -> |local_pages|::issuer(root, @execution.product_text[..length], inputs.files[0], @inputs.pool[..used])
+                _ -> |local_pages|::issuer(build.root, @execution.product_text[..length], inputs.files[0], @inputs.pool[..used])
             };
             transition issuer {
                 |local_pages|::Issuer::Refused -> {
-                    source_error(command, "", display_path, "", ": ", "could not establish the named local Build for registered tests");
+                    source_error(build.command, "", build.display_path, "", ": ", "could not establish the named local Build for registered tests");
                     TestStart::Complete { result: TestGroupOutcome::Failed }
                 },
                 |local_pages|::Issuer::Local { file } ->
                     match {
-                        !blocks? prepare_registered_test_product(command, display_path, inputs, file, build_workspace, execution, inventory, prefix, frozen, pages, page_slabs, product) ->
+                        !blocks? prepare_test_sources(build, inputs, build_workspace, inventory, file, execution, children, child, slabs, product) ->
                             TestStart::Complete { result: TestGroupOutcome::Failed },
                         _ -> {
                             let discovery: |test_entries|::DiscoveryOutcome = |registered_plan|::candidates(
                                 roster,
                                 route,
-                                target,
+                                build.target,
                                 @selected[..],
                                 execution,
                                 inputs,
                                 file,
                                 build_workspace,
-                                pages,
+                                @child.query.inputs,
                                 product,
-                                @page_slabs.additional[..],
-                                @page_slabs.additional_bindings[..],
-                                @page_slabs.typed_pages[..],
-                                @page_slabs.prepared_pages[..]
+                                @slabs.query.additional[..],
+                                @slabs.query.additional_bindings[..],
+                                @slabs.query.typed_pages[..],
+                                @slabs.query.prepared_pages[..]
                             );
                             let ready: |test_entries|::DiscoveryOutcome = match {
                                 !(discovery in |test_entries|::DiscoveryOutcome::Ready) -> discovery,
-                                !prepare_adapters(roster, pages, page_slabs, product) -> |test_entries|::DiscoveryOutcome::AdapterRefused,
-                                _ -> |registered_plan|::report(roster, route, target, execution, product)
+                                !prepare_adapters(roster, @mutable child.query.inputs, @mutable slabs.query, product) ->
+                                    |test_entries|::DiscoveryOutcome::AdapterRefused,
+                                _ -> |registered_plan|::report(roster, route, build.target, execution, product)
                             };
                             match ready in |test_entries|::DiscoveryOutcome::Ready {
                                 true -> {},
@@ -5707,7 +5863,7 @@ machine prepare_test_run(
                                     roster.group_count = 0;
                                 }
                             };
-                            discovery_result(ready, command, display_path, @execution.dependencies.groups, target)
+                            discovery_result(ready, build.command, build.display_path, @execution.dependencies.groups, build.target)
                         }
                     }
             }
@@ -5885,26 +6041,20 @@ machine write_test_results(
 }
 
 // Execute only the selected, checked roster on the Psi interpreter.
-public machine run_registered_test_groups(
-    command: SourceCommand,
-    display_path: @[u8],
-    outcome: BuildInputResult,
+public machine run_registered_test_groups<'a>(
+    build: RegisteredBuild<'a>,
     inputs: @|build_sources|::Workspace,
     build_workspace: @|frontend|::Stage06Workspace,
+    inventory: @|capture|::Inventory,
     execution: @mutable |activation|::InterpreterWorkspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
-    inventory: @|capture|::Inventory,
-    prefix: @[u8],
-    root: @[u8],
-    target: u8,
-    work_budget: u64,
-    frozen: bool8,
-    pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    children: @mutable |bundled|::Workspace,
+    child: @mutable ChildWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     product: @mutable |bound|::Workspace
 ) -> TestGroupOutcome
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |auth|::DirectoryEnumeration + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -5913,19 +6063,14 @@ public machine run_registered_test_groups(
     transition blocks? prepare_test_run(
             @mutable roster,
             |preflight|::Route::Psi,
-            target,
-            root,
-            command,
-            display_path,
-            outcome,
+            build,
             inputs,
             build_workspace,
-            execution,
             inventory,
-            prefix,
-            frozen,
-            pages,
-            page_slabs,
+            execution,
+            children,
+            child,
+            slabs,
             product
         ) {
         TestStart::Complete { result } -> result,
@@ -5935,49 +6080,43 @@ public machine run_registered_test_groups(
                 @mutable report,
                 @roster,
                 |registered_plan|::sources(
-                    pages,
+                    @child.query.inputs,
                     product,
-                    @page_slabs.additional[..],
-                    @page_slabs.additional_bindings[..],
-                    @page_slabs.typed_pages[..],
-                    @page_slabs.prepared_pages[..]
+                    @slabs.query.additional[..],
+                    @slabs.query.additional_bindings[..],
+                    @slabs.query.typed_pages[..],
+                    @slabs.query.prepared_pages[..]
                 ),
-                pages,
+                @child.query.inputs,
                 product,
-                target,
+                build.target,
                 publication,
                 artifact,
-                work_budget,
+                build.work_budget,
                 execution
             );
-            report_registered_tests(@report, command, display_path, @execution.dependencies.groups, @product.checked, target, result_run)
+            report_registered_tests(@report, build.command, build.display_path, @execution.dependencies.groups, @product.checked, build.target, result_run)
         }
     }
 }
 
 // The Build command always has an emission workspace. The requested mode
 // determines whether agreement is mandatory for each selected test.
-machine build_registered_test_groups(
+machine build_registered_test_groups<'a>(
     compare: bool8,
-    command: SourceCommand,
-    display_path: @[u8],
-    outcome: BuildInputResult,
+    build: RegisteredBuild<'a>,
     inputs: @|build_sources|::Workspace,
     build_workspace: @|frontend|::Stage06Workspace,
+    inventory: @|capture|::Inventory,
     execution: @mutable |activation|::InterpreterWorkspace,
     emission: @mutable |executable|::Workspace,
     directory: @|output|::Directory,
-    inventory: @|capture|::Inventory,
-    prefix: @[u8],
-    root: @[u8],
-    target: u8,
-    work_budget: u64,
-    frozen: bool8,
-    pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    children: @mutable |bundled|::Workspace,
+    child: @mutable ChildWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     product: @mutable |bound|::Workspace
 ) -> TestGroupOutcome
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |auth|::DirectoryEnumeration + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -5986,19 +6125,14 @@ machine build_registered_test_groups(
     transition blocks? prepare_test_run(
             @mutable roster,
             |preflight|::Route::Build { host: |hosted|::HostTarget::profile(), compare: compare },
-            target,
-            root,
-            command,
-            display_path,
-            outcome,
+            build,
             inputs,
             build_workspace,
-            execution,
             inventory,
-            prefix,
-            frozen,
-            pages,
-            page_slabs,
+            execution,
+            children,
+            child,
+            slabs,
             product
         ) {
         TestStart::Complete { result } -> result,
@@ -6009,22 +6143,22 @@ machine build_registered_test_groups(
                 compare,
                 @roster,
                 |registered_plan|::sources(
-                    pages,
+                    @child.query.inputs,
                     product,
-                    @page_slabs.additional[..],
-                    @page_slabs.additional_bindings[..],
-                    @page_slabs.typed_pages[..],
-                    @page_slabs.prepared_pages[..]
+                    @slabs.query.additional[..],
+                    @slabs.query.additional_bindings[..],
+                    @slabs.query.typed_pages[..],
+                    @slabs.query.prepared_pages[..]
                 ),
-                pages,
+                @child.query.inputs,
                 product,
                 directory,
-                target,
+                build.target,
                 emission,
-                work_budget,
+                build.work_budget,
                 execution
             );
-            report_registered_tests(@report, command, display_path, @execution.dependencies.groups, @product.checked, target, suite)
+            report_registered_tests(@report, build.command, build.display_path, @execution.dependencies.groups, @product.checked, build.target, suite)
         }
     }
 }
@@ -6255,24 +6389,29 @@ machine build_returned_product(
         false -> TestGroupOutcome::Empty,
         true -> {
             let budget: u64 = |test_schedule|::resolve_test_work_budget(request.has_psi_work_budget, request.psi_work_budget);
+            let build: RegisteredBuild = RegisteredBuild {
+                command: SourceCommand::Build { verbose: request.verbose },
+                display_path: display_path,
+                logical_path: logical_path,
+                prefix: prefix,
+                root: root,
+                target: directory.target,
+                work_budget: budget,
+                request: plan_request,
+                outcome: outcome
+            };
             blocks? build_registered_test_groups(
                 request.compare_tests,
-                SourceCommand::Build { verbose: request.verbose },
-                display_path,
-                outcome,
+                build,
                 @project.build_inputs,
                 workspace,
+                inventory,
                 @mutable project.execution,
                 emission,
                 directory,
-                inventory,
-                prefix,
-                root,
-                directory.target,
-                budget,
-                project.child.library_count != 0,
-                @mutable project.child.query.inputs,
-                @mutable slabs.query,
+                @mutable project.children,
+                @mutable project.child,
+                slabs,
                 @mutable project.bound
             )
         }

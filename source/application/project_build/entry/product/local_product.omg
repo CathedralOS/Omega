@@ -548,6 +548,65 @@ public machine after_packages(
     }
 }
 
+machine begin_plan(
+    entries: |planner|::EntryDeclarations,
+    planning: @mutable Planning
+) {
+    planning.validated.status = |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE;
+    |planner|::manifest_init(@mutable planning.manifest);
+    planning.manifest.free_build_machine_count = entries.free_build_machine_count;
+    planning.manifest.free_main_machine_count = entries.free_main_machine_count;
+    planning.manifest.declares_build_plan = entries.declares_build_plan;
+    planning.manifest.authored_entry = entries.authored_entry;
+    planning.manifest.has_malformed_statement = entries.malformed;
+}
+
+// A Package may supply its registered tests without declaring an
+// application entry. Check the returned manifest and the exact target
+// before its dependency graph can be used for source capture.
+public machine plan_test_package(
+    entries: |planner|::EntryDeclarations,
+    logical_path: @[u8],
+    request: |planner|::BuildPlanRequest,
+    target: u8,
+    invocation: |receiver|::Invocation,
+    text: @[u8],
+    host: @|requests|::Host,
+    candidates: @mutable |children|::Workspace,
+    planning: @mutable Planning
+) -> PlanResult {
+    begin_plan(entries, planning);
+    transition {
+        request.is_successor || host.roots.committed != 0 || host.registrations.count == 0 -> PlanResult::Refused,
+        !|returned|::apply(invocation, text, @mutable planning.manifest) -> PlanResult::Refused,
+        planning.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> PlanResult::Refused,
+        _ -> {
+            let joined: |children|::Result = |planned|::apply(host, candidates, @mutable planning.manifest);
+            match joined {
+                |children|::Result::Checked { count } -> {
+                    |planner|::plan_build_manifest(
+                        @planning.manifest,
+                        logical_path,
+                        |targets|::profile_target_name(target),
+                        request,
+                        @mutable planning.validated
+                    );
+                    transition {
+                        planning.validated.status != |planner|::PLAN_OK -> PlanResult::Invalid { status: planning.validated.status },
+                        planning.validated.product_kind != |planner|::PRODUCT_KIND_PACKAGE || planning.validated.dependency_count != count ->
+                            PlanResult::Refused,
+                        planning.validated.selected_target_profile != target || planning.validated.binding_count != 0 -> PlanResult::Refused,
+                        planning.validated.evaluated_settings.proof_index_expansion_terms != |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS ->
+                            PlanResult::Refused,
+                        _ -> PlanResult::NeedsPackages
+                    }
+                },
+                _ -> PlanResult::InvalidDependencies { reason: joined }
+            }
+        }
+    }
+}
+
 public machine plan(
     entries: |planner|::EntryDeclarations,
     logical_path: @[u8],
@@ -561,13 +620,7 @@ public machine plan(
     candidates: @mutable |children|::Workspace,
     planning: @mutable Planning
 ) -> PlanResult {
-    planning.validated.status = |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE;
-    |planner|::manifest_init(@mutable planning.manifest);
-    planning.manifest.free_build_machine_count = entries.free_build_machine_count;
-    planning.manifest.free_main_machine_count = entries.free_main_machine_count;
-    planning.manifest.declares_build_plan = entries.declares_build_plan;
-    planning.manifest.authored_entry = entries.authored_entry;
-    planning.manifest.has_malformed_statement = entries.malformed;
+    begin_plan(entries, planning);
     transition {
         request.run_tests || request.compare_tests -> PlanResult::Refused,
         !|returned|::apply(invocation, text, @mutable planning.manifest) -> PlanResult::Refused,

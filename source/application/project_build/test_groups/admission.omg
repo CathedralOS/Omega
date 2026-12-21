@@ -2,6 +2,7 @@
 // symbol tables. Only registrations from this returned activation may use
 // the author symbol from Build and the requirement symbol from Product.
 use product_pages.omg;
+use {build_entry}/product/group_imports.omg;
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
@@ -314,7 +315,7 @@ public machine admit_pages<'a>(
             )
     };
     transition {
-        n == 0 || n != session.host.roots.group_count || session.host.registrations.count != 0 -> refused(|policy|::DECL_ACTIVATION_MISSING),
+        n == 0 || n != session.host.roots.group_count || !|group_imports|::owns_imports(session, build) -> refused(|policy|::DECL_ACTIVATION_MISSING),
         n > session.groups.rows.length || n > rows.length || n > events.length || n > output.length -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
         !|types|::is_ok(typed) || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation == 0 || (roots.tables.text.sources[0].text_len as u64) != build.source.len ->
             refused(|policy|::DECL_FORMATION_MISSING),

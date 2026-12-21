@@ -70,6 +70,9 @@ public data Closure {
     // Accounted child package provider and native selections retained across VM reuse.
     child_providers: u64;
     child_natives: u64;
+    // A bundled child can enable unsafe atoms, or name a service without
+    // using it in an edge. Keep that fact after the child VM is reused.
+    has_service_or_unsafe_requests: bool8;
     root: |graph|::PackageKeyDigest;
     count: u64;
     packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
@@ -96,6 +99,7 @@ public machine reset(
     result.ceilings.bound = 0;
     result.child_providers = 0;
     result.child_natives = 0;
+    result.has_service_or_unsafe_requests = false;
     result.count = 0;
     result.extent = 0;
     result.length = 0;
@@ -153,6 +157,7 @@ machine retain_requests_scoped(
     let known: u64 = services +| pending_services;
     let reflected: bool8 = returned && known != 0 && known <= described && services <= host.roots.services.length && pending_services <= host.roots.deferred.length
         && host.roots.option_count <= host.roots.options.length;
+    result.has_service_or_unsafe_requests = result.has_service_or_unsafe_requests || known != 0 || host.roots.unsafe_enables != 0;
     let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables;
     let consumed_after_commit: u64 = consumed -| committed;
     // Only bundled toolchain libraries (e.g. {system}) may enable unsafe atoms
@@ -672,15 +677,50 @@ public machine finish_application<'input>(
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan
 ) -> Status {
+    finish(result, issuer, host, work, plan, true)
+}
+
+// Registered tests can use ordinary package imports. Unlike an Application,
+// this path has no subsequent step to bind services, providers or natives.
+public machine finish_test_package(
+    result: @mutable Closure,
+    directory: @[u8],
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    plan: @mutable |planner|::ValidatedBuildPlan
+) -> Status {
+    let status: Status = match |paths|::canonical_host_root(directory) {
+        true -> finish(result, Issuer::Local { directory: directory }, host, work, plan, false),
+        false -> Status::Invalid
+    };
+    result.status = status;
+    status
+}
+
+machine finish<'input>(
+    result: @mutable Closure,
+    issuer: Issuer<'input>,
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    plan: @mutable |planner|::ValidatedBuildPlan,
+    application: bool8
+) -> Status {
+    let kind: u8 = match application {
+        true -> |planner|::PRODUCT_KIND_APPLICATION,
+        false -> |planner|::PRODUCT_KIND_PACKAGE
+    };
+    let role: u8 = match application {
+        true -> |graph|::DECL_APPLICATION,
+        false -> |graph|::DECL_PACKAGE
+    };
     let start: u64 = plan.product_name.offset;
     let size: u64 = plan.product_name.length;
     let used: u64 = plan.normalized_pool_len;
     transition {
-        plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_APPLICATION || plan.dependency_count != work.pending ->
-            Status::Invalid,
+        plan.status != |planner|::PLAN_OK || plan.product_kind != kind || plan.dependency_count != work.pending -> Status::Invalid,
         used > plan.normalized_pool.length || start > used || size > used - start -> Status::Invalid,
         _ -> {
-            retain_requests(result, host, true);
+            retain_requests(result, host, application);
             match |ceilings|::capture(@mutable result.ceilings, host) {
                 |ceilings|::Capture::Saved { batch } -> retain(result, @plan.normalized_pool[start..start + size], issuer, host, work, batch),
                 |ceilings|::Capture::Invalid -> {
@@ -690,7 +730,11 @@ public machine finish_application<'input>(
                     result.status = Status::Capacity;
                 }
             };
-            let status: Status = validate(result, |graph|::DECL_APPLICATION);
+            let status: Status = match {
+                !application && (result.requires_admission || result.has_service_or_unsafe_requests || result.ceilings.count != 0 || result.child_providers != 0 || result.child_natives != 0) ->
+                    Status::Invalid,
+                _ -> validate(result, role)
+            };
             match status {
                 Status::Closed -> {
                     plan.root_package_digest = result.root;
