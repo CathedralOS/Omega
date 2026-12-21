@@ -1837,6 +1837,10 @@ pub fn terminal_borrowed_storage_graph_with_generic_calls(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DescriptorGraphError {
+    InexactReferenceBacking {
+        machine: MachineId,
+        position: DescriptorPosition,
+    },
     MissingOrAmbiguousMachine(MachineId),
     IncompleteMachine {
         machine: MachineId,
@@ -1846,8 +1850,31 @@ pub enum DescriptorGraphError {
     },
 }
 
-pub(crate) const INEXACT_REFERENCE_BACKING: &str =
-    "reference use without exact live backing correspondence";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlowLocationError {
+    InexactReferenceBacking,
+    InvalidStorage(&'static str),
+}
+
+impl FlowLocationError {
+    pub(crate) fn at(
+        self,
+        machine: MachineId,
+        position: DescriptorPosition,
+    ) -> DescriptorGraphError {
+        match self {
+            Self::InexactReferenceBacking => {
+                DescriptorGraphError::InexactReferenceBacking { machine, position }
+            }
+            Self::InvalidStorage(detail) => DescriptorGraphError::IncompleteMachine {
+                machine,
+                position: Some(position),
+                successor: None,
+                detail: Some(detail),
+            },
+        }
+    }
+}
 
 impl DescriptorGraphError {
     /// Report a location only when the operation ID is unique and its
@@ -1886,15 +1913,18 @@ impl DescriptorGraphError {
     pub const fn detail(self) -> Option<&'static str> {
         match self {
             Self::IncompleteMachine { detail, .. } => detail,
+            Self::InexactReferenceBacking { .. } => {
+                Some("reference use without exact live backing correspondence")
+            }
             Self::MissingOrAmbiguousMachine(_) => None,
         }
     }
 
     pub const fn machine(self) -> MachineId {
         match self {
-            Self::MissingOrAmbiguousMachine(machine) | Self::IncompleteMachine { machine, .. } => {
-                machine
-            }
+            Self::MissingOrAmbiguousMachine(machine)
+            | Self::InexactReferenceBacking { machine, .. }
+            | Self::IncompleteMachine { machine, .. } => machine,
         }
     }
 
@@ -1904,15 +1934,17 @@ impl DescriptorGraphError {
         self.operation_row(module).map(|operation| operation.id)
     }
 
+    pub(crate) const fn position(self) -> Option<DescriptorPosition> {
+        match self {
+            Self::InexactReferenceBacking { position, .. } => Some(position),
+            Self::IncompleteMachine { position, .. } => position,
+            Self::MissingOrAmbiguousMachine(_) => None,
+        }
+    }
+
     fn operation_row(self, module: &TerminalModule) -> Option<&Operation> {
-        let Self::IncompleteMachine {
-            machine,
-            position: Some((block, index)),
-            ..
-        } = self
-        else {
-            return None;
-        };
+        let (block, index) = self.position()?;
+        let machine = self.machine();
         let machine = exactly_one(module.machines.iter(), |row| row.id == machine)?;
         let block = exactly_one(machine.blocks.iter(), |row| row.id == block)?;
         block.operations.get(usize::try_from(index).ok()?)
@@ -1941,10 +1973,7 @@ impl DescriptorGraphError {
                 }
             }
         }
-        if let Self::IncompleteMachine {
-            position: Some((source, index)),
-            ..
-        } = self
+        if let Some((source, index)) = self.position()
             && let Some(machine) =
                 exactly_one(module.machines.iter(), |row| row.id == self.machine())
             && let Some(block) = exactly_one(machine.blocks.iter(), |row| row.id == source)
@@ -2068,18 +2097,21 @@ impl std::fmt::Display for DescriptorGraphError {
                 formatter,
                 "descriptor storage closure has no unique machine {machine:?}"
             ),
-            Self::IncompleteMachine {
-                machine,
-                position,
-                successor,
-                detail,
-            } => {
-                let detail = detail.unwrap_or("descriptor storage flow cannot be reconstructed");
+            Self::IncompleteMachine { .. } | Self::InexactReferenceBacking { .. } => {
+                let machine = self.machine();
+                let position = self.position();
+                let detail = self
+                    .detail()
+                    .unwrap_or("descriptor storage flow cannot be reconstructed");
                 write!(formatter, "{detail} for machine {machine:?}")?;
                 if let Some((block, index)) = position {
                     write!(formatter, " at block {block:?}, position {index}")?;
                 }
-                if let Some((edge, target)) = successor {
+                if let Self::IncompleteMachine {
+                    successor: Some((edge, target)),
+                    ..
+                } = self
+                {
                     write!(formatter, "; successor {edge:?} to block {target:?}")?;
                 }
                 Ok(())

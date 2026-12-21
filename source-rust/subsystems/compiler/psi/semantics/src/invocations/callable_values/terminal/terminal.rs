@@ -222,13 +222,7 @@ impl CallableValuePreparationError {
             return None;
         };
         let _ = error.operation(module)?;
-        let crate::descriptor_results::DescriptorGraphError::IncompleteMachine {
-            position: Some((block, index)),
-            ..
-        } = *error
-        else {
-            return None;
-        };
+        let (block, index) = error.position()?;
         let operation = module
             .machine(error.machine())?
             .block(&block)?

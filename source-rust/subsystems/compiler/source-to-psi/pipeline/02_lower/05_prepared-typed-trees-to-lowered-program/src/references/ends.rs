@@ -54,12 +54,7 @@ fn candidates_refusal(
         .or_else(|| error.operation.map(Construct::Operation))
         .or_else(|| error.block.map(Construct::Block))
         .unwrap_or(Construct::Machine);
-    let reason = if error.detail.contains("cyclic descriptor-storage ancestry")
-        || error.detail.contains("no finite owned slot inventory")
-        || error
-            .detail
-            .contains("without exact live backing correspondence")
-    {
+    let reason = if error.kind.is_analysis_limit() {
         RefusalReason::Unsupported
     } else {
         RefusalReason::ForeignIdentity
@@ -457,6 +452,7 @@ mod tests {
 
         let from_edge = candidates_refusal(
             terminal_semantics::reference_ends::Error {
+                kind: terminal_semantics::reference_ends::ErrorKind::CyclicAncestry,
                 machine,
                 operation: Some(operation),
                 edge: Some(edge),
@@ -473,6 +469,7 @@ mod tests {
 
         let from_fallback_op = candidates_refusal(
             terminal_semantics::reference_ends::Error {
+                kind: terminal_semantics::reference_ends::ErrorKind::CyclicAncestry,
                 machine,
                 operation: Some(operation),
                 edge: Some(synthetic_edge),
@@ -485,6 +482,7 @@ mod tests {
 
         let from_operation = candidates_refusal(
             terminal_semantics::reference_ends::Error {
+                kind: terminal_semantics::reference_ends::ErrorKind::CyclicAncestry,
                 machine,
                 operation: Some(operation),
                 edge: None,
@@ -501,6 +499,7 @@ mod tests {
 
         let from_block = candidates_refusal(
             terminal_semantics::reference_ends::Error {
+                kind: terminal_semantics::reference_ends::ErrorKind::CyclicAncestry,
                 machine,
                 operation: None,
                 edge: None,
@@ -541,6 +540,7 @@ mod tests {
         let sources = IdTable::default();
         let defect = candidates_refusal(
             terminal_semantics::reference_ends::Error {
+                kind: terminal_semantics::reference_ends::ErrorKind::InvalidIdentity,
                 machine,
                 block: None,
                 operation: None,
@@ -553,11 +553,12 @@ mod tests {
 
         let limit = candidates_refusal(
             terminal_semantics::reference_ends::Error {
+                kind: terminal_semantics::reference_ends::ErrorKind::CyclicAncestry,
                 machine,
                 block: None,
                 operation: None,
                 edge: None,
-                detail: "reference disposition has cyclic descriptor-storage ancestry".into(),
+                detail: "analysis limit".into(),
             },
             &sources,
         );

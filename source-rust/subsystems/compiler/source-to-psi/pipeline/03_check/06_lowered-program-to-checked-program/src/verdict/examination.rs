@@ -132,17 +132,21 @@ pub(super) fn examine_with_retention(
                         reference,
                         storage.stored_scalar,
                     )
-                    .map_err(|detail| {
-                        let reason = if detail.contains("lost its declaration") {
-                            RefusalReason::ForeignIdentity
-                        } else {
-                            RefusalReason::Violation
+                    .map_err(|error| {
+                        use terminal_semantics::ReferenceViewTargetError;
+                        let reason = match error {
+                            ReferenceViewTargetError::MissingDeclaration => {
+                                RefusalReason::ForeignIdentity
+                            }
+                            ReferenceViewTargetError::UnestablishedValidity => {
+                                RefusalReason::Violation
+                            }
                         };
                         fall_back_or_defect(Roster::of(&elaboration).locate(refusal(
                             reason,
                             machine.id,
                             Construct::Operation(operation.id),
-                            detail,
+                            error.detail(),
                         )))
                     })?;
                 }

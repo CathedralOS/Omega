@@ -75,7 +75,10 @@ fn derive_write_frames(
     for row in write_frame_rows(module) {
         match row {
             Ok(body) => graph.push(body),
-            Err(error @ DescriptorGraphError::IncompleteMachine { .. }) => unreadable(error)?,
+            Err(
+                error @ (DescriptorGraphError::IncompleteMachine { .. }
+                | DescriptorGraphError::InexactReferenceBacking { .. }),
+            ) => unreadable(error)?,
             Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
                 return Err(WriteFrameError::at(
                     machine,
@@ -972,7 +975,10 @@ pub fn direct_write_frame_dependencies(
     for row in write_frame_rows(module) {
         match row {
             Ok(body) => graph.push(body),
-            Err(DescriptorGraphError::IncompleteMachine { .. }) => {}
+            Err(
+                DescriptorGraphError::IncompleteMachine { .. }
+                | DescriptorGraphError::InexactReferenceBacking { .. },
+            ) => {}
             Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
                 return Err(WriteFrameError::at(
                     machine,
