@@ -79,8 +79,10 @@ backedge cannot prove itself from a premise broken by its own writes. See
 
 A data declaration's field qualifications and `requires` clauses define its
 default domain; omitting `requires` adds no constraints beyond ordinary field
-and type rules. An optional data-level `dropped by` clause selects the default
-domain's
+and type rules. An optional data-level `access` clause attaches an
+[`AccessPolicy`](../resources/access.md#plans-and-admitted-supply) to the
+default domain, governing fresh construction (issuance), whole-value and field
+reads and writes, consumption and dismantling, and optional
 [automatic cleanup selection](domains.md#domain-selected-automatic-cleanup)
 independently of validity predicates. Omitting predicates does not make a domain
 uninhabited. Zero-initializability guarantees a storage representation, not

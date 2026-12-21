@@ -30,19 +30,25 @@ explicit casts, aliases, and domain composition.
 ## Domain access authority
 
 A [domain-owned access policy](../language/domains.md#domain-owned-read-and-write-authority)
-holds separate establishment, reader, and writer lists. Establishment controls
-who may introduce provenance, not later accesses. Access routes permit specific
-operations on specific qualified subjects without adding backing, loans,
-validity, resource supply, or concurrency guarantees. Neither the domain owner
-nor the carrier owner gets ambient access.
+holds separate establishment, reader, writer, and consumer lists, plus an
+optional automatic cleanup target. Establishment controls who may introduce
+provenance (or construct fresh values on a `data` declaration's default
+domain), not later accesses. Consumer routes control who may dismantle the
+governed carrier or retire the domain via `-Domain`. Access routes permit
+specific operations on specific qualified subjects without adding backing,
+loans, validity, resource supply, or concurrency guarantees. Neither the domain
+owner nor the carrier owner gets ambient access.
 
 Exact route resolution and the private-route metadata exception below apply to
-all three lists. Their authorities stay separate: an issuer is not implicitly a
-reader or writer, and an access route is not an issuer. Requirement access
-routes intentionally admit selected conformers, with boundary admission where
-needed. Authorized calls may delegate scoped access to checked helpers, but the
-grant cannot escape its authorizing scope. Transport or `as` casts cannot turn
-a restricted view into unrestricted read/write authority.
+all four authorization lists and the automatic cleanup target. Their
+authorities stay separate: an issuer is not implicitly a reader, writer, or
+consumer, and an access or consumer route is not an issuer. Requirement routes
+intentionally admit selected conformers, with boundary admission where needed.
+Authorized readers and writers may delegate scoped read/write access to checked
+helpers, without letting that grant escape its authorizing scope; establishment
+and consumption are exact-declaration authorities and never delegate to
+unlisted helpers. Transport or `as` casts cannot turn a restricted view into
+unrestricted read/write authority or bypass consumer and cleanup obligations.
 
 ## Initial-call authority
 

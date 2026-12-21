@@ -132,8 +132,8 @@ relabeled as concrete identities.
 
 Constructing, copying, or serializing descriptors grants no authorization;
 consumers verify exact identities, scope, and correspondence. Private issuer,
-reader, and writer descriptors keep only the existing domain route-metadata
-exception, and reflection never exposes them as callable APIs.
+reader, writer, consumer, and cleanup descriptors keep only the existing domain
+route-metadata exception, and reflection never exposes them as callable APIs.
 
 ### Formal-parameter selectors
 

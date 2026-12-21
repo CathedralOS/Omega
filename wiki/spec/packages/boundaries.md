@@ -22,10 +22,10 @@ borrow, store, return, pass back, and check the multiplicity of that value.
 
 Carrying a type does not grant access to its owner's methods, fields, cases,
 operators, conformances, or consuming machines. Compiler-planned layout and
-automatic cleanup travel with the type. A `dropped by` hook is compiler-only;
-calling `|drop|::drop(value)` in source is an ordinary consuming call whose
-cleanup plan still travels with the type. Borrowed erased views never take
-cleanup ownership of their referents.
+automatic cleanup travel with the type. An `AccessPlan`'s `auto_cleanup` hook
+is compiler-only; calling `|drop|::drop(value)` in source is an ordinary
+consuming call whose cleanup plan still travels with the type. Borrowed erased
+views never take cleanup ownership of their referents.
 
 [Reflection](../language/reflection.md) elaborates member selection under the
 lexical author's dependency and visibility authority, not the generic caller's.
@@ -53,8 +53,9 @@ exposure. Executable bodies, nested machines, local annotations and casts,
 owned storage, and ranking witnesses stay private implementation details. The
 public termination promise is `terminates`, not the measure that proved it. A
 public interface cannot expose a private declaration for consumer source
-selection, except for private issuer references in a domain's authorization
-catalog (described below).
+selection, except for private route references (issuers, readers, writers,
+consumers, and cleanup targets) in a domain's authorization catalog (described
+below).
 
 Independently nameable declarations own their own visibility. Only genuine
 members of a module, trait, or named implementation inherit that owner's
@@ -78,13 +79,14 @@ Selection settles before supply admission, so rejecting the supply does not
 erase the selected declaration. Nested machine-parameter contracts and generic
 applications keep the same selections.
 
-Each domain establishment, read, or write route selects an exact trait
-requirement or concrete machine, keeping its target kind and author-side
-dependency and visibility checks. The three catalogs keep separate roles, and
-repeated authored routes keep their occurrences even when equal semantic
-alternatives normalize to one route. A public domain may authorize a private
-requirement or machine accessible to its author under the
-[private-issuer rule](../resources/authority.md#private-issuer-routes). The
+Each domain establishment, read, write, consumer, or automatic cleanup route
+selects an exact trait requirement or concrete machine, keeping its target kind
+and author-side dependency and visibility checks. The four authorization
+catalogs and optional cleanup target keep separate roles, and repeated authored
+routes keep their occurrences even when equal semantic alternatives normalize
+to one route. A public domain may authorize a private requirement or machine
+accessible to its author under the
+[private-route rule](../resources/authority.md#private-issuer-routes). The
 catalog preserves exact identities and dependencies for verification without
 making that route callable, externally implementable, or source-nameable.
 Public predicates, carrier types, and ordinary signatures keep their existing

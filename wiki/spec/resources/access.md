@@ -7,13 +7,15 @@ applications and selected provider evidence.
 ## Plans and admitted supply
 
 `LayoutPlan` specifies representation and physical geometry with no access
-rights. `AccessPlan` specifies a domain's establishment authorization,
-whole-subject and field access restrictions, observation and operation demands,
-exposure, and required static boundary reach, with no layout. Semantic fields
-belong to the type's schema; layouts represent them. Establishment joins the
-normalized access plan, an independently selected validated layout, and actual
-backing evidence. `FieldEntry.representation: FieldPlan` is layout geometry,
-not permission.
+rights. `AccessPlan` specifies a domain's (or data declaration's default
+domain's) complete lifecycle and access policy: establishment authorization,
+whole-subject and field read/write restrictions, whole-subject consumer and
+retirement authorization, optional automatic scope-exit cleanup selection,
+observation and operation demands, exposure, and required static boundary
+reach, with no layout. Semantic fields belong to the type's schema; layouts
+represent them. Establishment joins the normalized access plan, an
+independently selected validated layout, and actual backing evidence.
+`FieldEntry.representation: FieldPlan` is layout geometry, not permission.
 
 ```omega
 domain Controller::Controlled
@@ -21,9 +23,10 @@ domain Controller::Controlled
     access ControllerAccess;
 ```
 
-The `access` clause names one ordinary policy implementation. Predicates stay
+The `access` clause attaches one ordinary `AccessPolicy` implementation to a
+named `domain` or to a `data` declaration's default domain. Predicates stay
 propositions—including relationships across multiple fields—and policy
-authorization cannot prove them. Cleanup, multiplicity, and semantic domain
+authorization cannot prove them. Multiplicity and semantic domain
 contributions keep their usual judgments.
 
 An ordinary named `AccessPolicy` implementation provides
@@ -40,10 +43,11 @@ trusting intermediate calculations or asserted properties of the policy result.
 Runtime range provenance proves that declared reach can access the region;
 building a plan grants no reach and never edits a machine's reach row.
 
-Every plan must state who may introduce its domain qualification.
-`|access|::new_plan(@subject, issuance)` binds the semantic schema and that
-choice. Plan constructors and view operations are ordinary machines in the core
-`access` module (`use {omega}/language/core/memory/access.omg as access;`).
+Every plan must state who may introduce its governed qualification—or, on a
+`data` declaration's default domain, who may construct fresh values of that
+carrier. `|access|::new_plan(@subject, issuance)` binds the semantic schema and
+that choice. Plan constructors and view operations are ordinary machines in the
+core `access` module (`use {omega}/language/core/memory/access.omg as access;`).
 `AccessPlan` is plain data and owns no methods
 ([machines](../language/machines.md#static-declarations-and-explicit-state)).
 
@@ -59,10 +63,10 @@ let plan: AccessPlan = |access|::new_plan(
 );
 ```
 
-| Choice | Who may introduce the qualification |
+| Choice | Who may introduce the qualification or construct fresh values |
 | --- | --- |
 | `Issuance::Only { routes: [first_route, second_route] }` | Those exact routes. |
-| `Issuance::Only { routes: [] }` | Nobody. Values that already carry the qualification still move, lend and forward. |
+| `Issuance::Only { routes: [] }` | Nobody. Existing values still move, lend and forward. |
 | `Issuance::Unrestricted` | This policy adds no issuer restriction. |
 
 No valid plan omits this choice. Because `Only` is the first case, a zeroed
@@ -73,8 +77,9 @@ inherited from a parent domain or another policy still apply under the
 intersection rule below. Predicates and resource obligations apply under every
 choice.
 
-Core provides two convenience policies for domains that restrict only issuance,
-putting their issuers right on the declaration:
+Core provides convenience policies for common single-axis and automatic-cleanup
+declarations, placing their routes directly on the `data` or `domain`
+declaration:
 
 ```omega
 domain Folder::Writable
@@ -82,26 +87,46 @@ domain Folder::Writable
 
 domain Handle::Open
     access IssuedByAny<2, [|reflect|::callable(open_file), |reflect|::callable(open_directory)]>;
+
+public data Transaction [linear]
+    access ConsumedByAny<2, [|reflect|::callable(commit), |reflect|::callable(rollback)]> {
+    id: u64;
+}
+
+public data Ticket [linear]
+    access DroppedBy<|reflect|::callable(drop_ticket)> {
+    number: u32;
+}
 ```
 
-`IssuedBy<const Route: |reflect|::CallableInfo>` and
-`IssuedByAny<const COUNT: u64, const Routes: [|reflect|::CallableInfo; COUNT]>` are
-ordinary named `AccessPolicy` implementations that place their descriptors in
-`Issuance::Only` and add no reader or writer rules. Because establishment and
-writing are decoupled, `IssuedBy` and `IssuedByAny` restrict only who may mint
-the qualification (`as +Domain`)—they never block later field writes on an
-already-qualified value. A domain that also wants to seal or gate field writes
-uses an `AccessPolicy` with `allow_writers` (for example, `[]` for immutable
-fields, or the same machine as the issuer when one machine owns both minting
-and updates). Each descriptor is
-[descriptive data](../language/reflection.md#typed-declaration-selectors): the
-policy neither calls the machine nor re-reflects on the descriptor, and normal
-route validation applies unchanged.
+| Convenience policy | Plan produced |
+| --- | --- |
+| `IssuedBy<const Route: \|reflect\|::CallableInfo>` | `Issuance::Only { routes: [Route] }`; no reader, writer, consumer, or cleanup rules. |
+| `IssuedByAny<const COUNT: u64, const Routes: [\|reflect\|::CallableInfo; COUNT]>` | `Issuance::Only { routes: Routes }`; no reader, writer, consumer, or cleanup rules. |
+| `ConsumedBy<const Route: \|reflect\|::CallableInfo>` | `Issuance::Unrestricted`; `allow_consumers([Route])`; no reader, writer, or automatic cleanup rules. |
+| `ConsumedByAny<const COUNT: u64, const Routes: [\|reflect\|::CallableInfo; COUNT]>` | `Issuance::Unrestricted`; `allow_consumers(Routes)`; no reader, writer, or automatic cleanup rules. |
+| `DroppedBy<const Cleanup: \|reflect\|::CallableInfo>` | `Issuance::Unrestricted`; `allow_consumers([Cleanup])`; `auto_cleanup(Cleanup)`; no reader or writer rules. |
 
-Aside from issuance, a fresh plan adds no caller restrictions, starts with
-empty extra reach, and invents no backing capabilities. Omitting a policy—or
-omitting its reader or writer axis—adds no restriction on that axis rather than
-denying all access. That default says nothing about whether the carrier, loan,
+Each convenience policy is an ordinary named `AccessPolicy` implementation.
+Because issuance, reads, writes, consumption, and automatic cleanup are
+decoupled, `IssuedBy` and `IssuedByAny` restrict only establishment (`as +Domain`
+or fresh construction) without blocking later field writes or consumption;
+`ConsumedBy` and `ConsumedByAny` restrict only consumption/retirement without
+enabling automatic scope-exit cleanup; and `DroppedBy` both enables automatic
+scope-exit cleanup and restricts dismantling/retirement to that cleanup
+machine. A declaration that combines multiple axes—for example, restricting
+issuance alongside multiple consumers, or combining automatic cleanup with an
+explicit unwrap consumer—implements an ordinary `AccessPolicy`. Each descriptor
+is [descriptive data](../language/reflection.md#typed-declaration-selectors):
+the policy neither calls the machine nor re-reflects on the descriptor, and
+normal route validation applies unchanged.
+
+Aside from issuance, a fresh plan adds no caller restrictions, selects no
+automatic cleanup, starts with empty extra reach, and invents no backing
+capabilities. Omitting a policy—or omitting its reader, writer, or consumer
+axis—adds no restriction on that axis rather than denying all access (except
+that selecting `auto_cleanup` requires an explicit consumer rule authorizing
+the cleanup target). That default says nothing about whether the carrier, loan,
 observation contract, or backing supports an operation, and an unspecified
 observation never manufactures Stable, External, or Atomic supply; the ordinary
 carrier and source contract still governs.
@@ -149,6 +174,57 @@ same reader and writer lists with no extra atomic caller allowlist: loads need
 read permission, stores need write permission, and read-modify-writes need
 both. Operation and backing contracts independently check supported atomic
 operations, ordering, and custody.
+
+<a id="consumer-and-cleanup-rules"></a>
+
+**Consumer authorization and automatic cleanup.** Consumption and scope-exit
+cleanup govern the subject as a whole:
+
+```omega
+|access|::allow_consumers(
+    @mutable plan,
+    [|reflect|::callable(end_lease), |reflect|::callable(into_parts)]
+);
+|access|::auto_cleanup(@mutable plan, |reflect|::callable(end_lease));
+```
+
+- `|access|::allow_consumers(@mutable plan, callers)` restricts who may
+  dismantle or retire the governed subject. Each entry names an exact concrete
+  machine or trait machine requirement. An empty list `[]` admits nobody;
+  omitting `allow_consumers` adds no consumer restriction (except when
+  `auto_cleanup` is set). Repeated, parent, child, and conjoined-domain rules
+  intersect regardless of order.
+  - On a `data` declaration's default domain, consumer authorization gates
+    dismantling the carrier with a complete consuming pattern
+    (`let Type { ... } = move value;`). Intact whole-value moves and transport
+    remain allowed everywhere, while partial moves (`move value.field`) reject.
+    Implicit scope-exit discard of an affine or copyable value also rejects
+    whenever consumer authorization is active without an eligible
+    `auto_cleanup`.
+  - On a named `domain`, consumer authorization gates retiring that domain via
+    `-Domain` (`value as -Domain`) and dismantling an owned value carrying that
+    domain (which requires authorization under every applicable consumer rule).
+  - Like `Issuance::Only`, consumer authority is exact-declaration authority:
+    an authorized consumer does not delegate consumption permission to unlisted
+    helpers (though once it dismantles the subject, its components obey their
+    own ordinary ownership and policy rules).
+- `|access|::auto_cleanup(@mutable plan, cleanup)` selects the single static
+  cleanup machine the compiler invokes automatically at owned death edges
+  ([automatic cleanup](../language/domains.md#domain-selected-automatic-cleanup)).
+  - Only the carrier's owning package may select `auto_cleanup` on the default
+    domain or on a domain attached to that carrier.
+  - Plan validation requires `cleanup` to be authorized by the effective
+    normalized `allow_consumers` set (so no caller outside the consumer set can
+    bypass automatic cleanup by dismantling the value or stripping the domain).
+    Selecting `auto_cleanup` without an explicit `allow_consumers` rule that
+    includes `cleanup` rejects at plan validation.
+  - Under inheritance, aliases, and domain conjunction, at most one distinct
+    resolved cleanup application may be selected: identical resolved
+    applications merge into one, while differing selections conflict and
+    reject.
+  - The chosen callable must satisfy the
+    [cleanup contract](../language/ownership.md#consumers-and-cleanup) for the
+    governed subject's instantiated type from `subject: TypeSchema`.
 
 `Accessor<Value>`, `AccessPolicy`, `AccessPlan`, `LayoutPlan`, `FieldInfo`, and
 `CallableInfo` are core library names subject to ordinary name resolution and
