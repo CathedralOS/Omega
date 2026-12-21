@@ -147,3 +147,62 @@ fn borrowed_fields_present_only_admitted_scalar_views() {
         Some(boolean)
     );
 }
+
+#[test]
+fn nested_canonical_byte_view_fails_closed_for_mutable_and_write_only_borrows() {
+    use language_core::BindingRelevance;
+    use semantic_vocabulary::StructuralFieldId;
+    use terminal_psi::{
+        ByteSequenceCarrier, StructuralFieldDeclaration, StructuralMultiplicity,
+        StructuralPathSegment,
+    };
+
+    let mut holder = primitive(1, integer(IntegerSign::Unsigned, 8));
+    let mut byte_view = primitive(2, integer(IntegerSign::Unsigned, 8));
+    let field_id = StructuralFieldId::new(1).expect("field id");
+    holder.shape = StructuralTypeShape::Record {
+        storage: terminal_psi::StructuralRecordStorage::Packed,
+        fields: vec![StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id: field_id,
+            identity: TerminalIdentityIndex(1),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(byte_view.id),
+            inline_carrier: None,
+            storage: None,
+        }],
+    };
+    byte_view.shape =
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None });
+    let types = vec![holder, byte_view];
+    let index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let nested_index_path = [
+        StructuralPathSegment::Field(TerminalIdentityIndex(1)),
+        StructuralPathSegment::FixedIndex(0),
+    ];
+
+    assert!(reference_source_projection_accessible(
+        &index,
+        types[0].id,
+        StructuralMultiplicity::Affine,
+        StructuralAccess::MutableBorrow,
+        &nested_index_path,
+        StructuralAccess::SharedBorrow,
+    ));
+    assert!(!reference_source_projection_accessible(
+        &index,
+        types[0].id,
+        StructuralMultiplicity::Affine,
+        StructuralAccess::MutableBorrow,
+        &nested_index_path,
+        StructuralAccess::MutableBorrow,
+    ));
+    assert!(!reference_source_projection_accessible(
+        &index,
+        types[0].id,
+        StructuralMultiplicity::Affine,
+        StructuralAccess::MutableBorrow,
+        &nested_index_path,
+        StructuralAccess::WriteOnlyBorrow,
+    ));
+}

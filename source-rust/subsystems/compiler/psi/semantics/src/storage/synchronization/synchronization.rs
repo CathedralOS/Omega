@@ -1,4 +1,5 @@
 //! Selected entries and component providers share the linear Token-Wait DAG.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod verdict;
 pub use verdict::{PausedCall, PrivateWaitFailure, ProgressFailure, ProgressScope, ProgressStart};
