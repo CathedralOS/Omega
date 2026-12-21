@@ -25,6 +25,11 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 
+public trait PolicyLoweringTests {
+    machine run()
+        crashes? Trap;
+}
+
 public trait LowerSyntaxTests {
     machine build_prelude()
         crashes? Trap;
@@ -2005,7 +2010,7 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
 }
 
 public machine test_policy_integer_signature_uses_runtime_carrier()
-    satisfies LowerSyntaxTests::run
+    satisfies PolicyLoweringTests::run
     crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -2061,7 +2066,7 @@ public machine test_policy_integer_signature_uses_runtime_carrier()
 }
 
 public machine test_numeric_policy_propagation_and_removal_cast()
-    satisfies LowerSyntaxTests::run
+    satisfies PolicyLoweringTests::run
     crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);

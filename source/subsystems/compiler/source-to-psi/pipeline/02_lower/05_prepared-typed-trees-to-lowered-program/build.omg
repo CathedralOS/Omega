@@ -32,6 +32,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "components" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "read/typing/quotients" }));
     _ = builder.tests.group::<|stage05_tests|::PreparedTypedTreesToLoweredProgramTests::run>();
+    _ = builder.tests.group::<|lower_tests|::PolicyLoweringTests::run>();
     _ = builder.tests.group::<|lower_tests|::LowerSyntaxTests::run>();
     _ = builder.tests.group::<|lower_tests|::LowerSyntaxTests::build_prelude>();
     _ = builder.tests.group::<|lower_tests|::InductiveFieldTests::run>();

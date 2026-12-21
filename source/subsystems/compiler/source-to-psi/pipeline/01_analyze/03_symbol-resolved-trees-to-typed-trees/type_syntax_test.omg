@@ -1183,7 +1183,7 @@ public machine test_type_alias_cycle_refusal()
 }
 
 public machine test_mixed_policy_comparison_requires_the_declared_operand_order()
-    satisfies TypeSyntaxTests::run
+    satisfies PolicyBoundaryTests::run
     crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -4510,7 +4510,7 @@ public machine test_nested_unspecialized_const_generic_constructor_infers_string
 }
 
 public machine test_policy_shift_and_combined_cast_twins()
-    satisfies TypeSyntaxTests::run
+    satisfies PolicyBoundaryTests::run
     crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
@@ -4555,7 +4555,7 @@ public machine test_policy_shift_and_combined_cast_twins()
 }
 
 public machine test_combined_carrier_and_policy_cast_twins()
-    satisfies TypeSyntaxTests::run
+    satisfies PolicyBoundaryTests::run
     crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
