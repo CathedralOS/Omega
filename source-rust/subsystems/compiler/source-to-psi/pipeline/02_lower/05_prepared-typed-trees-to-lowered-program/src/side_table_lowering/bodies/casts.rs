@@ -587,35 +587,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         substitute_generic_param_type(self.context, ty, self.spec_type_args);
                     self.context
                         .lower_type(self.machine_id, concrete, self.spec_type_args)?
-                } else if cast.target_type.is_valid()
-                    && let syntax_trees::types::TypeReferenceNode::Named(ident) = self
-                        .context
-                        .syntax
-                        .type_references
-                        .type_reference(cast.target_type)
-                {
-                    let name = ident.as_str(self.context.syntax);
-                    match name {
-                        "bool" => Some(ValueType::plain(ScalarType::Boolean)),
-                        _ => {
-                            let (sign, rest) = if let Some(rest) = name.strip_prefix('u') {
-                                (IntegerSign::Unsigned, rest)
-                            } else if let Some(rest) = name.strip_prefix('i') {
-                                (IntegerSign::Signed, rest)
-                            } else {
-                                return Ok(Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::Cast(Box::new(operand)),
-                                    result: None,
-                                    source,
-                                });
-                            };
-                            rest.parse::<u16>()
-                                .ok()
-                                .and_then(|bits| IntegerType::new(sign, bits).ok())
-                                .map(|int_ty| ValueType::plain(ScalarType::Integer(int_ty)))
-                        }
-                    }
                 } else {
                     None
                 }
@@ -817,6 +788,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.context,
                         Some(domain),
                         Some(&label),
+                        None,
                         name,
                         &[],
                     );
@@ -1113,6 +1085,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     self.context,
                                     definition,
                                     carrier_label.as_deref(),
+                                    carrier
+                                        .scalar()
+                                        .and_then(super::super::contracts::integer_carrier_width),
                                     name,
                                     &const_args,
                                 );
@@ -1214,6 +1189,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.context,
                         domain_def,
                         Some(&carrier_label),
+                        super::super::contracts::integer_carrier_width(scalar_type),
                         domain_name,
                         &const_args,
                     );
@@ -1265,6 +1241,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             super::super::contracts::format_domain_membership_statement(
                                 self.context,
                                 Some(definition),
+                                None,
                                 None,
                                 domain_name,
                                 &[],

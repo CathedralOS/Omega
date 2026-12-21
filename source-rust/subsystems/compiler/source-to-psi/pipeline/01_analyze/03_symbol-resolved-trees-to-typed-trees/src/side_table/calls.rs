@@ -2848,37 +2848,29 @@ impl<'input> SideTableTyper<'input> {
                         .map(|route| route.kind),
                     Some(CallRouteKind::DataLayout(_))
                 ) {
-                    if call.callee.is_valid()
+                    let arguments = if call.machine_arguments.is_empty()
+                        && call.callee.is_valid()
                         && let ExpressionNode::Name {
                             application: Some(application),
                             ..
                         } = self.ast.expressions.expression(call.callee)
                     {
-                        for static_arg in &application.arguments {
-                            if static_arg.type_reference.is_valid() {
-                                let _ = self.lower_type_reference(static_arg.type_reference, span);
-                            } else if let Some(ty) =
-                                self.lower_static_machine_argument(static_arg, span)
-                                && let Some(callee_slot) =
-                                    self.dense_index.expression_slot(call.callee)
-                            {
-                                self.typed.bind_expression_type(callee_slot, ty);
-                            }
-                        }
-                    }
-                    for static_arg in &call.machine_arguments {
-                        if static_arg.type_reference.is_valid() {
-                            let _ = self.lower_type_reference(static_arg.type_reference, span);
-                        } else if let Some(ty) =
-                            self.lower_static_machine_argument(static_arg, span)
-                            && let Some(callee_slot) = self.dense_index.expression_slot(call.callee)
+                        &application.arguments[..]
+                    } else {
+                        &call.machine_arguments[..]
+                    };
+                    for (ordinal, argument) in arguments.iter().enumerate() {
+                        if argument.type_reference.is_valid() {
+                            let _ = self.lower_type_reference(argument.type_reference, span);
+                        } else if let Some(ty) = self.lower_static_machine_argument(argument, span)
                         {
-                            self.typed.bind_expression_type(callee_slot, ty);
-                        }
-                    }
-                    for static_arg in &call.machine_arguments {
-                        if static_arg.type_reference.is_valid() {
-                            let _ = self.lower_type_reference(static_arg.type_reference, span);
+                            if let Some(slot) = self.dense_index.expression_slot(handle) {
+                                self.typed
+                                    .record_applied_call_argument(slot, ordinal as u32, ty);
+                            }
+                            if let Some(slot) = self.dense_index.expression_slot(call.callee) {
+                                self.typed.bind_expression_type(slot, ty);
+                            }
                         }
                     }
                     return Some(TypeId::U64);

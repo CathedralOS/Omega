@@ -1076,7 +1076,7 @@ pub(super) fn evaluate_const_expression_inner(
                 let geometry = layout_queries::geometry(
                     syntax,
                     dense_index,
-                    resolved,
+                    expression_slot,
                     typed,
                     index,
                     prepared,

@@ -1,5 +1,7 @@
 # Typed preparation (Psi 04)
 
+Layout queries read the Stage 03 type for each operand. A missing type leaves the query deferred.
+
 Record reflection pairs each closed visit with the field specializations selected for its visitor in `PreparedSideTable::record_visitors`. Reused specializations retain the same association as newly created ones.
 
 The product driver calls

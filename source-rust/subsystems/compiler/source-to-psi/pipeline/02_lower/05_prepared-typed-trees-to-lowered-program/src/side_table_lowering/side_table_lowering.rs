@@ -9793,6 +9793,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
                             &context,
                             Some(domain_def),
                             Some(&carrier_label),
+                            Some(const_params[0].1.to_string()),
                             domain_name,
                             &[],
                         );
