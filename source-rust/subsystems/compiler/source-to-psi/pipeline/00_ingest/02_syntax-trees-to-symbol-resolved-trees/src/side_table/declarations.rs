@@ -209,6 +209,7 @@ pub(crate) fn index_file_aliases(
             if let Some(
                 file_kind @ (BundledFile::CoreReflect
                 | BundledFile::CoreAtomic
+                | BundledFile::CoreActivation
                 | BundledFile::CoreMeasure
                 | BundledFile::CoreInteger
                 | BundledFile::CoreNumericPolicy
