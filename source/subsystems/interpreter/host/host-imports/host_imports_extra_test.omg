@@ -1871,6 +1871,7 @@ public machine test_clock_selector_poll_timespec_and_windows_word_codecs()
     require_true(|clk|::validate_clock_effect_buffers(|clk|::CLOCK_IMPL_READ, 0u64, 1u64) == |clk|::CLOCK_EXEC_ERR_STORAGE_UNEXPECTED);
     require_true(|clk|::validate_clock_effect_buffers(|clk|::CLOCK_IMPL_READ_TIMESPEC, 0u64, 0u64) == |clk|::CLOCK_EXEC_ERR_STORAGE_REQUIRED);
     require_true(|clk|::validate_clock_effect_buffers(|clk|::CLOCK_IMPL_READ_TIMESPEC, 0u64, 1u64) == |clk|::CLOCK_EXEC_OK);
+    require_true(|clk|::validate_clock_effect_buffers(|clk|::CLOCK_IMPL_READ_TIMESPEC, 0u64, 2u64) == |clk|::CLOCK_EXEC_ERR_STORAGE_UNEXPECTED);
     require_true(|clk|::validate_clock_status_result(|clk|::CLOCK_RESULT_I32, -22i64));
     require_true(!|clk|::validate_clock_status_result(|clk|::CLOCK_RESULT_I32, 3000000000i64));
 
@@ -2254,9 +2255,17 @@ public machine test_wasi_preview1_and_wasm_host_normalization()
     // "/a/c" = [47, 97, 47, 99]
     require_true(n_collapse.errno == |wp1|::WASI_P1_ESUCCESS && n_collapse.length == 4u64 && norm_buf[0u64] == 47u8 && norm_buf[1u64] == 97u8
         && norm_buf[2u64] == 47u8 && norm_buf[3u64] == 99u8);
+    let n_double_slash: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path(".//a", @mutable norm_buf[..]);
+    require_true(n_double_slash.errno == |wp1|::WASI_P1_ESUCCESS && n_double_slash.length == 2u64 && norm_buf[0u64] == 47u8 && norm_buf[1u64] == 97u8);
     require_true(|wp1|::normalize_wasi_rel_path("../escape", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
     require_true(|wp1|::normalize_wasi_rel_path("/abs", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+    require_true(|wp1|::normalize_wasi_rel_path("a\\b", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+    require_true(|wp1|::normalize_wasi_rel_path("\\abs", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
     require_true(|wp1|::normalize_wasi_rel_path("a:b", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+    let nul_path: [u8; 3] = [97u8, 0u8, 98u8];
+    require_true(|wp1|::normalize_wasi_rel_path(@nul_path[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EINVAL);
+    let leading_slash_nul: [u8; 4] = [47u8, 97u8, 0u8, 98u8];
+    require_true(|wp1|::normalize_wasi_rel_path(@leading_slash_nul[..], @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EINVAL);
 
     // 4. path_open rights, poll_oneoff wait & event encoding, handle slots, and io_error mapping.
     let rights: |wp1|::WasiP1OpenRights = |wp1|::decode_wasi_p1_path_open_rights(66u64, 1u16);

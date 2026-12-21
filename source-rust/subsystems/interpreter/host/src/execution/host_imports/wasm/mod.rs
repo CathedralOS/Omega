@@ -652,9 +652,11 @@ pub(super) fn normalize_rel_path(raw: &str) -> Result<String, i32> {
     if raw.contains('\0') {
         return Err(wasi_p1::WASI_EINVAL);
     }
-    let trimmed = raw.trim_start_matches("./");
+    if raw.contains('\\') {
+        return Err(wasi_p1::WASI_EACCES);
+    }
     let mut parts: Vec<&str> = Vec::new();
-    for comp in Path::new(trimmed).components() {
+    for comp in Path::new(raw).components() {
         match comp {
             Component::CurDir => {}
             Component::Normal(seg) => {
@@ -894,11 +896,15 @@ mod tests {
     fn normalize_rel_path_collapses_dots_and_refuses_escapes() {
         assert_eq!(normalize_rel_path("").as_deref(), Ok("/"));
         assert_eq!(normalize_rel_path("./").as_deref(), Ok("/"));
+        assert_eq!(normalize_rel_path(".//a").as_deref(), Ok("/a"));
         assert_eq!(normalize_rel_path("./a/b/../c").as_deref(), Ok("/a/c"));
         assert_eq!(normalize_rel_path("../escape"), Err(wasi_p1::WASI_EACCES));
         assert_eq!(normalize_rel_path("/abs"), Err(wasi_p1::WASI_EACCES));
+        assert_eq!(normalize_rel_path("a\\b"), Err(wasi_p1::WASI_EACCES));
+        assert_eq!(normalize_rel_path("\\abs"), Err(wasi_p1::WASI_EACCES));
         assert_eq!(normalize_rel_path("a:b"), Err(wasi_p1::WASI_EACCES));
         assert_eq!(normalize_rel_path("a\0b"), Err(wasi_p1::WASI_EINVAL));
+        assert_eq!(normalize_rel_path("/a\0b"), Err(wasi_p1::WASI_EINVAL));
     }
 
     struct EmptyGuestMemory;
