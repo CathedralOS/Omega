@@ -136,7 +136,8 @@ public data CallAndComponentDispatchRequest [copy] {
     has_suspension_crossing: bool8;
     completion_input: |calls_comp|::BoundaryCompletionInput;
     component_result: |comp_disp|::ComponentResultInput;
-    component_prep: |comp_args|::ComponentPreparationRequest;
+    // The caller retains the prepared rows and passes the result of argument staging.
+    prepared_arguments: |comp_args|::PreparedComponentArguments;
 }
 
 public data CallAndComponentDispatchOutcome [copy] {
@@ -641,7 +642,7 @@ public machine dispatch_call_and_component_boundary(
                                         prepared_argument_count: 0u64
                                     },
                                 false -> {
-                                    let prepared: |comp_args|::PreparedComponentArguments = |comp_args|::prepare_component_arguments(@request.component_prep);
+                                    let prepared: |comp_args|::PreparedComponentArguments = request.prepared_arguments;
                                     match prepared.status != |comp_args|::ARG_PREP_OK {
                                         true ->
                                             CallAndComponentDispatchOutcome {
