@@ -1511,6 +1511,50 @@ public machine test_scalar_storage_cleanup(
     require_ok(bufs.input.structural_type_count == 4);
 }
 
+public machine test_published_boolean_storage_widths(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::constructor_limits
+    crashes? Trap {
+    let byte: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 8 };
+    let bit: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 1 };
+    let row: |canon|::PublishedStructuralTypeSpec = |canon|::make_primitive_scalar_type_spec(1, 0, 1, bit);
+    require_ok(|canon|::structural_type_is_primitive_scalar(@row, bit));
+    require_ok(!|canon|::structural_type_is_primitive_scalar(@row, byte));
+
+    // Match the Rust declaration codec's canonical bytes, including the byte shorthand.
+    round_trip(0, 8, "\x01");
+    round_trip(8, 8, "\x01");
+    round_trip(1, 1, "\x05\x01\0");
+    round_trip(9, 9, "\x05\x09\0");
+    round_trip(257, 257, "\x05\x01\x01");
+    round_trip(4096, 4096, "\x05\0\x10");
+
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let invalid: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 4097 };
+    require_ok(!|canon|::push_boundary_scalar_spec_param(@mutable bufs.input, invalid));
+    require_ok(bufs.input.boundary_scalar_param_count == 0);
+
+    machine round_trip(
+        width: u16,
+        expected: u16,
+        wire: @[u8]
+    )
+        requires wire.length <= 3
+        crashes? Trap {
+        let size: u64 = wire.length;
+        let spec: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: width };
+        let row: |canon|::PublishedStructuralTypeSpec = |canon|::make_primitive_scalar_type_spec(1, 0, 1, spec);
+        mutable bytes: [u8; 3];
+        mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
+        require_ok(|places|::encode_scalar_type_wire(@mutable writer, @mutable bytes[..], row.primitive_scalar) == |decl_err|::CODEC_OK);
+        require_ok(writer.offset == size && slices_eq(@bytes[..size], wire));
+        mutable reader: |decl_wire|::WireReader = |decl_wire|::reader_new();
+        let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @bytes[..size]);
+        require_ok(decoded.status == |decl_err|::CODEC_OK && reader.offset == size && |places|::boolean_width(decoded.value) == expected);
+    }
+}
+
 // The published system Build needs 1,468,673 semantic bytes. Its native
 // commits carry two scalar arguments. Write that operand span at the end
 // of the actual semantic buffer and reject a one-byte shortfall atomically.

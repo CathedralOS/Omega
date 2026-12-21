@@ -1311,11 +1311,13 @@ machine scalar_spec_to_wire(
     spec: PublishedScalarSpec
 ) -> |places|::ScalarTypeWire {
     transition {
+        // An omitted width and explicit bool8 share the original one-byte encoding.
+        spec.kind == SCALAR_KIND_BOOL && (spec.width == 0 || spec.width == |places|::BOOLEAN_STORAGE_BITS) ->
+            |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. },
         spec.kind == SCALAR_KIND_BOOL -> |places|::ScalarTypeWire {
-                tag: |places|::SCALAR_BOOLEAN,
-                sub_tag: 0u8,
-                width_bits: 0u16,
-                contract_id: 0u64
+                tag: |places|::SCALAR_BOOLEAN_BITS,
+                width_bits: spec.width,
+                ..
             },
         spec.kind == SCALAR_KIND_SIGNED -> |places|::ScalarTypeWire {
                 tag: |places|::SCALAR_INTEGER,
