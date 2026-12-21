@@ -2104,7 +2104,7 @@ machine run(
                         TypeFrame::TypePrimary { probe, level, fallback as selected_fallback } -> {
                             let fallback: |expressions|::TypeFallback = selected_fallback;
                             stack.depth = depth - 1;
-                            transition fallback {
+                            match fallback {
                                 |expressions|::TypeFallback::Required -> step,
                                 |expressions|::TypeFallback::Name { name, members, rest } -> {
                                     retry_name(generation, tables, stack, probe, level, name, members, rest)

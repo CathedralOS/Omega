@@ -413,6 +413,43 @@ machine check_value(
     }
 }
 
+public machine test_rejected_type_operand_retries_the_name_as_a_comparison()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap {
+    // The equality makes a<,> a candidate type operand. After the probe
+    // fails, the comparison needs an expression at the comma.
+    let source: @[u8] = "a<,> == b";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 9u32);
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("<"), 1u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(","), 2u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(">"), 3u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 4u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("=="), 5u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 7u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 8u32));
+    |tokens|::stream_finish(@mutable stream);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    let result: |expressions|::ExpressionResult = |refs|::parse_expression_handle(
+        source,
+        @stream,
+        cursor,
+        7u32,
+        |expressions|::Goal::Expression,
+        @mutable tables
+    );
+    match result {
+        |expressions|::ExpressionResult::Refused { error, site } -> {
+            assert_true(site.pos == 2 && (error in |expressions|::ExpressionError::ExpectedExpression));
+        },
+        _ -> assert_true(false)
+    };
+    assert_true(tables.expressions.count == 0 && tables.type_references.count == 0 && tables.type_references.used == 0);
+}
+
 // A failed suffix rewinds to the caller's checkpoint, including when the
 // file already has appends from a successfully parsed expression.
 public machine test_failed_cast_preserves_the_previous_expression()
