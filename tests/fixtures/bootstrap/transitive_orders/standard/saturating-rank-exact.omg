@@ -1,0 +1,15 @@
+data Span [copy] {
+    limit: u64;
+}
+
+machine walk(s: Span, index: u64) -> u8
+    terminates by s.limit - index {
+    transition index >= s.limit {
+        true -> 42,
+        _ -> walk(s, index + 1)
+    }
+}
+
+machine main() -> u8 {
+    walk(Span { limit: 2 }, 0)
+}

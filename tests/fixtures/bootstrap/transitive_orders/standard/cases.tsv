@@ -2124,3 +2124,8 @@ pr360_scaled_extent_ok	exit	42
 pr360_scaled_extent_small_bad	refuse	2	0	leaves(keys, base, tree)
 pr360_product_floor_ok	exit	42
 pr360_product_floor_zero_bad	refuse	2	0	tree[1u64]
+saturating-rank-driver	exit	42
+saturating-rank-stalled	refuse	2	0	walk(s, index)
+saturating-rank-zero	refuse	2	0	walk(s, index + 1)
+saturating-rank-changed	refuse	2	0	walk(Span { limit: 8 }, index + 1)
+saturating-rank-exact	refuse	1	0	machine walk(s: Span, index: u64) -> u8

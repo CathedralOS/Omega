@@ -1096,6 +1096,14 @@ at the same width and uses the checked increase of the entry counter to
 prove a strict decrease. Forwarding an unchanged counter contributes no
 progress. Scaled or shifted full-width distances remain outside this subset.
 
+For a saturated distance such as `span.limit -| index`, the field and
+the counter must have the same unsigned type. The caller can start beyond
+the limit because the distance then equals zero. A strict step must forward
+the same record with its field preserved, establish that the old counter
+was below that field and advance the counter. An increase on the zero
+plateau supplies no progress. An exact subtraction still needs its entry
+bound.
+
 Other ranking views and ranked ordinary calls currently return `Incomplete`.
 Every member of an unranked cycle must declare `terminates?`, including
 states that transfer control within a single machine. Reusing a stack frame

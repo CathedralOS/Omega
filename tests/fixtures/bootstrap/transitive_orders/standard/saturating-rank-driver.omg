@@ -1,0 +1,34 @@
+data Span [copy] {
+    target_start: u64;
+    target_len: u64;
+}
+
+machine compare(
+    names: @[u8],
+    a: Span,
+    b: Span,
+    index: u64
+) -> u8
+    terminates by a.target_len -| index {
+    let left: u64 = a.target_start +| index;
+    let right: u64 = b.target_start +| index;
+    transition {
+        index == a.target_len && index == b.target_len -> 0,
+        index >= a.target_len -> 1,
+        index >= b.target_len -> 2,
+        left >= names.length || right >= names.length -> 0,
+        names[left] < names[right] -> 1,
+        names[left] > names[right] -> 2,
+        _ -> compare(names, a, b, index + 1)
+    }
+}
+
+machine main() -> u8 {
+    let names: [u8; 4] = [65u8, 66u8, 65u8, 67u8];
+    let a: Span = Span { target_start: 0, target_len: 2 };
+    let b: Span = Span { target_start: 2, target_len: 2 };
+    transition compare(@names[..], a, b, 0) == 1 && compare(@names[..], a, b, 3) == 1 {
+        true -> 42,
+        _ -> 0
+    }
+}
