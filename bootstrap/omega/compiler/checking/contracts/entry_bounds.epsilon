@@ -4128,9 +4128,42 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
     }
     machine ref_or_borrow() {
         transition self.value_kinds[argument] {
+            OmegaCheckedValueKind::RecordLiteral -> record_lit(argument)
             OmegaCheckedValueKind::ForwardedReference -> try_shared_ref(self.value_payloads[argument])
             OmegaCheckedValueKind::Borrow -> try_borrow(self.value_payloads[argument])
             _ -> nested_call_place(argument)
+        }
+    }
+    machine record_lit(expr: i32) {
+        transition true {
+            true -> record_scan(self.parser.struct_literals[self.parser.expressions[expr].payload0], 0)
+        }
+    }
+    machine record_scan(row: OmegaStructLiteralSyntax, offset: i32) {
+        transition offset < row.field_count {
+            true -> record_check(row, offset)
+            _ -> record_omitted(row)
+        }
+    }
+    machine record_check(row: OmegaStructLiteralSyntax, offset: i32) {
+        transition self.struct_field_slots[row.first_field + offset] == bound.field {
+            true -> record_val(self.parser.struct_literal_fields[row.first_field + offset].value)
+            _ -> record_scan(row, offset + 1)
+        }
+    }
+    machine record_val(val: i32) {
+        let len: i32 = self.known_slice_length(source, other);
+        transition (len >= strict) &&
+            (self.prove_bound(source, state_index, before, val, 0, len - strict, guard, truth) == 1) {
+            true -> 1
+            _ -> delegate_result_field()
+        }
+    }
+    machine record_omitted(row: OmegaStructLiteralSyntax) {
+        let len: i32 = self.known_slice_length(source, other);
+        transition (row.has_omission == 1) && (len >= strict) {
+            true -> 1
+            _ -> delegate_result_field()
         }
     }
     machine try_shared_ref(arg_root: i32) {

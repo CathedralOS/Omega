@@ -1,0 +1,6 @@
+pr816_rec0_le_ok	exit	42
+pr816_rec4_le_ok	exit	42
+pr816_rec_omitted_ok	exit	42
+pr816_rec5_le_bad	refuse	2	233	bound
+pr816_rec4_lt_bad	refuse	2	232	bound
+pr816_unbounded_bad	refuse	2	241	bound
