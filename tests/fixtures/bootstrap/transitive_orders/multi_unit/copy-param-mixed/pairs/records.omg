@@ -1,0 +1,4 @@
+public data Pair [copy] {
+    tag: u64;
+    value: u64;
+}

@@ -526,7 +526,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
     }
     machine subject_signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
         let remaining: i32 = self.first_specialization_parameter(row);
-        transition (remaining < 0) || (self.static_callable_header(row) == 1) {
+        transition (remaining < 0) || (self.static_callable_header(row) == 1) || (self.copy_slice_header(row) == 1) {
             true -> retain_state(unit, index, self.construction.total.state_count + index, row)
             _ -> mark_ineligible(unit, self.parser.static_parameters[remaining].name.start)
         }

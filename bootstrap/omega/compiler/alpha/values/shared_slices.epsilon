@@ -116,9 +116,10 @@ machine OmegaScalarCompiler::emit_slice_address(@mutable self, slot: i32, index:
         (self.tape.emit_rr(3, 0, 2) == 1);
 }
 
-// An aggregate value travels by its storage address until copied into its destination.
+// Aggregate and opaque elements travel by address until copied into their
+// destination. An opaque element may be a packed byte or several words.
 machine OmegaScalarCompiler::emit_slice_element(@mutable self, element: i32) -> i32 {
-    transition element >= 100000 {
+    transition (element >= 100000) || (element == omega_copy_element()) {
         true -> 1
         _ -> self.tape.emit_rr(omega_scalar_load_opcode(element), 0, 0)
     }
@@ -253,13 +254,21 @@ machine OmegaScalarCompiler::slice_element_stride(@mutable self, kind: i32) -> i
         }
     }
     machine scalar(element: i32) {
-        transition element > 0 { true -> omega_scalar_stride(element) _ -> -1 }
+        transition (element > 0) && (element != omega_copy_element()) {
+            true -> omega_scalar_stride(element)
+            _ -> -1
+        }
     }
 }
 
 machine OmegaScalarCompiler::emit_slice_offset(@mutable self, register: i32, kind: i32) -> i32 {
-    let stride: i32 = self.slice_element_stride(kind);
-    transition stride == 1 { true -> 1 _ -> scale(stride) }
+    transition omega_slice_element(kind) == omega_copy_element() {
+        true -> self.tape.emit_rr(5, register, 197)
+        _ -> fixed(self.slice_element_stride(kind))
+    }
+    machine fixed(stride: i32) {
+        transition stride == 1 { true -> 1 _ -> scale(stride) }
+    }
     machine scale(stride: i32) {
         return (stride >= 0) && (self.tape.emit_imm(1, stride, 0) == 1) && (self.tape.emit_rr(5, register, 1) == 1);
     }

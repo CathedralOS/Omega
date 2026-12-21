@@ -135,7 +135,7 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
     machine check(target: i32, selected: i32) {
         let before_invocations: i32 = self.state_invocation_count;
         transition self.check_ordinary_call(source, state, before, target, call.first_argument,
-            call.argument_count, call.start, call.acknowledgements, selected, terminal) {
+            call.argument_count, call.start, call.acknowledgements, selected, terminal, 0) {
             1 -> tail_check(target, before_invocations)
             _ -> OmegaStatementCallFlow::Refused
         }

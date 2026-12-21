@@ -1,0 +1,19 @@
+public machine copy_items<Item [copy]>(
+    input: @[Item],
+    output: @mutable [Item],
+    first: u64,
+    destination: u64,
+    count: u64
+) -> bool
+    terminates by count {
+    transition {
+        first > input.length || count > input.length - first -> false,
+        destination > output.length || count > output.length - destination -> false,
+        count == 0 -> true,
+        first >= input.length || destination >= output.length -> false,
+        _ -> {
+            output[destination] = input[first];
+            copy_items::<Item>(input, output, first + 1, destination + 1, count - 1)
+        }
+    }
+}

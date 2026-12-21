@@ -1,0 +1,20 @@
+use {transfer}/move_items.omg;
+use {pairs}/records.omg;
+public machine main() -> u8 {
+    mutable pairs: [|records|::Pair; 3];
+    pairs[0] = |records|::Pair { tag: 7, value: 21 };
+    pairs[1] = |records|::Pair { tag: 8, value: 40 };
+    mutable out: [|records|::Pair; 4];
+    let bytes: [u8; 3] = [1u8, 2u8, 3u8];
+    mutable target: [u8; 4];
+    target[3] = 17;
+    transition {
+        !|move_items|::copy_items::<|records|::Pair>(@pairs[..], @mutable out[..], 0, 1, 2) -> 1u8,
+        !|move_items|::copy_items::<u8>(@bytes[..], @mutable target[..], 1, 1, 2) -> 2u8,
+        |move_items|::copy_items::<u8>(@bytes[..], @mutable target[..], 0, 3, 2) -> 3u8,
+        !|move_items|::copy_items::<u8>(@bytes[..], @mutable target[..], 3, 4, 0) -> 4u8,
+        out[1].tag != 7 || out[2].value != 40 || out[2].tag != 8 -> 5u8,
+        target[0] != 0 || target[1] != 2 || target[2] != 3 || target[3] != 17 -> 6u8,
+        _ -> 42u8
+    }
+}

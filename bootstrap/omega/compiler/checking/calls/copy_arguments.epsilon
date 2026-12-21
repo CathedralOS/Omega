@@ -1,0 +1,58 @@
+// A type argument belongs to the calling file. Only a recursive call in
+// the same generic body may forward its binder instead of a concrete type.
+machine OmegaScalarCompiler::copy_call_element(
+    @mutable self, source: @[u8], caller: i32, target: i32, call: OmegaCallExpressionSyntax
+) -> i32 {
+    transition call.machine_argument_count {
+        0 -> 0
+        1 -> explicit()
+        _ -> -1
+    }
+    machine explicit() {
+        transition self.copy_binders[target].end > 0 {
+            true -> operand(self.parser.static_machine_arguments[call.first_machine_argument])
+            _ -> -1
+        }
+    }
+    machine operand(arg: OmegaStaticMachineArgumentSyntax) {
+        transition arg.kind {
+            OmegaStaticMachineArgumentKind::Path{first, count} -> named(arg, count)
+            _ -> -1
+        }
+    }
+    machine named(arg: OmegaStaticMachineArgumentSyntax, count: i32) {
+        transition count == 1 {
+            true -> bind(arg, self.copy_binders[caller])
+            _ -> -1
+        }
+    }
+    machine bind(arg: OmegaStaticMachineArgumentSyntax, binder: OmegaRelativeSpan) {
+        transition binder.end > 0 {
+            true -> forward(arg, binder)
+            _ -> concrete(self.static_operand_type(source, arg))
+        }
+    }
+    machine forward(arg: OmegaStaticMachineArgumentSyntax, binder: OmegaRelativeSpan) {
+        transition (target == caller) &&
+            (self.span_equals(source, arg.start, arg.end, source[binder.start..binder.end]) == 1) {
+            true -> omega_copy_element()
+            _ -> -1
+        }
+    }
+    machine concrete(kind: i32) {
+        transition (kind > 0) && (kind != omega_copy_element()) &&
+            (omega_shared_slice(kind) > 0) && (self.copy_index_element(source, kind) > 0) {
+            true -> kind
+            _ -> -1
+        }
+    }
+}
+
+// Each argument list owns its substitution. An inner call can select a
+// different element without changing the enclosing signature or its loans.
+machine omega_argument_carrier(formal: i32, element: i32) -> i32 {
+    transition (element > 0) && (omega_slice_element(formal) == omega_copy_element()) {
+        true -> omega_slice_type(element, formal / 100000 - 4)
+        _ -> formal
+    }
+}

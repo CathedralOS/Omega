@@ -1,0 +1,18 @@
+machine transfer<Item [copy]>(input: @[Item], output: @mutable [Item]) -> bool {
+    transition {
+        input.length == 0 || output.length == 0 -> false,
+        _ -> {
+            output[0] = false;
+            true
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable first: [u8; 1];
+    mutable second: [u8; 1];
+    match transfer::<u8>(@first[..], @mutable second[..]) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

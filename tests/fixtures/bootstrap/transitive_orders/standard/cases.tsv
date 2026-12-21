@@ -2183,3 +2183,7 @@ pr468_snapshot_chain_ok	exit	42
 pr468_snapshot_chain_bad	refuse	2	0	fifth as u8
 pr469_residual_length_ok	exit	42
 pr469_residual_length_bad	refuse	2	0	finish(data, base, length)
+copy-param-mismatch	refuse	2	0	public machine main
+copy-param-alias	refuse	2	0	public machine main
+copy-param-not-opaque	refuse	2	0	output[0] = false;
+copy-param-no-bound	refuse	2	0	output[0] = input[0];

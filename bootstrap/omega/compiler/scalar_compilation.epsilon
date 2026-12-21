@@ -328,6 +328,7 @@ data OmegaScalarCompiler {
     // 576 Wrapping u64. Compound codes below
     // retain their declaration/type-row identity. Zero is never admitted.
     state_types: [i32; 32768];
+    copy_binders: [OmegaRelativeSpan; 32768];
     result_view_sources: [OmegaReturnedViewSource; 32768];
     state_owners: [i32; 32768];
     // Authored entry predicates retain exact formal/projected subjects. Bodies
@@ -1799,7 +1800,10 @@ machine OmegaScalarCompiler::value_cell(
 machine OmegaScalarCompiler::retain_state_invocation(
     @mutable self, caller: i32, target: i32, coordinate: i32, acknowledgements: i32, selected: i32
 ) -> i32 {
-    transition (self.state_owners[target] < 0) || (self.matches_selection(self.state_owners[target], selected) == 0) {
+    // A copy body keeps its element stride across self transfers. Refuse
+    // any other call until a nested invocation can preserve the stride.
+    transition ((self.copy_binders[caller].end > 0) && (caller != target)) ||
+        (self.state_owners[target] < 0) || (self.matches_selection(self.state_owners[target], selected) == 0) {
         true -> abstract_target()
         _ -> capacity()
     }
@@ -2342,22 +2346,15 @@ machine OmegaScalarCompiler::expression_type(
 
 }
 
-machine OmegaScalarCompiler::check_value_arguments(
-    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
-    first_argument: i32, count: i32, target: i32, returning: i32
-) -> i32 {
-    return self.check_argument_list(source, owner, state_index, before, first_argument, count,
-        OmegaArgumentProfile::State(target), returning);
-}
-
 data OmegaArgumentProfile {
-    case State(target: i32);
+    case State(target: i32, element: i32);
     case Signature(first: i32);
 }
 
 machine OmegaScalarCompiler::argument_carrier(@mutable self, profile: OmegaArgumentProfile, offset: i32) -> i32 {
     transition profile {
-        OmegaArgumentProfile::State{target} -> self.parameter_types[self.state_first_parameter(target) + offset]
+        OmegaArgumentProfile::State{target, element} ->
+            omega_argument_carrier(self.parameter_types[self.state_first_parameter(target) + offset], element)
         OmegaArgumentProfile::Signature{first} -> self.construction.required_carriers[first + offset]
     }
 }
@@ -2422,7 +2419,7 @@ machine OmegaScalarCompiler::check_argument_list_inner(
     }
     machine checked_profile(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
         transition profile {
-            OmegaArgumentProfile::State{target} -> held(offset, first_loan, keep_start, keep_end, argument_start, target)
+            OmegaArgumentProfile::State{target, element} -> held(offset, first_loan, keep_start, keep_end, argument_start, target)
             _ -> next(offset + 1, first_loan, keep_start, keep_end)
         }
     }
@@ -2470,7 +2467,7 @@ machine OmegaScalarCompiler::check_argument_list_inner(
         self.loan_sizes[self.loan_count] = self.place_extent[arg];
         self.loan_count = self.loan_count + 1;
         transition profile {
-            OmegaArgumentProfile::State{target} -> bind_forwarded_held(offset, first_loan, keep_start, keep_end, argument_start, target)
+            OmegaArgumentProfile::State{target, element} -> bind_forwarded_held(offset, first_loan, keep_start, keep_end, argument_start, target)
             _ -> bind_forwarded(offset + 1, first_loan, keep_start, keep_end)
         }
     }
@@ -3275,8 +3272,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine ordinary_call(call: OmegaCallExpressionSyntax) {
-        transition (self.call_has_static_target(call) == 1) && (call.machine_argument_count == 0) {
-            true -> target(call)
+        transition self.call_has_static_target(call) {
+            1 -> target(call)
             _ -> unsupported(call.start)
         }
     }
@@ -3300,8 +3297,9 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine checked_call(call: OmegaCallExpressionSyntax, target: i32) {
+        let element: i32 = self.copy_call_element(source, state_index, target, call);
         transition self.check_ordinary_call(source, state_index, before, target, call.first_argument,
-            call.argument_count, call.start, call.acknowledgements, -1, self.value_tail_expr == expression) {
+            call.argument_count, call.start, call.acknowledgements, -1, self.value_tail_expr == expression, element) {
             1 -> retain(OmegaCheckedValueKind::Call, target)
             _ -> 0
         }
@@ -3310,7 +3308,13 @@ machine OmegaScalarCompiler::check_value(
         let callee: i32 = self.resolve_call_machine(source, call);
         transition callee >= 0 {
             true -> global_target_shadow(call, callee)
-            _ -> unresolved_call(call)
+            _ -> unknown_target(call)
+        }
+    }
+    machine unknown_target(call: OmegaCallExpressionSyntax) {
+        transition call.machine_argument_count {
+            0 -> unresolved_call(call)
+            _ -> unsupported(call.start)
         }
     }
     machine global_target_shadow(call: OmegaCallExpressionSyntax, callee: i32) {
@@ -5233,8 +5237,14 @@ machine OmegaScalarCompiler::check_terminal_target(
         }
     }
     machine arguments(row: OmegaTransitionStatementSyntax, target: i32) {
+        transition self.copy_binders[target].end {
+            0 -> transfer_arguments(row, target)
+            _ -> unsupported(row.target.start)
+        }
+    }
+    machine transfer_arguments(row: OmegaTransitionStatementSyntax, target: i32) {
         transition self.check_transfer_arguments(source, owner, state_index, before,
-            row.first_argument, row.argument_count, target, 0) {
+            row.first_argument, row.argument_count, OmegaArgumentProfile::State(target, 0), 0) {
             1 -> exit_contract(row, target)
             _ -> 0
         }
@@ -6041,8 +6051,20 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     }
     machine signature(index: i32, row: OmegaMachineStateSyntax) {
         let remaining: i32 = self.first_specialization_parameter(row);
-        transition (remaining < 0) || (self.check_static_body(source, owner, row, self.parser.static_parameters[remaining]) == 1) {
+        transition remaining < 0 {
             true -> clause(index, row.first_header_clause, row.first_header_clause + row.header_clause_count)
+            _ -> specialization(index, row, self.parser.static_parameters[remaining])
+        }
+    }
+    machine specialization(index: i32, row: OmegaMachineStateSyntax, param: OmegaStaticParameterSyntax) {
+        transition self.copy_slice_header(row) {
+            1 -> specialized(index, row, self.check_copy_signature(source, owner, index, row, param.name))
+            _ -> specialized(index, row, self.check_static_body(source, owner, row, param))
+        }
+    }
+    machine specialized(index: i32, row: OmegaMachineStateSyntax, ok: i32) {
+        transition ok {
+            1 -> clause(index, row.first_header_clause, row.first_header_clause + row.header_clause_count)
             _ -> 0
         }
     }
@@ -6171,7 +6193,12 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         }
     }
     machine parameter_carrier(index: i32, offset: i32, slot: i32) {
-        let kind: i32 = self.parameter_type(source, slot);
+        transition self.copy_binders[index].end > 0 {
+            true -> checked_carrier(index, offset, slot, self.parameter_types[slot])
+            _ -> checked_carrier(index, offset, slot, self.parameter_type(source, slot))
+        }
+    }
+    machine checked_carrier(index: i32, offset: i32, slot: i32, kind: i32) {
         self.parameter_types[slot] = kind;
         transition ((kind > 0) && (kind != 2) && (kind < 400000) &&
             ((self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1))) ||
@@ -6741,6 +6768,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine reset_state_node(index: i32) {
         self.state_owners[index] = -1;
+        self.copy_binders[index].end = 0;
         self.dynamic_frames = self.dynamic_frames | self.state_may_diverge(index);
         self.reach_clauses[index] = -1;
         self.provider_effects[index] = 0;
@@ -12292,7 +12320,8 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
     }
     machine descriptor(plan: OmegaIndexPlan) {
         transition ((plan.schema >= 1) && (plan.schema <= 3)) && (plan.parent_root == self.place_roots[expression]) &&
-            (plan.element_type == self.place_types[expression]) && (plan.stride > 0) {
+            (plan.element_type == self.place_types[expression]) &&
+            ((plan.stride > 0) || ((plan.stride == -1) && (plan.element_type == omega_copy_element()))) {
             true -> self.emit_slice_address(plan.parent_root, plan.selector)
             _ -> self.tape.fail_internal(expression)
         }
@@ -16958,15 +16987,18 @@ machine OmegaScalarCompiler::resolve_zero_value_type(
     transition (call.has_receiver == 0) && (call.argument_count == 0) &&
         (call.machine_argument_count == 1) &&
         (self.span_equals(source, call.target.start, call.target.end, "zero_value") == 1) {
-        true -> arg_kind(self.parser.static_machine_arguments[call.first_machine_argument])
+        true -> self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument])
         _ -> 0
     }
-    machine arg_kind(arg: OmegaStaticMachineArgumentSyntax) {
-        transition arg.kind {
-            OmegaStaticMachineArgumentKind::Application{root} -> self.scalar_type(source, root)
-            OmegaStaticMachineArgumentKind::Path{first, count} -> path_span(first, count)
-            _ -> 0
-        }
+}
+
+machine OmegaScalarCompiler::static_operand_type(
+    @mutable self, source: @[u8], arg: OmegaStaticMachineArgumentSyntax
+) -> i32 {
+    transition arg.kind {
+        OmegaStaticMachineArgumentKind::Application{root} -> self.scalar_type(source, root)
+        OmegaStaticMachineArgumentKind::Path{first, count} -> path_span(first, count)
+        _ -> 0
     }
     machine path_span(first: i32, count: i32) {
         transition count >= 1 {

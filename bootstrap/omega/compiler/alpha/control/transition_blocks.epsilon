@@ -145,7 +145,48 @@ machine OmegaScalarCompiler::emit_checked_store(@mutable self, target: i32, valu
             (self.emit_restore_address(98304 + target) == 1) &&
             (self.tape.emit_rr(2, 1, 0) == 1) &&
             (self.tape.emit_rr(2, 0, 2) == 1) &&
-            (self.emit_store_at(self.place_types[target], self.place_value_size(target)) == 1);
+            (self.emit_assignment_store(target) == 1);
+}
+
+// The checked assignment has already captured both addresses. A copy
+// binder admits exactly one packed byte or a positive whole-word extent.
+// Preserve r197 for subsequent indices and for a recursive transfer.
+machine OmegaScalarCompiler::emit_assignment_store(@mutable self, target: i32) -> i32 {
+    transition self.place_types[target] == omega_copy_element() {
+        true -> labels()
+        _ -> self.emit_store_at(self.place_types[target], self.place_value_size(target))
+    }
+    machine labels() {
+        self.emission_resource = 14;
+        let words: i32 = self.tape.new_label();
+        let loop: i32 = self.tape.new_label();
+        let done: i32 = self.tape.new_label();
+        transition (words >= 0) && (loop >= 0) && (done >= 0) {
+            true -> copy(words, loop, done)
+            _ -> 0
+        }
+    }
+    machine copy(words: i32, loop: i32, done: i32) {
+        self.emission_resource = 12;
+        return (self.tape.emit_rr(2, 2, 197) == 1) &&
+            (self.tape.emit_imm(3, 1, 0) == 1) &&
+            (self.tape.emit_rr(4, 2, 3) == 1) &&
+            (self.tape.emit_rx_label(14, 2, words) == 1) &&
+            (self.tape.emit_rr(8, 4, 0) == 1) &&
+            (self.tape.emit_rr(9, 1, 4) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(words) == 1) &&
+            (self.tape.emit_rr(2, 2, 197) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.define_label(loop) == 1) &&
+            (self.tape.emit_rr(10, 4, 0) == 1) &&
+            (self.tape.emit_rr(11, 1, 4) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(3, 1, 3) == 1) &&
+            (self.tape.emit_rr(4, 2, 3) == 1) &&
+            (self.tape.emit_rx_label(14, 2, loop) == 1) &&
+            (self.tape.define_label(done) == 1);
+    }
 }
 
 machine OmegaScalarCompiler::emit_boolean_test(@mutable self, test: i32, subject: i32) -> i32 {

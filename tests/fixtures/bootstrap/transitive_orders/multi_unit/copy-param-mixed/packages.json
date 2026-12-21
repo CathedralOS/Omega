@@ -1,0 +1,16 @@
+[
+  {
+    "name": "app",
+    "uses": ["transfer", "pairs"],
+    "entry": "main.omg",
+    "files": ["main.omg"]
+  },
+  {
+    "name": "transfer",
+    "files": ["move_items.omg"]
+  },
+  {
+    "name": "pairs",
+    "files": ["records.omg"]
+  }
+]

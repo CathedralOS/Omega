@@ -626,6 +626,15 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
         }
     }
     machine parameter_type(index: i32, state_index: i32, offset: i32, row: OmegaMachineParameterSyntax) {
+        // A checked type binder is local to the signature. It does not
+        // expose a private declaration from the machine's source file.
+        transition (self.copy_binders[state_index].end > 0) &&
+            (omega_slice_element(self.parameter_types[self.state_first_parameter(state_index) + offset]) == omega_copy_element()) {
+            true -> parameter(index, state_index, offset + 1)
+            _ -> exposed_parameter(index, state_index, offset, row)
+        }
+    }
+    machine exposed_parameter(index: i32, state_index: i32, offset: i32, row: OmegaMachineParameterSyntax) {
         transition self.public_type(source, row.type_reference) {
             OmegaTypeVisibility::Public -> parameter(index, state_index, offset + 1)
             OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.name.start)

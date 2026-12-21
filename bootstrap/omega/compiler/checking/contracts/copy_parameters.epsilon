@@ -1,0 +1,108 @@
+// A copy binder has no concrete layout in the declaring file. Only a slice
+// descriptor can carry it through a signature. The caller supplies the element
+// type and must prove that the same copyable type fits every such parameter.
+machine OmegaScalarCompiler::copy_slice_header(@mutable self, row: OmegaMachineStateSyntax) -> i32 {
+    transition (row.static_parameter_count == 1) && (row.lexical_parent < 0) {
+        true -> binder(self.parser.static_parameters[row.first_static_parameter])
+        _ -> 0
+    }
+    machine binder(param: OmegaStaticParameterSyntax) {
+        transition param.kind {
+            OmegaStaticParameterKind::Type -> property(param.property)
+            _ -> 0
+        }
+    }
+    machine property(value: OmegaMultiplicitySyntax) {
+        transition value {
+            OmegaMultiplicitySyntax::Specified{multiplicity} -> check(multiplicity)
+            _ -> 0
+        }
+    }
+    machine check(value: OmegaDataMultiplicity) {
+        transition value { OmegaDataMultiplicity::Unrestricted -> 1 _ -> 0 }
+    }
+}
+
+// Retain source spans and parameter carriers by global state and slot. Local
+// type-reference rows belong to the loaded file and cannot identify a binder
+// once the construction parser has switched to a caller in another file.
+machine OmegaScalarCompiler::check_copy_signature(
+    @mutable self, source: @[u8], owner: i32, state: i32, row: OmegaMachineStateSyntax,
+    name: OmegaRelativeSpan
+) -> i32 {
+    let item: OmegaMachineSyntax = self.parser.machine_items[owner];
+    transition (item.state_count == 1) && (item.is_bodyless == 0) && (item.is_boundary == 0) &&
+        (self.inline_member(owner) == 0) && (self.parser.reserved_namespace(source, name.start, name.end) == 0) &&
+        (self.scalar_name(source, name.start, name.end) == 0) &&
+        (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Data) == -1) &&
+        (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Alias) == -1) {
+        true -> result()
+        _ -> unsupported()
+    }
+    machine result() {
+        transition (row.has_return_type == 0) || (self.primitive_type(source, row.return_type) > 0) {
+            true -> parameters(0, 0)
+            _ -> unsupported()
+        }
+    }
+    machine parameters(offset: i32, found: i32) {
+        transition offset < row.parameter_count {
+            true -> parameter(offset, found, self.state_first_parameter(state) + offset)
+            _ -> finish(found)
+        }
+    }
+    machine parameter(offset: i32, found: i32, slot: i32) {
+        let param: OmegaMachineParameterSyntax = self.parser.machine_parameters[self.parameter_syntax_row(slot)];
+        transition (param.is_const == 0) && (self.parser.sources.equal_name(source, param.name, name) == 0) {
+            true -> carrier(offset, found, slot, param.type_reference)
+            _ -> unsupported()
+        }
+    }
+    machine carrier(offset: i32, found: i32, slot: i32, index: i32) {
+        let ty: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+        transition ty.kind {
+            OmegaTypeReferenceKind::Reference -> slice(offset, slot, ty)
+            OmegaTypeReferenceKind::Named -> scalar(offset, found, slot, self.parameter_type(source, slot))
+            _ -> unsupported()
+        }
+    }
+    machine scalar(offset: i32, found: i32, slot: i32, kind: i32) {
+        transition omega_plain_zero_scalar(kind) {
+            1 -> retain(offset, found, slot, kind)
+            _ -> unsupported()
+        }
+    }
+    machine slice(offset: i32, slot: i32, view: OmegaTypeReferenceSyntax) {
+        transition (view.payload1 <= 1) && (view.payload2 == 0) {
+            true -> target(offset, slot, view.payload1, self.parser.type_references[view.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine target(offset: i32, slot: i32, access: i32, ty: OmegaTypeReferenceSyntax) {
+        transition ty.kind {
+            OmegaTypeReferenceKind::Slice -> element(offset, slot, access, self.parser.type_references[ty.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine element(offset: i32, slot: i32, access: i32, ty: OmegaTypeReferenceSyntax) {
+        transition ty.kind {
+            OmegaTypeReferenceKind::Named -> named(offset, slot, access, ty)
+            _ -> unsupported()
+        }
+    }
+    machine named(offset: i32, slot: i32, access: i32, ty: OmegaTypeReferenceSyntax) {
+        transition self.span_equals(source, ty.payload0, ty.payload1, source[name.start..name.end]) {
+            1 -> retain(offset, 1, slot, omega_slice_type(omega_copy_element(), access))
+            _ -> unsupported()
+        }
+    }
+    machine retain(offset: i32, found: i32, slot: i32, kind: i32) {
+        self.parameter_types[slot] = kind;
+        transition true { true -> parameters(offset + 1, found) }
+    }
+    machine finish(found: i32) {
+        transition found { 1 -> bind() _ -> unsupported() }
+    }
+    machine bind() { self.copy_binders[state] = name; return 1; }
+    machine unsupported() { self.record_incomplete(4, name.start); return 0; }
+}

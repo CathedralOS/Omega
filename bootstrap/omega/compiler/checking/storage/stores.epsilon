@@ -19,7 +19,7 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
     }
     machine copy() {
         let kind: i32 = self.place_types[target];
-        transition (self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1) ||
+        transition (kind == omega_copy_element()) || (self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1) ||
             (self.affine_discardable_sum(kind) == 1) {
             true -> loan()
             _ -> incomplete()
@@ -42,6 +42,36 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
     }
     machine operand() {
         let kind: i32 = self.place_types[target];
+        transition kind == omega_copy_element() {
+            true -> opaque(self.parser.expressions[value])
+            _ -> concrete(kind)
+        }
+    }
+    // Opaque elements never become scalar temporaries. The checked read
+    // supplies a source address to a store through the same type binder.
+    machine opaque(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Indexed -> indexed_source(self.parser.indexed_expressions[row.payload0])
+            _ -> incomplete()
+        }
+    }
+    machine indexed_source(row: OmegaIndexedExpressionSyntax) {
+        let slot: i32 = self.slice_cell(source, state, before, row.base);
+        transition (slot >= 0) && (omega_slice_element(self.view_cell_type(slot)) == omega_copy_element()) {
+            true -> read_element(row, slot)
+            _ -> incomplete()
+        }
+    }
+    machine read_element(row: OmegaIndexedExpressionSyntax, slot: i32) {
+        self.value_states[value] = state;
+        self.value_befores[value] = before;
+        self.index_plans[value].schema = 0;
+        transition self.check_slice_read(source, state, before, value, row, slot) {
+            1 -> destination()
+            _ -> 0
+        }
+    }
+    machine concrete(kind: i32) {
         transition self.type_copy(source, kind) {
             1 -> operand_copy(kind)
             _ -> operand_owned(kind)
