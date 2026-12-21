@@ -27,7 +27,7 @@
 // verdicts for candidate `LoopShape`s. It does not mutate `SelectedFunction`
 // CFGs or run full graph-coloring register allocation.
 
-use crate::loop_optimization::cost::LoopShape;
+use crate::loop_optimization::cost::{LoopShape, ZmmExecution};
 use crate::simd_cost::SimdProfile;
 use calling_conventions::CallingPolicy;
 use register_homes::FunctionAllocationLegality;
@@ -171,6 +171,9 @@ const AARCH64_NONVOLATILE_VECTOR_SAVE_COST_Q4: u32 = 12;
 /// Target and ABI register-bank capabilities for Tier-2 loop legality checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoopLegalityTarget {
+    // Short EVEX views and AVX-512F alone do not certify byte/word widening.
+    zmm_units: Option<u16>,
+    pub zmm_execution: ZmmExecution,
     pub target: NativeTarget,
     /// True under Microsoft x64 preservation, where only `XMM0-XMM5` are volatile and
     /// `XMM6-XMM15` require 16-byte callee-save/restore.
@@ -191,6 +194,26 @@ pub struct LoopLegalityTarget {
 }
 
 impl LoopLegalityTarget {
+    /// Preserve the short-form bank for narrower alternatives in the same search.
+    pub fn with_zmm_widening(
+        mut self,
+        features: X86FeatureSet,
+        physical: &ValidatedPhysicalRegisterModel,
+        reservations: &ValidatedRegisterReservationProfile,
+    ) -> Self {
+        let bank = LoopVectorBank::for_zmm(features);
+        self.zmm_units = (self.target.architecture == Architecture::X86_64
+            && bank == LoopVectorBank::Zmm
+            && features.contains(X86TargetFeature::Avx512bw))
+        .then(|| bank.capacities(physical, reservations).1)
+        .filter(|&units| units > 0);
+        self
+    }
+
+    pub fn supports_zmm_widening(&self) -> bool {
+        self.zmm_units.is_some() && self.target.architecture == Architecture::X86_64
+    }
+
     /// Derive exact target bank capacities from a validated physical register
     /// model and active reservation profile, deduplicating overlapping XMM/YMM
     /// views by their underlying `RegisterUnitId`.
@@ -212,6 +235,8 @@ impl LoopLegalityTarget {
             abi_vector_volatility(target, is_win64_abi, allocatable_vector_units);
 
         Self {
+            zmm_units: None,
+            zmm_execution: ZmmExecution::Split256,
             target,
             is_win64_abi,
             uses_destructive_two_address_sse,
@@ -241,6 +266,8 @@ impl LoopLegalityTarget {
             abi_vector_volatility(target, is_win64_abi, allocatable_vector_units);
 
         Self {
+            zmm_units: None,
+            zmm_execution: ZmmExecution::Split256,
             target,
             is_win64_abi,
             uses_destructive_two_address_sse,
@@ -510,7 +537,17 @@ pub fn validate_loop_shape_tier2(
         .saturating_add(two_address_extra_vector);
 
     let available_gprs = target.allocatable_gpr_units;
-    let available_vectors = target.allocatable_vector_units;
+    let zmm = shape.iterations_per_vector == 4;
+    let available_vectors = if zmm {
+        target.zmm_units.unwrap_or(0)
+    } else {
+        target.allocatable_vector_units
+    };
+    let supported = match shape.iterations_per_vector {
+        1 | 2 => true,
+        4 => target.supports_zmm_widening() && !shape.paired_transfers,
+        _ => false,
+    };
 
     let bank_gpr_spills = required_gprs.saturating_sub(available_gprs);
     let bank_vector_spills = required_vectors.saturating_sub(available_vectors);
@@ -532,16 +569,23 @@ pub fn validate_loop_shape_tier2(
     } else {
         0
     };
-    let pool_infeasible =
-        constraints.has_empty_candidate_span || gpr_pool_deficit > 0 || vector_pool_deficit > 0;
+    let pool_infeasible = !supported
+        || constraints.has_empty_candidate_span
+        || gpr_pool_deficit > 0
+        || vector_pool_deficit > 0;
 
     let estimated_gpr_spills = bank_gpr_spills.max(gpr_pool_deficit);
     let estimated_vector_spills = bank_vector_spills.max(vector_pool_deficit);
 
     // Charge incremental callee-save cost for nonvolatile vectors (e.g. Win64 XMM6-XMM15).
     let active_vectors_in_bank = required_vectors.min(available_vectors);
-    let extra_callee_save_vectors =
-        active_vectors_in_bank.saturating_sub(target.volatile_vector_units);
+    // High ZMM16..31 are volatile even under the Microsoft ABI.
+    let volatile = if zmm {
+        available_vectors.saturating_sub(if target.is_win64_abi { 10 } else { 0 })
+    } else {
+        target.volatile_vector_units
+    };
+    let extra_callee_save_vectors = active_vectors_in_bank.saturating_sub(volatile);
     let callee_save_cost_q4 =
         u32::from(extra_callee_save_vectors).saturating_mul(target.callee_save_vector_cost_q4);
 
