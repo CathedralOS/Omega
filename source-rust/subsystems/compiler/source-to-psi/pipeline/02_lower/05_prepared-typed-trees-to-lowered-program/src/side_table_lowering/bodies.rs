@@ -524,6 +524,8 @@ pub(crate) fn lower_machine_bodies(
             super::indexed::prepare(context, plan, signature)?;
         }
     }
+    // Both lists follow signature order. Consume the sparse witness rows once.
+    let mut witness_slot = 0;
     for slot in 0..plan_count {
         let plan = context.machine_plans[slot];
         let signature = signatures.get(plan.machine_id).ok_or_else(|| {
@@ -548,13 +550,11 @@ pub(crate) fn lower_machine_bodies(
         let prev_arg_refs =
             std::mem::replace(&mut context.active_spec_type_arg_refs, plan_arg_refs);
         let prev_witnesses_len = context.active_some_witnesses.len();
-        if let Some((_, witnesses)) = context
-            .template_witness_params
-            .iter()
-            .find(|(id, _)| *id == plan.machine_id)
-            .cloned()
+        if let Some((owner, witnesses)) = context.template_witness_params.get(witness_slot)
+            && *owner == plan.machine_id
         {
-            context.active_some_witnesses.extend_from_slice(&witnesses);
+            context.active_some_witnesses.extend_from_slice(witnesses);
+            witness_slot += 1;
         }
         let lowered_result = lower_single_machine(
             context,

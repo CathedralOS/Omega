@@ -790,11 +790,8 @@ pub(super) fn lower_program_with_parallel(
                     },
                 );
             }
-            if let Some(machine) = module
-                .machines
-                .iter_mut()
-                .find(|machine| machine.id == machine_id)
-            {
+            if let Some(slot) = module.machine_position(machine_id) {
+                let machine = &mut module.machines[slot];
                 machine
                     .contract
                     .erased_proof_formals

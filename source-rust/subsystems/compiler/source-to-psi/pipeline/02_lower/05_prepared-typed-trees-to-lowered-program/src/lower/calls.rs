@@ -77,9 +77,10 @@ pub(crate) fn publish_write_frames(
             }
         }
     }
+    // Frame inference verifies dense, unique machine slots before returning.
     for machine in &mut module.machines {
         machine.contract.published_writes = frames
-            .get(machine.id)
+            .get_mut(machine.id)
             .ok_or_else(|| Refusal {
                 reason: RefusalReason::ForeignIdentity,
                 site: terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Machine),
@@ -87,7 +88,7 @@ pub(crate) fn publish_write_frames(
                 detail: "write frame has no owner".to_owned(),
                 obligation: None,
             })?
-            .clone();
+            .take();
     }
     // Commit each checked body's published write frame into its public contract
     // commitment so widening the write frame changes interface identity even

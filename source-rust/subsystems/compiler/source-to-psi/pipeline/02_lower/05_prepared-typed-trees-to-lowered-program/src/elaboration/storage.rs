@@ -120,8 +120,17 @@ fn finish_storage_inner(
     // @Robustness: `MAX_STORAGE_CONVERGENCE_ROUNDS = 16` bounds the fixpoint
     // loop so a pathological cleanup/reference-end cycle cannot spin forever.
     const MAX_STORAGE_CONVERGENCE_ROUNDS: usize = 16;
+    // A successful plan that made no edit has no work left unless its
+    // own body or one of its graph inputs changes. Keep only its read set
+    // so wave ordering and within-round invalidation still see every edge.
+    let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = IdTable::default();
     for _ in 0..MAX_STORAGE_CONVERGENCE_ROUNDS {
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
+        let mut unchanged = if parallel {
+            sources.map(|_, _| None)
+        } else {
+            IdTable::default()
+        };
         let (next_carried, next_dirty) = {
             let sources = &*sources;
             lower::machine_order::plan_then_apply_speculative_outcomes(
@@ -131,6 +140,13 @@ fn finish_storage_inner(
                     parallel,
                     carried,
                     dirty: &dirty,
+                },
+                |machine| {
+                    let graphed_machines = settled.get_mut(machine)?.take()?;
+                    Some(Ok(Ok(terminal_semantics::plain_affine::Plan {
+                        graphed_machines,
+                        ..Default::default()
+                    })))
                 },
                 |walks, machine| storage_plan(walks, machine, names, sources),
                 |plan| match plan {
@@ -145,6 +161,11 @@ fn finish_storage_inner(
                             summary_changed_machines.push(machine.id);
                         } else if changed_rosters {
                             rosters_changed_machines.push(machine.id);
+                        }
+                        if outcome == lower::machine_order::ApplyOutcome::Unchanged
+                            && let Some(reads) = unchanged.get_mut(machine.id)
+                        {
+                            *reads = Some(plan.graphed_machines);
                         }
                         Ok(outcome)
                     }
@@ -229,12 +250,31 @@ fn finish_storage_inner(
             },
             parallel,
         )?;
-        summary_changed_machines.clear();
         carried = next_carried;
         dirty.clear();
         if follow_up_ends_dirty.is_empty() {
             break;
         }
+        // Expansion is restricted to the machines with new reference ends.
+        // Treat all of them as changed, even if a walk consumes their dirty slots.
+        let mut invalidated = arena::IdSet::new();
+        for machine in summary_changed_machines.drain(..).chain(
+            follow_up_ends_dirty
+                .iter()
+                .map(|&slot| module.machines[slot].id),
+        ) {
+            invalidated.insert(machine);
+        }
+        for (machine, reads) in unchanged.iter_mut() {
+            if invalidated.contains(machine)
+                || reads.as_ref().is_some_and(|dependencies| {
+                    dependencies.iter().any(|id| invalidated.contains(*id))
+                })
+            {
+                *reads = None;
+            }
+        }
+        settled = unchanged;
         let (next_carried, next_dirty) = sum_disposal::expand_unmatched_sums(
             module,
             &elaboration.nominal_calls,
