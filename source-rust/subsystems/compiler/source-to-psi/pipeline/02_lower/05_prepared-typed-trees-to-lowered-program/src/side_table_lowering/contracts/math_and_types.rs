@@ -2156,34 +2156,11 @@ pub(super) fn resolve_type_expr_to_type_id(
                     true,
                 ));
             }
-            if let syntax_trees::types::TypeReferenceNode::Named(ident) =
-                context.syntax.type_references.type_reference(peeled)
-            {
-                let prim = match ident.as_str(context.syntax) {
-                    "bool" => Some(TypeId::BOOL),
-                    "i8" => Some(TypeId::I8),
-                    "i16" => Some(TypeId::I16),
-                    "i32" => Some(TypeId::I32),
-                    "i64" => Some(TypeId::I64),
-                    "u8" => Some(TypeId::U8),
-                    "u16" => Some(TypeId::U16),
-                    "u32" => Some(TypeId::U32),
-                    "u64" => Some(TypeId::U64),
-                    "f32" => Some(TypeId::F32),
-                    "f64" => Some(TypeId::F64),
-                    "address" => Some(TypeId::ADDRESS),
-                    _ => None,
-                };
-                if let Some(ty) = prim {
-                    return Some((ty, true));
-                }
-            }
             None
         }
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() == 1 {
-                let name = idents[0].as_str(context.syntax);
                 if let Some(symbol) = context
                     .resolved
                     .expression_symbol(context.dense_index, expr_handle)
@@ -2194,21 +2171,7 @@ pub(super) fn resolve_type_expr_to_type_id(
                 {
                     return Some((bound_ty, true));
                 }
-                let primitive = match name {
-                    "bool" => Some(TypeId::BOOL),
-                    "i8" => Some(TypeId::I8),
-                    "i16" => Some(TypeId::I16),
-                    "i32" => Some(TypeId::I32),
-                    "i64" => Some(TypeId::I64),
-                    "u8" => Some(TypeId::U8),
-                    "u16" => Some(TypeId::U16),
-                    "u32" => Some(TypeId::U32),
-                    "u64" => Some(TypeId::U64),
-                    "f32" => Some(TypeId::F32),
-                    "f64" => Some(TypeId::F64),
-                    "address" => Some(TypeId::ADDRESS),
-                    _ => None,
-                };
+                let primitive = context.typed.builtin_operand(idents[0].source_span());
                 if let Some(prim_ty) = primitive {
                     return Some((prim_ty, false));
                 }
@@ -2945,12 +2908,6 @@ pub(super) fn try_compare_fixed_array_type_expr(
         .type_reference_type(*element_type)
         .map(|raw| substitute_generic_param_type(context, raw, scope.spec_type_args))
         .or_else(|| {
-            let syntax_trees::types::TypeReferenceNode::Named(ident) =
-                context.syntax.type_references.type_reference(*element_type)
-            else {
-                return None;
-            };
-            let name = ident.as_str(context.syntax);
             if let Some(symbol) = context
                 .resolved
                 .type_symbol(context.dense_index, *element_type)
@@ -2961,21 +2918,7 @@ pub(super) fn try_compare_fixed_array_type_expr(
             {
                 return Some(bound_ty);
             }
-            match name {
-                "bool" => Some(TypeId::BOOL),
-                "i8" => Some(TypeId::I8),
-                "i16" => Some(TypeId::I16),
-                "i32" => Some(TypeId::I32),
-                "i64" => Some(TypeId::I64),
-                "u8" => Some(TypeId::U8),
-                "u16" => Some(TypeId::U16),
-                "u32" => Some(TypeId::U32),
-                "u64" => Some(TypeId::U64),
-                "f32" => Some(TypeId::F32),
-                "f64" => Some(TypeId::F64),
-                "address" => Some(TypeId::ADDRESS),
-                _ => None,
-            }
+            None
         })?;
     if !type_ids_equivalent(context, scope, lhs_elem, rhs_elem, 0)? {
         return Some(false);

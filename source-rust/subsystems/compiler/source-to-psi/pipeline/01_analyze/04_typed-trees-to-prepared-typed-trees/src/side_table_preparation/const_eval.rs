@@ -111,6 +111,7 @@ fn extent_result(
     syntax: &SyntaxTrees,
     dense: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
     index: &DeclarationIndex,
     providers: &[ExplicitProviderBinding],
     mut expression: ExpressionHandle,
@@ -214,7 +215,10 @@ fn extent_result(
             || !machine.type_parameters.is_empty()
             || !state.parameters.is_empty()
             || !state.return_type.is_valid()
-            || !matches!(syntax.type_references.type_reference(state.return_type), TypeReferenceNode::Named(name) if name.as_str(syntax) == "u64")
+            || dense
+                .type_reference_slot(state.return_type)
+                .and_then(|slot| typed.type_reference_type(slot))
+                != Some(TypeId::U64)
         {
             return None;
         }
@@ -261,14 +265,15 @@ pub(super) fn prepare_called_extents(
         let Some(slot) = dense.expression_slot(expression) else {
             continue;
         };
-        let result = match extent_result(syntax, dense, resolved, index, providers, expression) {
-            Some(ExtentResult::Value(result)) => result,
-            Some(ExtentResult::UnboundProvider) => {
-                prepared.unbound_extent_slots.push(slot);
-                continue;
-            }
-            None => continue,
-        };
+        let result =
+            match extent_result(syntax, dense, resolved, typed, index, providers, expression) {
+                Some(ExtentResult::Value(result)) => result,
+                Some(ExtentResult::UnboundProvider) => {
+                    prepared.unbound_extent_slots.push(slot);
+                    continue;
+                }
+                None => continue,
+            };
         if let Some(value) = evaluate_const_expression(
             IndexedPreparationInputs {
                 syntax,

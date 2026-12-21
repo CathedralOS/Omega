@@ -376,6 +376,8 @@ pub(crate) struct SideTableSymbolIndex {
     core_service_modules: Vec<SymbolId>,
     /// Selected modules whose complete source matches the installed core reflection library.
     pub(super) build_reflection_modules: Vec<SymbolId>,
+    // Arbitrary-width builtins can first appear after the declaration pass.
+    transient_builtin_types: Vec<SymbolId>,
     pub(super) builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
     /// Selected modules authenticated against the installed core layout library.
     pub(super) layout_modules: Vec<SymbolId>,
@@ -489,6 +491,7 @@ impl SideTableSymbolIndex {
             build_package_product_modules: Vec::new(),
             core_service_modules: Vec::new(),
             build_reflection_modules: Vec::new(),
+            transient_builtin_types: Vec::new(),
             builtin_modules: Vec::new(),
             layout_modules: Vec::new(),
             code_layout_modules: Vec::new(),
@@ -868,6 +871,10 @@ impl SideTableSymbolIndex {
         let slot_index = self.next_transient_symbol_index;
         self.next_transient_symbol_index += 1;
         let local_offset = slot_index - self.transient_base_index;
+        if kind == SideTableSymbolKind::BuiltinType {
+            self.transient_builtin_types
+                .push(SymbolId::from_zero_based(slot_index));
+        }
         self.transient_records.push(record);
         self.transient_parent_name_prev.push(0);
         if let Some(parent_id) = parent
@@ -944,6 +951,12 @@ impl SideTableSymbolIndex {
         }
         for (index, record) in self.records.iter().enumerate() {
             let symbol = SymbolId::from_zero_based(index);
+            if matches!(
+                record.kind,
+                SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore
+            ) {
+                resolved.builtin_types.push(symbol);
+            }
             let Some(name) = self.names.spelling(record.name_id) else {
                 continue;
             };
@@ -1257,6 +1270,9 @@ impl SideTableSymbolIndex {
             resolved.intrinsics.push((symbol, intrinsic));
         }
         resolved.intrinsics.sort_unstable_by_key(|row| row.0.raw());
+        resolved
+            .builtin_types
+            .extend_from_slice(&self.transient_builtin_types);
     }
 
     #[inline]

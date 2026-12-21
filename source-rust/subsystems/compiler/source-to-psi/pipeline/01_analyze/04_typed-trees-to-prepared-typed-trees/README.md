@@ -1,5 +1,7 @@
 # Typed preparation (Psi 04)
 
+Static arguments, type guards and extent calls consume the type IDs recorded by Stage 03.
+
 `view_policies` settles closed layout and access conformances once per resolved symbol. The prepared rows carry field offsets, schema fingerprints, observations, and dense route operand slots. Each placed domain binds observations to its schema field slots. Unknown or repeated fields leave the placement unavailable.
 
 Layout queries read the Stage 03 type for each operand. A missing type leaves the query deferred.

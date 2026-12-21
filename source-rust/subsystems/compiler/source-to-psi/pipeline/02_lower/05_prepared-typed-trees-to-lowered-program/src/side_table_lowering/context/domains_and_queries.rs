@@ -1592,6 +1592,17 @@ impl<'a> SideTableContext<'a> {
             self.scalar_identity(scalar_type, qualification)
         };
         let record_id = self.records.push(RecordType {
+            declaration_identity: if qualification.is_none()
+                && !matches!(scalar_type, ScalarType::Callable(_))
+                && !matches!(scalar_type, ScalarType::Integer(integer) if integer.is_address())
+            {
+                crate::body::RecordIdentity::Named(
+                    super::super::contracts::format_scalar_carrier_name(scalar_type)
+                        .into_boxed_str(),
+                )
+            } else {
+                crate::body::RecordIdentity::Structural
+            },
             multiplicity: StructuralMultiplicity::Unrestricted,
             cleanup: None,
             identity,

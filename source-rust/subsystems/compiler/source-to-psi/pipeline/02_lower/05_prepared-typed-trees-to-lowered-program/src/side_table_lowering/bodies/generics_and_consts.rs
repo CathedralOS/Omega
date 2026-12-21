@@ -1968,21 +1968,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     {
                         return Some((bound_ty, true));
                     }
-                    let primitive = match name {
-                        "bool" => Some(TypeId::BOOL),
-                        "i8" => Some(TypeId::I8),
-                        "i16" => Some(TypeId::I16),
-                        "i32" => Some(TypeId::I32),
-                        "i64" => Some(TypeId::I64),
-                        "u8" => Some(TypeId::U8),
-                        "u16" => Some(TypeId::U16),
-                        "u32" => Some(TypeId::U32),
-                        "u64" => Some(TypeId::U64),
-                        "f32" => Some(TypeId::F32),
-                        "f64" => Some(TypeId::F64),
-                        "address" => Some(TypeId::ADDRESS),
-                        _ => None,
-                    };
+                    let primitive = self.context.typed.builtin_operand(idents[0].source_span());
                     if let Some(prim_ty) = primitive {
                         return Some((prim_ty, false));
                     }

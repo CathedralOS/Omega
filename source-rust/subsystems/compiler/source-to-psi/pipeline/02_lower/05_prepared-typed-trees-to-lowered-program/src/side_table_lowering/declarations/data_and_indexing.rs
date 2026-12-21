@@ -440,7 +440,12 @@ pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
         if let Some(cleanup) = &mut record.cleanup {
             cleanup.declaration_identity = identity.clone();
         }
-        if !record.identity.starts_with("named(") {
+        if !matches!(
+            record.declaration_identity,
+            crate::body::RecordIdentity::Named(_)
+        ) {
+            record.declaration_identity =
+                crate::body::RecordIdentity::Nominal(identity.clone().into_boxed_str());
             record.identity = identity;
         }
     }

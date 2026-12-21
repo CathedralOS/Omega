@@ -298,18 +298,6 @@ pub(crate) fn natural_record(
     }
 }
 
-fn generic_declaration_name(identity: &str) -> Option<&str> {
-    let rest = identity.strip_prefix("generic(name(")?;
-    let end = rest.find(')')?;
-    let decl = &rest[..end];
-    (!decl.is_empty()).then_some(decl)
-}
-
-fn nominal_declaration_name(identity: &str) -> Option<&str> {
-    generic_declaration_name(identity)
-        .or_else(|| identity.starts_with("nominal(").then_some(identity))
-}
-
 /// Builds Terminal Psi declarations for all record types in ID order.
 ///
 /// Copy permission follows the declaration; affine data is never promoted to
@@ -409,7 +397,9 @@ pub(crate) fn declare<'a, 'b>(
                             }
                         }
                     };
-                    let field_decl_identity = nominal_declaration_name(&record.identity)
+                    let field_decl_identity = record
+                        .declaration_identity
+                        .declaration()
                         .map(|decl| identities.intern(&format!("{decl}::{}", field.identity)))
                         .unwrap_or_default();
                     fields.push(StructuralFieldDeclaration {
@@ -477,7 +467,9 @@ pub(crate) fn declare<'a, 'b>(
                 cases: cases
                     .into_iter()
                     .map(|(case, fields)| StructuralCaseDeclaration {
-                        declaration_identity: nominal_declaration_name(&record.identity)
+                        declaration_identity: record
+                            .declaration_identity
+                            .declaration()
                             .map(|decl| identities.intern(&format!("{decl}::{}", case.identity)))
                             .unwrap_or_default(),
                         id: case.id,
@@ -601,7 +593,7 @@ pub(crate) fn declare<'a, 'b>(
                     ),
                     cleanup_machine: cleanup.machine,
                 });
-        let nominal_decl = nominal_declaration_name(&record.identity);
+        let nominal_decl = record.declaration_identity.declaration();
         structural_types.push(StructuralTypeDeclaration {
             declaration_identity: if parameter {
                 identities.intern(&record.identity)

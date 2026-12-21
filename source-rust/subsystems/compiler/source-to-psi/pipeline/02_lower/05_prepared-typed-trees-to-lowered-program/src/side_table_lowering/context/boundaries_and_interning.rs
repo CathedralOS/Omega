@@ -550,6 +550,7 @@ impl<'a> SideTableContext<'a> {
                 return shared_id;
             }
             let id = self.records.push(RecordType {
+                declaration_identity: crate::body::RecordIdentity::Structural,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 cleanup: None,
                 identity: "str".to_owned(),
@@ -602,6 +603,7 @@ impl<'a> SideTableContext<'a> {
             )
         };
         let record_id = self.records.push(RecordType {
+            declaration_identity: crate::body::RecordIdentity::Structural,
             multiplicity,
             cleanup: None,
             identity,
@@ -639,6 +641,7 @@ impl<'a> SideTableContext<'a> {
             return existing_id;
         }
         let record_id = self.records.push(RecordType {
+            declaration_identity: crate::body::RecordIdentity::Structural,
             multiplicity,
             cleanup: None,
             identity: format!(
@@ -707,6 +710,7 @@ impl<'a> SideTableContext<'a> {
             self.qualification_identity_suffix(qualification),
         );
         let record_id = self.records.push(RecordType {
+            declaration_identity: crate::body::RecordIdentity::Structural,
             multiplicity,
             cleanup: None,
             identity,
@@ -739,6 +743,7 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let record_id = self.records.push(RecordType {
+            declaration_identity: crate::body::RecordIdentity::Structural,
             multiplicity: StructuralMultiplicity::Affine,
             cleanup: None,
             identity: format!("activation_backing#{capacity}"),
@@ -793,6 +798,7 @@ impl<'a> SideTableContext<'a> {
             | StructuralAccess::Owned => StructuralMultiplicity::Affine,
         };
         let record_id = self.records.push(RecordType {
+            declaration_identity: crate::body::RecordIdentity::Structural,
             multiplicity,
             cleanup: None,
             identity: format!("@{access:?}#{referent_record_id:?}"),

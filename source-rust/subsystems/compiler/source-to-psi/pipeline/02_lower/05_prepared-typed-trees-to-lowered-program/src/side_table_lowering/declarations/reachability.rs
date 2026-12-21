@@ -1053,6 +1053,7 @@ pub(super) fn preregister_builtin_atomic_in_type_ref(
         return;
     }
     let record_id = context.records.push(RecordType {
+        declaration_identity: crate::body::RecordIdentity::Structural,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         cleanup: None,
         identity: name.to_owned(),

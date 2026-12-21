@@ -851,7 +851,7 @@ fn resolve_static_type_argument(
             .filter(|&value| value != NONE_SENTINEL);
     }
     if let [identifier] = argument.path.as_ref()
-        && let Some(builtin) = builtin_type_id_from_name(identifier.as_str(syntax))
+        && let Some(builtin) = typed.builtin_operand(identifier.source_span())
     {
         return Some(builtin.raw());
     }
@@ -867,29 +867,6 @@ fn resolve_static_type_argument(
     typed
         .item_type(dense_index.item_slot(item)?)
         .map(TypeId::raw)
-}
-
-pub(super) fn builtin_type_id_from_name(name: &str) -> Option<TypeId> {
-    match name {
-        "unit" | "()" => Some(TypeId::UNIT),
-        "bool" => Some(TypeId::BOOL),
-        "never" => Some(TypeId::NEVER),
-        "str" => Some(TypeId::STR),
-        "u8" => Some(TypeId::U8),
-        "u16" => Some(TypeId::U16),
-        "u32" => Some(TypeId::U32),
-        "u64" => Some(TypeId::U64),
-        "i8" => Some(TypeId::I8),
-        "i16" => Some(TypeId::I16),
-        "i32" => Some(TypeId::I32),
-        "i64" => Some(TypeId::I64),
-        "address" => Some(TypeId::ADDRESS),
-        "usize" => Some(TypeId::USIZE),
-        "isize" => Some(TypeId::ISIZE),
-        "f32" => Some(TypeId::F32),
-        "f64" => Some(TypeId::F64),
-        _ => None,
-    }
 }
 
 /// Substitutes a `TypeId` when it refers to a 1-based positional `GenericParam`
@@ -1749,7 +1726,7 @@ pub(super) fn specialized_type_guard(
             }
             return Some((TypeId::new(argument)?, true));
         }
-        if let Some(primitive) = builtin_type_id_from_name(name) {
+        if let Some(primitive) = typed.builtin_operand(identifier.source_span()) {
             return Some((primitive, false));
         }
         let symbol = resolved.expression_symbol(dense_index, operand)?;

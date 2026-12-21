@@ -823,6 +823,8 @@ pub struct ResolvedSideTable {
     /// Mathematical declarations live outside the ordinary item table.
     pub mathematical_definitions: Vec<(SymbolId, syntax_trees::item::MathematicalDefinitionHandle)>,
     pub domain_names: Vec<(SymbolId, String)>, // Sorted by `SymbolId` for binary search.
+    /// Built-in type symbols in allocation order, excluding lexical shadows.
+    pub builtin_types: Vec<SymbolId>,
     pub intrinsics: Vec<(SymbolId, IntrinsicDeclaration)>, // Sorted by `SymbolId` for binary search.
     pub attached_owners: Vec<(SymbolId, SymbolId)>, // Sorted by machine `SymbolId` for binary search.
     pub proof_memberships: Vec<(SourceSpan, SymbolId)>,
@@ -918,6 +920,7 @@ impl PartialEq for ResolvedSideTable {
             && self.build_companions == other.build_companions
             && self.mathematical_definitions == other.mathematical_definitions
             && self.sibling_imports == other.sibling_imports
+            && self.builtin_types == other.builtin_types
             && self.intrinsics == other.intrinsics
             && self.attached_owners == other.attached_owners
             && self.domain_names == other.domain_names
@@ -977,6 +980,7 @@ impl ResolvedSideTable {
             build_companions: Vec::new(),
             mathematical_definitions: Vec::new(),
             domain_names: Vec::new(),
+            builtin_types: Vec::new(),
             intrinsics: Vec::new(),
             attached_owners: Vec::new(),
             proof_memberships: Vec::new(),

@@ -641,18 +641,16 @@ impl BodyLowerer<'_, '_> {
                     .get(binder)
                     .ok_or_else(invalid)?
                     .clone();
-                let raw_inner = fresh
-                    .identity
-                    .strip_prefix("named(name(")
-                    .and_then(|rest| rest.strip_suffix("))"))
-                    .unwrap_or(&fresh.identity);
-                fresh.identity = compound(
-                    TypeForm::Named,
-                    [atom(
-                        Label::Name,
-                        &format!("{raw_inner}@{}:{}", self.machine_id.get(), slot),
-                    )],
-                );
+                let raw_inner = match &fresh.declaration_identity {
+                    crate::body::RecordIdentity::Named(name) => name.as_ref(),
+                    crate::body::RecordIdentity::Generic(_)
+                    | crate::body::RecordIdentity::Nominal(_)
+                    | crate::body::RecordIdentity::Structural => &fresh.identity,
+                };
+                let opened = format!("{raw_inner}@{}:{}", self.machine_id.get(), slot);
+                fresh.identity = compound(TypeForm::Named, [atom(Label::Name, &opened)]);
+                fresh.declaration_identity =
+                    crate::body::RecordIdentity::Named(opened.into_boxed_str());
                 witnesses.push(self.context.records.push(fresh));
                 self.context.record_metadata.push(
                     self.context

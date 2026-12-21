@@ -9598,13 +9598,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
             // (a) Single-expression `u64` machine returning a const param (e.g. `width<T, const W> -> u64 ensures result == 13u64 { W }`).
             if !ensures_facts.is_empty()
                 && entry_state.return_type.is_valid()
-                && matches!(
-                    input
-                        .syntax
-                        .type_references
-                        .type_reference(entry_state.return_type),
-                    TypeReferenceNode::Named(id) if id.as_str(input.syntax) == "u64"
-                )
+                && context.type_reference_type(entry_state.return_type)
+                    == Some(typed_trees::side_table::TypeId::U64)
                 && let [stmt_handle] = stmts
             {
                 let tail_expr = match input.syntax.statements.statement(*stmt_handle) {

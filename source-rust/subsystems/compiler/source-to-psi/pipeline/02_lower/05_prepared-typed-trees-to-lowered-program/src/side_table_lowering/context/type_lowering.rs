@@ -1009,6 +1009,7 @@ impl<'a> SideTableContext<'a> {
             existing_id
         } else {
             let id = self.records.push(RecordType {
+                declaration_identity: crate::body::RecordIdentity::Structural,
                 multiplicity: StructuralMultiplicity::Affine,
                 cleanup: None,
                 identity: format!("Atomic<{}>", self.scalar_identity(scalar, qualification)),
@@ -3425,6 +3426,7 @@ impl<'a> SideTableContext<'a> {
                     shared_id
                 } else {
                     let id = self.records.push(RecordType {
+                        declaration_identity: crate::body::RecordIdentity::Structural,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         cleanup: None,
                         identity: "str".to_owned(),
@@ -3521,6 +3523,7 @@ impl<'a> SideTableContext<'a> {
                     format!("tuple#{}#{}", type_id.raw(), self.records.len() + 1)
                 };
                 let record_id = self.records.push(RecordType {
+                    declaration_identity: crate::body::RecordIdentity::Structural,
                     multiplicity: StructuralMultiplicity::Affine,
                     cleanup: None,
                     identity,
@@ -3602,6 +3605,7 @@ impl<'a> SideTableContext<'a> {
                         });
                     }
                     let record_id = self.records.push(RecordType {
+                        declaration_identity: crate::body::RecordIdentity::Structural,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         cleanup: None,
                         identity: format!("family#{}", type_id.raw()),
@@ -3905,11 +3909,9 @@ impl<'a> SideTableContext<'a> {
             self.lower_type_for_reference(machine_id, operand.type_reference, ty_id, &[])?
         } else if !operand.path.is_empty() && operand.application.is_none() {
             if operand.path.len() == 1
-                && let Some(lowered) = super::super::contracts::lower_primitive_layout_name(
-                    operand.path[0].as_str(self.syntax),
-                )
+                && let Some(ty) = self.typed.builtin_operand(operand.path[0].source_span())
             {
-                lowered
+                self.lower_type(machine_id, ty, &[])?
             } else if let Some(symbol) = self
                 .resolved
                 .static_argument_symbol(self.dense_index, operand)
@@ -4282,6 +4284,7 @@ impl<'a> SideTableContext<'a> {
                 shared_id
             } else {
                 let id = self.records.push(RecordType {
+                    declaration_identity: crate::body::RecordIdentity::Structural,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     cleanup: None,
                     identity: "str".to_owned(),
@@ -4364,6 +4367,7 @@ impl<'a> SideTableContext<'a> {
             _ => format!("slice#{}#{}", cache_type_id.raw(), self.records.len() + 1),
         };
         let record_id = self.records.push(RecordType {
+            declaration_identity: crate::body::RecordIdentity::Structural,
             multiplicity,
             cleanup: None,
             identity,

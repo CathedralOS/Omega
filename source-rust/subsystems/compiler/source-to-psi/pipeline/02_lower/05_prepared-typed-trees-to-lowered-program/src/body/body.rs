@@ -341,6 +341,8 @@ pub struct RecordType {
     pub multiplicity: terminal_psi::StructuralMultiplicity,
     pub cleanup: Option<RecordCleanup>,
     pub identity: String,
+    /// Source owner before applying type arguments or qualifying the storage shape.
+    pub declaration_identity: RecordIdentity,
     pub shape: StorageShape,
     /// The clauses of the declaration's `requires`, in authored order: the
     /// type's default domain (`wiki/spec/language/dependent_values.md`: "A
@@ -615,5 +617,26 @@ mod qualification_tests {
                 .unwrap()
                 .contains(other_application)
         );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordIdentity {
+    Structural,
+    Nominal(Box<str>),
+    Generic(Box<str>),
+    Named(Box<str>),
+}
+
+impl RecordIdentity {
+    pub fn declaration(&self) -> Option<&str> {
+        match self {
+            Self::Nominal(owner) | Self::Generic(owner) => Some(owner),
+            Self::Named(_) | Self::Structural => None,
+        }
+    }
+
+    pub fn is_type_application(&self) -> bool {
+        matches!(self, Self::Generic(_) | Self::Named(_))
     }
 }
