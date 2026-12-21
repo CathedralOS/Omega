@@ -1,0 +1,4 @@
+public data Extent [linear] { base: address; length: u64; }
+public data Holder [linear] { storage: Extent in Extent::Granted; }
+machine read_base(h: @Holder) -> u64 { h.storage.base as u64 }
+machine main() -> u8 { 42 }

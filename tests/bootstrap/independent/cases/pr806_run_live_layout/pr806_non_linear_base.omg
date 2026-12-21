@@ -1,0 +1,3 @@
+public data Plain { x: u64; }
+public data Bad [linear] { p: Plain in Plain::Tag; }
+machine main() -> u8 { 42 }

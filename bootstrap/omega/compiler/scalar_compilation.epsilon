@@ -9696,6 +9696,112 @@ machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: 
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
 }
 
+machine OmegaScalarCompiler::qualified_linear_field_extent(
+    @mutable self, source: @[u8], owner: i32, slot: i32
+) -> i32 {
+    transition self.select_construction_unit(source, self.construction.types[owner].unit) {
+        1 -> inspect_ref(self.parser.type_references[self.parser.data_fields[slot].type_reference])
+        _ -> 0
+    }
+    machine inspect_ref(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Constrained -> unwrap_base(row.payload0, row.payload1, 0)
+            _ -> 0
+        }
+    }
+    machine unwrap_base(type_index: i32, domain_index: i32, applied_steps: i32) {
+        let base_row: OmegaTypeReferenceSyntax = self.parser.type_references[type_index];
+        transition base_row.kind {
+            OmegaTypeReferenceKind::Applied -> unwrap_base(base_row.payload0, domain_index, applied_steps + 1)
+            OmegaTypeReferenceKind::Named -> resolve_base(base_row, domain_index, applied_steps)
+            _ -> 0
+        }
+    }
+    machine resolve_base(base_row: OmegaTypeReferenceSyntax, domain_index: i32, applied_steps: i32) {
+        let base_index: i32 = self.resolve_declaration(source, base_row.payload0, base_row.payload1, OmegaDeclarationKind::Data);
+        transition (base_index >= 0) && (base_index != owner) {
+            true -> check_base(base_index, self.parser.data_items[base_index], domain_index, applied_steps)
+            _ -> 0
+        }
+    }
+    machine check_base(base_index: i32, base_item: OmegaDataSyntax, domain_index: i32, applied_steps: i32) {
+        transition base_item.multiplicity {
+            OmegaDataMultiplicity::Linear -> check_base_shape(base_index, base_item, domain_index, applied_steps)
+            _ -> 0
+        }
+    }
+    machine check_base_shape(base_index: i32, base_item: OmegaDataSyntax, domain_index: i32, applied_steps: i32) {
+        transition (base_item.is_opaque == 0) && (base_item.static_parameter_count == applied_steps) {
+            true -> check_domains(base_index, domain_index, applied_steps)
+            _ -> 0
+        }
+    }
+    machine check_domains(base_index: i32, domain_index: i32, applied_steps: i32) {
+        transition domain_index >= 0 {
+            true -> check_domain_term(base_index, self.parser.type_domains[domain_index], applied_steps)
+            _ -> 0
+        }
+    }
+    machine check_domain_term(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32) {
+        transition term.carrier_end > 0 {
+            true -> check_carrier(base_index, term, applied_steps)
+            _ -> check_standalone_domain(base_index, term, applied_steps)
+        }
+    }
+    machine check_carrier(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32) {
+        let carrier: i32 = self.resolve_declaration(source, term.name.start, term.carrier_end, OmegaDeclarationKind::Data);
+        transition carrier == base_index {
+            true -> check_domain_app(base_index, term, applied_steps)
+            _ -> 0
+        }
+    }
+    machine check_domain_app(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32) {
+        transition term.application >= 0 {
+            true -> check_app_kind(base_index, term, applied_steps, self.parser.type_references[term.application].kind)
+            _ -> check_next_domain(base_index, term.previous, applied_steps)
+        }
+    }
+    machine check_app_kind(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32, kind: OmegaTypeReferenceKind) {
+        transition kind {
+            OmegaTypeReferenceKind::Applied -> check_next_domain(base_index, term.previous, applied_steps)
+            _ -> 0
+        }
+    }
+    machine check_standalone_domain(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32) {
+        transition self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain) >= 0 {
+            true -> check_next_domain(base_index, term.previous, applied_steps)
+            _ -> 0
+        }
+    }
+    machine check_next_domain(base_index: i32, previous: i32, applied_steps: i32) {
+        transition previous >= 0 {
+            true -> check_domains(base_index, previous, applied_steps)
+            _ -> measure_extent(base_index, applied_steps)
+        }
+    }
+    machine measure_extent(base_index: i32, applied_steps: i32) {
+        transition applied_steps == 0 {
+            true -> concrete_extent(base_index, self.layout_depth)
+            _ -> 8
+        }
+    }
+    machine concrete_extent(base_index: i32, outer_depth: i32) {
+        transition outer_depth < 64 {
+            true -> form_concrete(base_index, outer_depth)
+            _ -> 0
+        }
+    }
+    machine form_concrete(base_index: i32, outer_depth: i32) {
+        self.layout_depth = outer_depth + 1;
+        let ready: i32 = self.layout_data(source, base_index);
+        self.layout_depth = outer_depth;
+        transition ready {
+            1 -> self.borrow_only_extent(1000000 + base_index)
+            _ -> 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::array_layout_oversized(@mutable self, source: @[u8], kind: i32) -> i32 {
     let row: i32 = self.fixed_array_row(kind);
     transition row >= 0 {
@@ -10513,6 +10619,24 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine scoped_field_kind(offset: i32, size: i32, slot: i32, kind: i32) {
         transition (self.data_is_lifetime_only(index) == 1) && (self.scoped_reference_valid(kind) == 1) {
             true -> field_size(offset, size, slot, self.type_size(source, kind))
+            _ -> qualified_linear_kind(offset, size, slot, kind)
+        }
+    }
+    machine qualified_linear_kind(offset: i32, size: i32, slot: i32, kind: i32) {
+        transition (kind == 0) && (index < self.parser.data_count) {
+            true -> qualified_linear_mult(offset, size, slot)
+            _ -> unsupported()
+        }
+    }
+    machine qualified_linear_mult(offset: i32, size: i32, slot: i32) {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Linear -> qualified_linear_extent(offset, size, slot, self.qualified_linear_field_extent(source, index, slot))
+            _ -> unsupported()
+        }
+    }
+    machine qualified_linear_extent(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition extent > 0 {
+            true -> sized_field(offset, size, slot, extent)
             _ -> unsupported()
         }
     }

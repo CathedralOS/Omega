@@ -1,0 +1,3 @@
+public data Extent [linear] { base: address; length: u64; }
+public data Bad [copy] { storage: Extent in Extent::Granted; }
+machine main() -> u8 { 42 }

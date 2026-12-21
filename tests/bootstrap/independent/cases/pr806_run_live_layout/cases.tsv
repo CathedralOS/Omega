@@ -1,0 +1,9 @@
+pr806_page_storage_ok	exit	42
+pr806_ext_granted_ok	exit	42
+pr806_non_linear_base	refuse	2	37	Bad
+pr806_wrong_carrier	refuse	2	106	Bad
+pr806_wrong_arity	refuse	2	150	Bad
+pr806_copy_container	refuse	2	67	Bad
+pr806_dup_field	refuse	1	130	storage
+pr806_project_strip	refuse	2	135	read_base
+pr806_private_arg	refuse	1	199	Priv
