@@ -4538,9 +4538,14 @@ machine drain_with_initializers(
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                 true -> {
                                     let expr_slot: u64 = (work.handle.arena_index - 1u32) as u64;
-                                    match expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length && expr_slot < typed.selection_ids.length {
-                                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-                                        true -> {
+                                    match {
+                                        expr_slot >= tables.expressions.count || expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.selection_ids.length ->
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                                        // A later sibling can suspend this initializer on a different page.
+                                        // Reuse completed children when retrying. The root still has to
+                                        // publish its value and mark the declaration evaluated.
+                                        initializers.length > 0 && work.require_const && work.destination_symbol == 0 && |pside|::get_expr_const(prepared, work.handle.arena_index).kind != |pside|::CONST_NONE -> {},
+                                        _ -> {
                                             mutable finish: PrepWorkItem = work;
                                             finish.kind = WORK_EXPR_FINISH;
                                             push_item(stack, finish, prepared);

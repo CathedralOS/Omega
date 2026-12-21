@@ -124,6 +124,94 @@ public machine test_adapter_uses_its_own_declaration_page()
     ) in |prepare|::ModuleResult::Refused);
 }
 
+machine prepare_constant_pair(
+    bytes: @[u8],
+    split: u64,
+    bindings: @mutable [|resolve_batch|::ResolvedPage],
+    prepared: @mutable |prep|::PreparedSyntaxSideTable,
+    facts: @mutable [|prepare|::PreparedPage]
+) -> |prepare|::ModuleResult
+    requires split <= bytes.length && bindings.length == 2 && facts.length == 2
+    crashes? Trap {
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], bindings, @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..split],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    |prepare|::prepare_with_entry(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        prepared,
+        facts
+    )
+}
+
+public machine test_constants_cross_pages_in_both_directions()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "const TOTAL: u8 = OFFSET + COUNT; const COUNT: u8 = KW_COUNT; const OFFSET: u8 = 5u8; machine read() -> u8 { TOTAL }const KW_COUNT: u8 = OFFSET + 23u8;";
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    let result: |prepare|::ModuleResult = prepare_constant_pair(bytes, 116, @mutable bindings[..], @mutable prepared, @mutable facts[..]);
+    check(result in |prepare|::ModuleResult::Complete);
+    check(prepared.metrics.const_folded_count == 4);
+    check(|prep|::get_sym_const(@prepared, bindings[0].root_syms[0]).u64_val == 33);
+    check(|prep|::get_sym_const(@prepared, bindings[0].root_syms[1]).u64_val == 28);
+    check(|prep|::get_sym_const(@prepared, bindings[1].root_syms[0]).u64_val == 28);
+    check(facts[0].expr_const[0].u64_val == 5 && facts[0].expr_const[1].u64_val == 28);
+    check(facts[1].expr_const[0].u64_val == 5);
+}
+
+public machine test_constant_retry_keeps_the_prepared_call()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "const TOTAL: u8 = helper() + INPUT;const INPUT: u8 = 1u8; machine helper() -> u8 { 2u8 }";
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    let result: |prepare|::ModuleResult = prepare_constant_pair(bytes, 35, @mutable bindings[..], @mutable prepared, @mutable facts[..]);
+    check(result in |prepare|::ModuleResult::Complete);
+    check(prepared.metrics.const_folded_count == 1);
+    check(|prep|::get_sym_const(@prepared, bindings[0].root_syms[0]).kind == |prep|::CONST_DEFERRED_CALL);
+    check(prepared.metrics.call_sites_bound_count == 1);
+}
+
+public machine test_constant_retry_preserves_overflow()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "const A: u8 = B + 1u8;const B: u8 = 255u8;";
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    let result: |prepare|::ModuleResult = prepare_constant_pair(bytes, 22, @mutable bindings[..], @mutable prepared, @mutable facts[..]);
+    match result {
+        |prepare|::ModuleResult::Refused { source_id, refusal } -> check(source_id == 0 && refusal.kind == |prep|::PREP_REFUSAL_CONST_OVERFLOW),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_prepare_calls_across_pages()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
