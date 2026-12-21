@@ -1063,6 +1063,52 @@ fn data_implementation_arguments_check_the_applied_trait_in_declarations() {
 }
 
 #[test]
+fn implementation_arguments_require_the_complete_provider_application() {
+    let generic = "Selected<X> satisfies Layout<X> {}";
+    for (bound, provider, good, bad) in [
+        ("Layout<T>", generic, "Selected<u8>", "Selected"),
+        ("Layout<T>", generic, "Selected<u8>", "Selected<u8, i8>"),
+        (
+            "Layout<T>",
+            "Selected satisfies Layout<u8> {}",
+            "Selected",
+            "Selected<u8>",
+        ),
+        (
+            "Marker",
+            "Selected<X, const N: u64> satisfies Marker {}",
+            "Selected<u8, 2u64>",
+            "Selected<u8>",
+        ),
+    ] {
+        for owner in ["Storage", "Projected", "Forward"] {
+            let application = |selection: &str| {
+                format!(
+                    "trait Layout<T> {{}}
+                 trait Marker {{}}
+                 boundary data Storage<T, const P: {bound}>;
+                 data Projected<T, const P: {bound}> = T;
+                 data Forward<T, const P: {bound}> = Storage<T, P>;
+                 data View = {owner}<u8, {selection}>;
+                 {provider}"
+                )
+            };
+            let source = application(good);
+            let valid = parse_resolve_and_type(&source);
+            assert!(valid.is_ok(), "{source}: {:?}", valid.typing_diagnostics());
+
+            let wrong = application(bad);
+            let invalid = parse_resolve_and_type(&wrong);
+            assert!(
+                matches!(invalid.refusals(), [refusal] if refusal.kind == TypeRefusalKind::ArityMismatch),
+                "{wrong}: {:?}",
+                invalid.typing_diagnostics()
+            );
+        }
+    }
+}
+
+#[test]
 fn alias_implementation_bounds_hold_even_when_the_expansion_erases_the_provider() {
     for (alias, extra) in [
         ("data Applied<X, const P: Layout<X>> = X;", ""),
