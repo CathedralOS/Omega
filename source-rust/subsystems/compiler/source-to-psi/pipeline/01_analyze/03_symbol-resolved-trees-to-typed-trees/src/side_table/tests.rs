@@ -1063,6 +1063,51 @@ fn data_implementation_arguments_check_the_applied_trait_in_declarations() {
 }
 
 #[test]
+fn alias_implementation_bounds_hold_even_when_the_expansion_erases_the_provider() {
+    for (alias, extra) in [
+        ("data Applied<X, const P: Layout<X>> = X;", ""),
+        ("data Applied<X, const P: Layout<X>> = Wrap<X>;", ""),
+        ("data Applied<X, const P: Layout<X>> = Storage<X, P>;", ""),
+        ("data Applied<X, const P: Layout<X>> = Storage<u8, P>;", ""),
+        (
+            "data Applied<X, const P: Layout<X>, const N: u64> = [X; N];",
+            ", 2u64",
+        ),
+    ] {
+        for (argument, provider) in [
+            ("Selected", "Selected satisfies Layout<u8> {}"),
+            ("Selected<u8>", "Selected<T> satisfies Layout<T> {}"),
+        ] {
+            let source = format!(
+                "trait Layout<T> {{}}
+                 boundary data Storage<T, const P: Layout<T>>;
+                 data Wrap<T> {{ value: T; }}
+                 {alias}
+                 data View = Applied<u8, {argument}{extra}>;
+                 {provider}"
+            );
+            let valid = parse_resolve_and_type(&source);
+            assert!(valid.is_ok(), "{source}: {:?}", valid.typing_diagnostics());
+
+            let wrong = source.replace("Applied<u8", "Applied<i8");
+            let invalid = parse_resolve_and_type(&wrong);
+            let message = format!(
+                "implementation `{argument}` supplies `Layout<u8>` but this parameter requires `Layout<i8>`"
+            );
+            let diagnostics = invalid.typing_diagnostics();
+            assert_eq!(
+                diagnostics
+                    .iter()
+                    .filter(|d| d.message.contains(&message))
+                    .count(),
+                1,
+                "{wrong}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn applied_aliases_check_implementation_arguments_after_substitution() {
     for application in [
         "data Applied<X> = Storage<X, Selected>; data View = Applied<u8>;",
