@@ -120,7 +120,7 @@ machine OmegaScalarCompiler::check_packed_bytes(@mutable self, source: @[u8], ow
     }
     machine shape(cursor: i32, end: i32, kind: i32) {
         transition (self.packed_array_matches(source, kind, 8, 16) == 1) ||
-            ((kind < 600000) && (omega_array_reference_row(kind) >= 0) &&
+            ((kind < 6000000) && (omega_array_reference_row(kind) >= 0) &&
              (self.packed_array_matches(source, self.reference_target(kind), 8, 16) == 1)) {
             true -> read(cursor, end, kind)
             _ -> reject(self.parser.members[self.parser.expressions[cursor].payload0].start)

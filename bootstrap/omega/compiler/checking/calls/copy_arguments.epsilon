@@ -52,7 +52,7 @@ machine OmegaScalarCompiler::copy_call_element(
 // different element without changing the enclosing signature or its loans.
 machine omega_argument_carrier(formal: i32, element: i32) -> i32 {
     transition (element > 0) && (omega_slice_element(formal) == omega_copy_element()) {
-        true -> omega_slice_type(element, formal / 100000 - 4)
+        true -> omega_slice_type(element, formal / 1000000 - 4)
         _ -> formal
     }
 }

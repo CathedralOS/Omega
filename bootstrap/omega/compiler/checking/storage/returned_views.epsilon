@@ -24,13 +24,13 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
         }
     }
     machine classify(offset: i32, selected: i32, kind: i32) {
-        transition (kind > 0) && (kind < 400000) {
+        transition (kind > 0) && (kind < 4000000) {
             true -> parameter(offset + 1, selected)
             _ -> reference(offset, selected, kind)
         }
     }
     machine reference(offset: i32, selected: i32, kind: i32) {
-        transition (kind / 100000 == 4) || (kind / 100000 == 5) {
+        transition (kind / 1000000 == 4) || (kind / 1000000 == 5) {
             true -> direct(offset, selected, kind, self.parser.type_references[
                 self.parser.machine_parameters[self.parameter_syntax_row(self.state_first_parameter(state) + offset)].type_reference])
             _ -> -2
@@ -51,7 +51,7 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
         }
     }
     machine matching(offset: i32, selected: i32, kind: i32) {
-        transition (selected < 0) && (kind / 100000 == 4) &&
+        transition (selected < 0) && (kind / 1000000 == 4) &&
             ((omega_slice_element(kind) > 0) || (self.reference_target(kind) > 0)) {
             true -> parameter(offset + 1, offset)
             _ -> -2
@@ -109,7 +109,7 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
     machine owned_move_check() {
         let root: i32 = self.place_roots[expression];
         transition (self.place_types[expression] == expected) &&
-            (self.place_indirect[expression] == 0) && (root >= 0) && (root < 81920) {
+            (self.place_indirect[expression] == 0) && (root >= 0) && (root < 278528) {
             true -> owned_path(root)
             _ -> ordinary()
         }
@@ -123,7 +123,7 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
     // A fixed field of an immutable owned local has no restoration debt.
     // Borrowed storage and unknown layouts still require ordinary admission.
     machine owned_field(root: i32) {
-        transition (root >= 65536) && (self.place_writable[expression] == 0) &&
+        transition (root >= 262144) && (self.place_writable[expression] == 0) &&
             (self.affine_record(self.cell_types[root]) == 1) &&
             (self.place_fields[expression] >= 0) && (self.place_extent[expression] > 0) {
             true -> owned_move_available()
@@ -299,13 +299,13 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
         transition self.view_backed_by(row.value, permitted) { 1 -> arms(row.next_arm) _ -> 0 }
     }
     machine incoming(input: i32) {
-        transition (input >= 65536) && (input < 81920) {
-            true -> local_origin(input, self.parser.local_data_statements[input - 65536])
+        transition (input >= 262144) && (input < 278528) {
+            true -> local_origin(input, self.parser.local_data_statements[input - 262144])
             _ -> formal(input)
         }
     }
     machine local_origin(input: i32, local: OmegaLocalDataStatementSyntax) {
-        transition ((omega_slice_element(self.cell_types[input]) > 0) || ((self.reference_target(self.cell_types[input]) > 0) && (self.cell_types[input] < 500000))) && (local.is_mutable == 0) && (local.has_initial_value == 1) {
+        transition ((omega_slice_element(self.cell_types[input]) > 0) || ((self.reference_target(self.cell_types[input]) > 0) && (self.cell_types[input] < 5000000))) && (local.is_mutable == 0) && (local.has_initial_value == 1) {
             true -> self.view_backed_by(local.initial_value, permitted)
             _ -> 0
         }
@@ -315,7 +315,7 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
             OmegaViewOrigin::Image -> 0
             OmegaViewOrigin::Input{slot} -> input == slot
             OmegaViewOrigin::AnyIncoming -> 1
-            OmegaViewOrigin::SharedIncoming -> (input >= 0) && (input < 65536) && (self.parameter_types[input] / 100000 == 4)
+            OmegaViewOrigin::SharedIncoming -> (input >= 0) && (input < 262144) && (self.parameter_types[input] / 1000000 == 4)
         }
     }
 }
@@ -359,7 +359,7 @@ machine OmegaScalarCompiler::check_local_initial_value(@mutable self, source: @[
         _ -> 0
     }
     machine backing(floor: i32) {
-        transition (omega_slice_element(kind) > 0) && (kind >= 500000) && (kind < 600000) {
+        transition (omega_slice_element(kind) > 0) && (kind >= 5000000) && (kind < 6000000) {
             true -> mutable_view(floor)
             _ -> shared_backing(floor)
         }

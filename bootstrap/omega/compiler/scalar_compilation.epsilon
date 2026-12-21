@@ -257,28 +257,28 @@ data OmegaScalarCompiler {
     aliases_ready: i32;
     aliases: [OmegaAliasResolution; 4096];
     application_count: i32;
-    record_templates: [OmegaRecordTemplate; 4096];
-    record_applications: [OmegaRecordApplication; 4096];
+    record_templates: [OmegaRecordTemplate; 16384];
+    record_applications: [OmegaRecordApplication; 16384];
     // Both access modes share the same table of borrowed scalar types.
     // Only families used behind references need an addressable slot.
     family_reference_count: i32;
     family_reference_slots: [i32; 32768];
     family_referents: [i32; 3904];
-    static_bodies: [OmegaStaticBody; 16384];
+    static_bodies: [OmegaStaticBody; 65536];
     build: ConstructionBuildResult;
     // A nonempty site belongs to the independently supplied standalone
     // deployment. It is scoped to this compilation and cleared on return.
     process_entry: OmegaRelativeSpan;
-    terminal_calls: [i32; 32768];
-    stdin_calls: [i32; 32768];
-    stdout_calls: [i32; 32768];
+    terminal_calls: [i32; 65536];
+    stdin_calls: [i32; 65536];
+    stdout_calls: [i32; 65536];
     slice_ranges: [OmegaSliceRange; 65536];
     slice_subranges: [OmegaSliceSubrange; 65536];
     construction: OmegaConstructionDirectory;
     demand: OmegaDeclarationDemand;
     names: OmegaDeclarationIndex;
     entry_unit: i32;
-    byte_observations: [OmegaByteObservation; 16384];
+    byte_observations: [OmegaByteObservation; 65536];
     exit_service: i32;
     exit_result: i32;
     exit_primitive: i32;
@@ -299,14 +299,14 @@ data OmegaScalarCompiler {
     // Durable first-arrow anchor for the current transition block.
     transition_anchor: i32;
     selected_machine: i32;
-    machine_labels: [i32; 16384];
+    machine_labels: [i32; 65536];
     // Checked terminal forms: 3 = selected transition row, 4 = value
     // expression result, 5 = dynamic Boolean or nullary-sum transition, 6 = Unit
     // completion after every statement, 7 = explicit Trap, 8 = no-return
     // call as the last statement. state_targets
     // holds the row/expression/first-statement index; state_values is the
     // exclusive statement end for kind 5.
-    state_labels: [i32; 32768];
+    state_labels: [i32; 65536];
     state_terminal_kind: [i32; 4096];
     state_values: [i32; 4096];
     state_targets: [i32; 4096];
@@ -327,21 +327,21 @@ data OmegaScalarCompiler {
     // 32 plain u32, 33 plain i32, 64 plain u64, 288 Trapping u32, 320 Trapping u64,
     // 576 Wrapping u64. Compound codes below
     // retain their declaration/type-row identity. Zero is never admitted.
-    state_types: [i32; 32768];
-    copy_binders: [OmegaRelativeSpan; 32768];
-    result_view_sources: [OmegaReturnedViewSource; 32768];
-    state_owners: [i32; 32768];
+    state_types: [i32; 65536];
+    copy_binders: [OmegaRelativeSpan; 65536];
+    result_view_sources: [OmegaReturnedViewSource; 65536];
+    state_owners: [i32; 65536];
     // Authored entry predicates retain exact formal/projected subjects. Bodies
     // may use these bounds only while the corresponding storage is unchanged;
     // every call discharges them against its captured actual arguments.
-    bound_first: [i32; 32768];
-    bound_count: [i32; 32768];
+    bound_first: [i32; 65536];
+    bound_count: [i32; 65536];
     // One inferred fixed-index interval per private nested state, never authored.
-    inferred_index_bound: [i32; 32768];
+    inferred_index_bound: [i32; 65536];
     bound_total: i32;
     equation_term_count: i32;
-    equation_terms: [OmegaEquationTerm;16384];
-    entry_bounds: [OmegaEntryBound; 16384];
+    equation_terms: [OmegaEquationTerm; 65536];
+    entry_bounds: [OmegaEntryBound; 65536];
     entry_literal_values: [i32; 4096];
     entry_literal_total: i32;
     order_search: OmegaEntryOrderSearch;
@@ -354,22 +354,22 @@ data OmegaScalarCompiler {
     local_guard_truths: [i32; 16384];
     pattern_field_definitions: [i32; 16384];
     call_effects: OmegaCallEffects;
-    param_write_start: [i32; 65536];
-    param_write_end: [i32; 65536];
-    result_bound_min: [i32; 32768];
-    result_bound_max: [i32; 32768];
-    result_bound_flags: [i32; 32768];
-    result_word_max_low: [i32; 32768];
-    result_word_max_high: [i32; 32768];
-    result_param_upper: [i32; 32768];
-    result_param_strict: [i32; 32768];
-    result_param_lower: [i32; 32768];
-    result_param_lower_strict: [i32; 32768];
-    result_field_bound_first: [i32; 32768];
-    result_field_bound_count: [i32; 32768];
+    param_write_start: [i32; 262144];
+    param_write_end: [i32; 262144];
+    result_bound_min: [i32; 65536];
+    result_bound_max: [i32; 65536];
+    result_bound_flags: [i32; 65536];
+    result_word_max_low: [i32; 65536];
+    result_word_max_high: [i32; 65536];
+    result_param_upper: [i32; 65536];
+    result_param_strict: [i32; 65536];
+    result_param_lower: [i32; 65536];
+    result_param_lower_strict: [i32; 65536];
+    result_field_bound_first: [i32; 65536];
+    result_field_bound_count: [i32; 65536];
     result_field_bounds: [OmegaResultFieldBound; 16384];
     result_field_bound_total: i32;
-    parameter_types: [i32; 65536];
+    parameter_types: [i32; 262144];
     transition_targets: [i32; 16384];
     // One past the first statement offset of each active transition run.
     active_transition_starts: [i32; 16384];
@@ -410,38 +410,38 @@ data OmegaScalarCompiler {
     active_stmt_state: i32;
     active_stmt_before: i32;
     // Compound identities are canonical within this single-source adapter:
-    // nominal records/sums 100000+declaration, arrays 200000+type-row, qualified arrays
-    // 300000+type-row, shared/mutable record refs 400000/500000+declaration.
+    // nominal records/sums 1000000+declaration, arrays 2000000+type-row, qualified arrays
+    // 3000000+type-row, shared/mutable record refs 4000000/5000000+declaration.
     // Reference identity never contains a snapshot of its referent.
     // A finished record with zero size has a proved-empty default domain.
     // Every realizable value in this profile has strictly positive storage.
-    data_layouts: [OmegaDataLayoutStatus; 4096];
-    data_sizes: [i32; 4096];
-    data_copy: [i32; 4096];
+    data_layouts: [OmegaDataLayoutStatus; 16384];
+    data_sizes: [i32; 16384];
+    data_copy: [i32; 16384];
     // Slots 0..16384 name record fields; the upper half names case payload fields.
     field_types: [i32; 32768];
     field_offsets: [i32; 32768];
     field_extents: [i32; 32768];
     field_upper_bounds: [i32; 32768];
     extent_peers: [i32; 16384];
-    extent_domains: [OmegaExtentDomain; 4096];
+    extent_domains: [OmegaExtentDomain; 16384];
     layout_depth: i32;
     // Storage keeps scalar cells and compound values in one bounded arena.
     // Every region is word aligned; array elements retain their own stride.
     // Parameter slots occupy [0, 65536). Each file reuses the remaining
     // cells for 16384 locals, 16384 staged arguments and 65536 expressions.
-    cell_types: [i32; 163840];
-    cell_ids: [i32; 163840];
+    cell_types: [i32; 360448];
+    cell_ids: [i32; 360448];
     cell_count: i32;
-    cell_sizes: [i32; 163840];
-    cell_offsets: [i32; 163840];
+    cell_sizes: [i32; 360448];
+    cell_offsets: [i32; 360448];
     // Machines 0..16383 own reentrant layouts. Direct homes share
     // the final slot across all machines and construction units.
-    frame_sizes: [i32; 16385];
+    frame_sizes: [i32; 65537];
     // Structural places retain their root and exact projected byte range.
     // A reference root is dereferenced once when its location is captured.
     struct_field_slots: [i32; 16384];
-    place_roots: [i32; 65536];
+    place_roots: [i32; 262144];
     place_offsets: [i32; 65536];
     place_types: [i32; 65536];
     place_extent: [i32; 65536];
@@ -476,18 +476,18 @@ data OmegaScalarCompiler {
     cast_policy_error: i32;
     cycles: OmegaInvocationCycles;
     // Blocks uses bit 1 in state_effects. Trap and Abort use bits 2 and 4.
-    state_crash_ceilings: [i32; 32768];
-    rank_slots: [i32; 32768];
+    state_crash_ceilings: [i32; 65536];
+    rank_slots: [i32; 65536];
     // 0 = Descending, 1 = IncreasingTo(const), 2 = IncreasingTo(param).
-    rank_kinds: [i32; 32768];
-    rank_limits: [i32; 32768];
-    rank_limit_offsets: [i32; 32768];
-    rank_limit_fields: [i32; 32768];
-    rank_scales: [i32; 32768];
-    rank_scale_highs: [i32; 32768];
-    rank_offsets: [i32; 32768];
-    rank_extra_slots: [i32; 32768];
-    rank_extra_scales: [i32; 32768];
+    rank_kinds: [i32; 65536];
+    rank_limits: [i32; 65536];
+    rank_limit_offsets: [i32; 65536];
+    rank_limit_fields: [i32; 65536];
+    rank_scales: [i32; 65536];
+    rank_scale_highs: [i32; 65536];
+    rank_offsets: [i32; 65536];
+    rank_extra_slots: [i32; 65536];
+    rank_extra_scales: [i32; 65536];
     rank_tmp_lo: i32;
     rank_tmp_hi: i32;
     rank_tmp_slice: i32;
@@ -495,30 +495,30 @@ data OmegaScalarCompiler {
     rank_wide_u128_pending: i32;
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
     // bound infers. The published envelope is distinct from its call marker.
-    block_bounds: [i32; 16384];
+    block_bounds: [i32; 65536];
     // Declared and inferred effects share the blocking, Trap and Abort bits.
-    state_effects: [i32; 32768];
-    state_incoming: [i32; 32768];
-    state_outgoing: [i32; 32768];
+    state_effects: [i32; 65536];
+    state_incoming: [i32; 65536];
+    state_outgoing: [i32; 65536];
     // 32,768 ordinary calls plus 16,384 transition arms.
-    state_invocations: [OmegaStateInvocation; 49152];
+    state_invocations: [OmegaStateInvocation; 262144];
     state_invocation_count: i32;
-    effect_work: [i32; 32768];
-    invocation_seen: [i32; 32768];
+    effect_work: [i32; 65536];
+    invocation_seen: [i32; 65536];
     // An omitted ceiling is -1; an authored ceiling records its first reach_members slot.
-    reach_clauses: [i32; 32768];
+    reach_clauses: [i32; 65536];
     // A service call publishes the requirement even for a narrower body.
     // Same bits as state_effects for blocking, Trap and Abort.
-    provider_effects: [i32; 32768];
-    provider_reach_first: [i32; 32768];
-    provider_reach_end: [i32; 32768];
+    provider_effects: [i32; 65536];
+    provider_reach_first: [i32; 65536];
+    provider_reach_end: [i32; 65536];
     service_parents: OmegaServiceParents;
     dependency_reach: ConstructionDependencyReach;
-    reach_counts: [i32; 32768];
+    reach_counts: [i32; 65536];
     reach_members: [i32; 16384];
     reach_member_count: i32;
     // For the current service each state is inferred (-1), forbidden (0) or published (1).
-    published_reach: [i32; 32768];
+    published_reach: [i32; 65536];
     call_walk: [i32; 4096];
     call_cursors: [i32; 4096];
     // Expression folding scratch. eval_order collects one terminal
@@ -578,14 +578,14 @@ data OmegaScalarCompiler {
     // 3 erased address extent, 4 deferred named-data const awaiting layout,
     // 5 evaluating named-data const.
     constant_image: OmegaConstantImage;
-    const_states: [i32; 16384];
-    const_carriers: [i32; 16384];
+    const_states: [i32; 49152];
+    const_carriers: [i32; 49152];
     has_attached_constants: i32;
-    const_types: [i32; 16384];
-    const_lows: [i32; 16384];
-    const_highs: [i32; 16384];
-    const_w2: [i32; 16384];
-    const_w3: [i32; 16384];
+    const_types: [i32; 49152];
+    const_lows: [i32; 49152];
+    const_highs: [i32; 49152];
+    const_w2: [i32; 49152];
+    const_w3: [i32; 49152];
     const_eval_low: i32;
     const_eval_high: i32;
     // Tracks the currently checked tail-position value expression so CaseArmBody
@@ -1218,7 +1218,7 @@ machine OmegaScalarCompiler::primitive_type(
     }
     machine alias(row: OmegaTypeReferenceSyntax) {
         let carrier: i32 = self.named_alias_carrier(source, row.payload0, row.payload1);
-        transition carrier < 100000 { true -> carrier _ -> 0 }
+        transition carrier < 1000000 { true -> carrier _ -> 0 }
     }
     machine constrained(row: OmegaTypeReferenceSyntax) {
         let domain_index: i32 = self.simple_type_domain(row);
@@ -1624,8 +1624,8 @@ machine OmegaScalarCompiler::retain_parameter_type(@mutable self, source: @[u8],
     }
     machine retained_shape(kind: i32, reference: i32, retained: i32) {
         transition reference {
-            1 -> omega_array_reference(retained, kind / 100000 - 4)
-            _ -> omega_fixed_array_type(retained, kind / 100000 - 2)
+            1 -> omega_array_reference(retained, kind / 1000000 - 4)
+            _ -> omega_fixed_array_type(retained, kind / 1000000 - 2)
         }
     }
 }
@@ -1791,7 +1791,7 @@ machine OmegaScalarCompiler::value_cell(
         transition (name.end - name.start == want_len) && (want_len > 0) &&
             (source[start] == source[name.start]) &&
             (self.span_equals(source, start, end, source[name.start..name.end]) == 1) {
-            true -> 65536 + local_index
+            true -> 262144 + local_index
             _ -> local(first_stmt, want_len, offset + 1)
         }
     }
@@ -1809,7 +1809,7 @@ machine OmegaScalarCompiler::retain_state_invocation(
     }
     machine abstract_target() { self.record_incomplete(4, coordinate); return 0; }
     machine capacity() {
-        transition self.state_invocation_count < 49152 {
+        transition self.state_invocation_count < 262144 {
             true -> retain(self.state_invocation_count)
             _ -> fail()
         }
@@ -1876,7 +1876,7 @@ machine OmegaScalarCompiler::infer_private_index(
         }
     }
     machine capacity(index: i32) {
-        transition (self.bound_count[state_index] == 0) && (self.bound_total < 16384) {
+        transition (self.bound_count[state_index] == 0) && (self.bound_total < 65536) {
             true -> retain(index)
             _ -> 0
         }
@@ -2089,8 +2089,8 @@ machine OmegaScalarCompiler::expression_type(
         }
     }
     machine member(row: OmegaExpressionSyntax, kind: i32) {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> field(self.resolve_field(source, kind - 100000, row.payload1, row.payload2))
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> field(self.resolve_field(source, kind - 1000000, row.payload1, row.payload2))
             _ -> member_array_len(row, kind)
         }
     }
@@ -2187,7 +2187,7 @@ machine OmegaScalarCompiler::expression_type(
     }
     machine literal_data_slot(slot: i32) {
         transition slot >= 0 {
-            true -> 100000 + slot
+            true -> 1000000 + slot
             _ -> -1
         }
     }
@@ -2249,13 +2249,13 @@ machine OmegaScalarCompiler::expression_type(
     }
     machine console_byte_read_type() {
         transition self.console_byte_read >= 0 {
-            true -> 100000 + self.console_byte_read
+            true -> 1000000 + self.console_byte_read
             _ -> -1
         }
     }
     machine console_io_result_type() {
         transition self.console_io_result >= 0 {
-            true -> 100000 + self.console_io_result
+            true -> 1000000 + self.console_io_result
             _ -> -1
         }
     }
@@ -2388,7 +2388,7 @@ machine OmegaScalarCompiler::check_argument_list_inner(
     machine storage(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
         let kind: i32 = self.argument_carrier(profile, offset);
         transition ((offset + 1 == count) && (omega_value_is_indirect(kind) == 0)) ||
-            (self.require_cell(source, state_index, 81920 + first_argument + offset, kind) == 1) {
+            (self.require_cell(source, state_index, 278528 + first_argument + offset, kind) == 1) {
             true -> value(offset, first_loan, keep_start, keep_end, self.loan_count, kind)
             _ -> failed(first_loan)
         }
@@ -2440,7 +2440,7 @@ machine OmegaScalarCompiler::check_argument_list_inner(
     machine bind_forwarded_arg(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, arg: i32) {
         transition self.value_kinds[arg] {
             OmegaCheckedValueKind::ForwardedReference -> bind_forwarded_check(offset, first_loan, keep_start, keep_end,
-                arg, self.value_payloads[arg], self.argument_carrier(profile, offset) / 100000 - 4)
+                arg, self.value_payloads[arg], self.argument_carrier(profile, offset) / 1000000 - 4)
             _ -> bind_forwarded(offset + 1, first_loan, keep_start, keep_end)
         }
     }
@@ -2500,7 +2500,7 @@ machine OmegaScalarCompiler::check_value(
     self.value_befores[expression] = before;
     self.index_plans[expression].schema = 0;
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition (expected >= 100000) && (self.uninhabited_type(expected) == 1) {
+    transition (expected >= 1000000) && (self.uninhabited_type(expected) == 1) {
         true -> uninhabited_result(row)
         _ -> value_storage(row)
     }
@@ -2514,7 +2514,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine value_storage(row: OmegaExpressionSyntax) {
-        transition self.require_cell(source, state_index, 98304 + expression, expected) {
+        transition self.require_cell(source, state_index, 294912 + expression, expected) {
             1 -> expression_kind(row)
             _ -> 0
         }
@@ -2594,7 +2594,7 @@ machine OmegaScalarCompiler::check_value(
     machine membership_available(row: OmegaExpressionSyntax, kind: i32, subject: i32) {
         transition (self.check_backing(self.place_roots[subject], self.place_offsets[subject],
             self.place_extent[subject], 0, 1) == 1) &&
-            (self.require_cell(source, state_index, 98304 + subject, kind) == 1) {
+            (self.require_cell(source, state_index, 294912 + subject, kind) == 1) {
             true -> membership_retain(row, kind, subject)
             _ -> 0
         }
@@ -2603,7 +2603,7 @@ machine OmegaScalarCompiler::check_value(
         self.value_states[subject] = state_index;
         self.value_befores[subject] = before;
         self.value_kinds[subject] = OmegaCheckedValueKind::Place;
-        transition true { true -> membership_case(kind - 100000, self.parser.members[row.payload1 + row.payload2 - 1]) }
+        transition true { true -> membership_case(kind - 1000000, self.parser.members[row.payload1 + row.payload2 - 1]) }
     }
     machine membership_subject(row: OmegaExpressionSyntax, kind: i32, subject: i32) {
         transition (expected == 1) && (kind == subject) {
@@ -2613,7 +2613,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine membership_check(row: OmegaExpressionSyntax, kind: i32) {
         transition self.check_value(source, owner, state_index, before, row.payload0, kind) {
-            1 -> membership_case(kind - 100000, self.parser.members[row.payload1 + row.payload2 - 1])
+            1 -> membership_case(kind - 1000000, self.parser.members[row.payload1 + row.payload2 - 1])
             _ -> 0
         }
     }
@@ -2633,7 +2633,7 @@ machine OmegaScalarCompiler::check_value(
     machine match_pattern_phase(row: OmegaExpressionSyntax) {
         transition row.payload2 {
             1 -> match_pattern_first(row, self.expression_type(source, owner, state_index, before, row.payload0))
-            _ -> match_pattern_arm(row, self.cell_types[98304 + row.payload0])
+            _ -> match_pattern_arm(row, self.cell_types[294912 + row.payload0])
         }
     }
     machine match_pattern_first(row: OmegaExpressionSyntax, kind: i32) {
@@ -2822,7 +2822,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine synth_pattern_fact(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, fallback: i32, subject_kind: i32,
         outer: OmegaBranchFact, first: i32, count: i32, match_effects: i32, match_moved: i32) {
-        transition (self.pure_value(arm.condition) == 1) && (self.parser.expression_count < 65536) {
+        transition (self.pure_value(arm.condition) == 1) && (self.parser.expression_count < 262144) {
             true -> store_pattern_fact(row, arm, fallback, subject_kind, self.parser.expression_count, outer, first, count, match_effects, match_moved)
             _ -> check_subject_arm_value(row, arm, fallback, subject_kind, -1, outer, first, count, match_effects, match_moved)
         }
@@ -2838,7 +2838,7 @@ machine OmegaScalarCompiler::check_value(
         self.value_payloads[fact] = fact;
         self.value_states[fact] = state_index;
         self.value_befores[fact] = before;
-        self.cell_types[98304 + fact] = 1;
+        self.cell_types[294912 + fact] = 1;
         transition true { true -> check_subject_arm_value(row, arm, fallback, subject_kind, fact, outer, first, count, match_effects, match_moved) }
     }
     machine check_subject_arm_value(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, fallback: i32, subject_kind: i32,
@@ -2936,7 +2936,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine scoped_const_field(row: OmegaExpressionSyntax) {
-        transition (expected < 400000) && (row.payload1 > row.payload3) {
+        transition (expected < 4000000) && (row.payload1 > row.payload3) {
             true -> check_const_field_result(row,
                 self.resolve_const_field_chain(source, state_index, before, expression), 1)
             _ -> self.check_case_value(source, expression, expected)
@@ -2950,13 +2950,13 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine named_path_or_const(row: OmegaExpressionSyntax) {
-        transition (expected < 400000) && (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+        transition (expected < 4000000) && (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> check_const_shadow(self.parser.members[row.payload0])
             _ -> named_const_field(row)
         }
     }
     machine named_const_field(row: OmegaExpressionSyntax) {
-        transition (expected < 400000) && (row.payload1 > 1) && (row.payload2 == 0) && (row.payload3 <= 1) {
+        transition (expected < 4000000) && (row.payload1 > 1) && (row.payload2 == 0) && (row.payload3 <= 1) {
             true -> check_const_field_result(row,
                 self.resolve_const_field_chain(source, state_index, before, expression), 0)
             _ -> ordinary_path()
@@ -3007,7 +3007,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine const_shape(const_idx: i32) {
-        transition (self.fixed_array_row(expected) >= 0) || ((expected >= 100000) && (expected < 104096)) {
+        transition (self.fixed_array_row(expected) >= 0) || ((expected >= 1000000) && (expected < 1016384)) {
             true -> retain(OmegaCheckedValueKind::ConstantArray, const_idx)
             _ -> retain_const_value(const_idx)
         }
@@ -3038,7 +3038,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine ordinary_path() {
-        transition expected >= 400000 {
+        transition expected >= 4000000 {
             true -> self.check_forward_reference(source, state_index, before, expression, expected)
             _ -> self.check_place_value(source, state_index, before, expression, expected)
         }
@@ -3051,7 +3051,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine explicit_range(row: OmegaExpressionSyntax) {
-        transition row.payload1 == expected / 100000 - 4 {
+        transition row.payload1 == expected / 1000000 - 4 {
             true -> self.check_slice_range(source, state_index, before, expression, row.payload0, expected)
             _ -> unsupported(row.payload2)
         }
@@ -3063,7 +3063,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine implicit_range() {
-        transition expected / 100000 == 4 {
+        transition expected / 1000000 == 4 {
             true -> self.check_slice_range(source, state_index, before, expression, expression, expected)
             _ -> unsupported(self.diagnostic_offset)
         }
@@ -3109,7 +3109,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine member(row: OmegaExpressionSyntax, kind: i32) {
-        transition (kind >= 100000) && (kind < 104096) {
+        transition (kind >= 1000000) && (kind < 1016384) {
             true -> member_kind(row, kind)
             _ -> member_array_len(row, self.fixed_array_length_of_type(source, kind))
         }
@@ -3122,8 +3122,8 @@ machine OmegaScalarCompiler::check_value(
     }
     machine member_noncopy(row: OmegaExpressionSyntax, kind: i32, base_kind: OmegaExpressionKind) {
         transition base_kind {
-            OmegaExpressionKind::Indexed -> member_place(row, kind, self.resolve_field(source, kind - 100000, row.payload1, row.payload2))
-            OmegaExpressionKind::Projection -> member_place(row, kind, self.resolve_field(source, kind - 100000, row.payload1, row.payload2))
+            OmegaExpressionKind::Indexed -> member_place(row, kind, self.resolve_field(source, kind - 1000000, row.payload1, row.payload2))
+            OmegaExpressionKind::Projection -> member_place(row, kind, self.resolve_field(source, kind - 1000000, row.payload1, row.payload2))
             _ -> member_base(row, kind)
         }
     }
@@ -3172,7 +3172,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine member_base(row: OmegaExpressionSyntax, kind: i32) {
         transition self.check_value(source, owner, state_index, before, row.payload0, kind) {
-            1 -> member_field(row, self.resolve_field(source, kind - 100000, row.payload1, row.payload2))
+            1 -> member_field(row, self.resolve_field(source, kind - 1000000, row.payload1, row.payload2))
             _ -> 0
         }
     }
@@ -3416,21 +3416,21 @@ machine OmegaScalarCompiler::check_value(
         // Keep the full expression ID at emission. Only a call row can be
         // packed into the low 14 bits of an intrinsic payload.
         transition (self.check_console_read(source, owner, state_index, call, expected) == 1) &&
-            (self.require_cell(source, state_index, 98304 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
             true -> retain(OmegaCheckedValueKind::IoIntrinsic, 6 * 16384)
             _ -> 0
         }
     }
     machine console_read_stdin_bytes_call(call: OmegaCallExpressionSyntax) {
         transition (self.check_console_read_stdin_bytes(source, owner, state_index, before, call, expected) == 1) &&
-            (self.require_cell(source, state_index, 98304 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
             true -> retain(OmegaCheckedValueKind::IoIntrinsic, 7 * 16384)
             _ -> 0
         }
     }
     machine console_write_stdout_bytes_call(call: OmegaCallExpressionSyntax) {
         transition (self.check_console_write_stdout_bytes(source, owner, state_index, before, call, expected) == 1) &&
-            (self.require_cell(source, state_index, 98304 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
             true -> retain(OmegaCheckedValueKind::IoIntrinsic, 8 * 16384)
             _ -> 0
         }
@@ -4196,8 +4196,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine comparison_known(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
-        transition ((left >= 100000) && (left < 104096)) ||
-            ((right >= 100000) && (right < 104096)) {
+        transition ((left >= 1000000) && (left < 1016384)) ||
+            ((right >= 1000000) && (right < 1016384)) {
             true -> nominal_comparison(row, left, right)
             _ -> primitive_comparison(row, left, right)
         }
@@ -4213,7 +4213,7 @@ machine OmegaScalarCompiler::check_value(
     machine nominal_equality(row: OmegaBinaryExpressionSyntax, kind: i32) {
         // A nullary case inside a payload-bearing sum is not enough: the
         // complete carrier must qualify for intrinsic equality.
-        transition self.payload_free_sum(kind - 100000) {
+        transition self.payload_free_sum(kind - 1000000) {
             1 -> nominal_operator(row, kind)
             _ -> unsupported(row.operator_start)
         }
@@ -4236,7 +4236,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine primitive_comparison(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
-        transition (left >= 0) && (right >= 0) && (left < 100000) && (right < 100000) &&
+        transition (left >= 0) && (right >= 0) && (left < 1000000) && (right < 1000000) &&
             (left != 2) && (right != 2) {
             true -> comparison_peer(row, left, right)
             _ -> unsupported(row.operator_start)
@@ -4361,7 +4361,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine deref_value() {
-        transition expected / 100000 == 4 {
+        transition expected / 1000000 == 4 {
             true -> self.check_forward_reference(source, state_index, before, expression, expected)
             _ -> self.check_place_value(source, state_index, before, expression, expected)
         }
@@ -4719,7 +4719,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine signed_to_u32_cast(row: OmegaCastExpressionSyntax) {
-        transition (self.cell_types[98304 + row.value] == 65) &&
+        transition (self.cell_types[294912 + row.value] == 65) &&
             (self.prove_signed_i64_window(source, state_index, before, row.value,
                 0, 0, -1, 0, self.value_guard.condition, self.value_guard.truth, 8) == 1) {
             true -> signed_range_cast_result(row)
@@ -4863,8 +4863,8 @@ machine OmegaScalarCompiler::possible_word_bits(@mutable self, expression: i32) 
         _ -> carrier()
     }
     machine cast_bits(inner: i32) {
-        transition omega_unsigned_width(self.cell_types[98304 + expression]) > 0 {
-            true -> cast_source_bits(inner, self.cell_types[98304 + inner])
+        transition omega_unsigned_width(self.cell_types[294912 + expression]) > 0 {
+            true -> cast_source_bits(inner, self.cell_types[294912 + inner])
             _ -> self.possible_word_bits(inner)
         }
     }
@@ -4878,7 +4878,7 @@ machine OmegaScalarCompiler::possible_word_bits(@mutable self, expression: i32) 
         }
     }
     machine width_arithmetic(bits: i32) {
-        let width: i32 = omega_unsigned_width(self.cell_types[98304 + expression]);
+        let width: i32 = omega_unsigned_width(self.cell_types[294912 + expression]);
         transition (width > 0) && (width <= 32) {
             true -> width_operator(bits, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             _ -> -1
@@ -4891,7 +4891,7 @@ machine OmegaScalarCompiler::possible_word_bits(@mutable self, expression: i32) 
         }
     }
     machine exact_addition(row: OmegaBinaryExpressionSyntax) {
-        let width: i32 = omega_unsigned_width(self.cell_types[98304 + expression]);
+        let width: i32 = omega_unsigned_width(self.cell_types[294912 + expression]);
         transition (width > 0) && (width <= 32) {
             true -> disjoint_sum(row, width)
             _ -> -1
@@ -4929,9 +4929,9 @@ machine OmegaScalarCompiler::possible_word_bits(@mutable self, expression: i32) 
         return self.possible_word_bits(row.left) | self.possible_word_bits(row.right);
     }
     machine place(root: i32) {
-        transition (root >= 65536) && (root < 81920) &&
+        transition (root >= 262144) && (root < 278528) &&
             (self.place_offsets[expression] == 0) && (self.place_fields[expression] < 0) {
-            true -> local(self.parser.local_data_statements[root - 65536])
+            true -> local(self.parser.local_data_statements[root - 262144])
             _ -> carrier()
         }
     }
@@ -4942,7 +4942,7 @@ machine OmegaScalarCompiler::possible_word_bits(@mutable self, expression: i32) 
         }
     }
     machine carrier() {
-        let width: i32 = omega_unsigned_width(self.cell_types[98304 + expression]);
+        let width: i32 = omega_unsigned_width(self.cell_types[294912 + expression]);
         transition (width > 0) && (width < 32) {
             true -> omega_subword_ceiling(width)
             _ -> -1
@@ -5139,7 +5139,7 @@ machine OmegaScalarCompiler::check_helper_name(
         }
     }
     machine type(kind: i32) {
-        transition (kind > 0) && (kind < 100000) {
+        transition (kind > 0) && (kind < 1000000) {
             true -> noncallable()
             _ -> unsupported()
         }
@@ -5316,7 +5316,7 @@ machine omega_layout_limit() -> i32 { return 2147483640; }
 // During emission a record, fixed array or slice is represented by an
 // address. A scalar or thin reference travels in the register itself.
 machine omega_value_is_indirect(kind: i32) -> i32 {
-    return ((kind >= 100000) && (kind < 400000)) || (omega_slice_element(kind) > 0) || (omega_is_wide_int(kind) == 1);
+    return ((kind >= 1000000) && (kind < 4000000)) || (omega_slice_element(kind) > 0) || (omega_is_wide_int(kind) == 1);
 }
 
 // Direct cells occupy [omega_storage_base(), base + omega_direct_capacity()).
@@ -5485,7 +5485,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
     }
     machine complement() {
         transition self.emit_value(self.value_payloads[expression]) {
-            1 -> complement_mask(omega_unsigned_width(self.cell_types[98304 + expression]))
+            1 -> complement_mask(omega_unsigned_width(self.cell_types[294912 + expression]))
             _ -> 0
         }
     }
@@ -5530,10 +5530,10 @@ machine OmegaScalarCompiler::emit_word_operands(
     @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
 ) -> i32 {
     return (self.emit_value(row.left) == 1) &&
-        (self.emit_value_store(98304 + expression) == 1) &&
+        (self.emit_value_store(294912 + expression) == 1) &&
         (self.emit_value(row.right) == 1) &&
         (self.tape.emit_rr(2, 2, 0) == 1) &&
-        (self.emit_value_load(98304 + expression) == 1);
+        (self.emit_value_load(294912 + expression) == 1);
 }
 
 // Sum operands produce addresses, unlike scalar operands. Observe each tag
@@ -5544,11 +5544,11 @@ machine OmegaScalarCompiler::emit_nullary_sum_comparison(
 ) -> i32 {
     transition (self.emit_value(row.left) == 1) &&
         (self.tape.emit_rr(10, 0, 0) == 1) &&
-        (self.emit_value_store(98304 + expression) == 1) &&
+        (self.emit_value_store(294912 + expression) == 1) &&
         (self.emit_value(row.right) == 1) &&
         (self.tape.emit_rr(10, 0, 0) == 1) &&
         (self.tape.emit_rr(2, 2, 0) == 1) &&
-        (self.emit_value_load(98304 + expression) == 1) {
+        (self.emit_value_load(294912 + expression) == 1) {
         true -> compare()
         _ -> 0
     }
@@ -5635,7 +5635,7 @@ machine OmegaScalarCompiler::check_case_transition(
 ) -> i32 {
     let subject: i32 = self.parser.transition_statements[self.parser.statements[
         self.parser.machine_states[self.local_state_row(state_index)].first_statement + first].item_index].subject;
-    transition self.check_case_subject(source, owner, state_index, first, subject, 100000 + declaration) {
+    transition self.check_case_subject(source, owner, state_index, first, subject, 1000000 + declaration) {
         1 -> arm(first, 0)
         _ -> 0
     }
@@ -5860,7 +5860,7 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
         _ -> subject_value(subject)
     }
     machine subject_value(subject: i32) {
-        transition self.cell_types[98304 + subject] == 1 {
+        transition self.cell_types[294912 + subject] == 1 {
             true -> boolean_subject(subject, self.next_transition_offset(state_index, first))
             _ -> capture(subject)
         }
@@ -5890,7 +5890,7 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
             (self.emit_transition_target(second_row) == 1);
     }
     machine capture(subject: i32) {
-        transition (self.emit_value(subject) == 1) && (self.emit_value_store(98304 + subject) == 1) {
+        transition (self.emit_value(subject) == 1) && (self.emit_value_store(294912 + subject) == 1) {
             true -> arm(first, subject)
             _ -> 0
         }
@@ -5939,7 +5939,7 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
     }
     machine compare(cursor: i32, subject: i32, row_index: i32, next: i32) {
         self.emission_resource = 12;
-        transition self.emit_value_load(98304 + subject) {
+        transition self.emit_value_load(294912 + subject) {
             1 -> subject_kind(cursor, subject, row_index, next)
             _ -> 0
         }
@@ -6116,9 +6116,9 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         }
     }
     machine explicit_result(index: i32, kind: i32) {
-        transition (kind > 0) && (kind < 200000) &&
+        transition (kind > 0) && (kind < 2000000) &&
             ((self.type_copy(source, kind) == 1) || (self.uninhabited_type(kind) == 1) || (self.inhabited_sum(kind) == 1) ||
-             ((kind >= 100000) && (kind < 104096) && (self.parser.data_items[kind - 100000].case_count == 0) && (self.type_size(source, kind) > 0))) {
+             ((kind >= 1000000) && (kind < 1016384) && (self.parser.data_items[kind - 1000000].case_count == 0) && (self.type_size(source, kind) > 0))) {
             true -> retain_result(index, kind)
             _ -> aggregate_result(index, kind, self.fixed_array_row(kind))
         }
@@ -6154,7 +6154,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         transition true { true -> retained_result(index, kind, self.retain_array_shape(source, 57344 + slot, array)) }
     }
     machine retained_result(index: i32, kind: i32, array: i32) {
-        transition true { true -> retain_result(index, omega_fixed_array_type(array, kind / 100000 - 2)) }
+        transition true { true -> retain_result(index, omega_fixed_array_type(array, kind / 1000000 - 2)) }
     }
     machine slice_result(index: i32, kind: i32) {
         transition omega_shared_slice_element(kind) > 0 {
@@ -6203,7 +6203,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     }
     machine checked_carrier(index: i32, offset: i32, slot: i32, kind: i32) {
         self.parameter_types[slot] = kind;
-        transition ((kind > 0) && (kind != 2) && (kind < 400000) &&
+        transition ((kind > 0) && (kind != 2) && (kind < 4000000) &&
             ((self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1))) ||
             (self.reference_target(kind) > 0) || (omega_slice_element(kind) > 0) {
             true -> allocate_parameter(index, offset, slot, kind)
@@ -6567,7 +6567,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine storage_empty() {
         self.cell_count = 0;
-        self.frame_sizes[16384] = 0;
+        self.frame_sizes[65536] = 0;
         self.bound_total = 0;
         self.entry_literal_total = 0;
         self.result_field_bound_total = 0;
@@ -7703,8 +7703,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine dynamic_sum(index: i32, state_index: i32, first: i32, last: i32, kind: i32) {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> dynamic_sum_shape(index, state_index, first, last, kind - 100000)
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> dynamic_sum_shape(index, state_index, first, last, kind - 1000000)
             _ -> incomplete(4, self.transition_anchor)
         }
     }
@@ -7750,14 +7750,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         row: OmegaTransitionStatementSyntax) {
         // A checked Boolean subject has exactly two values. An earlier
         // explicit false arm leaves true, and an earlier true arm leaves false.
-        transition (self.cell_types[98304 + row.subject] == 1) && ((covered == 1) || (covered == 2)) {
+        transition (self.cell_types[294912 + row.subject] == 1) && ((covered == 1) || (covered == 2)) {
             true -> dynamic_target_fact(index, state_index, first, last, arm, 3, covered == 1)
             _ -> dynamic_target(index, state_index, first, last, arm, 3)
         }
     }
     machine dynamic_boolean_type(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row: OmegaTransitionStatementSyntax) {
-        transition self.cell_types[98304 + row.subject] == 1 {
+        transition self.cell_types[294912 + row.subject] == 1 {
             true -> dynamic_boolean(index, state_index, first, last, arm, covered, row.guard.boolean)
             _ -> reject(-1, 4, row.guard.start)
         }
@@ -7765,7 +7765,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine dynamic_integer(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row: OmegaTransitionStatementSyntax) {
         let row_index: i32 = self.parser.statements[self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm].item_index;
-        transition self.check_integer_guard(source, row_index, row, self.cell_types[98304 + row.subject]) {
+        transition self.check_integer_guard(source, row_index, row, self.cell_types[294912 + row.subject]) {
             1 -> dynamic_target(index, state_index, first, last, arm, covered)
             _ -> {}
         }
@@ -8675,21 +8675,21 @@ machine OmegaScalarCompiler::resolve_data(
         }
     }
     machine alias(carrier: i32) {
-        transition (carrier >= 100000) && (carrier < 200000) { true -> carrier - 100000 _ -> -1 }
+        transition (carrier >= 1000000) && (carrier < 2000000) { true -> carrier - 1000000 _ -> -1 }
     }
 }
 
-// Arrays use one band of 100000 syntax rows per qualification. Reject a row
+// Arrays use one band of 1000000 syntax rows per qualification. Reject a row
 // outside the band before it can name another array or a record reference.
 machine omega_fixed_array_type(row: i32, trapping: i32) -> i32 {
-    transition (row >= 0) && (row < 100000) {
+    transition (row >= 0) && (row < 1000000) {
         true -> qualify()
         _ -> 0
     }
     machine qualify() {
         transition trapping {
-            0 -> 200000 + row
-            1 -> 300000 + row
+            0 -> 2000000 + row
+            1 -> 3000000 + row
             _ -> 0
         }
     }
@@ -8698,10 +8698,10 @@ machine omega_fixed_array_type(row: i32, trapping: i32) -> i32 {
 // Fixed-array reference parameters use the ordinary shared/exclusive bands.
 // The first 4096 indices in each band belong to records and 4096 to a slice.
 // Adding 10000 leaves room for every local, field and parameter array row.
-machine omega_array_reference(array: i32, access: i32) -> i32 { return 410000 + access * 100000 + array; }
+machine omega_array_reference(array: i32, access: i32) -> i32 { return 4100000 + access * 1000000 + array; }
 machine omega_array_reference_row(kind: i32) -> i32 {
-    let row: i32 = kind % 100000 - 10000;
-    transition (kind >= 400000) && (kind < 700000) && (row >= 0) && (row < 65536) {
+    let row: i32 = kind % 1000000 - 100000;
+    transition (kind >= 4000000) && (kind < 7000000) && (row >= 0) && (row < 100000) {
         true -> row
         _ -> -1
     }
@@ -8731,18 +8731,18 @@ machine OmegaScalarCompiler::family_reference(@mutable self, kind: i32, access: 
         self.family_reference_count = slot + 1;
         transition true { true -> reference(slot) }
     }
-    machine reference(slot: i32) { return 496096 + access * 100000 + slot; }
+    machine reference(slot: i32) { return 4960000 + access * 1000000 + slot; }
 }
 
 // A reference stores one address. Preserve its exact scalar target.
 machine OmegaScalarCompiler::scalar_referent(@mutable self, kind: i32) -> i32 {
-    transition ((kind >= 490000) && (kind < 492000)) || ((kind >= 590000) && (kind < 592000)) ||
-        ((kind >= 690000) && (kind < 692000)) {
-        true -> kind % 100000 - 90000
-        _ -> qualified(kind % 100000 - 96096)
+    transition ((kind >= 4900000) && (kind < 4920000)) || ((kind >= 5900000) && (kind < 5920000)) ||
+        ((kind >= 6900000) && (kind < 6920000)) {
+        true -> kind % 1000000 - 900000
+        _ -> qualified(kind % 1000000 - 960000)
     }
     machine qualified(slot: i32) {
-        transition (kind >= 400000) && (kind < 700000) && (slot >= 0) && (slot < self.family_reference_count) {
+        transition (kind >= 4000000) && (kind < 7000000) && (slot >= 0) && (slot < self.family_reference_count) {
             true -> self.family_referents[slot]
             _ -> -1
         }
@@ -8755,9 +8755,9 @@ machine OmegaScalarCompiler::reference_target(@mutable self, kind: i32) -> i32 {
         _ -> record()
     }
     machine record() {
-        transition ((kind >= 400000) && (kind < 404096)) || ((kind >= 500000) && (kind < 504096)) ||
-            ((kind >= 600000) && (kind < 604096)) {
-            true -> 100000 + kind % 100000
+        transition ((kind >= 4000000) && (kind < 4016384)) || ((kind >= 5000000) && (kind < 5016384)) ||
+            ((kind >= 6000000) && (kind < 6016384)) {
+            true -> 1000000 + kind % 1000000
             _ -> self.scalar_referent(kind)
         }
     }
@@ -8771,7 +8771,7 @@ machine OmegaScalarCompiler::matches_array_or_value(@mutable self, source: @[u8]
         _ -> arrays(self.fixed_array_row(left), self.fixed_array_row(right))
     }
     machine arrays(a: i32, b: i32) {
-        transition (a >= 0) && (b >= 0) && (left / 100000 == right / 100000) {
+        transition (a >= 0) && (b >= 0) && (left / 1000000 == right / 1000000) {
             true -> (self.array_count(source, a) == self.array_count(source, b)) &&
                 (self.array_element_kind(source, a) == self.array_element_kind(source, b))
             _ -> 0
@@ -8785,7 +8785,7 @@ machine OmegaScalarCompiler::same_parameter_type(@mutable self, source: @[u8], l
     }
     machine arrays() {
         transition (omega_array_reference_row(left) >= 0) && (omega_array_reference_row(right) >= 0) &&
-            (left / 100000 == right / 100000) {
+            (left / 1000000 == right / 1000000) {
             true -> self.matches_array_or_value(source, self.reference_target(left), self.reference_target(right))
             _ -> self.matches_array_or_value(source, left, right)
         }
@@ -8801,7 +8801,7 @@ machine OmegaScalarCompiler::can_forward_reference(@mutable self, source: @[u8],
         _ -> access()
     }
     machine access() {
-        transition (actual / 100000 == 5) && ((expected / 100000 == 4) || (expected / 100000 == 6)) &&
+        transition (actual / 1000000 == 5) && ((expected / 1000000 == 4) || (expected / 1000000 == 6)) &&
             (omega_byte_domain_type(expected) == 0) {
             true -> weaken()
             _ -> 0
@@ -8822,8 +8822,8 @@ machine OmegaScalarCompiler::can_forward_reference(@mutable self, source: @[u8],
 }
 
 machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
-    let row: i32 = kind % 100000;
-    transition (kind >= 200000) && (kind < 400000) {
+    let row: i32 = kind % 1000000;
+    transition (kind >= 2000000) && (kind < 4000000) {
         true -> local_or_retained(row)
         _ -> -1
     }
@@ -8886,7 +8886,7 @@ machine OmegaScalarCompiler::array_element_kind(@mutable self, source: @[u8], ar
 // A descriptor can cross a unit boundary, so its row must be independent of
 // file-local syntax. Equal byte sizes alone do not establish equal types.
 machine omega_row_element(kind: i32) -> i32 {
-    return (kind >= 290112) && (kind < 294208);
+    return (kind >= 2090112) && (kind < 2094208);
 }
 
 machine OmegaScalarCompiler::array_row_type(@mutable self, source: @[u8], index: i32) -> i32 {
@@ -9288,7 +9288,7 @@ machine OmegaScalarCompiler::scalar_type(
     machine record(row: OmegaTypeReferenceSyntax) {
         let index: i32 = self.resolve_data(source, row.payload0, row.payload1);
         transition index >= 0 {
-            true -> 100000 + index
+            true -> 1000000 + index
             _ -> array_alias(row)
         }
     }
@@ -9299,7 +9299,7 @@ machine OmegaScalarCompiler::scalar_type(
         }
     }
     machine array_alias_carrier(carrier: i32) {
-        transition (carrier >= 200000) && (carrier < 400000) {
+        transition (carrier >= 2000000) && (carrier < 4000000) {
             true -> carrier
             _ -> 0
         }
@@ -9337,8 +9337,8 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
     machine referent(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
         transition target.kind {
             OmegaTypeReferenceKind::Named -> reference_name(row, target)
-            OmegaTypeReferenceKind::Applied -> record_name(row, self.direct_record(source, target) - 100000)
-            OmegaTypeReferenceKind::AppliedValue -> record_name(row, self.direct_record(source, target) - 100000)
+            OmegaTypeReferenceKind::Applied -> record_name(row, self.direct_record(source, target) - 1000000)
+            OmegaTypeReferenceKind::AppliedValue -> record_name(row, self.direct_record(source, target) - 1000000)
             OmegaTypeReferenceKind::FixedArray -> array_reference(row, self.array_handle(row.payload0))
             OmegaTypeReferenceKind::Slice -> slice(row, target)
             OmegaTypeReferenceKind::Constrained -> qualified(row, target)
@@ -9360,7 +9360,7 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
     }
     machine array_reference(row: OmegaTypeReferenceSyntax, handle: i32) {
         let element: i32 = self.array_element_kind(source, handle);
-        transition (element > 0) && (element != 2) && (element < 104096) && (self.array_count(source, handle) >= 0) {
+        transition (element > 0) && (element != 2) && (element < 1016384) && (self.array_count(source, handle) >= 0) {
             true -> omega_array_reference(handle, row.payload1)
             _ -> 0
         }
@@ -9377,7 +9377,7 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
     machine reference_name(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
         let scalar: i32 = self.primitive_type(source, row.payload0);
         transition omega_plain_zero_scalar(scalar) {
-            1 -> 490000 + row.payload1 * 100000 + scalar
+            1 -> 4900000 + row.payload1 * 1000000 + scalar
             _ -> alias_or_record(row, target, scalar)
         }
     }
@@ -9400,13 +9400,13 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
         }
     }
     machine array_alias_carrier(row: OmegaTypeReferenceSyntax, carrier: i32) {
-        transition (carrier >= 200000) && (carrier < 300000) {
-            true -> array_reference(row, carrier - 200000)
+        transition (carrier >= 2000000) && (carrier < 3000000) {
+            true -> array_reference(row, carrier - 2000000)
             _ -> 0
         }
     }
     machine record_name(row: OmegaTypeReferenceSyntax, index: i32) {
-        transition index >= 0 { true -> 400000 + row.payload1 * 100000 + index _ -> 0 }
+        transition index >= 0 { true -> 4000000 + row.payload1 * 1000000 + index _ -> 0 }
     }
 }
 
@@ -9453,8 +9453,8 @@ machine OmegaScalarCompiler::field_type_size(@mutable self, source: @[u8], kind:
         }
     }
     machine inspect(element: i32, depth: i32) {
-        transition (element >= 100000) && (element - 100000 < self.parser.data_count + self.application_count) {
-            true -> form(element - 100000, depth, self.layout_depth)
+        transition (element >= 1000000) && (element - 1000000 < self.parser.data_count + self.application_count) {
+            true -> form(element - 1000000, depth, self.layout_depth)
             _ -> array(self.fixed_array_row(element), depth)
         }
     }
@@ -9493,8 +9493,8 @@ machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind:
         }
     }
     machine compound() {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> self.record_layout_size(kind - 100000, 0)
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> self.record_layout_size(kind - 1000000, 0)
             _ -> array()
         }
     }
@@ -9518,7 +9518,7 @@ machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind:
         }
     }
     machine element(element_kind: i32, count: i32) {
-        transition (count >= 0) && (element_kind > 0) && (element_kind < 400000) && (element_kind != 2) {
+        transition (count >= 0) && (element_kind > 0) && (element_kind < 4000000) && (element_kind != 2) {
             true -> omega_array_storage_size(count, self.array_element_stride(source, element_kind))
             _ -> 0
         }
@@ -9554,9 +9554,9 @@ machine OmegaScalarCompiler::record_layout_size(@mutable self, index: i32, unkno
 // Query only a completed loan layout after field_type_size has visited
 // the child. This extent cannot be used for an owned value or an array.
 machine OmegaScalarCompiler::borrow_only_extent(@mutable self, kind: i32) -> i32 {
-    transition (self.layout_depth < 64) && (kind >= 100000) &&
-        (kind - 100000 < self.parser.data_count + self.application_count) {
-        true -> layout(kind - 100000)
+    transition (self.layout_depth < 64) && (kind >= 1000000) &&
+        (kind - 1000000 < self.parser.data_count + self.application_count) {
+        true -> layout(kind - 1000000)
         _ -> 0
     }
     machine layout(index: i32) {
@@ -9577,8 +9577,8 @@ machine OmegaScalarCompiler::has_known_layout(@mutable self, index: i32) -> i32 
 // Only completed layout evidence identifies an uninhabited type. The name
 // (including the spelling Never) and an unresolved or failed layout cannot.
 machine OmegaScalarCompiler::uninhabited_type(@mutable self, kind: i32) -> i32 {
-    transition (kind >= 100000) && (kind - 100000 < self.parser.data_count + self.application_count) {
-        true -> record(kind - 100000)
+    transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
+        true -> record(kind - 1000000)
         _ -> 0
     }
     machine record(index: i32) {
@@ -9594,7 +9594,7 @@ machine omega_plain_zero_scalar(kind: i32) -> i32 {
 
 // A completed copy-record layout proves its fields admit their zero values.
 machine OmegaScalarCompiler::zero_array_element(@mutable self, source: @[u8], kind: i32) -> i32 {
-    transition kind >= 100000 {
+    transition kind >= 1000000 {
         true -> self.copy_index_element(source, kind) > 0
         _ -> omega_plain_zero_scalar(kind)
     }
@@ -9606,8 +9606,8 @@ machine OmegaScalarCompiler::type_copy(@mutable self, source: @[u8], kind: i32) 
         _ -> compound()
     }
     machine compound() {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> self.data_copy[kind - 100000]
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> self.data_copy[kind - 1000000]
             _ -> array()
         }
     }
@@ -9752,7 +9752,7 @@ machine OmegaScalarCompiler::qualified_case_type(@mutable self, source: @[u8], f
     }
     machine member(declaration: i32, name: OmegaRelativeSpan) {
         transition self.resolve_case(source, declaration, name.start, name.end) >= 0 {
-            true -> 100000 + declaration
+            true -> 1000000 + declaration
             _ -> missing(name.start)
         }
     }
@@ -9768,7 +9768,7 @@ machine OmegaScalarCompiler::check_case_value(@mutable self, source: @[u8], expr
     }
     machine identity(row: OmegaExpressionSyntax, kind: i32) {
         transition kind == expected {
-            true -> member(kind - 100000, self.parser.members[row.payload0 + 1])
+            true -> member(kind - 1000000, self.parser.members[row.payload0 + 1])
             _ -> rejected()
         }
     }
@@ -9791,7 +9791,7 @@ machine OmegaScalarCompiler::check_case_value(@mutable self, source: @[u8], expr
 // Both bare cases and case literals begin with their checked ordinal. A literal
 // then establishes its active fields in authored order before returning the value.
 machine OmegaScalarCompiler::emit_case_value(@mutable self, expression: i32) -> i32 {
-    let address: i32 = self.cell_address(98304 + expression);
+    let address: i32 = self.cell_address(294912 + expression);
     transition (self.tape.emit_imm(0, self.value_payloads[expression], 0) == 1) &&
         (self.emit_cell_address(1, address) == 1) &&
         (self.tape.emit_rr(11, 1, 0) == 1) &&
@@ -9825,7 +9825,7 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         }
     }
     machine kind(slot: i32, limit: i32, size: i32, kind: i32) {
-        transition (kind > 0) && (kind != 2) && (kind < 400000) {
+        transition (kind > 0) && (kind != 2) && (kind < 4000000) {
             true -> extent(slot, limit, size, kind, self.field_type_size(source, kind))
             _ -> unsupported(slot)
         }
@@ -10121,7 +10121,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         self.field_offsets[slot] = size;
         self.field_upper_bounds[slot] = -1;
         self.extent_peers[slot] = -1;
-        transition (kind > 0) && (kind != 2) && (kind < 400000) {
+        transition (kind > 0) && (kind != 2) && (kind < 4000000) {
             true -> field_size(offset, size, slot, self.field_type_size(source, kind))
             _ -> unsupported()
         }
@@ -10159,8 +10159,8 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine unbound_field(offset: i32, slot: i32, kind: i32) {
-        transition (kind >= 100000) && (kind - 100000 < self.parser.data_count + self.application_count) {
-            true -> field_layout(offset, slot, self.data_layouts[kind - 100000])
+        transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
+            true -> field_layout(offset, slot, self.data_layouts[kind - 1000000])
             _ -> unsupported()
         }
     }
@@ -10346,7 +10346,7 @@ machine OmegaScalarCompiler::require_cell(
     machine extent(size: i32) {
         transition self.dynamic_frames {
             1 -> frame(size, self.state_owners[state_index])
-            _ -> reserve(size, 16384, omega_direct_capacity())
+            _ -> reserve(size, 65536, omega_direct_capacity())
         }
     }
     machine frame(size: i32, owner: i32) {
@@ -10364,7 +10364,7 @@ machine OmegaScalarCompiler::require_cell(
     // Only a valid cell that exhausted the shared direct layout may retry.
     // This includes a first cell larger than the entire absolute window.
     machine capacity(size: i32, owner: i32) {
-        transition (owner == 16384) && (size > 0) && (size <= omega_layout_limit()) {
+        transition (owner == 65536) && (size > 0) && (size <= omega_layout_limit()) {
             true -> direct_full()
             _ -> unsupported()
         }
@@ -10436,7 +10436,7 @@ machine OmegaScalarCompiler::guarded_payload_field(
     }
     machine same(truth: i32, condition: i32, read: i32, tag: i32) {
         transition (self.value_states[condition] == state) &&
-            (self.place_types[read] == 100000 + declaration) &&
+            (self.place_types[read] == 1000000 + declaration) &&
             (self.place_roots[read] == self.place_roots[expression]) &&
             (self.place_indirect[read] == self.place_indirect[expression]) &&
             (self.place_offsets[read] == self.place_offsets[expression]) &&
@@ -10530,7 +10530,7 @@ machine OmegaScalarCompiler::check_place_syntax(
         }
     }
     machine payload(row: OmegaExpressionSyntax, field: i32, subject: i32) {
-        self.place_roots[expression] = 98304 + subject;
+        self.place_roots[expression] = 294912 + subject;
         self.place_offsets[expression] = self.field_offsets[field];
         self.place_fields[expression] = field;
         self.place_indirect[expression] = 0;
@@ -10550,9 +10550,9 @@ machine OmegaScalarCompiler::check_place_syntax(
         self.place_indirect[expression] = 0;
         self.place_writable[expression] = 0;
         self.place_fields[expression] = -1;
-        transition cell < 65536 {
+        transition cell < 262144 {
             true -> type(row, self.parameter_types[cell])
-            _ -> local(row, self.parser.local_data_statements[cell - 65536])
+            _ -> local(row, self.parser.local_data_statements[cell - 262144])
         }
     }
     machine local(row: OmegaExpressionSyntax, local: OmegaLocalDataStatementSyntax) {
@@ -10604,13 +10604,13 @@ machine OmegaScalarCompiler::check_place_syntax(
     }
     machine array(row: OmegaExpressionSyntax, kind: i32, target: i32) {
         transition syntax.kind {
-            OmegaExpressionKind::Unary -> referenced_fields(row, target, kind / 100000 - 4)
+            OmegaExpressionKind::Unary -> referenced_fields(row, target, kind / 1000000 - 4)
             _ -> owned(row, kind)
         }
     }
     machine ordinary_target(row: OmegaExpressionSyntax, kind: i32, target: i32) {
         transition target > 0 {
-            true -> referent(row, target, kind / 100000 - 4)
+            true -> referent(row, target, kind / 1000000 - 4)
             _ -> owned(row, kind)
         }
     }
@@ -10621,7 +10621,7 @@ machine OmegaScalarCompiler::check_place_syntax(
         }
     }
     machine invalid_reference(kind: i32, coordinate: i32) {
-        transition (kind > 0) && (kind < 400000) {
+        transition (kind > 0) && (kind < 4000000) {
             true -> missing(coordinate)
             _ -> unsupported()
         }
@@ -10650,8 +10650,8 @@ machine OmegaScalarCompiler::check_place_syntax(
         }
     }
     machine record(row: OmegaExpressionSyntax, offset: i32, kind: i32) {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> member(row, offset, kind - 100000, self.parser.members[row.payload0 + offset])
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> member(row, offset, kind - 1000000, self.parser.members[row.payload0 + offset])
             _ -> unsupported()
         }
     }
@@ -10666,7 +10666,7 @@ machine OmegaScalarCompiler::check_place_syntax(
     // place. Only the final member may project a payload.
     machine payload_member(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan) {
         transition ((access == 0) || (access == 1)) && (offset + 1 == row.payload1) &&
-            (self.affine_discardable_sum(100000 + declaration) == 1) {
+            (self.affine_discardable_sum(1000000 + declaration) == 1) {
             true -> payload_slot(row, offset, declaration, name, self.guarded_payload_field(
                 source, state_index, before, expression, declaration, name))
             _ -> missing(name.start)
@@ -10838,8 +10838,8 @@ machine OmegaScalarCompiler::check_place_value_inner(
     // shared parameter. This explicit-borrow profile declines that valid
     // route; it must not classify it as a mismatched Omega value.
     machine implicit_shared() {
-        transition (expected >= 400000) && (expected < 404096) &&
-            (self.place_types[expression] == expected - 300000) {
+        transition (expected >= 4000000) && (expected < 4016384) &&
+            (self.place_types[expression] == expected - 3000000) {
             true -> unsupported()
             _ -> rejected()
         }
@@ -10932,9 +10932,9 @@ machine OmegaScalarCompiler::resolve_path_fixed_array_length(
         }
     }
     machine place_binding(row: OmegaExpressionSyntax, cell: i32) {
-        transition cell < 65536 {
+        transition cell < 262144 {
             true -> place_type(row, cell, self.parameter_types[cell])
-            _ -> place_local(row, cell, self.parser.local_data_statements[cell - 65536])
+            _ -> place_local(row, cell, self.parser.local_data_statements[cell - 262144])
         }
     }
     machine place_local(row: OmegaExpressionSyntax, cell: i32, decl: OmegaLocalDataStatementSyntax) {
@@ -10964,8 +10964,8 @@ machine OmegaScalarCompiler::resolve_path_fixed_array_length(
     }
     machine place_record(row: OmegaExpressionSyntax, cell: i32, indirect: i32, kind: i32,
         byte_off: i32, offset: i32) {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> place_member(row, cell, indirect, kind - 100000, byte_off, offset,
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> place_member(row, cell, indirect, kind - 1000000, byte_off, offset,
                 self.parser.members[row.payload0 + offset])
             _ -> -1
         }
@@ -11051,9 +11051,9 @@ machine OmegaScalarCompiler::resolve_path_fixed_array_length(
         }
     }
     machine const_field_step(row: OmegaExpressionSyntax, offset: i32, current: i32) {
-        transition (current >= 100000) && (current < 104096) &&
-            (self.parser.data_items[current - 100000].case_count == 0) {
-            true -> const_field_lookup(row, offset, current - 100000, self.parser.members[row.payload0 + offset])
+        transition (current >= 1000000) && (current < 1016384) &&
+            (self.parser.data_items[current - 1000000].case_count == 0) {
+            true -> const_field_lookup(row, offset, current - 1000000, self.parser.members[row.payload0 + offset])
             _ -> -1
         }
     }
@@ -11073,13 +11073,13 @@ machine OmegaScalarCompiler::check_borrow(
     // A shared parameter can observe an exclusive loan. Check and retain
     // the caller's actual loan until the argument list is complete.
     transition (self.reference_target(expected) > 0) &&
-        ((access == expected / 100000 - 4) || ((access == 1) && (expected / 100000 == 4))) {
+        ((access == expected / 1000000 - 4) || ((access == 1) && (expected / 1000000 == 4))) {
         true -> place()
         _ -> access_mismatch()
     }
     machine access_mismatch() {
-        transition ((access == 0) && (expected / 100000 >= 5) && (self.scalar_referent(expected) > 0)) ||
-            ((access == 2) && (expected / 100000 < 6)) || ((access < 2) && (expected / 100000 == 6)) {
+        transition ((access == 0) && (expected / 1000000 >= 5) && (self.scalar_referent(expected) > 0)) ||
+            ((access == 2) && (expected / 1000000 < 6)) || ((access < 2) && (expected / 1000000 == 6)) {
             true -> rejected()
             _ -> unsupported()
         }
@@ -11195,14 +11195,14 @@ machine OmegaScalarCompiler::record_path_unconstrained(
         _ -> 0
     }
     machine root(row: OmegaExpressionSyntax, kind: i32) {
-        transition ((kind >= 500000) && (kind < 504096)) || ((kind >= 600000) && (kind < 604096)) {
-            true -> step(row, 1, kind % 100000)
+        transition ((kind >= 5000000) && (kind < 5016384)) || ((kind >= 6000000) && (kind < 6016384)) {
+            true -> step(row, 1, kind % 1000000)
             _ -> owned(row, kind)
         }
     }
     machine owned(row: OmegaExpressionSyntax, kind: i32) {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> step(row, 1, kind - 100000)
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> step(row, 1, kind - 1000000)
             _ -> 0
         }
     }
@@ -11239,8 +11239,8 @@ machine OmegaScalarCompiler::record_path_unconstrained(
         }
     }
     machine nested(row: OmegaExpressionSyntax, offset: i32, kind: i32) {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> step(row, offset, kind - 100000)
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> step(row, offset, kind - 1000000)
             _ -> 0
         }
     }
@@ -11332,7 +11332,7 @@ machine OmegaScalarCompiler::check_array_literal(
 
 machine OmegaScalarCompiler::emit_array_literal(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    let home: i32 = self.cell_address(98304 + expression);
+    let home: i32 = self.cell_address(294912 + expression);
     transition true { true -> elements(row, home, self.index_plans[expression].stride, 0) }
     machine elements(row: OmegaExpressionSyntax, home: i32, stride: i32, index: i32) {
         transition index < row.payload1 {
@@ -11352,8 +11352,8 @@ machine OmegaScalarCompiler::emit_array_literal(@mutable self, expression: i32) 
 
 machine OmegaScalarCompiler::emit_quoted_bytes_array(@mutable self, expression: i32) -> i32 {
     let count: i32 = self.parser.expressions[expression].payload2;
-    let home: i32 = self.cell_address(98304 + expression);
-    transition self.emit_zero_cell(98304 + expression) {
+    let home: i32 = self.cell_address(294912 + expression);
+    transition self.emit_zero_cell(294912 + expression) {
         1 -> copy(count, home)
         _ -> 0
     }
@@ -11394,8 +11394,8 @@ machine OmegaScalarCompiler::emit_quoted_bytes_array(@mutable self, expression: 
 // destination. This grants no permission to read an owned place twice.
 // Linear declarations and opaque storage cannot supply this layout.
 machine OmegaScalarCompiler::affine_record(@mutable self, kind: i32) -> i32 {
-    transition (kind >= 100000) && (kind - 100000 < self.parser.data_count + self.application_count) {
-        true -> record(kind - 100000)
+    transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
+        true -> record(kind - 1000000)
         _ -> 0
     }
     machine record(slot: i32) {
@@ -11414,8 +11414,8 @@ machine OmegaScalarCompiler::affine_record(@mutable self, kind: i32) -> i32 {
 }
 
 machine OmegaScalarCompiler::affine_discardable_sum(@mutable self, kind: i32) -> i32 {
-    transition (kind >= 100000) && (kind - 100000 < self.parser.data_count) {
-        true -> sum(kind - 100000)
+    transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count) {
+        true -> sum(kind - 1000000)
         _ -> 0
     }
     machine sum(slot: i32) {
@@ -11438,14 +11438,14 @@ machine OmegaScalarCompiler::check_record_literal(
     expression: i32, expected: i32
 ) -> i32 {
     let row: OmegaStructLiteralSyntax = self.parser.struct_literals[self.parser.expressions[expression].payload0];
-    transition (expected >= 100000) && (expected < 104096) && (row.type_member_count > 0) &&
+    transition (expected >= 1000000) && (expected < 1016384) && (row.type_member_count > 0) &&
         ((self.type_copy(source, expected) == 1) || (self.inhabited_sum(expected) == 1) ||
             (self.affine_record(expected) == 1)) {
         true -> record_shape(row)
         _ -> unsupported()
     }
     machine record_shape(row: OmegaStructLiteralSyntax) {
-        transition self.parser.data_items[expected - 100000].case_count == 0 {
+        transition self.parser.data_items[expected - 1000000].case_count == 0 {
             true -> name(row, self.parser.members[row.first_type_member])
             _ -> case_path(row)
         }
@@ -11458,13 +11458,13 @@ machine OmegaScalarCompiler::check_record_literal(
     }
     machine case_owner(row: OmegaStructLiteralSyntax) {
         transition self.resolve_data(source, self.parser.members[row.first_type_member].start,
-            self.parser.members[row.first_type_member + row.type_member_count - 2].end) == expected - 100000 {
+            self.parser.members[row.first_type_member + row.type_member_count - 2].end) == expected - 1000000 {
             true -> case_name(row, self.parser.members[row.first_type_member + row.type_member_count - 1])
             _ -> rejected(row.start)
         }
     }
     machine case_name(row: OmegaStructLiteralSyntax, name: OmegaRelativeSpan) {
-        let slot: i32 = self.resolve_case(source, expected - 100000, name.start, name.end);
+        let slot: i32 = self.resolve_case(source, expected - 1000000, name.start, name.end);
         transition slot >= 0 {
             true -> case_count(row, slot)
             _ -> rejected(name.start)
@@ -11476,9 +11476,9 @@ machine OmegaScalarCompiler::check_record_literal(
     }
     machine name(row: OmegaStructLiteralSyntax, name: OmegaRelativeSpan) {
         let end: i32 = self.parser.members[row.first_type_member + row.type_member_count - 1].end;
-        transition self.resolve_data(source, name.start, end) == expected - 100000 {
+        transition self.resolve_data(source, name.start, end) == expected - 1000000 {
             true -> count(row)
-            _ -> inferred(row, name.start, end, expected - 100000)
+            _ -> inferred(row, name.start, end, expected - 1000000)
         }
     }
     // An exact expected application can supply the omitted arguments of
@@ -11493,7 +11493,7 @@ machine OmegaScalarCompiler::check_record_literal(
     }
     machine count(row: OmegaStructLiteralSyntax) {
         self.value_payloads[expression] = -1;
-        transition true { true -> coverage(row, self.parser.data_items[expected - 100000].field_count) }
+        transition true { true -> coverage(row, self.parser.data_items[expected - 1000000].field_count) }
     }
     machine coverage(row: OmegaStructLiteralSyntax, declared: i32) {
         // Completed copy layouts admit only fields with established zero values.
@@ -11515,7 +11515,7 @@ machine OmegaScalarCompiler::check_record_literal(
             true -> resolved(row, offset, field, self.resolve_payload_field(source,
                 self.value_payloads[expression], field.name.start, field.name.end))
             _ -> resolved(row, offset, field, self.resolve_field(source,
-                expected - 100000, field.name.start, field.name.end))
+                expected - 1000000, field.name.start, field.name.end))
         }
     }
     machine resolved(row: OmegaStructLiteralSyntax, offset: i32, field: OmegaStructLiteralFieldSyntax, slot: i32) {
@@ -11563,13 +11563,13 @@ machine OmegaScalarCompiler::check_record_literal(
     }
     machine retain_case() {
         self.value_payloads[expression] = self.value_payloads[expression] -
-            self.parser.data_items[expected - 100000].first_case;
+            self.parser.data_items[expected - 1000000].first_case;
         self.value_kinds[expression] = OmegaCheckedValueKind::CaseLiteral;
         return 1;
     }
     machine retain_record() {
         self.value_kinds[expression] = OmegaCheckedValueKind::RecordLiteral;
-        transition self.prove_record_extents(state_index, expression, expected - 100000) {
+        transition self.prove_record_extents(state_index, expression, expected - 1000000) {
             1 -> 1
             _ -> unproved_extent(self.parser.struct_literals[self.parser.expressions[expression].payload0].start)
         }
@@ -11701,7 +11701,7 @@ machine OmegaScalarCompiler::emit_place_value(@mutable self, expression: i32) ->
 }
 
 machine OmegaScalarCompiler::emit_address_value(@mutable self, kind: i32, size: i32) -> i32 {
-    transition ((kind >= 100000) && (kind < 400000)) || (omega_is_wide_int(kind) == 1) {
+    transition ((kind >= 1000000) && (kind < 4000000)) || (omega_is_wide_int(kind) == 1) {
         true -> 1
         _ -> scalar()
     }
@@ -11720,7 +11720,7 @@ machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32)
         _ -> select_case(row)
     }
     machine zero(row: OmegaStructLiteralSyntax) {
-        transition self.emit_zero_cell(98304 + expression) {
+        transition self.emit_zero_cell(294912 + expression) {
             1 -> select_case(row)
             _ -> 0
         }
@@ -11740,7 +11740,7 @@ machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32)
     machine field(row: OmegaStructLiteralSyntax, offset: i32) {
         transition offset < row.field_count {
             true -> value(row, offset, row.first_field + offset)
-            _ -> self.emit_cell_address(0, self.cell_address(98304 + expression))
+            _ -> self.emit_cell_address(0, self.cell_address(294912 + expression))
         }
     }
     machine value(row: OmegaStructLiteralSyntax, offset: i32, slot: i32) {
@@ -11750,7 +11750,7 @@ machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32)
         }
     }
     machine store(row: OmegaStructLiteralSyntax, offset: i32, field: i32) {
-        transition (self.emit_cell_address(1, self.cell_address(98304 + expression) +
+        transition (self.emit_cell_address(1, self.cell_address(294912 + expression) +
             self.field_offsets[field]) == 1) &&
             (self.emit_store_at(self.field_types[field], self.field_extents[field]) == 1) {
             true -> field(row, offset + 1)
@@ -11852,9 +11852,9 @@ machine OmegaScalarCompiler::index_place_element(@mutable self, source: @[u8], k
         _ -> nominal()
     }
     machine nominal() {
-        transition (kind >= 100000) && (kind < 104096) &&
+        transition (kind >= 1000000) && (kind < 1016384) &&
             (self.type_size(source, kind) > 0) &&
-            (self.has_known_layout(kind - 100000) == 1) &&
+            (self.has_known_layout(kind - 1000000) == 1) &&
             (self.uninhabited_type(kind) == 0) {
             true -> kind
             _ -> -1
@@ -11865,12 +11865,12 @@ machine OmegaScalarCompiler::index_place_element(@mutable self, source: @[u8], k
 // Whole-element assignment and reads require copyable, zero-valid storage.
 // Interned rows contain only plain scalars. Nominal layout checks payloads.
 machine OmegaScalarCompiler::copy_index_element(@mutable self, source: @[u8], kind: i32) -> i32 {
-    transition (kind > 0) && (kind < 100000) && (kind != 2) && (self.type_copy(source, kind) == 1) {
+    transition (kind > 0) && (kind < 1000000) && (kind != 2) && (self.type_copy(source, kind) == 1) {
         true -> kind
         _ -> record()
     }
     machine record() {
-        transition ((kind >= 100000) && (kind < 104096)) || (omega_row_element(kind) == 1) {
+        transition ((kind >= 1000000) && (kind < 1016384)) || (omega_row_element(kind) == 1) {
             true -> shape()
             _ -> -1
         }
@@ -11927,8 +11927,8 @@ machine OmegaScalarCompiler::check_indexed_field_place(
     }
     machine field(offset: i32, dynamic: i32) {
         let kind: i32 = self.place_types[row.payload0];
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> layout(offset, dynamic, kind - 100000)
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> layout(offset, dynamic, kind - 1000000)
             _ -> unsupported()
         }
     }
@@ -11988,7 +11988,7 @@ machine OmegaScalarCompiler::check_index_base(@mutable self, source: @[u8], stat
         }
     }
     machine cell(slot: i32) {
-        transition (slot >= 0) && (slot < 65536) {
+        transition (slot >= 0) && (slot < 262144) {
             true -> parameter(slot, self.parameter_types[slot])
             _ -> ordinary()
         }
@@ -12004,7 +12004,7 @@ machine OmegaScalarCompiler::check_index_base(@mutable self, source: @[u8], stat
         self.place_offsets[base] = 0;
         self.place_fields[base] = -1;
         self.place_indirect[base] = 1;
-        self.place_writable[base] = kind / 100000 - 4;
+        self.place_writable[base] = kind / 1000000 - 4;
         self.place_types[base] = target;
         self.place_extent[base] = self.type_size(source, target);
         return 1;
@@ -12030,7 +12030,7 @@ machine OmegaScalarCompiler::check_index(
         _ -> storage(row)
     }
     machine storage(row: OmegaIndexedExpressionSyntax) {
-        transition self.require_cell(source, state_index, 98304 + expression, 8) {
+        transition self.require_cell(source, state_index, 294912 + expression, 8) {
             1 -> collection(row.base)
             _ -> 0
         }
@@ -12343,10 +12343,10 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
     }
     machine capture(plan: OmegaIndexPlan) {
         transition (self.emit_place_address(plan.collection) == 1) &&
-            (self.emit_save_address(98304 + expression) == 1) &&
+            (self.emit_save_address(294912 + expression) == 1) &&
             (self.emit_value(plan.selector) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_restore_address(98304 + expression) == 1) &&
+            (self.emit_restore_address(294912 + expression) == 1) &&
             (self.emit_element_address(plan.stride) == 1) {
             true -> 1
             _ -> 0
@@ -12378,7 +12378,7 @@ machine OmegaScalarCompiler::check_forward_reference(
         }
     }
     machine deref_shared(unary: OmegaUnaryExpressionSyntax) {
-        transition expected / 100000 == 4 {
+        transition expected / 1000000 == 4 {
             true -> deref_operand(self.parser.expressions[unary.operand])
             _ -> unsupported()
         }
@@ -12405,13 +12405,13 @@ machine OmegaScalarCompiler::check_forward_reference(
     // can instead borrow a named place, including a field of an input.
     // Use that path as the place so its root and byte range survive calls.
     machine binding(path_len: i32, is_deref: i32, name: OmegaRelativeSpan, slot: i32) {
-        transition (path_len == 1) && (self.view_cell_type(slot) >= 400000) {
+        transition (path_len == 1) && (self.view_cell_type(slot) >= 4000000) {
             true -> parameter(name, slot)
             _ -> implicit(is_deref, name, slot)
         }
     }
     machine implicit(is_deref: i32, name: OmegaRelativeSpan, slot: i32) {
-        transition (is_deref == 0) && (slot >= 0) && (expected / 100000 == 4) && (self.reference_target(expected) > 0) {
+        transition (is_deref == 0) && (slot >= 0) && (expected / 1000000 == 4) && (self.reference_target(expected) > 0) {
             true -> self.check_borrow(source, state_index, before, expression, expected,
                 expression, 0, name.start)
             _ -> unsupported()
@@ -12425,9 +12425,9 @@ machine OmegaScalarCompiler::check_forward_reference(
         }
     }
     machine local_view(slot: i32, at: i32) {
-        transition (slot >= 65536) && (slot < 81920) &&
+        transition (slot >= 262144) && (slot < 278528) &&
             ((omega_slice_element(self.cell_types[slot]) > 0) ||
-             ((self.reference_target(self.cell_types[slot]) > 0) && (self.cell_types[slot] < 500000))) {
+             ((self.reference_target(self.cell_types[slot]) > 0) && (self.cell_types[slot] < 5000000))) {
             true -> type(slot, at, self.cell_types[slot])
             _ -> unsupported()
         }
@@ -12441,7 +12441,7 @@ machine OmegaScalarCompiler::check_forward_reference(
     machine mismatch(actual: i32, at: i32) {
         transition ((self.scalar_referent(actual) > 0) && (self.scalar_referent(expected) > 0)) ||
             ((omega_array_reference_row(actual) >= 0) && (omega_array_reference_row(expected) >= 0) &&
-            (actual / 100000 == expected / 100000)) {
+            (actual / 1000000 == expected / 1000000)) {
             true -> rejected(at)
             _ -> unsupported()
         }
@@ -12461,7 +12461,7 @@ machine OmegaScalarCompiler::check_forward_reference(
         self.place_indirect[expression] = 0;
         self.place_writable[expression] = 0;
         self.place_fields[expression] = -1;
-        transition self.place_available(source, expression, expected / 100000 - 4) {
+        transition self.place_available(source, expression, expected / 1000000 - 4) {
             1 -> capacity(slot)
             _ -> 0
         }
@@ -12471,9 +12471,9 @@ machine OmegaScalarCompiler::check_forward_reference(
         self.place_extent[expression] = self.type_size(source, target);
         self.place_types[expression] = target;
         self.place_indirect[expression] = 1;
-        self.place_writable[expression] = expected / 100000 - 4;
+        self.place_writable[expression] = expected / 1000000 - 4;
         self.place_fields[expression] = -1;
-        transition self.place_available(source, expression, expected / 100000 - 4) {
+        transition self.place_available(source, expression, expected / 1000000 - 4) {
             1 -> capacity(slot)
             _ -> 0
         }
@@ -12485,7 +12485,7 @@ machine OmegaScalarCompiler::check_forward_reference(
         }
     }
     machine retain(slot: i32) {
-        self.loan_access[self.loan_count] = expected / 100000 - 4;
+        self.loan_access[self.loan_count] = expected / 1000000 - 4;
         self.loan_context[self.loan_count] = self.staging_call_arguments * 2;
         self.loan_roots[self.loan_count] = slot;
         self.loan_offsets[self.loan_count] = 0;
@@ -12505,9 +12505,9 @@ machine OmegaScalarCompiler::immutable_value_source(@mutable self, expression: i
         _ -> expression
     }
     machine place(root: i32) {
-        transition (root >= 65536) && (root < 81920) && (self.place_fields[expression] < 0) &&
+        transition (root >= 262144) && (root < 278528) && (self.place_fields[expression] < 0) &&
             (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) {
-            true -> local(self.parser.local_data_statements[root - 65536])
+            true -> local(self.parser.local_data_statements[root - 262144])
             _ -> expression
         }
     }
@@ -12681,7 +12681,7 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine shr_bound(row: OmegaBinaryExpressionSyntax) {
         let shift: i32 = self.interval_literal(row.right);
-        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+        transition (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
             (minimum > 0) && (maximum < 0) && (shift >= 0) && (shift <= 30) {
             true -> shr_scale(row.left, minimum, shift)
             _ -> word_op_guard()
@@ -12707,7 +12707,7 @@ machine OmegaScalarCompiler::prove_bound(
     }
     // A checked unsigned left shift cannot discard set bits, so left << s >= left.
     machine shl_bound(row: OmegaBinaryExpressionSyntax) {
-        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) && (minimum > 0) &&
+        transition (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) && (minimum > 0) &&
             (self.prove_bound(source, state_index, before, row.left, minimum, -1, guard, truth) == 1) {
             true -> shl_upper()
             _ -> word_op_guard()
@@ -12720,7 +12720,7 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine and_bound(row: OmegaBinaryExpressionSyntax) {
-        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) && (minimum <= 0) {
+        transition (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) && (minimum <= 0) {
             true -> and_right(row, self.immutable_value_source(row.right))
             _ -> word_op_guard()
         }
@@ -12756,7 +12756,7 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine mod_literal(value: i32) {
-        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+        transition (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
             (value > 0) && (minimum <= 0) && ((maximum < 0) || (value - 1 <= maximum)) {
             true -> 1
             _ -> word_op_guard()
@@ -12769,7 +12769,7 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine div_literal(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+        transition (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
             (value > 0) {
             true -> div_lower(row, value)
             _ -> word_op_guard()
@@ -12826,7 +12826,7 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine word_op_guard() {
-        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+        transition (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
             ((minimum <= 0) ||
                 (self.guard_implies(OmegaGuardGoal::IndexedFloor(expression, minimum), guard, truth) == 1) ||
                 ((self.stable_predicate(state_index, expression) == 1) &&
@@ -12840,7 +12840,7 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine indexed() {
-        transition omega_unsigned_width(self.cell_types[98304 + expression]) > 0 {
+        transition omega_unsigned_width(self.cell_types[294912 + expression]) > 0 {
             true -> indexed_bounds()
             _ -> 0
         }
@@ -12853,11 +12853,11 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine literal(value: i32) {
         return ((value >= 0) && (value >= minimum) && ((maximum < 0) || (value <= maximum))) ||
-            ((value < 0) && (omega_unsigned_width(self.cell_types[98304 + expression]) >= 32) &&
+            ((value < 0) && (omega_unsigned_width(self.cell_types[294912 + expression]) >= 32) &&
              (maximum < 0));
     }
     machine wide_literal(low: i32, high: i32) {
-        return (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+        return (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
             ((high != 0) || (low < 0)) && (maximum < 0);
     }
     machine negative(value: i32) { return (minimum < 0) && (maximum >= 0) && (value <= maximum); }
@@ -12871,7 +12871,7 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine call_upper_check(callee: i32) {
         transition (minimum <= 0) && (maximum >= 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) {
+            (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) {
             true -> call_upper_fit(callee, self.expr_u64_upper(source, state_index, before, expression, guard, truth, 32))
             _ -> call_param_lower(callee)
         }
@@ -12890,7 +12890,7 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine call_param_lower(callee: i32) {
         transition (minimum > 0) && (callee >= 0) && (callee < self.program_state_count()) &&
-            (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
             (self.result_param_lower[callee] >= 0) {
             true -> call_param_lower_row(callee, self.parser.call_expressions[self.parser.expressions[expression].payload0])
             _ -> 0
@@ -12906,7 +12906,7 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine call_param_lower_arg(callee: i32, arg: i32, need_min: i32) {
-        transition ((need_min == 0) && (omega_unsigned_width(self.cell_types[98304 + arg]) > 0)) ||
+        transition ((need_min == 0) && (omega_unsigned_width(self.cell_types[294912 + arg]) > 0)) ||
             ((need_min > 0) && (self.prove_bound(source, state_index, before, arg, need_min, -1, guard, truth) == 1)) {
             true -> call_param_lower_upper(callee)
             _ -> 0
@@ -12935,9 +12935,9 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine local(root: i32) {
-        transition (root >= 65536) && (root < 81920) &&
+        transition (root >= 262144) && (root < 278528) &&
             (self.place_offsets[expression] == 0) && (self.place_fields[expression] < 0) {
-            true -> initializer(root - 65536, self.parser.local_data_statements[root - 65536])
+            true -> initializer(root - 262144, self.parser.local_data_statements[root - 262144])
             _ -> local_call()
         }
     }
@@ -12989,7 +12989,7 @@ machine OmegaScalarCompiler::prove_bound(
     // Unsigned wrapping addition cannot wrap when a finite proved upper bound
     // lies strictly below the carrier modulus (maximum >= 0 <= 2^31 - 1 < 2^32).
     machine wrapping_bound(row: OmegaBinaryExpressionSyntax) {
-        transition (maximum >= 0) && (omega_unsigned_width(self.cell_types[98304 + expression]) >= 32) {
+        transition (maximum >= 0) && (omega_unsigned_width(self.cell_types[294912 + expression]) >= 32) {
             true -> wrapping_op(row)
             _ -> 0
         }
@@ -13020,7 +13020,7 @@ machine OmegaScalarCompiler::prove_bound(
     // Use the guard at the read, including for an immutable initializer.
     // A finite ceiling remains a separate obligation.
     machine difference_floor(row: OmegaBinaryExpressionSyntax) {
-        transition (minimum == 1) && (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+        transition (minimum == 1) && (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
             (self.prove_actual_scalar_order(source, state_index, before, row.right, row.left, guard, truth, 1) == 1) {
             true -> difference_ceiling(row)
             _ -> difference_shifted(row, self.interval_literal(row.right))
@@ -13062,7 +13062,7 @@ machine OmegaScalarCompiler::prove_bound(
             ((maximum >= 0) && (maximum < 2147483647) &&
                 (self.prove_bound(source, state_index, before, row.right, 1, -1, guard, truth) == 1) &&
                 (self.prove_bound(source, state_index, before, row.left, 0, maximum + 1, guard, truth) == 1)) ||
-            ((maximum >= 0) && (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            ((maximum >= 0) && (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
                 (self.prove_difference_const_fact(source, state_index, before, row.left, row.right,
                     maximum, 0, guard, truth) == 1)) {
             true -> 1
@@ -13089,14 +13089,14 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine exact_shl_bound(row: OmegaBinaryExpressionSyntax) {
-        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) && (minimum > 0) &&
+        transition (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) && (minimum > 0) &&
             (self.prove_bound(source, state_index, before, row.left, minimum, -1, guard, truth) == 1) {
             true -> shl_upper()
             _ -> derived()
         }
     }
     machine product_bound(row: OmegaBinaryExpressionSyntax) {
-        transition omega_unsigned_width(self.cell_types[98304 + expression]) > 0 {
+        transition omega_unsigned_width(self.cell_types[294912 + expression]) > 0 {
             true -> product_floor(row)
             _ -> derived()
         }
@@ -13165,7 +13165,7 @@ machine OmegaScalarCompiler::prove_bound(
     // the right addend's proved ceiling before checking the remaining headroom.
     machine sum_upper(row: OmegaBinaryExpressionSyntax) {
         transition (minimum <= 0) && (maximum >= 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
             (self.prove_bound(source, state_index, before, row.right, 0, maximum, guard, truth) == 1) {
             true -> sum_search(row, 0, maximum)
             _ -> sum_floor(row)
@@ -13173,7 +13173,7 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine sum_floor(row: OmegaBinaryExpressionSyntax) {
         transition (minimum > 0) && (maximum < 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
             ((self.prove_bound(source, state_index, before, row.left, minimum, -1, guard, truth) == 1) ||
              (self.prove_bound(source, state_index, before, row.right, minimum, -1, guard, truth) == 1) ||
              ((minimum == 2) &&
@@ -13204,7 +13204,7 @@ machine OmegaScalarCompiler::prove_bound(
     machine derived() {
         transition (minimum <= 0) && (maximum >= 0) &&
             ((self.checked_term_below(state_index, before, expression, maximum) == 1) ||
-             ((omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+             ((omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
               (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::IndexedCeiling(expression, maximum), guard, truth) == 1)) ||
                (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::IndexedCeiling(expression, maximum)) == 1)))) {
             true -> 1
@@ -13212,7 +13212,7 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine unsigned_upper() {
-        transition (minimum <= 0) && (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) {
+        transition (minimum <= 0) && (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) {
             true -> unsigned_upper_limit()
             _ -> 0
         }
@@ -13248,7 +13248,7 @@ machine OmegaScalarCompiler::prove_call_arg_bound(
     callee: i32, fld: i32, require_stable: i32, maximum: i32, guard: i32, truth: i32
 ) -> i32 {
     transition (maximum >= 0) && (callee >= 0) && (callee < self.program_state_count()) &&
-        ((fld >= 0) || (omega_unsigned_width(self.cell_types[98304 + call_expr]) > 0)) {
+        ((fld >= 0) || (omega_unsigned_width(self.cell_types[294912 + call_expr]) > 0)) {
         true -> check_pure(self.parser.call_expressions[self.parser.expressions[call_expr].payload0])
         _ -> 0
     }
@@ -13337,10 +13337,10 @@ machine OmegaScalarCompiler::prove_local_call_bound(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
     root: i32, fld: i32, indirect: i32, kind: i32, maximum: i32, guard: i32, truth: i32
 ) -> i32 {
-    transition (root >= 65536) && (root < 81920) && (indirect == 0) &&
+    transition (root >= 262144) && (root < 278528) && (indirect == 0) &&
         ((fld >= 0) || (self.place_offsets[expression] == 0)) &&
         (omega_unsigned_width(kind) > 0) {
-        true -> decl(self.parser.local_data_statements[root - 65536])
+        true -> decl(self.parser.local_data_statements[root - 262144])
         _ -> 0
     }
     machine decl(row: OmegaLocalDataStatementSyntax) {
@@ -13466,13 +13466,13 @@ machine OmegaScalarCompiler::prove_place_ne_predicate(
         }
     }
     machine snapshot() {
-        transition self.cell_types[98304 + pred] == 1 {
+        transition self.cell_types[294912 + pred] == 1 {
             true -> unfold(self.immutable_value_source(pred))
             _ -> 0
         }
     }
     machine unfold(origin: i32) {
-        transition (origin != pred) && (self.cell_types[98304 + origin] == 1) {
+        transition (origin != pred) && (self.cell_types[294912 + origin] == 1) {
             true -> self.prove_place_ne_predicate(
                 source, state_index, before, expression, root, offset, maximum, guard, truth,
                 origin, ptruth, 1, first_stmt, test, ctruth)
@@ -13517,7 +13517,7 @@ machine OmegaScalarCompiler::prove_place_ne_predicate(
         }
     }
     machine check_peer(peer: i32) {
-        transition (omega_unsigned_width(self.cell_types[98304 + peer]) > 0) &&
+        transition (omega_unsigned_width(self.cell_types[294912 + peer]) > 0) &&
             (self.pure_value(peer) == 1) {
             true -> peer_preserved(peer)
             _ -> 0
@@ -13646,29 +13646,29 @@ machine OmegaScalarCompiler::prove_place_bound(
         }
     }
     machine preserved() {
-        transition (root >= 65536) && (offset == 8) && (field < 0) {
+        transition (root >= 262144) && (offset == 8) && (field < 0) {
             true -> check_local_slice_len(self.local_slice_known_length(root))
             _ -> local_record_field()
         }
     }
     machine local_record_field() {
-        transition (root >= 65536) && (root < 81920) && (field >= 0) &&
+        transition (root >= 262144) && (root < 278528) && (field >= 0) &&
             ((minimum >= 1) || (maximum >= 0)) && (omega_unsigned_width(kind) > 0) {
-            true -> local_record_field_init(root - 65536, self.parser.local_data_statements[root - 65536])
+            true -> local_record_field_init(root - 262144, self.parser.local_data_statements[root - 262144])
             _ -> local_scalar()
         }
     }
     machine local_scalar() {
-        transition (root >= 65536) && (root < 81920) && (offset == 0) && (field < 0) &&
+        transition (root >= 262144) && (root < 278528) && (offset == 0) && (field < 0) &&
             (self.prove_assigned_place_bound(source, state_index, before, root, offset, field, kind, minimum, maximum) == 1) {
             true -> 1
             _ -> preserved_entry()
         }
     }
     machine local_record_field_lower() {
-        transition (root >= 65536) && (root < 81920) && (field >= 0) &&
+        transition (root >= 262144) && (root < 278528) && (field >= 0) &&
             (minimum >= 1) && (maximum < 0) && (omega_unsigned_width(kind) > 0) {
-            true -> local_record_field_lower_init(root - 65536, self.parser.local_data_statements[root - 65536])
+            true -> local_record_field_lower_init(root - 262144, self.parser.local_data_statements[root - 262144])
             _ -> preserved_entry()
         }
     }
@@ -13776,7 +13776,7 @@ machine OmegaScalarCompiler::prove_place_bound(
     // bounded above by `root.length` and below by `minimum`, then `root.length >= minimum`.
     machine slice_floor_start(first: i32) {
         transition (minimum >= 1) && (maximum < 0) && (offset == 8) && (field < 0) &&
-            (root < 65536) && (omega_unsigned_width(kind) > 0) &&
+            (root < 262144) && (omega_unsigned_width(kind) > 0) &&
             (omega_slice_element(self.parameter_types[root]) > 0) {
             true -> slice_floor_param(first, first + self.state_parameter_count(state_index))
             _ -> param_floor_start(first)
@@ -13787,7 +13787,7 @@ machine OmegaScalarCompiler::prove_place_bound(
     // a direct non-recursive floor on `slot` propagates to `root[.field]`.
     machine param_floor_start(first: i32) {
         transition (minimum >= 1) && (maximum < 0) &&
-            (root < 65536) && (omega_unsigned_width(kind) > 0) &&
+            (root < 262144) && (omega_unsigned_width(kind) > 0) &&
             ((offset == 0) || (field >= 0)) {
             true -> param_floor_next(first, first + self.state_parameter_count(state_index))
             _ -> diff_floor_start()
@@ -13946,14 +13946,14 @@ machine OmegaScalarCompiler::prove_place_bound(
         }
     }
     machine slice_floor_vis(stmt_off: i32, base: i32, lslot: i32, decl: OmegaLocalDataStatementSyntax) {
-        let lkind: i32 = self.cell_types[65536 + lslot];
+        let lkind: i32 = self.cell_types[262144 + lslot];
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) &&
             ((decl.arm_scope < 0) || (base + before < self.parser.arm_scope_ends[decl.arm_scope])) &&
             (omega_unsigned_width(lkind) > 0) &&
             ((self.statement_arm_direct_stable_goal(state_index, before,
-                OmegaGuardGoal::OrderedCells(65536 + lslot, 0, root, 8, 0)) == 1) ||
+                OmegaGuardGoal::OrderedCells(262144 + lslot, 0, root, 8, 0)) == 1) ||
              ((guard >= 0) &&
-              (self.guard_implies(OmegaGuardGoal::OrderedCells(65536 + lslot, 0, root, 8, 0), guard, truth) == 1)) ||
+              (self.guard_implies(OmegaGuardGoal::OrderedCells(262144 + lslot, 0, root, 8, 0), guard, truth) == 1)) ||
              (self.prove_index_at_length(source, state_index, self.local_befores[lslot], decl.initial_value, root,
                 self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 0) == 1)) {
             true -> slice_floor_vis_lower(stmt_off, base, lslot, lkind, decl.initial_value)
@@ -13963,7 +13963,7 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine slice_floor_vis_lower(stmt_off: i32, base: i32, lslot: i32, lkind: i32, init_expr: i32) {
         transition ((self.assigned_bound_depth < 4) &&
              (self.prove_slice_floor_local_init(source, state_index, before, lslot, init_expr, minimum) == 1)) ||
-            (self.prove_place_bound(source, state_index, before, 65536 + lslot, 0, -1, lkind, minimum, -1, guard, truth) == 1) {
+            (self.prove_place_bound(source, state_index, before, 262144 + lslot, 0, -1, lkind, minimum, -1, guard, truth) == 1) {
             true -> 1
             _ -> slice_floor_local(stmt_off + 1, base)
         }
@@ -13972,7 +13972,7 @@ machine OmegaScalarCompiler::prove_place_bound(
     // then `root = (root - sub) + sub >= root - sub`, so `lslot >= minimum` proves `root >= minimum`.
     machine diff_floor_start() {
         transition (minimum >= 1) && (maximum < 0) && (field < 0) &&
-            (root < 65536) && (omega_unsigned_width(kind) > 0) {
+            (root < 262144) && (omega_unsigned_width(kind) > 0) {
             true -> diff_floor_local(0, self.parser.machine_states[self.local_state_row(state_index)].first_statement)
             _ -> sat_sub_ceiling()
         }
@@ -13997,7 +13997,7 @@ machine OmegaScalarCompiler::prove_place_bound(
         }
     }
     machine diff_floor_vis(stmt_off: i32, base: i32, lslot: i32, decl: OmegaLocalDataStatementSyntax) {
-        let lkind: i32 = self.cell_types[65536 + lslot];
+        let lkind: i32 = self.cell_types[262144 + lslot];
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) &&
             ((decl.arm_scope < 0) || (base + before < self.parser.arm_scope_ends[decl.arm_scope])) &&
             (omega_unsigned_width(lkind) > 0) {
@@ -14031,7 +14031,7 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine diff_floor_place(stmt_off: i32, base: i32, lslot: i32, lkind: i32, row: OmegaBinaryExpressionSyntax) {
         transition (self.place_roots[row.left] == root) && (self.place_offsets[row.left] == offset) &&
             (self.place_fields[row.left] < 0) && (self.place_indirect[row.left] == 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + row.right]) > 0) {
+            (omega_unsigned_width(self.cell_types[294912 + row.right]) > 0) {
             true -> diff_floor_sub(stmt_off, base, lslot, lkind, self.interval_literal(row.right))
             _ -> diff_floor_local(stmt_off + 1, base)
         }
@@ -14049,7 +14049,7 @@ machine OmegaScalarCompiler::prove_place_bound(
         }
     }
     machine diff_floor_bound(stmt_off: i32, base: i32, lslot: i32, lkind: i32, need: i32) {
-        transition self.prove_place_bound(source, state_index, before, 65536 + lslot, 0, -1, lkind, need, -1, guard, truth) {
+        transition self.prove_place_bound(source, state_index, before, 262144 + lslot, 0, -1, lkind, need, -1, guard, truth) {
             1 -> 1
             _ -> diff_floor_local(stmt_off + 1, base)
         }
@@ -14488,7 +14488,7 @@ machine OmegaScalarCompiler::prove_assigned_place_bound(
         }
     }
     machine check_local_decl(base: i32, cursor: i32, lslot: i32, decl: OmegaLocalDataStatementSyntax) {
-        transition (root == 65536 + lslot) && (offset == 0) && (field < 0) {
+        transition (root == 262144 + lslot) && (offset == 0) && (field < 0) {
             true -> check_local_init(cursor, decl)
             _ -> check_other_local_decl(base, cursor, decl)
         }
@@ -14703,7 +14703,7 @@ machine OmegaScalarCompiler::place_ne_check_ge(
     }
     machine try_left(row: OmegaBinaryExpressionSyntax) {
         transition (self.guard_place(row.left, root, offset) == 1) &&
-            (omega_unsigned_width(self.cell_types[98304 + row.right]) > 0) &&
+            (omega_unsigned_width(self.cell_types[294912 + row.right]) > 0) &&
             (self.stable_predicate(state, row.right) == 1) &&
             (self.place_ge_expr_via_arms(state, before, root, offset, row.right, guard, truth) == 1) {
             true -> 1
@@ -14712,7 +14712,7 @@ machine OmegaScalarCompiler::place_ne_check_ge(
     }
     machine try_right(row: OmegaBinaryExpressionSyntax) {
         return (self.guard_place(row.right, root, offset) == 1) &&
-            (omega_unsigned_width(self.cell_types[98304 + row.left]) > 0) &&
+            (omega_unsigned_width(self.cell_types[294912 + row.left]) > 0) &&
             (self.stable_predicate(state, row.left) == 1) &&
             (self.place_ge_expr_via_arms(state, before, root, offset, row.left, guard, truth) == 1);
     }
@@ -15007,7 +15007,7 @@ machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i3
     transition (offset == 8) && (root >= first) && (root < first + count) &&
         (omega_slice_element(self.parameter_types[root]) > 0) &&
         ((self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) ||
-         (self.parameter_types[root] / 100000 == 5)) {
+         (self.parameter_types[root] / 1000000 == 5)) {
         true -> 1
         _ -> effects(first, count)
     }
@@ -15107,11 +15107,11 @@ machine OmegaScalarCompiler::guard_projected_local_field(
 ) -> i32 {
     let fld: i32 = self.value_payloads[expression];
     transition (fld >= 0) && (self.field_offsets[fld] == offset) &&
-        (root >= 65536) && (root < 81920) &&
+        (root >= 262144) && (root < 278528) &&
         ((self.field_types[fld] == 1) ||
          (omega_unsigned_width(self.field_types[fld]) > 0) ||
          (omega_signed_width(self.field_types[fld]) > 0)) {
-        true -> syntax(self.parser.expressions[expression], self.parser.local_data_statements[root - 65536])
+        true -> syntax(self.parser.expressions[expression], self.parser.local_data_statements[root - 262144])
         _ -> 0
     }
     machine syntax(ex: OmegaExpressionSyntax, lrow: OmegaLocalDataStatementSyntax) {
@@ -15124,7 +15124,7 @@ machine OmegaScalarCompiler::guard_projected_local_field(
         let st: i32 = self.value_states[expression];
         return (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
             (st >= 0) && (self.value_states[lrow.initial_value] == st) &&
-            (self.cell_types[98304 + base] == self.cell_types[root]) &&
+            (self.cell_types[294912 + base] == self.cell_types[root]) &&
             (self.stable_predicate(st, base) == 1) &&
             (self.same_index_read(base, lrow.initial_value) == 1);
     }
@@ -15167,7 +15167,7 @@ machine OmegaScalarCompiler::guard_bound_pair(
     }
     machine subject_offset(sub: i32) {
         transition (minimum <= 0) && (maximum >= 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + sub]) > 0) {
+            (omega_unsigned_width(self.cell_types[294912 + sub]) > 0) {
             true -> subject_offset_other(sub)
             _ -> right_place()
         }
@@ -15290,8 +15290,8 @@ machine OmegaScalarCompiler::guard_bound_pair(
     }
     machine ceiling_sub(row: OmegaBinaryExpressionSyntax) {
         transition (minimum <= 0) && (maximum >= 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + subject]) > 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + other]) > 0) {
+            (omega_unsigned_width(self.cell_types[294912 + subject]) > 0) &&
+            (omega_unsigned_width(self.cell_types[294912 + other]) > 0) {
             true -> ceiling_sub_minuend(row.left)
             _ -> 0
         }
@@ -15321,7 +15321,7 @@ machine OmegaScalarCompiler::guard_bound_pair(
         }
     }
     machine try_field(field: i32) {
-        let kind: i32 = self.cell_types[98304 + other];
+        let kind: i32 = self.cell_types[294912 + other];
         transition (field >= 0) && ((kind == 64) ||
             ((self.is_policy_word(kind) == 1) && (kind % 256 == 64))) &&
             (self.field_upper_bounds[field] >= strict) &&
@@ -15334,7 +15334,7 @@ machine OmegaScalarCompiler::guard_bound_pair(
         // A comparison can use a bound proved on the immutable upper operand,
         // or a ceiling established on that operand in the same guard scope.
         transition (minimum <= 0) && (maximum >= 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + subject]) > 0) {
+            (omega_unsigned_width(self.cell_types[294912 + subject]) > 0) {
             true -> try_formal(self.checked_unsigned_ceiling(self.value_states[other], -1, other, 0))
             _ -> 0
         }
@@ -15347,7 +15347,7 @@ machine OmegaScalarCompiler::guard_bound_pair(
     }
     machine upper_transitive() {
         transition (depth > 0) && (minimum <= 0) && (maximum >= 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + subject]) > 0) {
+            (omega_unsigned_width(self.cell_types[294912 + subject]) > 0) {
             true -> self.transitive_guard_interval(other, maximum, strict, scope, scope_truth, use_active, stable_only)
             _ -> 0
         }
@@ -15355,7 +15355,7 @@ machine OmegaScalarCompiler::guard_bound_pair(
     // A live unsigned field remains below its checked data invariant. This
     // projects that upper bound through the current pure comparison guard.
     machine ceiling_field(field: i32) {
-        let kind: i32 = self.cell_types[98304 + other];
+        let kind: i32 = self.cell_types[294912 + other];
         transition (field >= 0) && ((kind == 64) ||
             ((self.is_policy_word(kind) == 1) && (kind % 256 == 64))) {
             true -> ceiling_literal(self.field_upper_bounds[field])
@@ -15370,7 +15370,7 @@ machine OmegaScalarCompiler::guard_bound_pair(
     }
     machine other_offset(sub: i32) {
         transition (maximum < 0) && (minimum >= 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + sub]) > 0) {
+            (omega_unsigned_width(self.cell_types[294912 + sub]) > 0) {
             true -> other_offset_subject(sub)
             _ -> 0
         }
@@ -15438,7 +15438,7 @@ machine OmegaScalarCompiler::guard_bound_pair(
         // value is positive even when the smaller value has no known bound.
         // Otherwise, transitively check whether `subject` itself has a lower
         // bound >= minimum - strict in the enclosing guard scope or entry bounds.
-        transition (omega_unsigned_width(self.cell_types[98304 + subject]) > 0) &&
+        transition (omega_unsigned_width(self.cell_types[294912 + subject]) > 0) &&
             (maximum < 0) &&
             ((0 >= minimum - strict) ||
              ((strict == 0) && (minimum <= 1) &&
@@ -15449,7 +15449,7 @@ machine OmegaScalarCompiler::guard_bound_pair(
     }
     machine floor_transitive() {
         transition (depth > 0) && (maximum < 0) && (minimum > strict) &&
-            (omega_unsigned_width(self.cell_types[98304 + subject]) > 0) {
+            (omega_unsigned_width(self.cell_types[294912 + subject]) > 0) {
             true -> self.transitive_guard_floor(subject, minimum, strict, scope, scope_truth, use_active, stable_only)
             _ -> 0
         }
@@ -15477,7 +15477,7 @@ machine OmegaScalarCompiler::retain_call_effects(
         }
     }
     machine argument(index: i32, expression: i32) {
-        transition self.parameter_types[first_parameter + index] >= 500000 {
+        transition self.parameter_types[first_parameter + index] >= 5000000 {
             true -> borrowed(index, expression)
             _ -> next(index + 1)
         }
@@ -15512,7 +15512,7 @@ machine OmegaScalarCompiler::retain_call_effects(
         let callee_p: i32 = first_parameter + index;
         let off: i32 = self.place_offsets[place];
         let sz: i32 = self.place_extent[place];
-        transition (callee_p >= 0) && (callee_p < 65536) && (self.param_write_start[callee_p] >= 0) {
+        transition (callee_p >= 0) && (callee_p < 262144) && (self.param_write_start[callee_p] >= 0) {
             true -> narrowed_range(index, self.place_roots[place], off, sz, callee_p,
                 self.param_write_start[callee_p], self.param_write_end[callee_p])
             _ -> retain_range(index, self.place_roots[place], off, sz, callee_p, off)
@@ -15633,7 +15633,7 @@ machine OmegaScalarCompiler::emit_trapping_arithmetic(
         // Save the original left word; a wrapped u64 sum is less than it.
         transition (self.tape.emit_rr(2, 4, 0) == 1) &&
             (self.tape.emit_rr(3, 0, 2) == 1) {
-            true -> add_carrier(trap, complete, self.cell_types[98304 + expression])
+            true -> add_carrier(trap, complete, self.cell_types[294912 + expression])
             _ -> 0
         }
     }
@@ -15660,7 +15660,7 @@ machine OmegaScalarCompiler::emit_trapping_arithmetic(
         }
     }
     machine multiply(trap: i32, complete: i32) {
-        transition self.cell_types[98304 + expression] {
+        transition self.cell_types[294912 + expression] {
             288 -> u32_product(trap, complete)
             320 -> u64_product(trap, complete)
             _ -> self.tape.fail_internal(expression)
@@ -15765,7 +15765,7 @@ machine OmegaScalarCompiler::emit_match_expr(@mutable self, expression: i32) -> 
     transition done >= 0 { true -> subject(row, done) _ -> 0 }
     machine subject(row: OmegaExpressionSyntax, done: i32) {
         transition (row.payload2 < 0) || ((self.emit_value(row.payload2) == 1) &&
-            (self.emit_value_store(98304 + row.payload2) == 1)) {
+            (self.emit_value_store(294912 + row.payload2) == 1)) {
             true -> arm(row.payload0, row.payload1, done)
             _ -> 0
         }
@@ -15796,7 +15796,7 @@ machine OmegaScalarCompiler::emit_match_miss(@mutable self, subject: i32, patter
     }
     machine compare() {
         return (self.emit_value(pattern) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_value_load(98304 + subject) == 1) && (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.emit_value_load(294912 + subject) == 1) && (self.tape.emit_rr(4, 0, 2) == 1) &&
             (self.tape.emit_rx_label(14, 0, next) == 1);
     }
 }
@@ -15808,7 +15808,7 @@ machine OmegaScalarCompiler::emit_match_pattern_test(@mutable self, expression: 
         _ -> compare(row.payload0, row.payload1)
     }
     machine capture(subject: i32, pattern: i32) {
-        transition (self.emit_value(subject) == 1) && (self.emit_value_store(98304 + subject) == 1) {
+        transition (self.emit_value(subject) == 1) && (self.emit_value_store(294912 + subject) == 1) {
             true -> compare(subject, pattern)
             _ -> 0
         }
@@ -15818,7 +15818,7 @@ machine OmegaScalarCompiler::emit_match_pattern_test(@mutable self, expression: 
         let done: i32 = self.tape.new_label();
         return (matched >= 0) && (done >= 0) &&
             (self.emit_value(pattern) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_value_load(98304 + subject) == 1) && (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.emit_value_load(294912 + subject) == 1) && (self.tape.emit_rr(4, 0, 2) == 1) &&
             (self.tape.emit_rx_label(13, 0, matched) == 1) &&
             (self.tape.emit_imm(0, 0, 0) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
             (self.tape.define_label(matched) == 1) && (self.tape.emit_imm(0, 1, 0) == 1) &&
@@ -15828,10 +15828,10 @@ machine OmegaScalarCompiler::emit_match_pattern_test(@mutable self, expression: 
 
 machine OmegaScalarCompiler::emit_io_out_set(@mutable self, first_arg: i32) -> i32 {
     return (self.emit_value(self.parser.call_arguments[first_arg]) == 1) &&
-        (self.emit_save_address(98304 + self.parser.call_arguments[first_arg]) == 1) &&
+        (self.emit_save_address(294912 + self.parser.call_arguments[first_arg]) == 1) &&
         (self.emit_value(self.parser.call_arguments[first_arg + 1]) == 1) &&
         (self.tape.emit_rr(2, 2, 0) == 1) &&
-        (self.emit_restore_address(98304 + self.parser.call_arguments[first_arg]) == 1) &&
+        (self.emit_restore_address(294912 + self.parser.call_arguments[first_arg]) == 1) &&
         (self.tape.emit_rr(2, 1, 0) == 1) && (self.tape.emit_rr(2, 0, 2) == 1) &&
         (self.tape.emit_imm(2, 1610678272, 0) == 1) &&
         (self.tape.emit_rr(3, 1, 2) == 1) &&
@@ -15860,7 +15860,7 @@ machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, expression: i32, p
         }
     }
     machine emit_console_read_stdin_bytes(expr_idx: i32, arg: i32) {
-        let addr: i32 = self.cell_address(98304 + expr_idx);
+        let addr: i32 = self.cell_address(294912 + expr_idx);
         let lp: i32 = self.tape.new_label();
         let err_chk: i32 = self.tape.new_label();
         let store_lbl: i32 = self.tape.new_label();
@@ -15906,7 +15906,7 @@ machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, expression: i32, p
             (self.emit_cell_address(0, addr) == 1);
     }
     machine emit_console_write_stdout_bytes(expr_idx: i32, arg: i32) {
-        let addr: i32 = self.cell_address(98304 + expr_idx);
+        let addr: i32 = self.cell_address(294912 + expr_idx);
         let lp: i32 = self.tape.new_label();
         let ok_lbl: i32 = self.tape.new_label();
         return (lp >= 0) && (ok_lbl >= 0) &&
@@ -15933,7 +15933,7 @@ machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, expression: i32, p
             (self.emit_cell_address(0, addr) == 1);
     }
     machine emit_console_read_byte(expr_idx: i32) {
-        let addr: i32 = self.cell_address(98304 + expr_idx);
+        let addr: i32 = self.cell_address(294912 + expr_idx);
         let eof_lbl: i32 = self.tape.new_label();
         let err_lbl: i32 = self.tape.new_label();
         let byte_lbl: i32 = self.tape.new_label();
@@ -16276,7 +16276,7 @@ machine OmegaScalarCompiler::eval_const_definition(
     }
     machine check_data_const(prev_unit: i32, row: OmegaConstSyntax, tref: OmegaTypeReferenceSyntax, data_id: i32) {
         transition data_id >= 0 {
-            true -> defer_record(prev_unit, 100000 + data_id)
+            true -> defer_record(prev_unit, 1000000 + data_id)
             _ -> rejected(tref.payload0)
         }
     }
@@ -17031,7 +17031,7 @@ machine OmegaScalarCompiler::static_operand_type(
     machine path_data(start: i32, end: i32) {
         let decl: i32 = self.resolve_data(source, start, end);
         transition decl >= 0 {
-            true -> 100000 + decl
+            true -> 1000000 + decl
             _ -> 0
         }
     }
@@ -17056,8 +17056,8 @@ machine OmegaScalarCompiler::type_zeroable(
         }
     }
     machine compound() {
-        transition (kind >= 100000) && (kind < 104096) {
-            true -> data_decl(kind - 100000)
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> data_decl(kind - 1000000)
             _ -> array(self.fixed_array_row(kind))
         }
     }
@@ -17135,8 +17135,8 @@ machine OmegaScalarCompiler::type_zeroable(
 }
 
 machine OmegaScalarCompiler::emit_zero_value(@mutable self, expression: i32) -> i32 {
-    transition self.emit_zero_cell(98304 + expression) {
-        1 -> self.emit_cell_address(0, self.cell_address(98304 + expression))
+    transition self.emit_zero_cell(294912 + expression) {
+        1 -> self.emit_cell_address(0, self.cell_address(294912 + expression))
         _ -> 0
     }
 }
@@ -17207,7 +17207,7 @@ machine OmegaScalarCompiler::wide128_u_bits(
         return omega_u128_bits(self.wide128_w0[slot], self.wide128_w1[slot], self.wide128_w2[slot], self.wide128_w3[slot]);
     }
     machine cast_bits(src: i32) {
-        let skind: i32 = self.cell_types[98304 + src];
+        let skind: i32 = self.cell_types[294912 + src];
         let uw: i32 = omega_unsigned_width(skind);
         transition (uw > 0) && (uw <= 64) {
             true -> uw
@@ -17274,7 +17274,7 @@ machine OmegaScalarCompiler::wide128_s_bits(
         return omega_i128_sbits(self.wide128_w0[slot], self.wide128_w1[slot], self.wide128_w2[slot], self.wide128_w3[slot]);
     }
     machine cast_sbits(src: i32) {
-        let skind: i32 = self.cell_types[98304 + src];
+        let skind: i32 = self.cell_types[294912 + src];
         let sw: i32 = omega_signed_width(skind);
         transition (sw > 0) && (sw <= 64) {
             true -> sw
@@ -17423,7 +17423,7 @@ machine OmegaScalarCompiler::wide128_nonzero(
             (self.wide128_w2[slot] != 0) || (self.wide128_w3[slot] != 0);
     }
     machine cast_nonzero(src: i32) {
-        transition omega_signed_width(self.cell_types[98304 + src]) > 0 {
+        transition omega_signed_width(self.cell_types[294912 + src]) > 0 {
             true -> self.signed_not_equal_literal(state_index, before, src, 0,
                 self.value_guard.condition, self.value_guard.truth)
             _ -> 0
@@ -17445,7 +17445,7 @@ machine OmegaScalarCompiler::wide128_not_neg_one(
             (self.wide128_w2[slot] != -1) || (self.wide128_w3[slot] != -1);
     }
     machine cast_not_neg_one(src: i32) {
-        let skind: i32 = self.cell_types[98304 + src];
+        let skind: i32 = self.cell_types[294912 + src];
         transition (omega_unsigned_width(skind) > 0) && (omega_unsigned_width(skind) <= 64) {
             true -> 1
             _ -> signed_not_neg_one(src, skind)
@@ -17689,7 +17689,7 @@ machine OmegaScalarCompiler::check_wide128_cond(
         }
     }
     machine cmp_cast(op: OmegaBinaryOperatorKind, inner: i32, flipped: i32) {
-        let itype: i32 = self.cell_types[98304 + inner];
+        let itype: i32 = self.cell_types[294912 + inner];
         let is_signed: i32 = omega_signed_width(itype) > 0;
         let is_unsigned: i32 = omega_unsigned_width(itype) > 0;
         transition self.value_kinds[inner] {
@@ -17815,7 +17815,7 @@ machine OmegaScalarCompiler::prove_signed128_argument(
     @mutable self, source: @[u8], state: i32, before: i32, argument: i32,
     guard: i32, truth: i32, upper: i32, w0: i32, w1: i32, w2: i32, w3: i32
 ) -> i32 {
-    transition self.cell_types[98304 + argument] == 129 {
+    transition self.cell_types[294912 + argument] == 129 {
         true -> guarded_argument()
         _ -> 0
     }

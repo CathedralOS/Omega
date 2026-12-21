@@ -99,13 +99,13 @@ machine OmegaScalarCompiler::emit_boolean_binary(
         }
     }
     machine signed_operands() {
-        transition self.cell_types[98304 + row.left] == 64 {
+        transition self.cell_types[294912 + row.left] == 64 {
             true -> mixed(0, 2)
             _ -> signed_left()
         }
     }
     machine signed_left() {
-        transition self.cell_types[98304 + row.right] == 64 {
+        transition self.cell_types[294912 + row.right] == 64 {
             true -> mixed(2, 0)
             _ -> comparison()
         }

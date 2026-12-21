@@ -1,0 +1,13 @@
+data Item {
+    value: u8;
+}
+
+machine read_ref(item: @Item) -> u8 {
+    item.value
+}
+
+machine main() -> u8 {
+    mutable item: Item;
+    item.value = 42u8;
+    read_ref(@item)
+}

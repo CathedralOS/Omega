@@ -447,10 +447,10 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         weight: i32, acc_offset: i32, kkind: i32, orig_mul: i32, orig_b: i32, lit_kind: i32, retry: i32) {
         transition (omega_unsigned_width(akind) > 0) &&
             ((kkind == 0) || (kkind == akind)) && ((lit_kind == 0) || (lit_kind == akind)) &&
-            (((((btype >= 100000) && (btype < 104096)) || ((btype >= 400000) && (btype < 404096))) &&
+            (((((btype >= 1000000) && (btype < 1016384)) || ((btype >= 4000000) && (btype < 4016384))) &&
                 (self.parser.machine_parameters[self.parameter_syntax_row(b_slot)].is_mutable == 0)) ||
-             ((btype >= 500000) && (btype < 504096))) {
-            true -> weighted_field_lookup(a_slot, b_slot, akind, btype % 100000, member,
+             ((btype >= 5000000) && (btype < 5016384))) {
+            true -> weighted_field_lookup(a_slot, b_slot, akind, btype % 1000000, member,
                 weight, acc_offset, orig_mul, orig_b, lit_kind, retry)
             _ -> weighted_retry(orig_mul, orig_b, acc_offset, lit_kind, retry)
         }
@@ -1275,9 +1275,9 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         }
     }
     machine base_path_record_type(rec_slot: i32, rtype: i32, member: OmegaRelativeSpan) {
-        transition ((((rtype >= 100000) && (rtype < 104096)) || ((rtype >= 400000) && (rtype < 404096))) &&
+        transition ((((rtype >= 1000000) && (rtype < 1016384)) || ((rtype >= 4000000) && (rtype < 4016384))) &&
             (self.parser.machine_parameters[self.parameter_syntax_row(rec_slot)].is_mutable == 0)) {
-            true -> base_path_record_layout(rec_slot, rtype % 100000, member)
+            true -> base_path_record_layout(rec_slot, rtype % 1000000, member)
             _ -> unsupported()
         }
     }
@@ -1402,9 +1402,9 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
     }
     machine difference_right_rec_type(brow: OmegaBinaryExpressionSyntax,
         rec_slot: i32, rkind: i32, member: OmegaRelativeSpan) {
-        transition ((rkind >= 100000) && (rkind < 104096)) ||
-            ((rkind >= 400000) && (rkind < 404096)) || ((rkind >= 500000) && (rkind < 504096)) {
-            true -> difference_right_rec_layout(brow, rec_slot, rkind % 100000, member)
+        transition ((rkind >= 1000000) && (rkind < 1016384)) ||
+            ((rkind >= 4000000) && (rkind < 4016384)) || ((rkind >= 5000000) && (rkind < 5016384)) {
+            true -> difference_right_rec_layout(brow, rec_slot, rkind % 1000000, member)
             _ -> unsupported()
         }
     }
@@ -1551,7 +1551,7 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         let first: i32 = self.state_first_parameter(state);
         let rtype: i32 = self.parameter_type(source, ref_slot);
         transition (ref_slot >= first) && (ref_slot < first + self.state_parameter_count(state)) &&
-            (ref_slot != slot) && (((rtype >= 400000) && (rtype < 600000)) && (self.scalar_referent(rtype) == kind)) {
+            (ref_slot != slot) && (((rtype >= 4000000) && (rtype < 6000000)) && (self.scalar_referent(rtype) == kind)) {
             true -> remember(slot, 30, ref_slot, 1, 0)
             _ -> unsupported()
         }
@@ -1723,9 +1723,9 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         let rec_slot: i32 = self.value_cell(source, state, 0, rec_name.start, rec_name.end);
         let first: i32 = self.state_first_parameter(state);
         let rkind: i32 = self.parameter_type(source, rec_slot);
-        let rec_id: i32 = rkind % 100000;
-        let is_rec: i32 = (((rkind >= 100000) && (rkind < 104096)) ||
-            ((rkind >= 400000) && (rkind < 404096)) || ((rkind >= 500000) && (rkind < 504096)));
+        let rec_id: i32 = rkind % 1000000;
+        let is_rec: i32 = (((rkind >= 1000000) && (rkind < 1016384)) ||
+            ((rkind >= 4000000) && (rkind < 4016384)) || ((rkind >= 5000000) && (rkind < 5016384)));
         transition (rec_slot >= first) && (rec_slot < first + self.state_parameter_count(state)) &&
             (rec_slot != slot) && (is_rec == 1) && (self.has_known_layout(rec_id) == 1) {
             true -> difference_shifted_rec_field(slot, kind, lhs_expr, rec_slot,
@@ -2012,10 +2012,10 @@ machine OmegaScalarCompiler::rank_record_path(
     @mutable self, source: @[u8], root: i32, path: OmegaExpressionSyntax
 ) -> OmegaEntryParamField {
     let kind: i32 = self.parameter_type(source, root);
-    transition ((((kind >= 100000) && (kind < 104096)) || ((kind >= 400000) && (kind < 404096))) &&
+    transition ((((kind >= 1000000) && (kind < 1016384)) || ((kind >= 4000000) && (kind < 4016384))) &&
         (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
-        ((kind >= 500000) && (kind < 504096)) {
-        true -> self.rank_record_prefix(source, root, kind % 100000, path, path.payload1)
+        ((kind >= 5000000) && (kind < 5016384)) {
+        true -> self.rank_record_prefix(source, root, kind % 1000000, path, path.payload1)
         _ -> OmegaEntryParamField::Absent()
     }
 }
@@ -2049,8 +2049,8 @@ machine OmegaScalarCompiler::rank_record_prefix(
         }
     }
     machine inner(index: i32, offset: i32, member_type: i32) {
-        transition (member_type >= 100000) && (member_type < 104096) {
-            true -> record(member_type - 100000, index, offset)
+        transition (member_type >= 1000000) && (member_type < 1016384) {
+            true -> record(member_type - 1000000, index, offset)
             _ -> OmegaEntryParamField::Absent()
         }
     }
@@ -2960,7 +2960,7 @@ machine OmegaScalarCompiler::prove_expr_lt_cell(
         }
     }
     machine entry_bridge_start() {
-        transition (root >= 0) && (root < 65536) && (offset == 0) &&
+        transition (root >= 0) && (root < 262144) && (offset == 0) &&
             (self.preserve_entry_place(caller, before, root, 0) == 1) {
             true -> entry_bridge_scan(0)
             _ -> 0
@@ -2980,7 +2980,7 @@ machine OmegaScalarCompiler::prove_expr_lt_cell(
     }
     machine entry_bridge_match(idx: i32, fact: OmegaEntryBound) {
         transition (fact.right == root) && (fact.right_offset == 0) && (fact.right_field < 0) &&
-            (fact.field < 0) && (fact.root >= 0) && (fact.root < 65536) &&
+            (fact.field < 0) && (fact.root >= 0) && (fact.root < 262144) &&
             (self.preserve_entry_place(caller, before, fact.root, fact.offset) == 1) &&
             (self.prove_expr_le_cell(source, caller, before, expr, fact.root, fact.offset, guard, truth) == 1) {
             true -> 1
@@ -3113,10 +3113,10 @@ machine OmegaScalarCompiler::scan_rank_bounded_int(
         }
     }
     machine path_member_len_rec(row: OmegaExpressionSyntax, root: i32, rtype: i32) {
-        transition ((rtype >= 100000) && (rtype < 104096)) ||
-            ((rtype >= 400000) && (rtype < 404096)) ||
-            ((rtype >= 500000) && (rtype < 504096)) {
-            true -> path_member_len_field(self.rank_record_prefix(source, root, rtype % 100000, row, row.payload1 - 1))
+        transition ((rtype >= 1000000) && (rtype < 1016384)) ||
+            ((rtype >= 4000000) && (rtype < 4016384)) ||
+            ((rtype >= 5000000) && (rtype < 5016384)) {
+            true -> path_member_len_field(self.rank_record_prefix(source, root, rtype % 1000000, row, row.payload1 - 1))
             _ -> -1
         }
     }
@@ -4632,7 +4632,7 @@ machine OmegaScalarCompiler::base_rank_change(
     }
     machine srfd_root(caller_rec: i32, hi_off: i32, hi_field: i32, lo_off: i32, lo_field: i32, b_root: i32) {
         transition (b_root >= 0) &&
-            ((b_root >= 65536) || (self.preserve_entry_place(caller, before, b_root, lo_off) == 1)) {
+            ((b_root >= 262144) || (self.preserve_entry_place(caller, before, b_root, lo_off) == 1)) {
             true -> srfd_same(caller_rec, hi_off, hi_field, lo_off, lo_field, b_root)
             _ -> OmegaRankChange::Unknown
         }
@@ -4751,11 +4751,11 @@ machine OmegaScalarCompiler::base_rank_change(
         transition (self.place_indirect[arg] == 0) && (self.place_fields[arg] >= 0) &&
             (base_off >= 0) && (base_off <= 2147483647 - foff) &&
             (self.index_plans[arg].schema == 0) &&
-            (((b_root >= 65536) && (b_root < 81920) &&
-              (self.parser.local_data_statements[b_root - 65536].is_mutable == 0)) ||
-             ((b_root >= 0) && (b_root < 65536) &&
+            (((b_root >= 262144) && (b_root < 278528) &&
+              (self.parser.local_data_statements[b_root - 262144].is_mutable == 0)) ||
+             ((b_root >= 0) && (b_root < 262144) &&
               (self.preserve_entry_place(caller, before, b_root, base_off + foff) == 1)) ||
-             ((b_root >= 98304) && (self.place_writable[arg] == 0))) {
+             ((b_root >= 294912) && (self.place_writable[arg] == 0))) {
             true -> drf_nested_guard(caller_rec, foff, field, b_root, base_off + foff)
             _ -> drf_result_upper(caller_rec, field)
         }
@@ -6700,7 +6700,7 @@ machine OmegaScalarCompiler::rank_at_least_entry(
         _ -> check_depth(origin)
     }
     machine check_depth(origin: i32) {
-        transition (depth < 16) && (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) {
+        transition (depth < 16) && (omega_unsigned_width(self.cell_types[294912 + origin]) > 0) {
             true -> kind(origin)
             _ -> 0
         }
@@ -7074,15 +7074,15 @@ machine OmegaScalarCompiler::rank_stable_record_root(
         }
     }
     machine ref_root(root: i32) {
-        transition (root >= 0) && (root < 65536) && (self.preserve_entry_place(caller, before, root, field_off) == 1) {
+        transition (root >= 0) && (root < 262144) && (self.preserve_entry_place(caller, before, root, field_off) == 1) {
             true -> root
             _ -> -1
         }
     }
     machine check_root(root: i32) {
-        transition ((root >= 65536) && (root < 81920) &&
-                (self.parser.local_data_statements[root - 65536].is_mutable == 0)) ||
-            ((root >= 0) && (root < 65536) && (self.preserve_entry_place(caller, before, root, field_off) == 1)) {
+        transition ((root >= 262144) && (root < 278528) &&
+                (self.parser.local_data_statements[root - 262144].is_mutable == 0)) ||
+            ((root >= 0) && (root < 262144) && (self.preserve_entry_place(caller, before, root, field_off) == 1)) {
             true -> root
             _ -> -1
         }
@@ -7129,7 +7129,7 @@ machine OmegaScalarCompiler::rank_increase_at_most(
         }
     }
     machine check_sub(origin: i32, row: OmegaBinaryExpressionSyntax) {
-        return (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) &&
+        return (omega_unsigned_width(self.cell_types[294912 + origin]) > 0) &&
             (self.entry_rank_operand(self.immutable_value_source(row.left), entry_slot) == 1);
     }
     machine check_add(row: OmegaBinaryExpressionSyntax) {

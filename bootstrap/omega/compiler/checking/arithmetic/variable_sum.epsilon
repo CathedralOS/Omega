@@ -33,8 +33,8 @@ machine OmegaScalarCompiler::sum_operand(@mutable self, state: i32, value: i32) 
         _ -> -1
     }
     machine cast(inner: i32) {
-        let ow: i32 = omega_unsigned_width(self.cell_types[98304 + value]);
-        let iw: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
+        let ow: i32 = omega_unsigned_width(self.cell_types[294912 + value]);
+        let iw: i32 = omega_unsigned_width(self.cell_types[294912 + inner]);
         transition (ow > 0) && (iw > 0) && (iw <= ow) {
             true -> self.sum_operand(state, inner)
             _ -> -1
@@ -115,7 +115,7 @@ machine OmegaScalarCompiler::guard_variable_sum(@mutable self, state: i32, a: i3
         }
     }
     machine difference_sub_addend(low_src: i32, sub_right: i32) {
-        transition (reverse == 0) && (omega_unsigned_width(self.cell_types[98304 + low_src]) > 0) {
+        transition (reverse == 0) && (omega_unsigned_width(self.cell_types[294912 + low_src]) > 0) {
             true -> difference_sub_addend_kind(low_src, sub_right)
             _ -> 0
         }
@@ -370,7 +370,7 @@ machine OmegaScalarCompiler::same_cancel_term(@mutable self, state: i32, a: i32,
 // when the originating expression is stable in `state`.
 machine OmegaScalarCompiler::exact_sum_binary_row(@mutable self, state: i32, expr: i32, want_sub: i32) -> i32 {
     let v: i32 = self.immutable_value_source(expr);
-    transition (v >= 0) && (omega_unsigned_width(self.cell_types[98304 + v]) > 0) &&
+    transition (v >= 0) && (omega_unsigned_width(self.cell_types[294912 + v]) > 0) &&
         ((v == expr) || (self.stable_predicate(state, v) == 1)) {
         true -> kind(v)
         _ -> -1
@@ -778,7 +778,7 @@ machine OmegaScalarCompiler::variable_sum_upper_slot(
         transition ((max_width == 0) || (width <= max_width)) &&
             (self.preserve_entry_place(state, before, slice_slot, 8) == 1) &&
             (self.slice_extent_sum_matches(source, state, before, left, right, term, guard, truth, need_strict) == 1) {
-            true -> 65536 + slice_slot
+            true -> 262144 + slice_slot
             _ -> next(index + 1, lslot, rslot)
         }
     }
@@ -977,8 +977,8 @@ machine OmegaScalarCompiler::prove_field_variable_sum(
     l_root: i32, l_off: i32, l_field: i32,
     relation: OmegaSumRelation, guard: i32, truth: i32
 ) -> i32 {
-    transition (a_root >= 0) && (a_root < 65536) && (b_root >= 0) && (b_root < 65536) &&
-        (l_root >= 0) && (l_root < 65536) &&
+    transition (a_root >= 0) && (a_root < 262144) && (b_root >= 0) && (b_root < 262144) &&
+        (l_root >= 0) && (l_root < 262144) &&
         (self.preserve_entry_place(state, before, a_root, a_off) == 1) &&
         (self.preserve_entry_place(state, before, b_root, b_off) == 1) &&
         (self.preserve_entry_place(state, before, l_root, l_off) == 1) {
@@ -1045,7 +1045,7 @@ machine OmegaScalarCompiler::field_variable_sum_fits(
         _ -> 0
     }
     machine preserved(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32) {
-        transition (a_root >= 0) && (a_root < 65536) && (b_root >= 0) && (b_root < 65536) &&
+        transition (a_root >= 0) && (a_root < 262144) && (b_root >= 0) && (b_root < 262144) &&
             (self.preserve_entry_place(state, before, a_root, a_off) == 1) &&
             (self.preserve_entry_place(state, before, b_root, b_off) == 1) {
             true -> scan(a_root, a_off, a_fld, b_root, b_off, b_fld, 0)
@@ -1115,7 +1115,7 @@ machine OmegaScalarCompiler::field_variable_sum_upper_fits(
         }
     }
     machine check_limit(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound) {
-        transition (row.minimum >= 0) && (row.minimum < 65536) && (row.maximum >= 0) &&
+        transition (row.minimum >= 0) && (row.minimum < 262144) && (row.maximum >= 0) &&
             (self.preserve_entry_place(state, before, row.minimum, row.maximum) == 1) {
             true -> check_limit_width(lp, rp, cursor, row)
             _ -> scan(lp, rp, cursor + 1)
@@ -1135,9 +1135,9 @@ machine OmegaScalarCompiler::field_variable_sum_upper_fits(
     }
     machine try_left_a(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound) {
         transition (lp >= 0) && (self.place_roots[lp] == row.root) && (self.place_offsets[lp] == row.offset) &&
-            (self.place_fields[lp] == row.field) && (row.root >= 0) && (row.root < 65536) &&
+            (self.place_fields[lp] == row.field) && (row.root >= 0) && (row.root < 262144) &&
             (self.preserve_entry_place(state, before, row.root, row.offset) == 1) &&
-            (row.right >= 0) && (row.right < 65536) &&
+            (row.right >= 0) && (row.right < 262144) &&
             (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) {
             true -> check_left_a(lp, rp, cursor, row)
             _ -> try_left_b(lp, rp, cursor, row)
@@ -1156,9 +1156,9 @@ machine OmegaScalarCompiler::field_variable_sum_upper_fits(
     }
     machine try_left_b(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound) {
         transition (lp >= 0) && (self.place_roots[lp] == row.right) && (self.place_offsets[lp] == row.right_offset) &&
-            (self.place_fields[lp] == row.right_field) && (row.right >= 0) && (row.right < 65536) &&
+            (self.place_fields[lp] == row.right_field) && (row.right >= 0) && (row.right < 262144) &&
             (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) &&
-            (row.root >= 0) && (row.root < 65536) &&
+            (row.root >= 0) && (row.root < 262144) &&
             (self.preserve_entry_place(state, before, row.root, row.offset) == 1) {
             true -> check_left_b(lp, rp, cursor, row)
             _ -> try_right_a(lp, rp, cursor, row)
@@ -1177,9 +1177,9 @@ machine OmegaScalarCompiler::field_variable_sum_upper_fits(
     }
     machine try_right_a(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound) {
         transition (rp >= 0) && (self.place_roots[rp] == row.root) && (self.place_offsets[rp] == row.offset) &&
-            (self.place_fields[rp] == row.field) && (row.root >= 0) && (row.root < 65536) &&
+            (self.place_fields[rp] == row.field) && (row.root >= 0) && (row.root < 262144) &&
             (self.preserve_entry_place(state, before, row.root, row.offset) == 1) &&
-            (row.right >= 0) && (row.right < 65536) &&
+            (row.right >= 0) && (row.right < 262144) &&
             (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) {
             true -> check_right_a(lp, rp, cursor, row)
             _ -> try_right_b(lp, rp, cursor, row)
@@ -1198,9 +1198,9 @@ machine OmegaScalarCompiler::field_variable_sum_upper_fits(
     }
     machine try_right_b(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound) {
         transition (rp >= 0) && (self.place_roots[rp] == row.right) && (self.place_offsets[rp] == row.right_offset) &&
-            (self.place_fields[rp] == row.right_field) && (row.right >= 0) && (row.right < 65536) &&
+            (self.place_fields[rp] == row.right_field) && (row.right >= 0) && (row.right < 262144) &&
             (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) &&
-            (row.root >= 0) && (row.root < 65536) &&
+            (row.root >= 0) && (row.root < 262144) &&
             (self.preserve_entry_place(state, before, row.root, row.offset) == 1) {
             true -> check_right_b(lp, rp, cursor, row)
             _ -> scan(lp, rp, cursor + 1)
@@ -1246,7 +1246,7 @@ machine OmegaScalarCompiler::field_variable_sum_upper_ceiling(
         }
     }
     machine check_limit(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, order: OmegaSumRelation) {
-        transition (row.minimum >= 0) && (row.minimum < 65536) && (row.maximum >= 0) &&
+        transition (row.minimum >= 0) && (row.minimum < 262144) && (row.maximum >= 0) &&
             (self.preserve_entry_place(state, before, row.minimum, row.maximum) == 1) {
             true -> check_limit_bound(lp, rp, cursor, row, order)
             _ -> scan(lp, rp, cursor + 1)
@@ -1276,9 +1276,9 @@ machine OmegaScalarCompiler::field_variable_sum_upper_ceiling(
     }
     machine try_left_a(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
         transition (lp >= 0) && (self.place_roots[lp] == row.root) && (self.place_offsets[lp] == row.offset) &&
-            (self.place_fields[lp] == row.field) && (row.root >= 0) && (row.root < 65536) &&
+            (self.place_fields[lp] == row.field) && (row.root >= 0) && (row.root < 262144) &&
             (self.preserve_entry_place(state, before, row.root, row.offset) == 1) &&
-            (row.right >= 0) && (row.right < 65536) &&
+            (row.right >= 0) && (row.right < 262144) &&
             (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) {
             true -> check_left_a(lp, rp, cursor, row, need_strict)
             _ -> try_left_b(lp, rp, cursor, row, need_strict)
@@ -1297,9 +1297,9 @@ machine OmegaScalarCompiler::field_variable_sum_upper_ceiling(
     }
     machine try_left_b(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
         transition (lp >= 0) && (self.place_roots[lp] == row.right) && (self.place_offsets[lp] == row.right_offset) &&
-            (self.place_fields[lp] == row.right_field) && (row.right >= 0) && (row.right < 65536) &&
+            (self.place_fields[lp] == row.right_field) && (row.right >= 0) && (row.right < 262144) &&
             (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) &&
-            (row.root >= 0) && (row.root < 65536) &&
+            (row.root >= 0) && (row.root < 262144) &&
             (self.preserve_entry_place(state, before, row.root, row.offset) == 1) {
             true -> check_left_b(lp, rp, cursor, row, need_strict)
             _ -> try_right_a(lp, rp, cursor, row, need_strict)
@@ -1318,9 +1318,9 @@ machine OmegaScalarCompiler::field_variable_sum_upper_ceiling(
     }
     machine try_right_a(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
         transition (rp >= 0) && (self.place_roots[rp] == row.root) && (self.place_offsets[rp] == row.offset) &&
-            (self.place_fields[rp] == row.field) && (row.root >= 0) && (row.root < 65536) &&
+            (self.place_fields[rp] == row.field) && (row.root >= 0) && (row.root < 262144) &&
             (self.preserve_entry_place(state, before, row.root, row.offset) == 1) &&
-            (row.right >= 0) && (row.right < 65536) &&
+            (row.right >= 0) && (row.right < 262144) &&
             (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) {
             true -> check_right_a(lp, rp, cursor, row, need_strict)
             _ -> try_right_b(lp, rp, cursor, row, need_strict)
@@ -1339,9 +1339,9 @@ machine OmegaScalarCompiler::field_variable_sum_upper_ceiling(
     }
     machine try_right_b(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
         transition (rp >= 0) && (self.place_roots[rp] == row.right) && (self.place_offsets[rp] == row.right_offset) &&
-            (self.place_fields[rp] == row.right_field) && (row.right >= 0) && (row.right < 65536) &&
+            (self.place_fields[rp] == row.right_field) && (row.right >= 0) && (row.right < 262144) &&
             (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) &&
-            (row.root >= 0) && (row.root < 65536) &&
+            (row.root >= 0) && (row.root < 262144) &&
             (self.preserve_entry_place(state, before, row.root, row.offset) == 1) {
             true -> check_right_b(lp, rp, cursor, row, need_strict)
             _ -> scan(lp, rp, cursor + 1)

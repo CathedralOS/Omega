@@ -9,7 +9,7 @@ machine OmegaScalarCompiler::terminal_argument_backing(
         transition offset < count { true -> parameter(offset, retain) _ -> retain }
     }
     machine parameter(offset: i32, retain: i32) {
-        transition self.parameter_types[parameters + offset] >= 400000 {
+        transition self.parameter_types[parameters + offset] >= 4000000 {
             true -> reference(offset, retain, self.parser.call_arguments[first + offset])
             _ -> next(offset + 1, retain)
         }

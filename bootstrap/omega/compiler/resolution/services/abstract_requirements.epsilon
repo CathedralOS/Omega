@@ -187,7 +187,7 @@ machine OmegaScalarCompiler::abstract_atomic_borrow(@mutable self, source: @[u8]
 machine OmegaScalarCompiler::abstract_service_type(@mutable self, source: @[u8], index: i32, exposed: i32, result: i32) -> i32 {
     let kind: i32 = self.signature_type(source, index);
     transition (omega_plain_zero_scalar(kind) == 1) || (omega_plain_zero_scalar(omega_shared_slice_element(kind)) == 1) ||
-        ((result == 1) && (kind >= 100000) && (kind < 104096)) {
+        ((result == 1) && (kind >= 1000000) && (kind < 1016384)) {
         true -> visibility()
         _ -> 0
     }

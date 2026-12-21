@@ -10,7 +10,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         }
     }
     machine save_first_then_second(subject_row: OmegaExpressionSyntax) {
-        transition (self.emit_value_store(98304 + subject_row.payload2) == 1) &&
+        transition (self.emit_value_store(294912 + subject_row.payload2) == 1) &&
             (self.emit_value(subject_row.payload5) == 1) {
             true -> dispatch_tuple(subject_row)
             _ -> 0
@@ -24,7 +24,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
     }
     machine with_tuple_arms(item_row: OmegaExpressionSyntax, done: i32) {
         transition (done >= 0) &&
-            (self.emit_value_store(98304 + item_row.payload5) == 1) {
+            (self.emit_value_store(294912 + item_row.payload5) == 1) {
             true -> arm(item_row.payload0, item_row.payload1, item_row.payload2, item_row.payload5, done)
             _ -> 0
         }
@@ -37,7 +37,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
     }
     machine with_arms(item_row: OmegaExpressionSyntax, done: i32) {
         transition (done >= 0) &&
-            (self.emit_value_store(98304 + item_row.payload2) == 1) {
+            (self.emit_value_store(294912 + item_row.payload2) == 1) {
             true -> arm(item_row.payload0, item_row.payload1, item_row.payload2, -1, done)
             _ -> 0
         }
@@ -67,7 +67,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         }
     }
     machine emit_first_check(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
-        transition (self.emit_value_load(98304 + subject) == 1) &&
+        transition (self.emit_value_load(294912 + subject) == 1) &&
             (self.tape.emit_rr(10, 0, 0) == 1) &&
             (self.tape.emit_imm(2, self.match_arm_cases[index], 0) == 1) &&
             (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
@@ -82,7 +82,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         }
     }
     machine emit_second_check(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
-        transition (self.emit_value_load(98304 + second) == 1) &&
+        transition (self.emit_value_load(294912 + second) == 1) &&
             (self.tape.emit_rr(10, 0, 0) == 1) &&
             (self.tape.emit_imm(2, self.match_arm_second_cases[index], 0) == 1) &&
             (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {

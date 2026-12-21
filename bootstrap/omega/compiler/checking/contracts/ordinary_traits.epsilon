@@ -21,7 +21,7 @@ machine OmegaScalarCompiler::signature_result(@mutable self, source: @[u8], row:
     }
     machine value(kind: i32) {
         transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) ||
-            ((kind >= 100000) && (kind < 104096) && (self.type_copy(source, kind) == 1)) {
+            ((kind >= 1000000) && (kind < 1016384) && (self.type_copy(source, kind) == 1)) {
             true -> kind
             _ -> 0
         }

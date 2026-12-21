@@ -15,7 +15,7 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
     }
     machine available() {
         transition (self.place_available(source, target, 2) == 1) &&
-            (self.require_cell(source, state, 98304 + target, 32) == 1) { true -> copy() _ -> 0 }
+            (self.require_cell(source, state, 294912 + target, 32) == 1) { true -> copy() _ -> 0 }
     }
     machine copy() {
         let kind: i32 = self.place_types[target];
@@ -126,7 +126,7 @@ machine OmegaScalarCompiler::check_match_subject_local(
     @mutable self, source: @[u8], state_index: i32, statement_offset: i32,
     local_index: i32, local: OmegaLocalDataStatementSyntax, subject: i32
 ) -> i32 {
-    let kind: i32 = self.cell_types[98304 + subject];
+    let kind: i32 = self.cell_types[294912 + subject];
     transition (kind > 0) && ((omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0)) {
         true -> local_name(kind)
         _ -> unsupported(local.start)
@@ -141,7 +141,7 @@ machine OmegaScalarCompiler::check_match_subject_local(
     machine local_storage(kind: i32) {
         self.local_befores[local_index] = statement_offset;
         self.record_local_guard(local_index);
-        return self.require_cell(source, state_index, 65536 + local_index, kind);
+        return self.require_cell(source, state_index, 262144 + local_index, kind);
     }
     machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
     machine rejected(code: i32, at: i32) { self.record_reject(code, 4, at); return 0; }
@@ -155,9 +155,9 @@ machine OmegaScalarCompiler::check_typed_local(
     let array_row: i32 = self.indexable_array_row(kind, 0);
     let array_local: i32 = (array_row >= 0) && ((local.has_initial_value == 1) ||
         (self.zero_array_element(source, self.array_element_kind(source, array_row)) == 1));
-    transition ((kind > 0) && (kind != 2) && (kind < 200000)) || array_local ||
-        ((((omega_slice_element(kind) > 0) && (kind < 600000)) ||
-          ((self.reference_target(kind) > 0) && (kind < 500000))) &&
+    transition ((kind > 0) && (kind != 2) && (kind < 2000000)) || array_local ||
+        ((((omega_slice_element(kind) > 0) && (kind < 6000000)) ||
+          ((self.reference_target(kind) > 0) && (kind < 5000000))) &&
          (local.is_mutable == 0) && (local.has_initial_value == 1)) {
         true -> local_name()
         _ -> unsupported(local.start)
@@ -182,7 +182,7 @@ machine OmegaScalarCompiler::check_typed_local(
         }
     }
     machine local_storage(kind: i32) {
-        transition self.require_cell(source, state_index, 65536 + local_index, kind) {
+        transition self.require_cell(source, state_index, 262144 + local_index, kind) {
             1 -> local_initial_value()
             _ -> 0
         }
@@ -265,7 +265,7 @@ machine OmegaScalarCompiler::check_sum_transfer(@mutable self, source: @[u8], ow
         }
     }
     machine local(root: i32) {
-        transition (root >= 65536) && (root < 81920) && (self.place_types[expression] == kind) &&
+        transition (root >= 262144) && (root < 278528) && (self.place_types[expression] == kind) &&
             (self.place_indirect[expression] == 0) && (self.place_fields[expression] < 0) &&
             (self.place_offsets[expression] == 0) && (self.moved_count < 32768) {
             true -> available(root)
@@ -274,7 +274,7 @@ machine OmegaScalarCompiler::check_sum_transfer(@mutable self, source: @[u8], ow
     }
     machine available(root: i32) {
         transition (self.place_available(source, expression, 1) == 1) &&
-            (self.require_cell(source, state, 98304 + expression, kind) == 1) {
+            (self.require_cell(source, state, 294912 + expression, kind) == 1) {
             true -> consume(root)
             _ -> 0
         }

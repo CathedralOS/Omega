@@ -34,14 +34,14 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
         }
     }
     machine wildcard_cell(kind: i32) {
-        transition self.require_cell(source, state, 98304 + row.payload2, kind) {
+        transition self.require_cell(source, state, 294912 + row.payload2, kind) {
             1 -> arm(-1, row.payload0)
             _ -> 0
         }
     }
     machine checked(kind: i32) {
         transition self.check_sum_transfer(source, owner, state, before, row.payload2, kind) {
-            1 -> arm(kind - 100000, row.payload0)
+            1 -> arm(kind - 1000000, row.payload0)
             _ -> 0
         }
     }
@@ -221,7 +221,7 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
     }
     machine checked_second(k1: i32, k2: i32) {
         transition self.check_sum_transfer(source, owner, state, before, row.payload5, k2) {
-            1 -> arm(k1 - 100000, k2 - 100000, row.payload0)
+            1 -> arm(k1 - 1000000, k2 - 1000000, row.payload0)
             _ -> 0
         }
     }

@@ -14,15 +14,15 @@ data OmegaDemandedDeclaration {
 }
 
 data OmegaDeclarationDemand {
-    machines: [i32; 16384];
-    selections: [OmegaCallbackSelection; 16384];
-    types: [i32; 4096];
-    consts: [i32; 16384];
+    machines: [i32; 65536];
+    selections: [OmegaCallbackSelection; 65536];
+    types: [i32; 16384];
+    consts: [i32; 49152];
     aliases: [i32; 4096];
     domains: [i32; 4096];
     // Each row enters the queue once, on its first zero-to-one change.
     // Reserve the sum of all five declaration capacities.
-    queue: [OmegaDemandedDeclaration; 45056];
+    queue: [OmegaDemandedDeclaration; 139264];
     head: i32;
     tail: i32;
     expr_stack: [i32; 2048];
