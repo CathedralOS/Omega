@@ -215,9 +215,10 @@ pub fn admit_target_layouts<'artifact>(
     let mut overlay_fields = OverlayFields::default();
     for application in &module.layouts.target_layout_applications {
         let stale = || TargetLayoutSelectionError::StaleApplication(application.id);
-        let Some(realization) = find_sorted_by(&application.realizations, |row| {
-            row.target.as_str().cmp(selections.target())
-        }) else {
+        let Some(realization) =
+            find_unique_realization(&application.realizations, selections.target())
+                .map_err(|()| stale())?
+        else {
             continue;
         };
         if realization.pointer_size != target.pointer_size
@@ -252,13 +253,18 @@ pub fn admit_target_layouts<'artifact>(
         } else {
             return Err(stale());
         }
+        let fields_strictly_sorted = realization
+            .fields
+            .windows(2)
+            .all(|pair| pair[0].field < pair[1].field);
         for field in record
             .shape
             .fields_mut()
             .filter(|field| !field.relevance.is_erased())
         {
-            let row =
-                find_dense_or_sorted_field(&realization.fields, field.id).ok_or_else(stale)?;
+            let row = find_unique_field(&realization.fields, fields_strictly_sorted, field.id)
+                .map_err(|()| stale())?
+                .ok_or_else(stale)?;
             field.storage = Some(
                 row.storage
                     .for_target_byte_order(realization.little_endian)
@@ -275,13 +281,20 @@ pub fn admit_target_layouts<'artifact>(
         });
         records.push(record);
     }
+    if let Some(duplicate_application) = find_duplicate_closure(&closures) {
+        return Err(TargetLayoutSelectionError::StaleApplication(
+            duplicate_application,
+        ));
+    }
     overlay_fields
         .finish()
         .map_err(|reason| TargetLayoutSelectionError::InvalidTargetInput(reason.into()))?;
     if records.len() > 1 && !records.is_sorted_by_key(|record| record.id) {
         records.sort_unstable_by_key(|record| record.id);
     }
-    let mut lifecycles = Vec::with_capacity(module.access.access_lifecycle_plans.len());
+    let mut lifecycles: Vec<terminal_psi::TerminalAccessLifecyclePlan> =
+        Vec::with_capacity(module.access.access_lifecycle_plans.len());
+    let mut lifecycles_strictly_ascending = true;
     for plan in &module.access.access_lifecycle_plans {
         if let Some(input) = &plan.target
             && !lifecycle_target_matches(input, target).map_err(|reason| {
@@ -293,20 +306,29 @@ pub fn admit_target_layouts<'artifact>(
         {
             continue;
         }
-        // Relies on `access_lifecycle_plans` being grouped by `boundary` so
-        // adjacent duplicates catch multiple placements for the same target.
-        if lifecycles
-            .last()
-            .is_some_and(|previous: &terminal_psi::TerminalAccessLifecyclePlan| {
-                previous.boundary == plan.boundary
-            })
-        {
-            return Err(TargetLayoutSelectionError::InvalidLifecycle {
-                boundary: plan.boundary,
-                reason: "multiple placements apply to the selected target",
-            });
+        if let Some(previous) = lifecycles.last() {
+            match previous.boundary.cmp(&plan.boundary) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => {
+                    return Err(TargetLayoutSelectionError::InvalidLifecycle {
+                        boundary: plan.boundary,
+                        reason: "multiple placements apply to the selected target",
+                    });
+                }
+                std::cmp::Ordering::Greater => {
+                    lifecycles_strictly_ascending = false;
+                }
+            }
         }
         lifecycles.push(plan.clone());
+    }
+    if !lifecycles_strictly_ascending
+        && let Some(boundary) = find_duplicate_boundary_key(&lifecycles, |plan| plan.boundary)
+    {
+        return Err(TargetLayoutSelectionError::InvalidLifecycle {
+            boundary,
+            reason: "multiple placements apply to the selected target",
+        });
     }
     Ok(AdmittedTargetLayouts {
         terminal_psi: artifact.identity(),
@@ -316,6 +338,113 @@ pub fn admit_target_layouts<'artifact>(
         records,
         lifecycles,
     })
+}
+
+fn find_unique_realization<'a>(
+    realizations: &'a [terminal_psi::TargetLayoutRealization],
+    target: &str,
+) -> Result<Option<&'a terminal_psi::TargetLayoutRealization>, ()> {
+    if realizations.is_empty() {
+        return Ok(None);
+    }
+    let strictly_sorted = realizations
+        .windows(2)
+        .all(|pair| pair[0].target.as_str() < pair[1].target.as_str());
+    if strictly_sorted {
+        return Ok(find_sorted_by(realizations, |row| {
+            row.target.as_str().cmp(target)
+        }));
+    }
+    let mut matched = None;
+    for row in realizations {
+        if row.target == target {
+            if matched.is_some() {
+                return Err(());
+            }
+            matched = Some(row);
+        }
+    }
+    Ok(matched)
+}
+
+fn find_unique_field(
+    fields: &[terminal_psi::TargetLayoutFieldStorage],
+    fields_strictly_sorted: bool,
+    id: semantic_vocabulary::StructuralFieldId,
+) -> Result<Option<&terminal_psi::TargetLayoutFieldStorage>, ()> {
+    if fields_strictly_sorted {
+        return Ok(find_dense_or_sorted_field(fields, id));
+    }
+    let mut matched = None;
+    for row in fields {
+        if row.field == id {
+            if matched.is_some() {
+                return Err(());
+            }
+            matched = Some(row);
+        }
+    }
+    Ok(matched)
+}
+
+fn find_duplicate_closure(closures: &[TargetLayoutClosure]) -> Option<LayoutApplicationId> {
+    if closures.len() <= 1 {
+        return None;
+    }
+    if closures.len() <= 16 {
+        for (index, closure) in closures.iter().enumerate() {
+            if closures[..index].iter().any(|prior| {
+                prior.record == closure.record || prior.application == closure.application
+            }) {
+                return Some(closure.application);
+            }
+        }
+        return None;
+    }
+    let mut by_record: Vec<(StructuralTypeId, LayoutApplicationId)> = closures
+        .iter()
+        .map(|closure| (closure.record, closure.application))
+        .collect();
+    if !by_record.is_sorted_by_key(|&(record, _)| record) {
+        by_record.sort_unstable_by_key(|&(record, _)| record);
+    }
+    if let Some(pair) = by_record.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+        return Some(pair[1].1);
+    }
+    let mut by_app: Vec<LayoutApplicationId> =
+        closures.iter().map(|closure| closure.application).collect();
+    if !by_app.is_sorted() {
+        by_app.sort_unstable();
+    }
+    by_app
+        .windows(2)
+        .find(|pair| pair[0] == pair[1])
+        .map(|pair| pair[1])
+}
+
+fn find_duplicate_boundary_key<T>(
+    items: &[T],
+    key: impl Fn(&T) -> semantic_vocabulary::BoundaryMachineId,
+) -> Option<semantic_vocabulary::BoundaryMachineId> {
+    if items.len() <= 1 {
+        return None;
+    }
+    if items.len() <= 16 {
+        for (index, item) in items.iter().enumerate() {
+            let boundary = key(item);
+            if items[..index].iter().any(|prior| key(prior) == boundary) {
+                return Some(boundary);
+            }
+        }
+        return None;
+    }
+    let mut boundaries: Vec<semantic_vocabulary::BoundaryMachineId> =
+        items.iter().map(key).collect();
+    boundaries.sort_unstable();
+    boundaries
+        .windows(2)
+        .find(|pair| pair[0] == pair[1])
+        .map(|pair| pair[1])
 }
 
 fn find_sorted_by<T>(items: &[T], mut compare: impl FnMut(&T) -> std::cmp::Ordering) -> Option<&T> {
@@ -447,6 +576,141 @@ mod tests {
         assert_eq!(
             lifecycle_target_matches(&altered, &target),
             Err("byte order differs from the receiving target")
+        );
+    }
+
+    #[test]
+    fn unique_realization_field_closure_and_lifecycle_checks_reject_unsorted_duplicates() {
+        let make_realization = |target: &str| terminal_psi::TargetLayoutRealization {
+            schema_argument: terminal_psi::TargetLayoutSchemaArgument {
+                abi_version: 1,
+                fields: Vec::new(),
+                retired_field_identities: Vec::new(),
+            },
+            target: target.into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+            storage: semantic_vocabulary::AuthoredRecordStorage {
+                byte_size: 8,
+                byte_alignment: 8,
+            },
+            fields: Vec::new(),
+            tagged: None,
+            overlay_members: Vec::new(),
+        };
+
+        // Unsorted realizations find the unique target and reject duplicates.
+        let unsorted = [
+            make_realization("linux_x86_64"),
+            make_realization("linux_arm64"),
+        ];
+        assert_eq!(
+            find_unique_realization(&unsorted, "linux_arm64")
+                .unwrap()
+                .map(|r| r.target.as_str()),
+            Some("linux_arm64")
+        );
+        assert_eq!(find_unique_realization(&unsorted, "macos_arm64"), Ok(None));
+        let duplicated = [
+            make_realization("linux_x86_64"),
+            make_realization("linux_arm64"),
+            make_realization("linux_x86_64"),
+        ];
+        assert!(find_unique_realization(&duplicated, "linux_x86_64").is_err());
+
+        // Unsorted fields find the unique field and reject duplicate field ids.
+        let f1 = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+        let f2 = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+        let direct = semantic_vocabulary::AuthoredFieldStorage::Direct { byte_offset: 0 };
+        let unsorted_fields = [
+            terminal_psi::TargetLayoutFieldStorage {
+                field: f2,
+                storage: direct.clone(),
+            },
+            terminal_psi::TargetLayoutFieldStorage {
+                field: f1,
+                storage: direct.clone(),
+            },
+        ];
+        assert_eq!(
+            find_unique_field(&unsorted_fields, false, f1)
+                .unwrap()
+                .map(|row| row.field),
+            Some(f1)
+        );
+        let dup_fields = [
+            terminal_psi::TargetLayoutFieldStorage {
+                field: f2,
+                storage: direct.clone(),
+            },
+            terminal_psi::TargetLayoutFieldStorage {
+                field: f1,
+                storage: direct.clone(),
+            },
+            terminal_psi::TargetLayoutFieldStorage {
+                field: f2,
+                storage: direct,
+            },
+        ];
+        assert!(find_unique_field(&dup_fields, false, f2).is_err());
+
+        // Duplicate record or application ids in closures are rejected across both small and large paths.
+        let r1 = StructuralTypeId::new(1).unwrap();
+        let r2 = StructuralTypeId::new(2).unwrap();
+        let dup_record_closures = [
+            TargetLayoutClosure {
+                application: LayoutApplicationId(1),
+                record: r1,
+                policy: TerminalIdentityIndex::default(),
+            },
+            TargetLayoutClosure {
+                application: LayoutApplicationId(2),
+                record: r2,
+                policy: TerminalIdentityIndex::default(),
+            },
+            TargetLayoutClosure {
+                application: LayoutApplicationId(3),
+                record: r1,
+                policy: TerminalIdentityIndex::default(),
+            },
+        ];
+        assert_eq!(
+            find_duplicate_closure(&dup_record_closures),
+            Some(LayoutApplicationId(3))
+        );
+        let mut large_closures: Vec<TargetLayoutClosure> = (1u32..=20)
+            .map(|idx| TargetLayoutClosure {
+                application: LayoutApplicationId(idx),
+                record: StructuralTypeId::new(u64::from(idx)).unwrap(),
+                policy: TerminalIdentityIndex::default(),
+            })
+            .collect();
+        assert_eq!(find_duplicate_closure(&large_closures), None);
+        large_closures.push(TargetLayoutClosure {
+            application: LayoutApplicationId(21),
+            record: StructuralTypeId::new(5).unwrap(),
+            policy: TerminalIdentityIndex::default(),
+        });
+        assert!(find_duplicate_closure(&large_closures).is_some());
+
+        // Non-adjacent duplicate lifecycle boundaries are caught across small and large slices.
+        let b1 = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
+        let b2 = semantic_vocabulary::BoundaryMachineId::new(2).unwrap();
+        assert_eq!(find_duplicate_boundary_key(&[b1, b2, b1], |&b| b), Some(b1));
+        assert_eq!(find_duplicate_boundary_key(&[b2, b1], |&b| b), None);
+        let mut large_boundaries: Vec<_> = (1u64..=20)
+            .rev()
+            .map(|id| semantic_vocabulary::BoundaryMachineId::new(id).unwrap())
+            .collect();
+        assert_eq!(find_duplicate_boundary_key(&large_boundaries, |&b| b), None);
+        let b7 = semantic_vocabulary::BoundaryMachineId::new(7).unwrap();
+        large_boundaries.push(b7);
+        assert_eq!(
+            find_duplicate_boundary_key(&large_boundaries, |&b| b),
+            Some(b7)
         );
     }
 }
