@@ -1082,7 +1082,9 @@ public machine entry() crashes? Trap terminates? {
     TortureProgram {
         name: "many_args_abi_stress",
         enable_inlining: true,
-        source: r#"data AbiSummary {
+        source: r#"use {omega}/language/core/float/float_operations.omg;
+
+data AbiSummary {
     int_sum: i64;
     unsigned_mix: u64;
     fp_sum: f64;
@@ -1112,7 +1114,7 @@ machine fourteen_args(
     counter.hits = counter.hits +% 1u64;
     let int_sum: i64 = (a1 as i64) +% a5 +% (a8 as i64) +% a11;
     let unsigned_mix: u64 = a0 ^ (a2 as u64) ^ (a6 as u64) ^ a7 ^ a10;
-    let fp_sum: f64 = a3 + a9 + (a4 as f64);
+    let fp_sum: f64 = a3 + a9 + |float_operations|::F64::from_f32(a4);
     AbiSummary {
         int_sum: int_sum,
         unsigned_mix: unsigned_mix,
