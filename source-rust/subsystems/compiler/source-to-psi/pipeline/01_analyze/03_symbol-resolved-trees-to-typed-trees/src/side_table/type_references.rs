@@ -2041,39 +2041,30 @@ impl<'input> SideTableTyper<'input> {
                         authored_arguments,
                         base_name.source_span(),
                     );
-                    self.validate_data_const_trait_bounds(
-                        owner_symbol_id,
-                        &lowered_arguments,
-                        base_name.source_span(),
-                    );
                 }
-                if matches!(base_spelling, "u" | "i") && lowered_arguments.len() == 1 {
-                    // Preserve the width binder until substitution. Reading it as an
-                    // ordinary value here would cache its u64 carrier as the width.
-                    let application = self
-                        .typed
-                        .type_pool
-                        .intern_generic_instance(owner_symbol_id, &lowered_arguments);
-                    Some(self.expand_alias_instances_in_type(
-                        application,
-                        base_name.source_span(),
-                        0,
-                    ))
-                } else if applies_alias {
-                    self.resolve_applied_alias_type(
-                        owner_symbol_id,
-                        &lowered_arguments,
-                        base_name.source_span(),
-                    )
-                } else if lowered_arguments.is_empty() {
-                    Some(self.typed.type_pool.intern_data(owner_symbol_id))
-                } else {
-                    Some(
+                let span = base_name.source_span();
+                let application =
+                    if matches!(base_spelling, "u" | "i") && lowered_arguments.len() == 1 {
+                        // Preserve the width binder until substitution. Reading it as an
+                        // ordinary value here would cache its u64 carrier as the width.
+                        let width_application = self
+                            .typed
+                            .type_pool
+                            .intern_generic_instance(owner_symbol_id, &lowered_arguments);
+                        self.expand_alias_instances_in_type(width_application, span, 0)
+                    } else if applies_alias {
+                        self.resolve_applied_alias_type(owner_symbol_id, &lowered_arguments, span)?
+                    } else if lowered_arguments.is_empty() {
+                        self.typed.type_pool.intern_data(owner_symbol_id)
+                    } else {
                         self.typed
                             .type_pool
-                            .intern_generic_instance(owner_symbol_id, &lowered_arguments),
-                    )
-                }
+                            .intern_generic_instance(owner_symbol_id, &lowered_arguments)
+                    };
+                // An alias may fix or forward the implementation. Check the resulting
+                // data application with its own public arguments in either case.
+                self.validate_data_const_trait_bounds(application, span);
+                Some(application)
             }
             TypeReferenceNode::Constrained {
                 base_type,
@@ -2890,113 +2881,107 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    fn validate_data_const_trait_bounds(
-        &mut self,
-        owner_symbol_id: u32,
-        lowered_arguments: &[u32],
-        fallback_span: SourceSpan,
-    ) {
-        let Some(data) = SymbolId::new(owner_symbol_id)
-            .and_then(|symbol| self.data_definition_by_symbol(symbol))
-        else {
+    fn validate_data_const_trait_bounds(&mut self, application: TypeId, span: SourceSpan) {
+        let Some(instance) = self.typed.type_pool.row(application) else {
             return;
         };
-        let param_specs: Vec<(usize, TypeReferenceHandle)> = self
-            .ast
-            .items
-            .type_parameters(data.type_parameters)
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, param)| match param.kind {
-                TypeParameterKind::Const { type_reference } if type_reference.is_valid() => {
-                    Some((idx, type_reference))
+        if instance.kind != TypeKind::GenericInstance
+            || SymbolId::new(instance.data_first)
+                .and_then(|symbol| self.data_definition_by_symbol(symbol))
+                .is_none()
+        {
+            return;
+        }
+        let owner_symbol_id = instance.data_first;
+        let lowered_arguments = self
+            .typed
+            .type_pool
+            .arguments_slice(instance.data_second, instance.data_third);
+        // Use public positions: a hidden witness does not consume an argument.
+        let applications: Vec<_> = self
+            .generic_params
+            .for_owner(owner_symbol_id)
+            .filter(|parameter| parameter.is_const && !parameter.is_value_param)
+            .filter_map(|parameter| {
+                let index = parameter.public_index? as usize;
+                let supplied = TypeId::new(*lowered_arguments.get(index)?)?;
+                let row = self.typed.type_pool.row(supplied)?;
+                if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                    || !matches!(
+                        self.root_declaration(SymbolId::new(row.data_first)?),
+                        Some(Item::Conformance(_))
+                    )
+                {
+                    return None;
                 }
-                TypeParameterKind::Const { .. }
-                | TypeParameterKind::Type
-                | TypeParameterKind::Implementation
-                | TypeParameterKind::Value { .. }
-                | TypeParameterKind::Proof { .. }
-                | TypeParameterKind::Machine { .. }
-                | TypeParameterKind::Proposition { .. }
-                | TypeParameterKind::SomeType => None,
+                Some((parameter.const_type?, supplied))
             })
             .collect();
-        if param_specs.is_empty() {
+        if applications.is_empty() {
             return;
         }
         let bindings =
             generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_arguments);
-        for (param_idx, bound_ref) in param_specs {
-            let Some(&arg_raw) = lowered_arguments.get(param_idx) else {
-                continue;
-            };
-            let Some(arg_ty) = TypeId::new(arg_raw) else {
-                continue;
-            };
-            let Some((impl_trait_sym, raw_impl_trait_args, conformance_bindings)) =
-                self.conformance_trait_substitution(arg_ty)
-            else {
-                continue;
-            };
-            let impl_trait_args: Vec<TypeId> = raw_impl_trait_args
-                .into_iter()
-                .map(|arg| substitute_type(&mut self.typed.type_pool, arg, &conformance_bindings))
-                .collect();
-            let Some(bound_ty) = self
-                .dense_index
-                .type_reference_slot(bound_ref)
-                .and_then(|slot| self.typed.type_reference_type(slot))
-            else {
-                continue;
-            };
-            let expected_bound_ty = substitute_type(&mut self.typed.type_pool, bound_ty, &bindings);
-            let Some(bound_row) = self.typed.type_pool.row(expected_bound_ty) else {
-                continue;
-            };
-            if bound_row.kind == TypeKind::GenericInstance && bound_row.data_first == impl_trait_sym
-            {
-                let expected_args: Vec<TypeId> = self
-                    .typed
-                    .type_pool
-                    .arguments_slice(bound_row.data_second, bound_row.data_third)
-                    .iter()
-                    .filter_map(|&raw| TypeId::new(raw))
-                    .collect();
-                if expected_args.len() == impl_trait_args.len()
-                    && expected_args.iter().zip(impl_trait_args.iter()).any(
-                        |(&expected_arg, &actual_arg)| {
-                            !conformance_types_compatible(
-                                &self.typed.type_pool,
-                                expected_arg,
-                                actual_arg,
-                                0,
-                            )
-                        },
-                    )
-                {
-                    self.record_diagnostic(
-                        TypeRefusalKind::ContractMismatch,
-                        fallback_span,
-                        Some(expected_bound_ty),
-                        Some(arg_ty),
-                        "conformance argument does not satisfy the required trait application"
-                            .to_owned(),
-                    );
-                }
+        for (bound, supplied) in applications {
+            let required = substitute_type(&mut self.typed.type_pool, bound, &bindings);
+            if let Some(pending) = &mut self.pending_data_implementations {
+                pending.push((required, supplied, span));
+            } else {
+                self.check_data_implementation(required, supplied, span);
             }
         }
     }
 
-    fn conformance_trait_substitution(
-        &self,
-        type_id: TypeId,
-    ) -> Option<(u32, Vec<TypeId>, Vec<(u32, TypeId)>)> {
-        let pool = &self.typed.type_pool;
+    pub(super) fn check_data_implementation(
+        &mut self,
+        required: TypeId,
+        supplied: TypeId,
+        span: SourceSpan,
+    ) {
+        let Some(bound) = self.typed.type_pool.row(required) else {
+            return;
+        };
+        if !matches!(bound.kind, TypeKind::Data | TypeKind::GenericInstance)
+            || self.find_trait_schema(bound.data_first).is_none()
+        {
+            return;
+        }
+        let application = self.applied_conformance_trait(supplied);
+        if let Some(actual) = application
+            && (conformance_types_compatible(&self.typed.type_pool, required, actual, 0)
+                || self.trait_application_satisfies(actual, required))
+        {
+            return;
+        }
+        let message = match (
+            self.type_description(supplied, 0, None),
+            application.and_then(|actual| self.type_description(actual, 0, None)),
+            self.type_description(required, 0, None),
+        ) {
+            (Some(name), Some(actual), Some(expected)) => format!(
+                "implementation `{name}` supplies `{actual}` but this parameter requires `{expected}`"
+            ),
+            _ => "conformance argument does not satisfy the required trait application".to_owned(),
+        };
+        self.record_diagnostic(
+            TypeRefusalKind::ContractMismatch,
+            span,
+            Some(required),
+            Some(supplied),
+            message,
+        );
+    }
+
+    fn applied_conformance_trait(&mut self, type_id: TypeId) -> Option<TypeId> {
+        let pool = &mut self.typed.type_pool;
         let row = pool.row(type_id)?;
         if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
             return None;
         }
         let identity = self.conformance_identities.get(row.data_first)?;
+        if identity.argument_types.is_empty() {
+            return Some(pool.intern_data(identity.trait_symbol));
+        }
         let raw_args: &[u32] = if row.kind == TypeKind::GenericInstance {
             pool.arguments_slice(row.data_second, row.data_third)
         } else {
@@ -3011,11 +2996,12 @@ impl<'input> SideTableTyper<'input> {
                 conformance_bindings.push((param_symbol, arg_type));
             }
         }
-        Some((
-            identity.trait_symbol,
-            identity.argument_types.clone(),
-            conformance_bindings,
-        ))
+        let arguments: Vec<_> = identity
+            .argument_types
+            .iter()
+            .map(|&argument| substitute_type(pool, argument, &conformance_bindings).raw())
+            .collect();
+        Some(pool.intern_generic_instance(identity.trait_symbol, &arguments))
     }
 }
 
@@ -3025,8 +3011,11 @@ fn conformance_types_compatible(
     actual: TypeId,
     depth: usize,
 ) -> bool {
-    if expected == actual || depth >= 16 {
+    if expected == actual {
         return true;
+    }
+    if depth >= 16 {
+        return false;
     }
     let (Some(expected_row), Some(actual_row)) = (pool.row(expected), pool.row(actual)) else {
         return false;

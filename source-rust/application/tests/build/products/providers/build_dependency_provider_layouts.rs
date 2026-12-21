@@ -210,7 +210,9 @@ machine build(builder: @mutable BuildPlan) {
         (
             "",
             "|layout|::LayoutStorage<Packet, |c_layout|::CAbiPolicy<OtherPacket>>",
-            Some("does not supply the declared `Layout` application of `LayoutStorage`"),
+            Some(
+                "implementation `CAbiPolicy<OtherPacket>` supplies `Layout<OtherPacket>` but this parameter requires `Layout<Packet>`",
+            ),
         ),
     ] {
         let source = format!(

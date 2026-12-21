@@ -1018,6 +1018,130 @@ fn inline_implementation_members_keep_their_application() {
 }
 
 #[test]
+fn data_implementation_arguments_check_the_applied_trait_in_declarations() {
+    let declarations = "
+        trait Layout<T> {}
+        boundary data Storage<T, const Policy: Layout<T>>;
+    ";
+    for (selection, implementation) in [
+        ("Selected", "Selected satisfies Layout<u8> {}"),
+        ("Selected<u8>", "Selected<T> satisfies Layout<T> {}"),
+    ] {
+        for usage in [
+            "data View = Storage<u8, Policy>;",
+            "data View { value: Storage<u8, Policy>; }",
+            "machine read(value: Storage<u8, Policy>) {}",
+            "machine read() { let value: Storage<u8, Policy>; }",
+        ] {
+            let usage = usage.replace("Policy", selection);
+            for source in [
+                format!("{declarations} {implementation} {usage}"),
+                format!("{declarations} {usage} {implementation}"),
+            ] {
+                let valid = parse_resolve_and_type(&source);
+                assert!(valid.is_ok(), "{source}: {:?}", valid.typing_diagnostics());
+                let wrong = source.replace("Storage<u8", "Storage<i8");
+                let invalid = parse_resolve_and_type(&wrong);
+                let message = format!(
+                    "implementation `{selection}` supplies `Layout<u8>` but this parameter requires `Layout<i8>`"
+                );
+                assert!(
+                    invalid
+                        .refusals()
+                        .iter()
+                        .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch)
+                        && invalid
+                            .typing_diagnostics()
+                            .iter()
+                            .any(|error| error.message.contains(&message)),
+                    "{wrong}: {:?}",
+                    invalid.typing_diagnostics()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn applied_aliases_check_implementation_arguments_after_substitution() {
+    for application in [
+        "data Applied<X> = Storage<X, Selected>; data View = Applied<u8>;",
+        "data Applied<X, const P: Layout<X>> = Storage<X, P>; data View = Applied<u8, Selected>;",
+    ] {
+        let source = format!(
+            "trait Layout<T> {{}}
+            boundary data Storage<T, const P: Layout<T>>;
+            Selected satisfies Layout<u8> {{}}
+            {application}"
+        );
+        let valid = parse_resolve_and_type(&source);
+        assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+        let invalid = parse_resolve_and_type(&source.replace("Applied<u8", "Applied<i8"));
+        assert!(
+            invalid
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+            "{application}: {:?}",
+            invalid.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
+fn nested_data_implementation_arguments_follow_applied_parent_traits() {
+    let source = "
+        trait Layout<T> {}
+        trait Compact<T> : Layout<T> {}
+        Selected<T> satisfies Compact<T> {}
+        boundary data Storage<T, const Policy: Layout<T>>;
+        data Wrap<T> { value: T; }
+        data View = Wrap<Wrap<Wrap<Wrap<Storage<u8, Selected<u8>>>>>>;
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    for wrong in [
+        source.replace("Storage<u8", "Storage<i8"),
+        source.replace(" : Layout<T>", ""),
+    ] {
+        let invalid = parse_resolve_and_type(&wrong);
+        assert!(
+            invalid
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+            "{wrong}: {:?}",
+            invalid.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
+fn deeply_nested_implementation_arguments_require_a_proven_match() {
+    let nested = format!("{}u8{}", "Wrap<".repeat(16), ">".repeat(16));
+    let source = format!(
+        "
+        trait Layout<T> {{}}
+        data Wrap<T> {{ value: T; }}
+        boundary data Storage<T, const Policy: Layout<T>>;
+        Selected satisfies Layout<{nested}> {{}}
+        data View = Storage<{nested}, Selected>;
+    "
+    );
+    let valid = parse_resolve_and_type(&source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let invalid = parse_resolve_and_type(&source.replacen("u8", "i8", 1));
+    assert!(
+        invalid
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+        "{:?}",
+        invalid.typing_diagnostics()
+    );
+}
+
+#[test]
 fn const_implementation_arguments_preserve_identity_at_destinations() {
     let source = r#"
         trait Tag<T> {}
