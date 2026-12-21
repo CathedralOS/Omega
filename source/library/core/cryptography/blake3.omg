@@ -691,6 +691,19 @@ machine flush_words(
     }
 }
 
+machine flush_slice_block(
+    hasher: @mutable Hasher,
+    block: @[u8]
+)
+    requires block.length == BLOCK_LEN
+    requires hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
+    ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+    reaches none {
+    mutable words: [u32; 16];
+    load_slice_block_words(block, @mutable words);
+    flush_words(hasher, @words);
+}
+
 machine flush_full_block(
     hasher: @mutable Hasher
 )
@@ -795,9 +808,7 @@ public machine update_span(
                 transition hasher.block_len == 0u64 && end - pos > BLOCK_LEN && pos <= data.length && data.length - pos >= BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS
                         && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64 {
                     true -> {
-                        mutable words: [u32; 16];
-                        load_slice_block_words(@data [pos..pos + BLOCK_LEN], @mutable words);
-                        flush_words(hasher, @words);
+                        flush_slice_block(hasher, @data [pos..pos + BLOCK_LEN]);
                         stream(hasher, data, pos + BLOCK_LEN, end)
                     },
                     _ -> {
