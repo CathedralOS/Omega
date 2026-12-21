@@ -633,15 +633,15 @@ fn materialize(
                 &original,
                 operations,
             ));
-            temporary.origin = match original.origin {
-                VirtualRegisterOrigin::InstructionScratch { .. } => {
+            temporary.origin =
+                if let VirtualRegisterOrigin::InstructionScratch { .. } = original.origin {
                     VirtualRegisterOrigin::InstructionScratch {
                         instruction: id,
                         operand: copy_row.operands[1].operand,
                     }
-                }
-                _ => origin_at(original.origin, id)?,
-            };
+                } else {
+                    origin_at(original.origin, id)?
+                };
         } else {
             temporary.origin = origin_at(original.origin, instruction_id)?;
         }
