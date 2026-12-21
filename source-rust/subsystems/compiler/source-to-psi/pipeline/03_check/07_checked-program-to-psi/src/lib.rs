@@ -77,11 +77,7 @@ use source_declarations::declaration_selection;
 use source_symbol_table::source_inputs;
 
 pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries, build_requests};
-pub use build::receiver::{
-    BuildReceiverParameterFact, BuildReceiverRecordSummary, BuildReceiverSourceContext,
-    CheckedBuildReceiver, SideTableBuildReceiverContext, SourceFreeBuildReceiverContext,
-    StaticBuildReceiverContext,
-};
+pub use build::receiver::CheckedBuildReceiver;
 pub use production::accepted::{
     AcceptedTerminalSummary, BoundaryRequirementSourceContext, BoundaryRequirementSourceSummary,
     BuildBackingSummary, DeclaredBoundaryRequirement, DeclaredRequirementApplication,

@@ -1152,7 +1152,7 @@ pub struct SideTableBuildInvocation {
     pub produced: ProducedTerminalProgram,
     pub entry_name: String,
     pub entry_span: source_text::SourceSpan,
-    pub build_receiver_validation: Result<(), String>,
+    pub build_receiver_validation: Result<symbol_resolved_trees::side_table::SymbolId, String>,
     pub rejoinable_constants: Vec<(source_admission::SourceFile, Span, u64)>,
     pub evaluated_constants: Vec<ConstantRead>,
     pub resolved_provider_backings: Vec<ResolvedBuildProviderBacking>,
@@ -1163,94 +1163,62 @@ fn validate_side_table_build_receiver(
     files: &crate::source_inputs::SourceMap,
     entry_item: syntax_trees::declarations::ItemHandle,
     machine: &syntax_trees::declarations::Machine,
-) -> Result<(), String> {
-    use checked_program_to_psi::{
-        BuildReceiverParameterFact, BuildReceiverSourceContext, SideTableBuildReceiverContext,
-    };
+) -> Result<symbol_resolved_trees::side_table::SymbolId, String> {
     use syntax_trees::item::Item;
-    use typed_trees::side_table::{
-        REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId, TypeKind,
-    };
+    use typed_trees::side_table::{REFERENCE_ACCESS_MUTABLE, TypeId, TypeKind};
 
-    let selected_raw = program
-        .resolved
-        .item_symbol(&program.dense_index, entry_item)
-        .map(|symbol| symbol.raw())
-        .unwrap_or(0);
-    let selected = symbols::SymbolHandle::from_parts(selected_raw, 1);
-    let is_free_root_machine =
-        machine.attached_data.is_none() && program.ast.roots.items.contains(&entry_item);
-    let state_handles = program.ast.items.state_handles(machine.states);
-    let has_entry_state = !state_handles.is_empty();
-
-    let mut entry_parameters = Vec::new();
-    if let Some(&entry_state_handle) = state_handles.first() {
-        let entry_state = program.ast.items.state(entry_state_handle);
-        for &parameter_handle in program.ast.items.state_parameters(entry_state.parameters) {
-            let parameter = program.ast.items.state_parameter(parameter_handle);
-            let mut reference_access = None;
-            let mut referee_symbol = None;
-            let mut referee_is_data = false;
-            let mut referee_name = "";
-            let mut referee_source_id = None;
-
-            if let Some(parameter_type) = program.type_reference_type(parameter.type_reference)
-                && let Some(parameter_row) = program.typed.type_pool.row(parameter_type)
-                && parameter_row.kind == TypeKind::Reference
-            {
-                reference_access = match parameter_row.data_second {
-                    REFERENCE_ACCESS_MUTABLE => Some(language_core::ReferenceAccess::Mutable),
-                    REFERENCE_ACCESS_SHARED => Some(language_core::ReferenceAccess::Shared),
-                    _ => None,
-                };
-                if let Some(referent_type) = TypeId::new(parameter_row.data_first)
-                    && let Some(referent_row) = program.typed.type_pool.row(referent_type)
-                    && matches!(
-                        referent_row.kind,
-                        TypeKind::Data | TypeKind::GenericInstance
-                    )
-                {
-                    let referent_symbol_id = referent_row.data_first;
-                    for &candidate_item in &program.ast.roots.items {
-                        if program
-                            .resolved
-                            .item_symbol(&program.dense_index, candidate_item)
-                            .map(|symbol| symbol.raw())
-                            == Some(referent_symbol_id)
-                        {
-                            referee_symbol =
-                                Some(symbols::SymbolHandle::from_parts(referent_symbol_id, 1));
-                            if let Item::Data(data) = program.ast.root_item(candidate_item) {
-                                referee_is_data = true;
-                                referee_name = data.name.as_str(&program.ast);
-                                referee_source_id = Some(data.name.source_span().source_id);
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-
-            entry_parameters.push(BuildReceiverParameterFact {
-                is_const: parameter.is_const,
-                is_erased: parameter.relevance.is_erased(),
-                reference_access,
-                referee_symbol,
-                referee_is_data,
-                referee_name,
-                referee_source_id,
-            });
-        }
+    if machine.attached_data.is_some()
+        || !program.ast.roots.items.contains(&entry_item)
+        || program
+            .resolved
+            .item_symbol(&program.dense_index, entry_item)
+            .is_none()
+    {
+        return Err("Build entry must be a free machine in the selected Build source".into());
     }
-
-    let context = SideTableBuildReceiverContext {
-        sources: files,
-        selected,
-        is_free_root_machine,
-        has_entry_state,
-        entry_parameters: &entry_parameters,
+    let entry = program
+        .ast
+        .items
+        .state_handles(machine.states)
+        .first()
+        .ok_or("Build entry has no source entry state")?;
+    let state = program.ast.items.state(*entry);
+    let [parameter] = program.ast.items.state_parameters(state.parameters) else {
+        return Err("Build activation requires its one original BuildPlan parameter".into());
     };
-    context.build_plan_receiver_symbol(selected).map(|_| ())
+    let parameter = program.ast.items.state_parameter(*parameter);
+    let pool = &program.typed.type_pool;
+    let reference = program
+        .type_reference_type(parameter.type_reference)
+        .and_then(|ty| pool.row(ty))
+        .filter(|row| {
+            !parameter.is_const
+                && !parameter.relevance.is_erased()
+                && row.kind == TypeKind::Reference
+                && row.data_second == REFERENCE_ACCESS_MUTABLE
+        })
+        .ok_or("Build entry requires an executable mutable borrow of BuildPlan")?;
+
+    let invalid = "Build entry receiver must name the exact toolchain BuildPlan type";
+    let referent = TypeId::new(reference.data_first)
+        .and_then(|ty| pool.row(ty))
+        .filter(|row| matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance))
+        .ok_or(invalid)?;
+    let mut plans = program.ast.roots.items.iter().filter_map(|&item| {
+        let Item::Data(data) = program.ast.root_item(item) else {
+            return None;
+        };
+        let file = files.file_at(data.name.source_span())?;
+        (file.origin == source_admission::SourceOrigin::Toolchain
+            && source_admission::source_identity::is_build_prelude_path(&file.path)
+            && data.name.as_str(&program.ast) == "BuildPlan")
+            .then(|| program.resolved.item_symbol(&program.dense_index, item))
+            .flatten()
+    });
+    match (plans.next(), plans.next()) {
+        (Some(plan), None) if plan.raw() == referent.data_first => Ok(plan),
+        _ => Err(invalid.into()),
+    }
 }
 
 /// Complete zero-`TypedTrees` Build compilation judgment carrying the published
