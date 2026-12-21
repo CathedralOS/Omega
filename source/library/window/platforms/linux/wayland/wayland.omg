@@ -1,3 +1,5 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg;
 use platforms/linux/input.omg as linux_input;
 use platforms/linux/wayland/input.omg as seat;
 use platforms/linux/wayland/keyboard.omg;
@@ -103,6 +105,21 @@ public WaylandWindowHost satisfies |api|::WindowHost {
     ) -> bool8
         terminates? {
         wayland_open(window, width, height)
+    }
+
+    machine open_hidden(
+        window: @mutable |api|::Window,
+        title: @[u8],
+        bounds: |api|::WindowBounds
+    ) -> bool8
+        terminates? {
+        wayland_open_hidden(window, title, bounds)
+    }
+
+    machine show(
+        window: @mutable |api|::Window
+    ) -> bool8 {
+        wayland_show(window)
     }
 
     machine poll(
@@ -765,7 +782,7 @@ public machine wayland_present(
     pixels: @[u32]
 ) -> bool8 {
     transition {
-        window.backend != 1 || !window.configured -> false,
+        window.backend != 1 || !window.configured || window.hidden -> false,
         !window.busy[0] -> submit(window, pixels, 0),
         !window.busy[1] -> submit(window, pixels, 1),
         _ -> false
@@ -822,6 +839,7 @@ public machine wayland_close(
             window.selection = fresh;
             window.display_size.width = 0;
             window.display_size.height = 0;
+            window.hidden = false;
             window.backend = 0;
             transition window.pool >= 0 {
                 true -> {
@@ -831,6 +849,60 @@ public machine wayland_close(
             }
         },
         false -> {}
+    }
+}
+
+public machine wayland_open_hidden(
+    window: @mutable |api|::Window,
+    title: @[u8],
+    bounds: |api|::WindowBounds
+) -> bool8
+    terminates? {
+    transition {
+        !|api|::valid_start(window, title, bounds) || !wayland_open(window, bounds.width, bounds.height) -> false,
+        set_title(window.descriptor, title) -> {
+            window.hidden = true;
+            true
+        },
+        _ -> {
+            wayland_close(window);
+            false
+        }
+    }
+}
+
+// xdg_toplevel.set_title on object 9. Count the trailing NUL in the
+// string length and include padding only in the message length.
+machine set_title(
+    descriptor: i32,
+    title: @[u8]
+) -> bool8 {
+    mutable packet: [u8; 4096];
+    transition title.length <= 4083 && |slice|::copy_range::<u8>(title, @mutable packet[..], 0, 12, title.length) {
+        false -> false,
+        true -> {
+            let bytes_with_nul: u32 = (title.length as u32) + 1;
+            let length: u32 = 12 + ((bytes_with_nul + 3) & 0xFFFF_FFFC);
+            |bytes|::store_u32_le(@mutable packet[..], 0, 9);
+            |bytes|::store_u32_le(@mutable packet[..], 4, (length << 16) | 2);
+            |bytes|::store_u32_le(@mutable packet[..], 8, bytes_with_nul);
+            let vector: |transport|::Vector = |transport|::Vector { base: address_of(@packet), length: length as u64 };
+            let header: |transport|::Message = |transport|::Message { vectors: address_of(@vector), count: 1, .. };
+            Transport::sendmsg(descriptor, @header, 16384) == (length as i64)
+        }
+    }
+}
+
+// The first buffer attachment after show maps the surface.
+public machine wayland_show(
+    window: @mutable |api|::Window
+) -> bool8 {
+    transition window.backend == 1 && window.configured {
+        true -> {
+            window.hidden = false;
+            true
+        },
+        false -> false
     }
 }
 
@@ -860,6 +932,7 @@ public machine wayland_open(
                     window.pointer_id = 0;
                     window.keyboard_id = 0;
                     |linux_input|::begin(window);
+                    window.hidden = false;
                     window.backend = 1;
                     window.descriptor = descriptor;
                     window.pool = -1;

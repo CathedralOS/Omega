@@ -20,6 +20,18 @@ For X11 use `X11WindowHost` from `{window}/platforms/linux/linux.omg`. Select se
 
 ## Software windows
 
+Use `WindowHost::open_hidden(@mutable window, "Title", bounds)` to prepare
+a titled window before revealing it. `WindowBounds` carries the initial
+client width and height in pixels and a preferred left and top position.
+AppKit centers the window. On Wayland the compositor chooses placement.
+The title must be UTF-8 without embedded NUL bytes, at most 4083 bytes
+so it fits in one Wayland request. The host copies it during the call.
+
+Call `WindowHost::show(@mutable window)` once the initial layout is ready.
+It is safe to call again. Submit the first frame after showing the window.
+On Wayland the first buffer maps the surface. A premature submission
+there returns false. Close the window even if setup fails after opening.
+
 `window.display_size` is independent of the client area and pixel buffer. On
 Windows and macOS it reports the primary display at open. On X11 it reports
 the default screen, which can span monitors. Wayland has no primary output:

@@ -66,6 +66,11 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::X64Imports::set_protocol>(builder, linux_x86_64, x64_set_protocol);
+    let x64_change_property: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::change_property::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::change_property>(builder, linux_x86_64, x64_change_property);
     let x64_map_window: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|imports|::X64Imports::map_window::table),
         field: |reflect|::field(|imports|::Entry::target)
@@ -187,6 +192,11 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::Arm64Imports::set_protocol>(builder, linux_arm64, arm64_set_protocol);
+    let arm64_change_property: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::change_property::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::change_property>(builder, linux_arm64, arm64_change_property);
     let arm64_map_window: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|imports|::Arm64Imports::map_window::table),
         field: |reflect|::field(|imports|::Entry::target)

@@ -1,3 +1,5 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg;
 use platforms/linux/input.omg as events;
 use window.omg as api;
 use platforms/linux/wayland/wayland.omg;
@@ -15,6 +17,24 @@ public LinuxWindowHost satisfies |api|::WindowHost {
         transition |wayland|::wayland_open(window, width, height) {
             true -> true,
             false -> x_open(window, width, height)
+        }
+    }
+
+    machine open_hidden(
+        window: @mutable |api|::Window,
+        title: @[u8],
+        bounds: |api|::WindowBounds
+    ) -> bool8
+        terminates? {
+        |wayland|::wayland_open_hidden(window, title, bounds) || x_create(window, title, bounds, true)
+    }
+
+    machine show(
+        window: @mutable |api|::Window
+    ) -> bool8 {
+        transition window.backend == 1 {
+            true -> |wayland|::wayland_show(window),
+            false -> x_show(window)
         }
     }
 
@@ -86,6 +106,21 @@ public X11WindowHost satisfies |api|::WindowHost {
         x_open(window, width, height)
     }
 
+    machine open_hidden(
+        window: @mutable |api|::Window,
+        title: @[u8],
+        bounds: |api|::WindowBounds
+    ) -> bool8
+        terminates? {
+        x_create(window, title, bounds, true)
+    }
+
+    machine show(
+        window: @mutable |api|::Window
+    ) -> bool8 {
+        x_show(window)
+    }
+
     machine poll(
         window: @mutable |api|::Window,
         event: @mutable |api|::Event
@@ -125,12 +160,70 @@ public X11WindowHost satisfies |api|::WindowHost {
     }
 }
 
-machine setup(
-    window: @mutable |api|::Window,
-    width: u32,
-    height: u32,
+machine set_title(
+    display: u64,
+    window: u64,
+    title: @[u8],
     symbols: @|imports|::Symbols
 ) -> bool8 {
+    let name: [u8; 32] = "_NET_WM_NAME\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let encoding: [u8; 32] = "UTF8_STRING\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let property: u64 = |imports|::Calls::intern_atom(display, @name, 0, symbols);
+    let utf8: u64 = |imports|::Calls::intern_atom(display, @encoding, 0, symbols);
+    mutable text: [u8; 4096];
+    transition title.length <= 4083 && property != 0 && utf8 != 0 && |slice|::copy_range::<u8>(title, @mutable text[..], 0, 0, title.length) {
+        false -> false,
+        true -> {
+            let count: i32 = title.length as i32;
+            // Preserve WM_NAME for older clients. Use XA_STRING only for ASCII.
+            let legacy: u64 = match |bytes|::ascii_only(title) {
+                true -> 31,
+                false -> utf8
+            };
+            |imports|::Calls::change_property(display, window, property, utf8, 8, 0, @text, count, symbols) != 0 && |imports|::Calls::change_property(
+                display,
+                window,
+                39,
+                legacy,
+                8,
+                0,
+                @text,
+                count,
+                symbols
+            ) != 0
+        }
+    }
+}
+
+machine x_show(
+    window: @mutable |api|::Window
+) -> bool8 {
+    transition {
+        window.backend != 2 -> false,
+        !window.hidden -> true,
+        _ -> {
+            transition window.cache {
+                |imports|::Cache::Ready { symbols } -> {
+                    _ = |imports|::Calls::map_window(window.display, window.handle, @symbols);
+                    _ = |imports|::Calls::flush(window.display, @symbols);
+                    window.hidden = false;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine setup(
+    window: @mutable |api|::Window,
+    title: @[u8],
+    bounds: |api|::WindowBounds,
+    hidden: bool8,
+    symbols: @|imports|::Symbols
+) -> bool8 {
+    let width: u32 = bounds.width;
+    let height: u32 = bounds.height;
     let display: u64 = |imports|::Calls::open_display(0, symbols);
     transition display == 0 {
         true -> false,
@@ -139,7 +232,7 @@ machine setup(
             let root: u64 = |imports|::Calls::default_root(display, symbols);
             let screen: i32 = |imports|::Calls::default_screen(display, symbols);
             window.graphics = |imports|::Calls::default_gc(display, screen, symbols);
-            window.handle = |imports|::Calls::create_simple(display, root, 0, 0, width, height, 0, 0, 0, symbols);
+            window.handle = |imports|::Calls::create_simple(display, root, bounds.left, bounds.top, width, height, 0, 0, 0, symbols);
             let protocol_name: [u8; 32] = "WM_PROTOCOLS\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
             let delete_name: [u8; 32] = "WM_DELETE_WINDOW\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
             window.protocols = |imports|::Calls::intern_atom(display, @protocol_name, 0, symbols);
@@ -150,10 +243,16 @@ machine setup(
                     @window.delete_window,
                     1,
                     symbols
-                ) != 0 {
+                ) != 0 && (!hidden || set_title(display, window.handle, title, symbols)) {
                 true -> {
                     _ = |imports|::Calls::select_input(display, window.handle, 2261071, symbols);
-                    _ = |imports|::Calls::map_window(display, window.handle, symbols);
+                    window.hidden = hidden;
+                    match hidden {
+                        false -> {
+                            _ = |imports|::Calls::map_window(display, window.handle, symbols);
+                        },
+                        true -> {}
+                    };
                     _ = |imports|::Calls::flush(display, symbols);
                     let screen_width: i32 = |imports|::Calls::display_width(display, screen, symbols);
                     let screen_height: i32 = |imports|::Calls::display_height(display, screen, symbols);
@@ -187,7 +286,16 @@ machine x_open(
     width: u32,
     height: u32
 ) -> bool8 {
-    transition window.backend == 0 && width > 0 && height > 0 && width <= 8192 && height <= 8192 {
+    x_create(window, "", |api|::WindowBounds { left: 0, top: 0, width: width, height: height }, false)
+}
+
+machine x_create(
+    window: @mutable |api|::Window,
+    title: @[u8],
+    bounds: |api|::WindowBounds,
+    hidden: bool8
+) -> bool8 {
+    transition |api|::valid_start(window, title, bounds) {
         false -> false,
         true -> {
             let library: u64 = |imports|::load();
@@ -197,7 +305,7 @@ machine x_open(
                     let cache: |imports|::Cache = |imports|::resolve(library);
                     transition cache {
                         |imports|::Cache::Ready { symbols } -> {
-                            transition setup(window, width, height, @symbols) {
+                            transition setup(window, title, bounds, hidden, @symbols) {
                                 true -> {
                                     window.library = library;
                                     window.cache = |imports|::Cache::Ready { symbols: symbols };
@@ -231,6 +339,9 @@ machine x_close(
             |events|::finish(window);
             window.display_size.width = 0;
             window.display_size.height = 0;
+            window.handle = 0;
+            window.display = 0;
+            window.hidden = false;
             window.backend = 0;
         },
         _ -> {}

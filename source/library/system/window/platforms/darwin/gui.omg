@@ -29,6 +29,24 @@ public boundary trait AppKit {
         reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
 }
 
+// These two selectors return void. Keep the typed dispatch private so
+// showing a prepared window only requires window management and dispatch.
+boundary trait WindowOrder {
+    machine front(
+        window: u64,
+        selector: u64,
+        sender: u64
+    )
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
+
+    machine activate(
+        app: u64,
+        selector: u64,
+        ignore_other_apps: u8
+    )
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
+}
+
 // Objective-C runtime (`libobjc`) calls. Native symbol bindings live in
 // `system/build.omg`.
 public boundary trait ObjectiveC {
@@ -216,6 +234,30 @@ public machine macos_window_create<const Count: u64>(
     requires Count > 0
     requires title[Count - 1] == 0
     reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    macos_window_prepare::<Count>(title, x, y, width, height, true)
+}
+
+public machine macos_window_show(
+    app: u64,
+    window: u64
+) {
+    let front: u64 = macos_objc_selector("makeKeyAndOrderFront:");
+    let activate: u64 = macos_objc_selector("activateIgnoringOtherApps:");
+    WindowOrder::front(window, front, 0);
+    WindowOrder::activate(app, activate, 1);
+}
+
+public machine macos_window_prepare<const Count: u64>(
+    title: @[u8; Count],
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    visible: bool8
+) -> Window
+    requires Count > 0
+    requires title[Count - 1] == 0
+    reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let loaded: bool8 = AppKit::load();
     let rx: f64 = |float_operations|::F64::from_i32(x);
     let ry: f64 = |float_operations|::F64::from_i32(y);
@@ -274,12 +316,10 @@ public machine macos_window_create<const Count: u64>(
     let cbuf17: [u8; 7] = "center\0";
     sel = macos_objc_selector(@cbuf17[..]);
     rc = ObjectiveC::send(window, sel);
-    let cbuf18: [u8; 22] = "makeKeyAndOrderFront:\0";
-    sel = macos_objc_selector(@cbuf18[..]);
-    rc = ObjectiveC::send_scalar(window, sel, 0);
-    let cbuf19: [u8; 27] = "activateIgnoringOtherApps:\0";
-    sel = macos_objc_selector(@cbuf19[..]);
-    rc = ObjectiveC::send_scalar(app, sel, 1);
+    match visible {
+        true -> macos_window_show(app, window),
+        false -> {}
+    };
     let finish_name: [u8; 16] = "finishLaunching\0";
     let finish_selector: u64 = macos_objc_selector(@finish_name[..]);
     rc = ObjectiveC::send(app, finish_selector);
