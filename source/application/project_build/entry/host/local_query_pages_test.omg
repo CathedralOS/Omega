@@ -76,3 +76,30 @@ public machine test_local_query_relocates_the_issuing_file_without_replacing_the
     author.source.len = 22;
     check(|pages|::join("/work/demo", "example", @selected, author, inputs, page, @mutable pool[..], 25) in |pages|::Pages::Refused);
 }
+
+public machine test_local_issuer_binds_the_named_root_and_keeps_the_input()
+    satisfies LocalQueryPageTests::run
+    crashes? Trap {
+    let pool: @[u8] = "build.omgbody";
+    mutable author: |custody|::SourceFile;
+    author.origin = |custody|::SOURCE_ORIGIN_USER;
+    author.resolution_stratum = |custody|::STRATUM_BASE;
+    author.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    author.path.len = 9;
+    author.source = |custody|::TextSpan { start: 9, len: 4 };
+    match |pages|::issuer("/work/demo", "example", author, pool) {
+        |pages|::Issuer::Refused -> {
+            crash Trap;
+        },
+        |pages|::Issuer::Local { file } -> {
+            check(!author.has_package_identity && file.has_package_identity && |provenance|::package_key_is_valid(file.package_identity));
+            check(|pages|::issuer("/work/demo", "example", file, pool) in |pages|::Issuer::Local);
+            check(|pages|::issuer("/work/other", "example", file, pool) in |pages|::Issuer::Refused);
+            check(|pages|::issuer("/work/demo", "other", file, pool) in |pages|::Issuer::Refused);
+        }
+    };
+    check(|pages|::issuer("/work/demo", "", author, pool) in |pages|::Issuer::Refused);
+    check(|pages|::issuer("relative", "example", author, pool) in |pages|::Issuer::Refused);
+    author.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    check(|pages|::issuer("/work/demo", "example", author, pool) in |pages|::Issuer::Refused);
+}

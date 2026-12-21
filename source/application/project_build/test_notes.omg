@@ -1,3 +1,6 @@
+use {backend_target}/target_profile.omg as targets;
+use {application_test_groups}/engine_plan.omg;
+use {application_test_groups}/preflight.omg;
 // Print the original qualified name in registration order. Empty, selected
 // groups are recorded by the runners even when other groups did run tests.
 use {build_entry}/activation/group_catalog.omg;
@@ -40,6 +43,15 @@ machine group_name(
         false -> |selection|::Text { .. },
         true -> |group_catalog|::requirement(@groups.names, groups.rows[ordinal].request.subject.name)
     }
+}
+
+public machine write_empty_comparison(
+    target: u8
+)
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write("0 registered test comparisons (target `");
+    |err|::ErrorConsole::write(|targets|::profile_target_name(target));
+    |err|::ErrorConsole::write_line("`)");
 }
 
 public machine write_disabled(
@@ -123,8 +135,49 @@ public machine write_pass(
     message: @[u8]
 )
     reaches |process|::StandardError {
+    write_label(groups, ordinal, test_name, target, "test `");
+    |err|::ErrorConsole::write_line(message)
+}
+
+public machine write_planned(
+    groups: @|returned|::Executed,
+    ordinal: u64,
+    test_name: @[u8],
+    target: @[u8],
+    plan: |engine_plan|::Plan,
+    route: |preflight|::Route
+)
+    reaches |process|::StandardError {
+    write_label(groups, ordinal, test_name, target, "test plan for `");
+    |err|::ErrorConsole::write("Psi interpreter ");
+    |err|::ErrorConsole::write(|engine_plan|::psi_status(plan));
+    match route {
+        |preflight|::Route::Psi -> {
+            match plan.native_required {
+                true -> |err|::ErrorConsole::write("; native unavailable (required, use `omega build --tests` for required native test execution)"),
+                false -> {}
+            };
+        },
+        |preflight|::Route::Build { compare,.. } -> {
+            |err|::ErrorConsole::write("; native ");
+            |err|::ErrorConsole::write(|engine_plan|::native_status(plan, compare));
+        }
+    };
+    // Test artifacts are published one at a time after planning. Absence
+    // of a retained binding receipt does not establish an empty inventory.
+    |err|::ErrorConsole::write_line("; bindings: no runtime binding receipt")
+}
+
+machine write_label(
+    groups: @|returned|::Executed,
+    ordinal: u64,
+    test_name: @[u8],
+    target: @[u8],
+    prefix: @[u8]
+)
+    reaches |process|::StandardError {
     let name: |selection|::Text = group_name(groups, ordinal);
-    |err|::ErrorConsole::write("test `");
+    |err|::ErrorConsole::write(prefix);
     |err|::ErrorConsole::write(test_name);
     |err|::ErrorConsole::write("` in group `");
     match name.start < name.end && name.end <= groups.names.bytes.length {
@@ -133,6 +186,5 @@ public machine write_pass(
     };
     |err|::ErrorConsole::write("` (target `");
     |err|::ErrorConsole::write(target);
-    |err|::ErrorConsole::write("`): ");
-    |err|::ErrorConsole::write_line(message)
+    |err|::ErrorConsole::write("`): ")
 }

@@ -1,3 +1,6 @@
+use {build_entry}/host/local_query_pages.omg as local_pages;
+use project_build/test_schedule.omg as registered_plan;
+use {application_test_groups}/roster.omg;
 use {application_test_groups}/preflight.omg;
 use {application_test_groups}/counts.omg;
 use {build_entry}/activation/returned_groups.omg as registrations;
@@ -2289,7 +2292,7 @@ public machine report_test_notes(
     match compare && empty {
         true -> {
             |err|::ErrorConsole::write(prefix);
-            report_empty_comparison(target);
+            |test_notes|::write_empty_comparison(target);
         },
         false -> {}
     };
@@ -2299,15 +2302,6 @@ public machine report_test_notes(
         TestGroupOutcome::Empty -> {},
         TestGroupOutcome::Failed -> {}
     };
-}
-
-machine report_empty_comparison(
-    target: u8
-)
-    reaches |process|::StandardError {
-    |err|::ErrorConsole::write("0 registered test comparisons (target `");
-    |err|::ErrorConsole::write(|targets|::profile_target_name(target));
-    |err|::ErrorConsole::write_line("`)");
 }
 
 // Only an admitted return can request children. A failed or incomplete
@@ -4072,18 +4066,7 @@ machine supplied_application(
     child: @ChildWorkspace,
     plan: @|planner|::ValidatedBuildPlan
 ) -> bool {
-    let length: u64 = match outcome {
-        BuildInputResult::Activation { result,.. } ->
-            match result {
-                |initial|::Invocation::Completed { destination,.. } ->
-                    match destination {
-                        |returned|::Destination::Named { length as size,.. } -> size,
-                        _ -> 0
-                    },
-                _ -> 0
-            },
-        _ -> 0
-    };
+    let length: u64 = returned_name_length(outcome);
     let name: |planner|::ManifestTextSpan = plan.product_name;
     let size: u64 = plan.normalized_pool_len;
     let entry: |planner|::ManifestTextSpan = child.plan.entry_path;
@@ -4990,11 +4973,29 @@ public data TestGroupOutcome [copy] {
     case Failed;
 }
 
+machine returned_name_length(
+    outcome: BuildInputResult
+) -> u64 {
+    match outcome {
+        BuildInputResult::Activation { result,.. } ->
+            match result {
+                |initial|::Invocation::Completed { destination,.. } ->
+                    match destination {
+                        |returned|::Destination::Named { length as size,.. } -> size,
+                        _ -> 0
+                    },
+                _ -> 0
+            },
+        _ -> 0
+    }
+}
+
 // Prepare the local Product page referenced by registered Build test groups.
 machine prepare_registered_test_product(
     command: SourceCommand,
     display_path: @[u8],
     inputs: @|build_sources|::Workspace,
+    author: |custody|::SourceFile,
     build_workspace: @|frontend|::Stage06Workspace,
     execution: @|activation|::InterpreterWorkspace,
     inventory: @|capture|::Inventory,
@@ -5021,7 +5022,7 @@ machine prepare_registered_test_product(
                 @execution.dependencies,
                 0,
                 |group_imports|::Role::Requirement,
-                @inputs.files[0],
+                @author,
                 @inputs.pool[..],
                 @build_workspace.resolved,
                 |symbols|::ROOT_SYMBOL,
@@ -5039,7 +5040,7 @@ machine prepare_registered_test_product(
                     let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
                         entries: |build_sources|::Entries::Empty,
                         inputs: inputs,
-                        author: inputs.files[0],
+                        author: author,
                         frozen: frozen,
                         access: |build_sources|::Access::Local
                     };
@@ -5119,14 +5120,17 @@ machine prepare_registered_test_product(
 }
 
 // Both engines must validate selectors against the returned Build before
-// either prepares a Product. Only Ready exposes the registration mask.
+// either prepares a Product. Only Ready exposes a complete test roster.
 data TestStart [copy] {
     case Ready;
     case Complete(result: TestGroupOutcome);
 }
 
 machine prepare_test_run(
-    selected: @mutable [bool],
+    roster: @mutable |roster|::Plan,
+    route: |preflight|::Route,
+    target: u8,
+    root: @[u8],
     command: SourceCommand,
     display_path: @[u8],
     outcome: BuildInputResult,
@@ -5145,18 +5149,19 @@ machine prepare_test_run(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition outcome {
+    mutable selected: [bool; 512];
+    let start: TestStart = match outcome {
         BuildInputResult::Activation { result,.. } -> {
-            transition result {
+            match result {
                 |initial|::Invocation::Completed { tests_disabled,.. } -> {
                     let group_count: u64 = execution.dependencies.groups.count;
                     let selection: |filters|::Outcome = |filters|::plan(
                         @inventory.test_selection,
                         @execution.dependencies.groups,
                         @mutable execution.test_catalog,
-                        selected
+                        @mutable selected[..]
                     );
-                    transition {
+                    match {
                         selection in |filters|::Outcome::Failed -> TestStart::Complete { result: TestGroupOutcome::Failed },
                         group_count == 0 -> TestStart::Complete { result: TestGroupOutcome::Empty },
                         tests_disabled -> TestStart::Complete { result: TestGroupOutcome::Disabled },
@@ -5167,8 +5172,6 @@ machine prepare_test_run(
                                     totals: |counts|::Totals { skipped: group_count, .. }
                                 }
                             },
-                        !blocks? prepare_registered_test_product(command, display_path, inputs, build_workspace, execution, inventory, prefix, frozen, pages, page_slabs, product) ->
-                            TestStart::Complete { result: TestGroupOutcome::Failed },
                         _ -> TestStart::Ready
                     }
                 },
@@ -5182,6 +5185,76 @@ machine prepare_test_run(
             report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
             TestStart::Complete { result: TestGroupOutcome::Failed }
         }
+    };
+    let compare: bool = match route {
+        |preflight|::Route::Psi -> false,
+        |preflight|::Route::Build { compare as enabled,.. } -> enabled
+    };
+    transition start {
+        TestStart::Complete { result } -> {
+            report_test_notes(result, @execution.dependencies.groups, target, compare, "test plan: ");
+            start
+        },
+        TestStart::Ready -> {
+            let length: u64 = returned_name_length(outcome);
+            let used: u64 = inputs.prepared.byte_count;
+            let issuer: |local_pages|::Issuer = match {
+                used > inputs.pool.length || length == 0 || length > execution.product_text.length -> |local_pages|::Issuer::Refused,
+                _ -> |local_pages|::issuer(root, @execution.product_text[..length], inputs.files[0], @inputs.pool[..used])
+            };
+            transition issuer {
+                |local_pages|::Issuer::Refused -> {
+                    source_error(command, "", display_path, "", ": ", "could not establish the named local Build for registered tests");
+                    TestStart::Complete { result: TestGroupOutcome::Failed }
+                },
+                |local_pages|::Issuer::Local { file } ->
+                    match {
+                        !blocks? prepare_registered_test_product(command, display_path, inputs, file, build_workspace, execution, inventory, prefix, frozen, pages, page_slabs, product) ->
+                            TestStart::Complete { result: TestGroupOutcome::Failed },
+                        _ -> {
+                            let discovery: |test_entries|::DiscoveryOutcome = |registered_plan|::prepare(
+                                roster,
+                                route,
+                                target,
+                                @selected[..],
+                                execution,
+                                inputs,
+                                file,
+                                build_workspace,
+                                pages,
+                                product,
+                                @page_slabs.typed_pages[..]
+                            );
+                            discovery_result(discovery, command, display_path, @execution.dependencies.groups, target)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine discovery_result(
+    discovery: |test_entries|::DiscoveryOutcome,
+    command: SourceCommand,
+    display_path: @[u8],
+    groups: @|registrations|::Executed,
+    target: u8
+) -> TestStart
+    reaches |process|::StandardError {
+    transition discovery {
+        |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> {
+            source_error(command, "", display_path, "", ": ", |test_entries|::admission_message(status));
+            TestStart::Complete { result: TestGroupOutcome::Failed }
+        },
+        |test_entries|::DiscoveryOutcome::DiscoveryFailed -> {
+            source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
+            TestStart::Complete { result: TestGroupOutcome::Failed }
+        },
+        |test_entries|::DiscoveryOutcome::Incomplete { group, reason } ->
+            TestStart::Complete {
+                result: test_group_failure(command, display_path, groups, group, target, "", |preflight|::message(reason))
+            },
+        |test_entries|::DiscoveryOutcome::Ready -> TestStart::Ready
     }
 }
 
@@ -5215,27 +5288,29 @@ machine report_registered_tests(
 ) -> TestGroupOutcome
     reaches |process|::StandardError {
     transition outcome {
-        |test_entries|::GroupRunResult::AdmissionRefused { .. } -> {
-            source_error(command, "", display_path, "", ": ", "registered test group admission refused");
-            TestGroupOutcome::Failed
-        },
         |test_entries|::GroupRunResult::DiscoveryFailed -> {
-            source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
+            source_error(command, "", display_path, "", ": ", "could not execute the prepared test plan");
             TestGroupOutcome::Failed
         },
-        |test_entries|::GroupRunResult::Incomplete { group, reason } ->
-            test_group_failure(command, display_path, groups, group, target, "", |preflight|::message(reason)),
         |test_entries|::GroupRunResult::Completed { admitted_groups, totals,.. } -> {
             transition {
-                report.count != totals.executed || report.count > report.rows.length -> {
+                // Skipped and empty registrations still have roster rows.
+                // An unprepared roster must never report a successful run.
+                admitted_groups == 0 || admitted_groups != groups.count || report.count != totals.executed || report.count > report.rows.length -> {
                     source_error(command, "", display_path, "", ": ", "incomplete registered test report");
                     TestGroupOutcome::Failed
                 },
                 _ -> {
                     write_test_results(command, display_path, groups, product, target, @report.rows[..report.count], 0);
+                    let completed: TestGroupOutcome = TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals };
                     match totals.failed == 0 {
-                        true -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals },
-                        false -> TestGroupOutcome::Failed
+                        true -> completed,
+                        false -> {
+                            // Failure ends the command here. Preserve notes for
+                            // empty groups alongside the individual verdicts.
+                            report_test_notes(completed, groups, target, false, "");
+                            TestGroupOutcome::Failed
+                        }
                     }
                 }
             }
@@ -5289,6 +5364,7 @@ public machine run_registered_test_groups(
     artifact: @mutable [u8],
     inventory: @|capture|::Inventory,
     prefix: @[u8],
+    root: @[u8],
     target: u8,
     work_budget: u64,
     frozen: bool,
@@ -5301,9 +5377,12 @@ public machine run_registered_test_groups(
     terminates?
     crashes? Trap
     crashes? Abort {
-    mutable selected: [bool; 512];
+    mutable roster: |roster|::Plan;
     transition blocks? prepare_test_run(
-            @mutable selected[..],
+            @mutable roster,
+            |preflight|::Route::Psi,
+            target,
+            root,
             command,
             display_path,
             outcome,
@@ -5322,12 +5401,9 @@ public machine run_registered_test_groups(
             mutable report: |outcomes|::Report;
             let result_run: |test_entries|::GroupRunResult = |psi_tests|::execute(
                 @mutable report,
-                @selected[..],
-                inputs,
-                build_workspace,
+                @roster,
                 pages,
                 product,
-                @page_slabs.typed_pages[..],
                 target,
                 publication,
                 artifact,
@@ -5353,6 +5429,7 @@ machine build_registered_test_groups(
     directory: @|output|::Directory,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
+    root: @[u8],
     target: u8,
     work_budget: u64,
     frozen: bool,
@@ -5365,9 +5442,12 @@ machine build_registered_test_groups(
     terminates?
     crashes? Trap
     crashes? Abort {
-    mutable selected: [bool; 512];
+    mutable roster: |roster|::Plan;
     transition blocks? prepare_test_run(
-            @mutable selected[..],
+            @mutable roster,
+            |preflight|::Route::Build { host: |hosted|::HostTarget::profile(), compare: compare },
+            target,
+            root,
             command,
             display_path,
             outcome,
@@ -5387,12 +5467,9 @@ machine build_registered_test_groups(
             let suite: |test_entries|::GroupRunResult = blocks? |build_tests|::execute(
                 @mutable report,
                 compare,
-                @selected[..],
-                inputs,
-                build_workspace,
+                @roster,
                 pages,
                 product,
-                @page_slabs.typed_pages[..],
                 directory,
                 target,
                 emission,
@@ -5543,6 +5620,7 @@ public machine plan_target(
                         directory,
                         inventory,
                         prefix,
+                        root,
                         directory.target,
                         budget,
                         project.child.library_count != 0,
@@ -5553,7 +5631,6 @@ public machine plan_target(
                     transition test_outcome {
                         TestGroupOutcome::Failed -> false,
                         _ -> {
-                            report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "test plan: ");
                             transition project.execution.dependencies.host.roots.committed == 0 {
                                 true -> {
                                     report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "");
@@ -5688,7 +5765,7 @@ public machine plan_target(
             match request.compare_tests {
                 true -> {
                     |err|::ErrorConsole::write("test plan: ");
-                    report_empty_comparison(directory.target);
+                    |test_notes|::write_empty_comparison(directory.target);
                 },
                 false -> {}
             };
@@ -5704,7 +5781,7 @@ public machine plan_target(
                         request.mode in |compile|::ProjectBuildModeKind::EmitPsi
                     );
                     match published && request.compare_tests {
-                        true -> report_empty_comparison(directory.target),
+                        true -> |test_notes|::write_empty_comparison(directory.target),
                         false -> {}
                     };
                     published

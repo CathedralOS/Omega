@@ -13,13 +13,11 @@ use {application_test_groups}/engine_plan.omg;
 use {application_test_groups}/engine_results.omg as results;
 use {application_test_groups}/entries.omg as test_entries;
 use {application_test_groups}/native_admission.omg;
-use {application_test_groups}/preflight.omg;
 use {application_test_groups}/results.omg as outcomes;
 use {application_test_groups}/roster.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_planning}/observations.omg as limits;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
-use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -33,12 +31,9 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 public machine execute(
     report: @mutable |outcomes|::Report,
     compare: bool,
-    selected: @[bool],
-    inputs: @|build_sources|::Workspace,
-    build_workspace: @|frontend|::Stage06Workspace,
+    roster: @|roster|::Plan,
     pages: @|build_sources|::Workspace,
     product: @|bound|::Workspace,
-    typed_pages: @[|typing|::TypedPage],
     directory: @|output|::Directory,
     target: u8,
     emission: @mutable |executable|::Workspace,
@@ -51,54 +46,24 @@ public machine execute(
     crashes? Trap
     crashes? Abort {
     report.count = 0;
-    mutable roster: |roster|::Plan;
-    let route: |preflight|::Route = |preflight|::Route::Build { host: |hosted|::HostTarget::profile(), compare: compare };
-    let discovery: |test_entries|::DiscoveryOutcome = match typed_pages.length == 0 {
-        true -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
+    let start: u64 = pages.files[0].source.start;
+    let len: u64 = pages.files[0].source.len;
+    transition start > pages.pool.length || len > pages.pool.length - start {
+        true -> |test_entries|::GroupRunResult::DiscoveryFailed,
         false ->
-            |test_entries|::admit_and_discover(
-                selected,
-                target,
-                route,
-                @execution.dependencies,
-                @inputs.pool[..],
-                @inputs.files[0],
-                @build_workspace.parsed.roots,
-                @build_workspace.resolved,
-                @build_workspace.typed,
-                @pages.pool[..],
-                @pages.files[0],
+            blocks? allocate_and_run(
+                report,
+                compare,
+                roster,
+                @pages.pool[start..start + len],
                 @product.checked,
                 @pages.entry_binding,
-                @typed_pages[0],
-                @mutable roster
+                directory,
+                target,
+                emission,
+                work_budget,
+                execution
             )
-    };
-    transition discovery {
-        |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> |test_entries|::GroupRunResult::AdmissionRefused { status: status },
-        |test_entries|::DiscoveryOutcome::DiscoveryFailed -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        |test_entries|::DiscoveryOutcome::Incomplete { group, reason } -> |test_entries|::GroupRunResult::Incomplete { group: group, reason: reason },
-        |test_entries|::DiscoveryOutcome::Ready -> {
-            let start: u64 = pages.files[0].source.start;
-            let len: u64 = pages.files[0].source.len;
-            transition start > pages.pool.length || len > pages.pool.length - start {
-                true -> |test_entries|::GroupRunResult::DiscoveryFailed,
-                false ->
-                    blocks? allocate_and_run(
-                        report,
-                        compare,
-                        @roster,
-                        @pages.pool[start..start + len],
-                        @product.checked,
-                        @pages.entry_binding,
-                        directory,
-                        target,
-                        emission,
-                        work_budget,
-                        execution
-                    )
-            }
-        }
     }
 }
 
@@ -196,25 +161,29 @@ machine run_roster(
             transition {
                 slots.length == 0 || group_index >= execution.dependencies.groups.rows.length -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 _ -> {
-                    let verdict: |outcomes|::Verdict = blocks? run_single_entry(
-                        compare,
-                        plan,
-                        group_index,
-                        source,
-                        product,
-                        binding,
-                        requirement,
-                        symbol,
-                        directory,
-                        target,
-                        emission,
-                        work_budget,
-                        execution,
-                        @mutable slots[0].psi_stdout[..],
-                        @mutable slots[0].psi_stderr[..],
-                        @mutable slots[0].native_stdout[..],
-                        @mutable slots[0].native_stderr[..]
-                    );
+                    let verdict: |outcomes|::Verdict = match !plan.psi && !plan.native {
+                        true -> |outcomes|::unavailable(plan, compare),
+                        false ->
+                            blocks? run_single_entry(
+                                compare,
+                                plan,
+                                group_index,
+                                source,
+                                product,
+                                binding,
+                                requirement,
+                                symbol,
+                                directory,
+                                target,
+                                emission,
+                                work_budget,
+                                execution,
+                                @mutable slots[0].psi_stdout[..],
+                                @mutable slots[0].psi_stderr[..],
+                                @mutable slots[0].native_stdout[..],
+                                @mutable slots[0].native_stderr[..]
+                            )
+                    };
                     transition |outcomes|::append(report, after.registration, symbol, verdict) {
                         false -> |test_entries|::GroupRunResult::DiscoveryFailed,
                         true ->

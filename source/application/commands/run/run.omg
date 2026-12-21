@@ -952,6 +952,7 @@ machine run_build_with_slabs(
                         @mutable scratch.execution.artifact_bytes[..],
                         inventory,
                         prefix,
+                        root,
                         target,
                         budget,
                         scratch.child.library_count != 0,
@@ -962,7 +963,6 @@ machine run_build_with_slabs(
                     transition test_outcome in |project|::TestGroupOutcome::Failed {
                         true -> |run_policy|::compile_failure_exit_status(true, false),
                         false -> {
-                            |project|::report_test_notes(test_outcome, @scratch.execution.runtime.dependencies.groups, target, false, "test plan: ");
                             |project|::report_test_notes(test_outcome, @scratch.execution.runtime.dependencies.groups, target, false, "");
                             blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
                         }

@@ -61,12 +61,35 @@ public machine failure(
     }
 }
 
+// A group can require native even on the interpreter-only command.
+// Preserve the Psi observation and record the missing requirement with it.
 public machine for_psi(
-    reason: |diagnostic|::Failure
+    reason: |diagnostic|::Failure,
+    native_required: bool
 ) -> Verdict {
-    match reason {
-        |diagnostic|::Failure::None -> Verdict::Passed { on: Pass::Psi },
-        _ -> Verdict::Failed { reason: reason }
+    transition native_required {
+        true -> Verdict::Failed {
+                reason: |diagnostic|::partial(reason, |diagnostic|::Failure::RequiresBuild, false)
+            },
+        false ->
+            match reason {
+                |diagnostic|::Failure::None -> Verdict::Passed { on: Pass::Psi },
+                _ -> Verdict::Failed { reason: reason }
+            }
+    }
+}
+
+// No artifact or capture is needed when neither engine can run.
+public machine unavailable(
+    plan: |engine_plan|::Plan,
+    compare: bool
+) -> Verdict {
+    let native: |diagnostic|::Failure = match plan.native_disabled {
+        true -> |diagnostic|::Failure::Disabled,
+        false -> |diagnostic|::Failure::NativeUnavailable { required: plan.native_required }
+    };
+    Verdict::Failed {
+        reason: |diagnostic|::partial(|diagnostic|::Failure::Disabled, native, compare)
     }
 }
 

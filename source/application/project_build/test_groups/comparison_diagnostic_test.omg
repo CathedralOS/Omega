@@ -138,3 +138,25 @@ public machine test_no_leading_separator_when_no_engine_failed()
     );
     verify(|problem|::Failure::Expectations { psi: passed, native: passed, compared: false, verdict: 0u8, offset: 0 }, "")
 }
+
+public machine missing_engines_preserve_each_policy_and_observation()
+    satisfies ComparisonDiagnosticTests::run
+    crashes? Trap {
+    let excluded: |problem|::Failure = |problem|::Failure::Disabled;
+    verify(
+        |problem|::partial(excluded, excluded, false),
+        "has no runnable engine (Psi interpreter: explicitly disabled by the Build group; native: explicitly disabled by the Build group); the test run is incomplete"
+    );
+    verify(
+        |problem|::partial(excluded, |problem|::Failure::NativeUnavailable { required: false }, false),
+        "has no runnable engine (Psi interpreter: explicitly disabled by the Build group; native: its target does not execute on this host); the test run is incomplete"
+    );
+    verify(
+        |problem|::partial(|problem|::Failure::None, |problem|::Failure::RequiresBuild, false),
+        "has an incomplete result on the native engine: required by the Build group but unavailable: use `omega build --tests` for required native test execution; passed on Psi interpreter"
+    );
+    verify(
+        |problem|::partial(excluded, |problem|::Failure::RequiresBuild, false),
+        "has an incomplete result on the native engine: required by the Build group but unavailable: use `omega build --tests` for required native test execution; not run on Psi interpreter: explicitly disabled by the Build group"
+    );
+}
