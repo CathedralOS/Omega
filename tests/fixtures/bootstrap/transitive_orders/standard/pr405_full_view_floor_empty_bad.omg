@@ -1,0 +1,21 @@
+machine first(enabled: bool, bytes: @[u8]) -> u8
+    requires !enabled || bytes.length > 0u64 {
+    match enabled {
+        true -> bytes[0u64],
+        _ -> 0u8
+    }
+}
+
+machine read_if_present(bytes: @mutable [u8], other: @[u8]) -> u8 {
+    match bytes.length > 0u64 {
+        true -> first(true, @bytes[..0u64]),
+        _ -> first(false, @bytes[..])
+    }
+}
+
+public machine main() -> u8 {
+    mutable bytes: [u8; 1];
+    mutable other: [u8; 1];
+    bytes[0u64] = 42u8;
+    read_if_present(@mutable bytes[..], @other[..])
+}

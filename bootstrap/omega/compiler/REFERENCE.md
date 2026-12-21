@@ -1189,7 +1189,10 @@ as a disjunction. Only after excluding the inline case can an index into
 `items` use that contract to access `backing`. A conditional requirement
 `items.length <= slots.length / 2u64` uses the mathematical sum of two
 copies of the item count. Truncating division gives no converse lower bound
-on that sum. See the [call and slice cases](../../../tests/fixtures/bootstrap/transitive_orders/standard/cases.tsv).
+on that sum. A full view of an immutable descriptor keeps its length even
+when the elements are mutable. A partial view needs its own length proof.
+See the [call and slice cases](../../../tests/fixtures/bootstrap/transitive_orders/standard/cases.tsv).
+
 The certificate scanner tests a cursor against a shared slice's length before
 passing the indexed byte to a predicate. That guard remains valid across calls
 when both the cursor and descriptor are immutable. Its saturating cursor advance

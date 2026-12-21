@@ -2057,3 +2057,6 @@ pr403_slice_capacity_limit_bad	refuse	2	0	select_item(items, backing, 2u64)
 pr404_nested_capacity_ok	exit	42
 pr404_nested_capacity_limit_bad	refuse	2	0	reserve(items, backing)
 pr404_nested_capacity_negated_bad	refuse	2	0	reserve(items, backing)
+pr405_full_view_floor_ok	exit	42
+pr405_full_view_floor_empty_bad	refuse	2	0	first(true, @bytes[..0u64])
+pr405_full_view_floor_other_bad	refuse	2	0	first(true, @bytes[..])
