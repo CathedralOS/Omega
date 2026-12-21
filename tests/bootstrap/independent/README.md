@@ -23,6 +23,14 @@ The observer runs only when refreshing or comparing a snapshot. Bootstrap
 reads the reviewed rows directly. The implicit core, system role and private
 preparing Build registrations remain in `HOSTED_INPUTS` in [construct.py](construct.py).
 
+Admission checks the captured request against the application and its
+declared path dependencies. When a Build changes those dependencies, refresh
+the registrations in the same change. To reproduce the check locally, run
+
+```sh
+(cd tests/bootstrap/independent && python3 -B -S -m unittest test_construct.ConstructionInputTests.test_compiler_input_uses_the_hosted_application_and_its_build)
+```
+
 From the repository root, run the observer on the complete source tree.
 Use a separate output directory so a failed observation leaves the pinned
 graph intact.
