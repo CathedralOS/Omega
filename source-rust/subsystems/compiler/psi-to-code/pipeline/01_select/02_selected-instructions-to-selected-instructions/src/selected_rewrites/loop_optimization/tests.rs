@@ -1386,3 +1386,82 @@ fn runtime_loop_versioning_emits_probe_and_fallback_and_refuses_short_or_disable
     assert_eq!(guaranteed_report.widened_loops, 1);
     assert_eq!(count_probes(&guaranteed_fn), 0);
 }
+
+#[test]
+fn zmm_integer_group_requires_foundation_and_byte_word_and_keeps_tail() {
+    use selected_instructions::SelectedInstructionKind as Kind;
+    use target::{TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature};
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let avx2 = X86FeatureSet::from_feature(X86TargetFeature::Avx2);
+    let foundation = avx2.with(X86TargetFeature::Avx512f);
+    let both = foundation.with(X86TargetFeature::Avx512bw);
+    for (features, limit, expected) in [
+        (avx2, Some(36), false),
+        (foundation, Some(36), false),
+        (both, Some(12), false),
+        (both, Some(36), true),
+        (both, None, true),
+    ] {
+        let mut function = build_128b_loop_function(
+            &environment,
+            limit,
+            4,
+            4,
+            Kind::PackedAddU8x16Reg,
+            keys.packed_add_f32x4_reg.unwrap(),
+        );
+        let report = optimize_function_loops_with_policies(
+            &mut function,
+            Some(&disjoint_contract()),
+            &environment,
+            TargetCpuFeaturePolicies::X86_64 {
+                guaranteed: features.with_implied(),
+                disabled: X86FeatureSet::EMPTY,
+            },
+        );
+        let diagnostic = report.decisions[0].format_diagnostic();
+        assert_eq!(
+            diagnostic.contains("selected         512 x 1"),
+            expected,
+            "{diagnostic}"
+        );
+        let kinds: Vec<_> = function
+            .blocks
+            .iter()
+            .flat_map(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .map(|instruction| instruction.kind)
+            })
+            .collect();
+        assert_eq!(
+            kinds.contains(&Kind::PackedLoad512 { byte_offset: 0 }),
+            expected
+        );
+        assert_eq!(
+            kinds.contains(&Kind::PackedStore512 { byte_offset: 0 }),
+            expected
+        );
+        assert!(kinds.contains(&Kind::PackedAddU8x16Reg));
+        if expected {
+            assert!(kinds.contains(&Kind::PackedIntegerBinary512 {
+                operation: selected_instructions::instructions::IntegerBinary512::AddByte
+            }));
+            assert_eq!(
+                kinds
+                    .iter()
+                    .filter(|&&kind| kind == Kind::AddShiftedLeftI64 { shift: 2 })
+                    .count(),
+                3
+            );
+            assert!(kinds.contains(&Kind::WrappingAddI64Immediate { offset: 16 }));
+        }
+        verify_selected_function_invariants_with_scratch(
+            &function,
+            &mut SelectedInvariantScratch::default(),
+        )
+        .unwrap();
+    }
+}

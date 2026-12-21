@@ -5,11 +5,11 @@
 // `Contiguous32` and 2D strided-row `Independent16` topologies), verify
 // Stage-03 non-aliasing and `AccessFootprint` provenance, check runtime and
 // compile-time ISA feature availability via `FeatureAvailability` must-analysis,
-// price 128-bit vs 256-bit candidates jointly with `PairedLoopWorkload` and
+// price 128-, 256- and 512-bit candidates jointly with `PairedLoopWorkload` and
 // Tier-2 `validate_loop_shape_tier2`, emit a deterministic dry-run
-// `LoopOptimizationDecision`, and rewrite qualifying loops into an AVX2 256-bit
+// `LoopOptimizationDecision`, and rewrite qualifying loops into an AVX2 or AVX-512
 // steady-state loop fronted by an overflow-free remaining-count guard with the
-// original 128-bit loop preserved as the exact odd-count cleanup tail.
+// original 128-bit loop preserved as the exact cleanup tail.
 
 use calling_conventions::CallingPolicy;
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -23,7 +23,7 @@ use selected_instruction_analyses::loop_optimization::{
     LoopIterationKind, LoopLegalityTarget, LoopMemoryTopology, LoopOptimizationDecision,
     LoopRegisterConstraints, LoopShape, PairedLoopWorkload, VersioningCostBreakdown,
     VersioningDispatchPlan, classify_stage03_disjointness, evaluate_paired_shape,
-    plan_loop_versioning, select_best_paired_shape,
+    pairing::select_paired_evaluation, plan_loop_versioning,
 };
 use selected_instruction_analyses::simd_cost::SimdProfile;
 use selected_instructions::{SelectedBlockId, SelectedFunction, SelectedProgramContracts};
@@ -372,6 +372,9 @@ fn evaluate_loop_candidate_with_versioning(
     };
     let workload = PairedLoopWorkload {
         demand,
+        independent32_loads: 0,
+        independent32_stores: 0,
+        indexed_addresses: 0,
         independent16_loads: plan.independent16_loads,
         independent16_stores: plan.independent16_stores,
         shared16_broadcasts: 0,
@@ -497,12 +500,12 @@ fn emit_selected_loop_candidate(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &selected_instructions::SelectedConstraintKeys,
 ) -> Option<SelectedBlockId> {
-    if shape.interleave > 1
+    if (shape.interleave > 1 || shape.iterations_per_vector == 4)
         && let Some(body_block) = interleave::emit_interleaved_loop(
             function,
             candidate,
             shape,
-            (shape.iterations_per_vector == 2).then_some(plan),
+            (shape.iterations_per_vector > 1).then_some(plan),
             environment,
             keys,
         )
@@ -660,7 +663,7 @@ fn evaluate_loop_candidate(
         );
     };
 
-    // 5. Score 128 x 1 vs 256 x 1 jointly with `PairedLoopWorkload` and Tier-2 legality.
+    // 5. Score supported widths jointly with `PairedLoopWorkload` and Tier-2 legality.
     let demand = LoopDemand {
         x86: true,
         wide: false,
@@ -680,6 +683,9 @@ fn evaluate_loop_candidate(
     };
     let workload = PairedLoopWorkload {
         demand,
+        independent32_loads: 0,
+        independent32_stores: 0,
+        indexed_addresses: plan.load_count.saturating_add(1),
         independent16_loads: plan.independent16_loads,
         independent16_stores: plan.independent16_stores,
         shared16_broadcasts: 0,
@@ -689,7 +695,8 @@ fn evaluate_loop_candidate(
             .unwrap_or(1)
             .saturating_mul(6),
     };
-    let legality_target = loop_legality_target(environment, policy, features, &plan);
+    let legality_target = loop_legality_target(environment, policy, features, &plan)
+        .with_zmm_widening(features, environment.physical(), environment.reservations());
     let constraints = LoopRegisterConstraints {
         live_through_gprs: plan.live_gprs,
         live_through_vectors: 0,
@@ -703,26 +710,35 @@ fn evaluate_loop_candidate(
     ];
     if candidate.topology == LoopAccessTopology::Contiguous32 && max_iterations >= 4 {
         candidates.push(LoopShape::vector_group(2, 2, 1, false));
+        if legality_target.supports_zmm_widening()
+            && plan
+                .body_specs
+                .iter()
+                .all(|(_, spec)| widening::zmm_form(spec.kind_256, keys).is_some())
+        {
+            candidates.push(LoopShape::vector_group(4, 1, 1, false));
+        }
     }
-    let selected_joint = select_best_paired_shape(
-        &workload,
-        &legality_target,
-        profile,
-        &constraints,
-        &candidates,
-    );
-    let evaluations: Vec<_> = candidates
-        .iter()
-        .copied()
-        .map(|shape| demand.evaluate(shape))
+    let joint: Vec<_> = candidates
+        .into_iter()
+        .map(|shape| {
+            evaluate_paired_shape(&workload, &legality_target, profile, &constraints, shape)
+        })
         .collect();
+    let selected_joint = select_paired_evaluation(&joint);
+    let evaluations: Vec<_> = joint.iter().map(|evaluation| evaluation.tier1).collect();
     let selected_tier1 = selected_joint.map(|winner| winner.tier1);
     let winning_shape = selected_joint.and_then(|winner| {
-        ((winner.shape.iterations_per_vector == 2 || winner.shape.interleave > 1)
+        ((winner.shape.iterations_per_vector > 1 || winner.shape.interleave > 1)
             && winner.tier2.is_feasible())
         .then_some(winner.shape)
     });
     let widened_topology = match candidate.topology {
+        LoopAccessTopology::Contiguous32
+            if winning_shape.is_some_and(|shape| shape.iterations_per_vector == 4) =>
+        {
+            LoopMemoryTopology::Contiguous512
+        }
         LoopAccessTopology::Contiguous32 => LoopMemoryTopology::Contiguous256,
         LoopAccessTopology::Independent16 => LoopMemoryTopology::Independent128Rows,
     };

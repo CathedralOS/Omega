@@ -353,6 +353,8 @@ pub struct LoopRegisterConstraints {
 /// Feasibility classification returned by Tier-2 constraint-aware validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier2LegalityStatus {
+    /// The target lacks a proof for this physical vector width.
+    UnsupportedWidth,
     /// Fits within unreserved physical banks and all constrained candidate pools with zero spills.
     Feasible,
     /// Exceeds physical GPR or vector bank capacity and would require steady-state loop spills.
@@ -569,10 +571,8 @@ pub fn validate_loop_shape_tier2(
     } else {
         0
     };
-    let pool_infeasible = !supported
-        || constraints.has_empty_candidate_span
-        || gpr_pool_deficit > 0
-        || vector_pool_deficit > 0;
+    let pool_infeasible =
+        constraints.has_empty_candidate_span || gpr_pool_deficit > 0 || vector_pool_deficit > 0;
 
     let estimated_gpr_spills = bank_gpr_spills.max(gpr_pool_deficit);
     let estimated_vector_spills = bank_vector_spills.max(vector_pool_deficit);
@@ -602,7 +602,9 @@ pub fn validate_loop_shape_tier2(
         .saturating_add(callee_save_cost_q4)
         .saturating_add(two_address_copy_q4);
 
-    let status = if pool_infeasible {
+    let status = if !supported {
+        Tier2LegalityStatus::UnsupportedWidth
+    } else if pool_infeasible {
         Tier2LegalityStatus::InfeasibleConstrainedPool
     } else if estimated_gpr_spills > 0 || estimated_vector_spills > 0 {
         Tier2LegalityStatus::SpillsRequired

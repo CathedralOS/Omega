@@ -99,6 +99,11 @@ pub fn classify_pair_access(footprint: &AccessFootprint) -> Option<PairAccess> {
 pub struct PairedLoopWorkload {
     /// Base Tier-1 demand for one logical 128-bit vector iteration.
     pub demand: LoopDemand,
+    /// Disjoint YMM halves requiring one register insert/extract per ZMM.
+    pub independent32_loads: u32,
+    pub independent32_stores: u32,
+    /// Indexed memory operands requiring an explicit address for base-only ZMM forms.
+    pub indexed_addresses: u32,
     /// Number of `Independent16` strided 16-byte loads per logical iteration
     /// (each requires one `vinserti128 ymm, ymm, m128, 1` when paired to 256-bit).
     pub independent16_loads: u32,
@@ -130,6 +135,7 @@ pub struct JointShapeEvaluation {
     pub frontend_penalty_q4: u32,
     /// Estimated encoded loop-body bytes for this candidate.
     pub encoded_bytes: u32,
+    pub decoded_ops: u32,
     /// Total group quarter-cycles combining bottleneck, pairing, frontend, and Tier-2 penalties.
     pub total_cycles_q4: u32,
 }
@@ -149,9 +155,9 @@ impl JointShapeEvaluation {
     }
 
     pub const fn is_admissible(self) -> bool {
-        !matches!(
+        matches!(
             self.tier2.status,
-            Tier2LegalityStatus::InfeasibleConstrainedPool
+            Tier2LegalityStatus::Feasible | Tier2LegalityStatus::SpillsRequired
         )
     }
 }
@@ -166,28 +172,50 @@ pub fn evaluate_paired_shape(
     constraints: &LoopRegisterConstraints,
     shape: LoopShape,
 ) -> JointShapeEvaluation {
-    let tier1 = workload.demand.evaluate(shape);
-    let tier2 = validate_loop_shape_tier2(target, profile, constraints, shape);
-
-    let paired_256 = shape.iterations_per_vector > 1;
     let streams = shape.interleave.max(1);
+    let zmm = shape.iterations_per_vector == 4;
+    let paired = shape.iterations_per_vector > 1;
+    let parts = shape.execution_parts(target.zmm_execution);
+    let zmm_streams = if zmm { streams } else { 0 };
+    let addresses = workload.indexed_addresses.saturating_mul(zmm_streams);
+    let tier1 = workload
+        .demand
+        .evaluate_with_execution(shape, target.zmm_execution, addresses);
+    let mut constraints = *constraints;
+    constraints.body_peak_gprs = constraints
+        .body_peak_gprs
+        .saturating_add(u16::from(addresses > 0));
+    let tier2 = validate_loop_shape_tier2(target, profile, &constraints, shape);
 
-    // 2D strided pairing (`Independent16`) adds one `vinserti128` per strided load
-    // and one `vextracti128` per strided store per 256-bit stream.
-    let (pack_ops, unpack_ops, cross_permutes) = if paired_256 {
-        (
-            workload.independent16_loads.saturating_mul(streams),
-            workload.independent16_stores.saturating_mul(streams),
-            workload.cross_lane_permutes.saturating_mul(streams),
-        )
+    // Four independent rows form two YMM pairs, then one vinserti64x4
+    // (or vextracti64x4). Contiguous 64-byte transfers need neither step.
+    let pairs = if paired {
+        streams.saturating_add(zmm_streams)
     } else {
-        (0, 0, 0)
+        0
     };
+    let pack_ops = workload.independent16_loads.saturating_mul(pairs);
+    let unpack_ops = workload.independent16_stores.saturating_mul(pairs);
+    let inserts = workload
+        .independent16_loads
+        .saturating_add(workload.independent32_loads)
+        .saturating_mul(zmm_streams);
+    let extracts = workload
+        .independent16_stores
+        .saturating_add(workload.independent32_stores)
+        .saturating_mul(zmm_streams);
+    let cross_permutes = workload.cross_lane_permutes.saturating_mul(pairs);
 
     let pairing_overhead_q4 = pack_ops
         .saturating_mul(u32::from(profile.lane_insert_mem.recip_throughput_q4))
         .saturating_add(
             unpack_ops.saturating_mul(u32::from(profile.lane_extract_mem.recip_throughput_q4)),
+        )
+        .saturating_add(
+            inserts.saturating_mul(u32::from(profile.lane_insert_reg.recip_throughput_q4)),
+        )
+        .saturating_add(
+            extracts.saturating_mul(u32::from(profile.lane_extract_reg.recip_throughput_q4)),
         )
         .saturating_add(
             cross_permutes
@@ -197,12 +225,17 @@ pub fn evaluate_paired_shape(
     let total_shuffles = workload
         .in_lane_shuffles
         .saturating_mul(streams)
+        .saturating_mul(parts)
+        .saturating_add(inserts)
+        .saturating_add(extracts)
         .saturating_add(pack_ops)
         .saturating_add(unpack_ops)
         .saturating_add(cross_permutes);
     let shuffle_pressure_q4 = profile.shuffle_issue_q4(total_shuffles);
 
+    // Each separated upper half also needs its own load/store.
     let extra_pairing_instructions = pack_ops
+        .saturating_add(inserts.saturating_add(extracts).saturating_mul(2))
         .saturating_add(unpack_ops)
         .saturating_add(cross_permutes);
     let decoded_ops = tier1
@@ -213,22 +246,23 @@ pub fn evaluate_paired_shape(
     // Estimate encoded bytes: each physical stream replicates the base body bytes
     // (VEX 256-bit instructions average ~1 extra byte over 128-bit), plus ~6 bytes
     // per `vinserti128`/`vextracti128`/permute instruction.
-    let base_stream_bytes = if paired_256 {
+    let base_stream_bytes = if paired {
         workload
             .encoded_bytes_per_iteration
-            .saturating_add(workload.encoded_bytes_per_iteration / 8)
+            .saturating_add(workload.encoded_bytes_per_iteration / if zmm { 4 } else { 8 })
     } else {
         workload.encoded_bytes_per_iteration
     };
     let encoded_bytes = base_stream_bytes
         .saturating_mul(streams)
-        .saturating_add(extra_pairing_instructions.saturating_mul(6));
+        .saturating_add(extra_pairing_instructions.saturating_mul(6))
+        .saturating_add(addresses.saturating_mul(4));
     let frontend_penalty_q4 = profile.frontend_penalty_q4(decoded_ops, encoded_bytes);
 
     // Avoid double-counting Tier-1 raw spill cycles when Tier-2 provides exact
     // constraint-aware spill + callee-save + 2-address penalties: subtract Tier-1's
     // flat spill estimate and apply Tier-2's exact penalty.
-    let tier1_budget = profile.loop_registers(paired_256 || workload.demand.wide);
+    let tier1_budget = shape.budget(profile, workload.demand.wide);
     let tier1_flat_spills_q4 = tier1_budget
         .spill_cycles(tier1.gpr_pressure, tier1.vector_pressure)
         .saturating_mul(4);
@@ -251,12 +285,13 @@ pub fn evaluate_paired_shape(
         shuffle_pressure_q4,
         frontend_penalty_q4,
         encoded_bytes,
+        decoded_ops,
         total_cycles_q4,
     }
 }
 
 /// Select the best admissible `LoopShape` from `candidates` using deterministic
-/// tie-breaking (`normalized_cycles -> spills -> encoded_bytes -> expansion -> ordinal`)
+/// tie-breaking (`normalized_cycles -> spills -> dynamic ops with ZMM -> encoded_bytes -> expansion -> ordinal`)
 /// and enforcing a minimum 5% predicted speedup before choosing a wider expansion
 /// over the narrowest admissible candidate.
 pub fn select_best_paired_shape(
@@ -266,20 +301,28 @@ pub fn select_best_paired_shape(
     constraints: &LoopRegisterConstraints,
     candidates: &[LoopShape],
 ) -> Option<JointShapeEvaluation> {
-    let evaluated: Vec<(usize, JointShapeEvaluation)> = candidates
+    let evaluated: Vec<_> = candidates
         .iter()
-        .enumerate()
-        .map(|(ordinal, &shape)| {
-            (
-                ordinal,
-                evaluate_paired_shape(workload, target, profile, constraints, shape),
-            )
-        })
-        .filter(|(_, evaluation)| evaluation.is_admissible())
+        .map(|&shape| evaluate_paired_shape(workload, target, profile, constraints, shape))
         .collect();
+    select_paired_evaluation(&evaluated)
+}
+
+/// Rank the same evaluations used for the candidate diagnostics.
+pub fn select_paired_evaluation(
+    evaluated: &[JointShapeEvaluation],
+) -> Option<JointShapeEvaluation> {
+    let admissible = evaluated
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, evaluation)| evaluation.is_admissible());
+    let compare_ops = admissible
+        .clone()
+        .any(|(_, evaluation)| evaluation.shape.iterations_per_vector == 4);
 
     // Baseline is the smallest-expansion admissible candidate (preferring 128 × 1).
-    let &(baseline_ordinal, baseline) = evaluated.iter().min_by_key(|&&(ordinal, eval)| {
+    let (baseline_ordinal, baseline) = admissible.clone().min_by_key(|&(ordinal, eval)| {
         (
             eval.shape.iterations_per_group(),
             eval.shape.iterations_per_vector,
@@ -291,7 +334,7 @@ pub fn select_best_paired_shape(
     let mut best_ordinal = baseline_ordinal;
     let mut best = baseline;
 
-    for &(ordinal, candidate) in &evaluated {
+    for (ordinal, candidate) in admissible {
         if ordinal == baseline_ordinal {
             continue;
         }
@@ -306,7 +349,7 @@ pub fn select_best_paired_shape(
                 continue;
             }
         }
-        if candidate_is_better(candidate, ordinal, best, best_ordinal) {
+        if candidate_is_better(candidate, ordinal, best, best_ordinal, compare_ops) {
             best = candidate;
             best_ordinal = ordinal;
         }
@@ -320,10 +363,21 @@ fn candidate_is_better(
     candidate_ordinal: usize,
     incumbent: JointShapeEvaluation,
     incumbent_ordinal: usize,
+    compare_ops: bool,
 ) -> bool {
+    // For equal throughput and spills, compare dynamic instructions over
+    // equal work before static size when considering the new width.
+    let equal_work_ops = |evaluation: JointShapeEvaluation, other: LoopShape| {
+        if compare_ops {
+            u64::from(evaluation.decoded_ops) * u64::from(other.iterations_per_group())
+        } else {
+            0
+        }
+    };
     let candidate_key = (
         candidate.normalized_cycles_x100(),
         candidate.tier2.total_spills(),
+        equal_work_ops(candidate, incumbent.shape),
         candidate.encoded_bytes,
         candidate.shape.iterations_per_group(),
         candidate_ordinal,
@@ -331,6 +385,7 @@ fn candidate_is_better(
     let incumbent_key = (
         incumbent.normalized_cycles_x100(),
         incumbent.tier2.total_spills(),
+        equal_work_ops(incumbent, candidate.shape),
         incumbent.encoded_bytes,
         incumbent.shape.iterations_per_group(),
         incumbent_ordinal,
@@ -424,6 +479,9 @@ mod tests {
                 live_gprs: 5,
                 register_cutoff: false,
             },
+            independent32_loads: 0,
+            independent32_stores: 0,
+            indexed_addresses: 0,
             independent16_loads: 6,
             independent16_stores: 1,
             shared16_broadcasts: 3,
@@ -471,6 +529,9 @@ mod tests {
                 live_gprs: 4,
                 register_cutoff: false,
             },
+            independent32_loads: 0,
+            independent32_stores: 0,
+            indexed_addresses: 0,
             independent16_loads: 1,
             independent16_stores: 1,
             shared16_broadcasts: 0,
@@ -502,31 +563,7 @@ mod tests {
         let zen4_profile = &SimdProfile::X86_64_ZEN4;
         let zen4_target =
             LoopLegalityTarget::from_target_profile(NativeTarget::linux_x64(), zen4_profile, true);
-        let workload = PairedLoopWorkload {
-            demand: LoopDemand {
-                x86: true,
-                wide: false,
-                profile: zen4_profile,
-                loads: 2,
-                half_loads: 0,
-                quarter_loads: 0,
-                shared_extensions: 0,
-                reused_addresses: 0,
-                arithmetic: 4,
-                arithmetic_q4: 12,
-                reduction: None,
-                invariant_vectors: 1,
-                peak_vectors: 3,
-                live_gprs: 4,
-                register_cutoff: false,
-            },
-            independent16_loads: 0,
-            independent16_stores: 0,
-            shared16_broadcasts: 1,
-            in_lane_shuffles: 0,
-            cross_lane_permutes: 0,
-            encoded_bytes_per_iteration: 32,
-        };
+        let workload = contiguous_workload();
         let constraints = LoopRegisterConstraints {
             live_through_gprs: 4,
             live_through_vectors: 1,
@@ -549,5 +586,162 @@ mod tests {
         .expect("contiguous 1D selects a shape");
         assert_eq!(winner.shape, LoopShape::vector_group(2, 1, 1, false));
         assert_eq!(winner.pairing_overhead_q4, 0);
+    }
+
+    fn contiguous_workload() -> PairedLoopWorkload {
+        let zen4_profile = &SimdProfile::X86_64_ZEN4;
+        PairedLoopWorkload {
+            demand: LoopDemand {
+                x86: true,
+                wide: false,
+                profile: zen4_profile,
+                loads: 2,
+                half_loads: 0,
+                quarter_loads: 0,
+                shared_extensions: 0,
+                reused_addresses: 0,
+                arithmetic: 4,
+                arithmetic_q4: 12,
+                reduction: None,
+                invariant_vectors: 1,
+                peak_vectors: 3,
+                live_gprs: 4,
+                register_cutoff: false,
+            },
+            independent32_loads: 0,
+            independent32_stores: 0,
+            indexed_addresses: 0,
+            independent16_loads: 0,
+            independent16_stores: 0,
+            shared16_broadcasts: 1,
+            in_lane_shuffles: 0,
+            cross_lane_permutes: 0,
+            encoded_bytes_per_iteration: 32,
+        }
+    }
+
+    #[test]
+    fn zmm_compares_equal_work_with_split_ports_and_distinct_register_budgets() {
+        use crate::loop_optimization::cost::ZmmExecution;
+        use target::{X86FeatureSet, X86TargetFeature};
+        let profile = &SimdProfile::X86_64_ZEN4;
+        let environment =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let foundation = X86FeatureSet::from_feature(X86TargetFeature::Avx512f);
+        let features = foundation.with(X86TargetFeature::Avx512bw);
+        let baseline =
+            LoopLegalityTarget::from_target_profile(NativeTarget::linux_x64(), profile, true);
+        let proved = |features| {
+            baseline.with_zmm_widening(features, environment.physical(), environment.reservations())
+        };
+        let target = proved(features);
+        let xmm = LoopShape::vector_group(1, 1, 1, false);
+        let ymm = LoopShape::vector_group(2, 1, 1, false);
+        let zmm = LoopShape::vector_group(4, 1, 1, false);
+        let mut workload = contiguous_workload();
+        assert!(workload.demand.select_best_candidate(&[zmm], 4).1.is_none());
+        let mut constraints = LoopRegisterConstraints::default();
+        let arm = LoopLegalityTarget::from_target_profile(
+            NativeTarget::macos_arm64(),
+            &SimdProfile::ARM64_NEOVERSE_V2,
+            false,
+        );
+        for unavailable in [baseline, proved(foundation), arm] {
+            assert!(
+                select_best_paired_shape(&workload, &unavailable, profile, &constraints, &[zmm])
+                    .is_none()
+            );
+        }
+        let evaluate =
+            |shape| evaluate_paired_shape(&workload, &target, profile, &constraints, shape);
+        let wide = evaluate(zmm);
+        assert_eq!(wide.tier2.available_vectors, 32);
+        assert_eq!(wide.pairing_overhead_q4, 0);
+        assert_eq!(wide.total_cycles_q4, 2 * evaluate(ymm).total_cycles_q4);
+        assert_eq!(wide.decoded_ops, evaluate(ymm).decoded_ops);
+        let mut native = target;
+        native.zmm_execution = ZmmExecution::Native512;
+        assert_eq!(
+            evaluate_paired_shape(&workload, &native, profile, &constraints, zmm).total_cycles_q4,
+            evaluate(ymm).total_cycles_q4
+        );
+        let select = |workload: &PairedLoopWorkload, constraints: &LoopRegisterConstraints| {
+            select_best_paired_shape(workload, &target, profile, constraints, &[xmm, ymm, zmm])
+                .unwrap()
+        };
+        assert_eq!(select(&workload, &constraints).shape, zmm);
+        constraints.body_peak_vectors = 20;
+        workload.demand.peak_vectors = 20;
+        assert!(
+            validate_loop_shape_tier2(&target, profile, &constraints, ymm).estimated_vector_spills
+                > 0
+        );
+        let winner = select(&workload, &constraints);
+        assert_eq!(winner.shape, zmm);
+        assert_eq!(winner.tier1.spill_count, 0);
+        assert!(winner.tier2.is_feasible());
+    }
+
+    #[test]
+    fn separated_halves_and_strided_rows_pay_for_every_join_and_split() {
+        use target::{X86FeatureSet, X86TargetFeature};
+        let profile = &SimdProfile::X86_64_ZEN4;
+        let environment =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let target =
+            LoopLegalityTarget::from_target_profile(NativeTarget::linux_x64(), profile, true)
+                .with_zmm_widening(
+                    X86FeatureSet::from_feature(X86TargetFeature::Avx512f)
+                        .with(X86TargetFeature::Avx512bw),
+                    environment.physical(),
+                    environment.reservations(),
+                );
+        let constraints = LoopRegisterConstraints::default();
+        let zmm = LoopShape::vector_group(4, 1, 1, false);
+        let halves = PairedLoopWorkload {
+            independent32_loads: 1,
+            independent32_stores: 1,
+            ..contiguous_workload()
+        };
+        let rows = PairedLoopWorkload {
+            independent16_loads: 1,
+            independent16_stores: 1,
+            ..contiguous_workload()
+        };
+        let cost = |workload| {
+            evaluate_paired_shape(workload, &target, profile, &constraints, zmm).pairing_overhead_q4
+        };
+        assert_eq!(
+            cost(&halves),
+            u32::from(
+                profile.lane_insert_reg.recip_throughput_q4
+                    + profile.lane_extract_reg.recip_throughput_q4
+            )
+        );
+        assert_eq!(
+            cost(&rows),
+            cost(&halves)
+                + 2 * u32::from(
+                    profile.lane_insert_mem.recip_throughput_q4
+                        + profile.lane_extract_mem.recip_throughput_q4
+                )
+        );
+        for workload in [halves, rows] {
+            let winner = select_best_paired_shape(
+                &workload,
+                &target,
+                profile,
+                &constraints,
+                &[
+                    LoopShape::unroll(1, false),
+                    LoopShape::vector_group(2, 1, 1, false),
+                    zmm,
+                ],
+            )
+            .unwrap();
+            assert!(winner.shape.iterations_per_vector <= 2);
+        }
     }
 }

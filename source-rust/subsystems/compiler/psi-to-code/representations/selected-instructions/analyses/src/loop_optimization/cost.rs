@@ -91,7 +91,7 @@ impl LoopShape {
         self.iterations_per_vector.saturating_mul(self.interleave)
     }
 
-    /// Physical vector width in bits (`128` or `256`).
+    /// Physical vector width in bits (`128`, `256` or `512`).
     pub const fn vector_bits(self) -> u32 {
         128u32.saturating_mul(self.iterations_per_vector)
     }
@@ -330,7 +330,11 @@ impl LoopDemand {
         let mut best: Option<LoopCandidateEvaluation> = None;
         for &shape in candidates {
             let iterations = u64::from(shape.iterations_per_group());
-            if iterations == 0 || iterations > max_iterations {
+            // Only joint selection has the feature and register proof for ZMM.
+            if !matches!(shape.iterations_per_vector, 1 | 2)
+                || iterations == 0
+                || iterations > max_iterations
+            {
                 continue;
             }
             let evaluation = self.evaluate(shape);

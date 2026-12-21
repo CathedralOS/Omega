@@ -106,6 +106,7 @@ impl fmt::Display for LoopIndependenceSummary {
 pub enum LoopMemoryTopology {
     Contiguous128,
     Contiguous256,
+    Contiguous512,
     Independent128Rows,
     SharedBroadcast,
 }
@@ -115,6 +116,7 @@ impl fmt::Display for LoopMemoryTopology {
         match *self {
             Self::Contiguous128 => formatter.write_str("contiguous 128-bit stream"),
             Self::Contiguous256 => formatter.write_str("contiguous 256-bit stream"),
+            Self::Contiguous512 => formatter.write_str("contiguous 512-bit stream"),
             Self::Independent128Rows => formatter.write_str("independent 128-bit rows"),
             Self::SharedBroadcast => formatter.write_str("shared broadcast"),
         }
