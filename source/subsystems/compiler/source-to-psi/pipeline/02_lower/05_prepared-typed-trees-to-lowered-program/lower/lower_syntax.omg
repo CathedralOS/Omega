@@ -5077,6 +5077,37 @@ public machine closed_instance(
         }
     }
 
+    // A callback references a complete earlier tuple. Its own arguments
+    // must end before this operand, even when the outer tuple continues.
+    machine closed_callback(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        symbol: u32,
+        start: u64
+    ) -> bool {
+        let callback: u32 = |pside|::callback_spec(@prepared.specs, symbol);
+        let instance: u64 = (callback as u64) -| 1;
+        transition {
+            callback == 0 || instance >= prepared.specs.template_sym.length -> false,
+            _ -> {
+                let template: u32 = prepared.specs.template_sym[instance];
+                let slot: u64 = (template as u64) -| 1;
+                let first: u64 = prepared.specs.arg_start[instance] as u64;
+                let arity: u64 = prepared.specs.arg_count[instance] as u64;
+                transition {
+                    template == 0 || template > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.type_parameters.length -> false,
+                    resolved.symbol_kind[slot] != |rside|::KIND_MACHINE || resolved.type_parameters[slot].count != prepared.specs.arg_count[instance] -> false,
+                    first >= start || arity > start - first -> false,
+                    !|pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_TEMPLATE_VALIDATED) -> false,
+                    |pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_BODYLESS) -> false,
+                    !|pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_COPYABLE) -> false,
+                    _ -> |tside|::type_kind(@typed.pool, get_sym_type(typed, template)) == |tside|::TY_KIND_MACHINE
+                }
+            }
+        }
+    }
+
     machine closed_arguments(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -5101,35 +5132,7 @@ public machine closed_instance(
                         !plain_types && symbol == |rside|::SYMBOL_NONE && parameter_type(resolved, typed, owner, count) == |tside|::TYPE_U64,
                     structure != |tside|::TYPE_NONE ->
                         symbol == |rside|::SYMBOL_NONE && |tside|::structured_argument(resolved, @typed.pool, structure) == structure,
-                    id > |pside|::MAX_PREPARED_SYMS -> {
-                        let callback: u32 = |pside|::callback_spec(@prepared.specs, symbol);
-                        let instance: u64 = (callback as u64) -| 1;
-                        transition !plain_types && callback != 0 && instance < prepared.specs.template_sym.length {
-                            false -> false,
-                            true -> {
-                                let template: u32 = prepared.specs.template_sym[instance];
-                                let target: u64 = template as u64;
-                                let first: u64 = prepared.specs.arg_start[instance] as u64;
-                                let arity: u64 = prepared.specs.arg_count[instance] as u64;
-                                let target_slot: u64 = target -| 1;
-                                transition target > 0 && target_slot < resolved.symbol_kind.length && target_slot < resolved.type_parameters.length
-                                        && template <= resolved.symbol_count {
-                                    false -> false,
-                                    true ->
-                                        resolved.symbol_kind[target_slot] == |rside|::KIND_MACHINE && resolved.type_parameters[target_slot].count == prepared.specs.arg_count[instance]
-                                            && first < start && arity <= start - first && |pside|::has_sym_flag_bits(
-                                            prepared,
-                                            template,
-                                            |pside|::SYM_FLAG_TEMPLATE_VALIDATED
-                                        ) && !|pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_BODYLESS) && |pside|::has_sym_flag_bits(
-                                            prepared,
-                                            template,
-                                            |pside|::SYM_FLAG_COPYABLE
-                                        ) && |tside|::type_kind(@typed.pool, get_sym_type(typed, template)) == |tside|::TY_KIND_MACHINE
-                                }
-                            }
-                        }
-                    },
+                    id > |pside|::MAX_PREPARED_SYMS -> !plain_types && closed_callback(resolved, typed, prepared, symbol, start),
                     id == 0 || id > |rside|::MAX_SYMBOLS || id > resolved.symbol_count as u64 || resolved.type_parameters[id - 1].count != 0 -> false,
                     resolved.symbol_kind[id - 1] == |rside|::KIND_CONSTANT -> {
                         let carrier: u32 = get_sym_type(typed, symbol);
