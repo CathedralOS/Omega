@@ -2334,4 +2334,89 @@ public machine test_arena_table_range_and_page_hardening(
     require_true(!|pg|::validate_decoded_pages(1u32, 2u32, 1u64, @pg_pages[..], 1u64, 6u64));
     pg_pages[0u64].storage_len = 5u64;
     require_true(|pg|::validate_decoded_pages(1u32, 2u32, 1u64, @pg_pages[..], 1u64, 6u64));
+
+    // 6. `text_cursor_next` advances from page 23 to final valid page 24, then saturates without stepping to OOB page 25.
+    let tc_p23_end: |itxt|::TextCursor = |itxt|::TextCursor { page: 23u64, offset: 2147483647u64, page_len: 2147483648u64 };
+    let tc_p24_start: |itxt|::TextCursor = |itxt|::text_cursor_next(tc_p23_end);
+    require_true(tc_p24_start.page == 24u64 && tc_p24_start.offset == 0u64 && tc_p24_start.page_len == 4294967296u64);
+    let tc_p24_end: |itxt|::TextCursor = |itxt|::TextCursor { page: 24u64, offset: 4294967295u64, page_len: 4294967296u64 };
+    let tc_p24_sat: |itxt|::TextCursor = |itxt|::text_cursor_next(tc_p24_end);
+    require_true(tc_p24_sat.page == 24u64 && tc_p24_sat.offset == 4294967295u64 && tc_p24_sat.page_len == 4294967296u64);
+
+    // 7. `required_index_words` accepts max 24-generation capacity (2^32 -> 2^33 words) and fails closed above it.
+    require_true(|itxt|::required_index_words(4294967295u64) == 8589934592u64);
+    require_true(|itxt|::required_index_words(4294967296u64) == 8589934592u64);
+    require_true(|itxt|::required_index_words(4294967297u64) == 0u64);
+
+    // 8. `insert_page_sorted` and `take_pages_from` reject corrupted existing `additional_pages[0].generation <= first_generation`.
+    pg_pages[0u64] = |pg|::PageEntry { generation: 5u32, live_count: 1u64, storage_len: 1u64 };
+    pg_count = 1u64;
+    pg_base = 5u32;
+    pg_pos_len = 1u64;
+    pg_positions[0u64] = 1u32;
+    require_true(!|pg|::insert_page_sorted(
+        @mutable pg_pages[..],
+        @mutable pg_count,
+        @mutable pg_positions[..],
+        @mutable pg_pos_len,
+        @mutable pg_base,
+        5u32,
+        |pg|::PageEntry { generation: 6u32, live_count: 1u64, storage_len: 1u64 }
+    ));
+    require_true(pg_count == 1u64);
+    mutable bad_taken_pages: [|pg|::PageEntry; 4];
+    mutable bad_taken_pos: [u32; 16];
+    mutable bad_taken_pos_len: u64 = 0u64;
+    mutable bad_taken_base: u32 = 0u32;
+    let bad_first_split: |pg|::SplitPagesResult = |pg|::take_pages_from(
+        @mutable pg_pages[..],
+        @mutable pg_count,
+        @mutable pg_positions[..],
+        @mutable pg_pos_len,
+        @mutable pg_base,
+        5u32,
+        6u32,
+        @mutable bad_taken_pages[..],
+        @mutable bad_taken_pos[..],
+        @mutable bad_taken_pos_len,
+        @mutable bad_taken_base
+    );
+    require_true(!bad_first_split.ok && pg_count == 1u64);
+    let ok_first_split: |pg|::SplitPagesResult = |pg|::take_pages_from(
+        @mutable pg_pages[..],
+        @mutable pg_count,
+        @mutable pg_positions[..],
+        @mutable pg_pos_len,
+        @mutable pg_base,
+        4u32,
+        5u32,
+        @mutable bad_taken_pages[..],
+        @mutable bad_taken_pos[..],
+        @mutable bad_taken_pos_len,
+        @mutable bad_taken_base
+    );
+    require_true(ok_first_split.ok && ok_first_split.taken_count == 1u64);
+
+    // 9. `shared_page_prefix_end` refuses cross-boundary page lengths that would overflow u32::MAX.
+    let ovf_pages: [|ret|::RetainedPageMeta; 2] = [
+        |ret|::RetainedPageMeta {
+            start: 0u64,
+            len: 4294967290u64,
+            live_count: 1u64,
+            fresh_generation: 1u32,
+            max_generation: 1u32,
+            page_identity: 11u64
+        },
+        |ret|::RetainedPageMeta {
+            start: 4294967290u64,
+            len: 10u64,
+            live_count: 1u64,
+            fresh_generation: 1u32,
+            max_generation: 1u32,
+            page_identity: 22u64
+        }
+    ];
+    let ovf_skip_lr: u64 = |ret|::shared_page_prefix_end(@ovf_pages[..], 1u64, 4294967290u64, 22u64, @ovf_pages[..], 2u64, 4294967300u64, 33u64);
+    let ovf_skip_rl: u64 = |ret|::shared_page_prefix_end(@ovf_pages[..], 2u64, 4294967300u64, 33u64, @ovf_pages[..], 1u64, 4294967290u64, 22u64);
+    require_true(ovf_skip_lr == 4294967290u64 && ovf_skip_rl == 4294967290u64);
 }

@@ -486,7 +486,7 @@ public machine prog_view_lookup_hash(
     let bucket_cap: u64 = view.bucket_cap as u64;
     let is_pow2: bool = view.bucket_cap >= 2u32 && ((view.bucket_cap & (view.bucket_cap - 1u32)) == 0u32);
     transition view.ok && is_pow2 && bucket_cap <= buckets.length {
-        true -> start_probe(decl_hashes, buckets, name_hash, bucket_cap),
+        true -> start_probe(decl_hashes, buckets, name_hash, view.decl_count, bucket_cap),
         _ -> 0u32
     }
 
@@ -494,17 +494,19 @@ public machine prog_view_lookup_hash(
         decl_hashes: @[u64],
         buckets: @[u32],
         name_hash: u64,
+        decl_count: u32,
         bucket_cap: u64
     ) -> u32
         requires bucket_cap > 0u64 && bucket_cap <= buckets.length {
         let mask: u64 = bucket_cap - 1u64;
-        probe(decl_hashes, buckets, name_hash, name_hash & mask, mask, 0u64, bucket_cap)
+        probe(decl_hashes, buckets, name_hash, decl_count, name_hash & mask, mask, 0u64, bucket_cap)
     }
 
     machine probe(
         decl_hashes: @[u64],
         buckets: @[u32],
         name_hash: u64,
+        decl_count: u32,
         slot: u64,
         mask: u64,
         probe_step: u64,
@@ -518,11 +520,11 @@ public machine prog_view_lookup_hash(
                 match decl_id == 0u32 {
                     true -> 0u32,
                     _ ->
-                        match (decl_id as u64) < decl_hashes.length {
+                        match decl_id <= decl_count && (decl_id as u64) < decl_hashes.length {
                             true ->
                                 match decl_hashes[decl_id as u64] == name_hash {
                                     true -> decl_id,
-                                    _ -> probe(decl_hashes, buckets, name_hash, (slot + 1u64) & mask, mask, probe_step + 1u64, bucket_cap)
+                                    _ -> probe(decl_hashes, buckets, name_hash, decl_count, (slot + 1u64) & mask, mask, probe_step + 1u64, bucket_cap)
                                 },
                             _ -> 0u32
                         }

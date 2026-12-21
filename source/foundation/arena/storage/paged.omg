@@ -414,7 +414,7 @@ public machine insert_page_sorted(
                     let existing_valid: bool = match count == 0u64 {
                         true -> true,
                         false ->
-                            additional_pages[0u64].generation > 0u32 && validate_strictly_ascending_pages(
+                            additional_pages[0u64].generation > first_generation && validate_strictly_ascending_pages(
                                 additional_pages,
                                 count,
                                 1u64,
@@ -561,7 +561,7 @@ public machine take_pages_from(
                     let order_valid: bool = match count == 0u64 {
                         true -> true,
                         false ->
-                            additional_pages[0u64].generation > 0u32 && validate_strictly_ascending_pages(
+                            additional_pages[0u64].generation > first_generation && validate_strictly_ascending_pages(
                                 additional_pages,
                                 count,
                                 1u64,
