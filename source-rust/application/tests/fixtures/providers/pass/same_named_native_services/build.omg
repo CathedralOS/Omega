@@ -17,6 +17,12 @@ machine build(
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetCurrentProcessId" }
         }
     );
+    bind_thread_identifier(builder);
+}
+
+machine bind_thread_identifier(
+    builder: @mutable BuildPlan
+) {
     Build::bind_native::<|thread|::Identifier::value>(
         builder,
         windows_x86_64,

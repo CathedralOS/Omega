@@ -60,7 +60,8 @@ fn a_binding_of_each_requirement_is_admitted() {
 }
 
 /// Both modules export the same trait and method with the same signature.
-/// Each call must keep the import selected by its own Build binding.
+/// A helper triggers the whole Build check. Both the direct registration and
+/// the one in the helper must keep their selected imports through emission.
 #[test]
 fn native_services_in_separate_modules_may_share_a_name() {
     let directory = support::repository_root()
