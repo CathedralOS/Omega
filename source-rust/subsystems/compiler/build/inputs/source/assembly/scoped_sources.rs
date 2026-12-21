@@ -2,7 +2,7 @@
 
 use super::generated::admit_generated_files;
 use super::imports::{SourceRouting, load_source_frontiers, parse_admitted};
-use super::toolchain::{append_build_prelude, seed_core_vocabulary, sources_mention_floats};
+use super::toolchain::{append_build_prelude, seed_core_vocabulary};
 use super::{AssembledSyntax, BuildSourceSelection, BuildStageAcquisition, DeferredProductSources};
 use crate::source::source_imports::{GeneratedFiles, ImportQueue, SourceStorage};
 use artifacts::compile_timings::CompileTimings;
@@ -172,14 +172,6 @@ impl DeferredProductSources {
             &core_root,
             source_provenance::DependencyScope::Product,
         );
-        for scope in [
-            source_provenance::DependencyScope::Build,
-            source_provenance::DependencyScope::Product,
-        ] {
-            if sources_mention_floats(&storage, scope) {
-                imports.seed(core_root.join("float/float_operations.omg"), scope);
-            }
-        }
         load_source_frontiers(
             &mut storage,
             &mut imports,
@@ -313,12 +305,6 @@ impl super::ImmutableSourceParseCheckpoint {
             &core_root,
             source_provenance::DependencyScope::Build,
         );
-        if sources_mention_floats(&storage, source_provenance::DependencyScope::Build) {
-            imports.seed(
-                core_root.join("float/float_operations.omg"),
-                source_provenance::DependencyScope::Build,
-            );
-        }
         load_source_frontiers(
             &mut storage,
             &mut imports,
