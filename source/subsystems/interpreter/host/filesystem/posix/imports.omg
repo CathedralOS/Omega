@@ -1,0 +1,446 @@
+// A normalized locator selects one operation and one execution route.
+// The declaration below supplies its formals, result and descriptor effect.
+use model.omg as fs;
+
+public data Selection [copy] {
+    route: u8;
+    target: u8;
+    call_kind: u8;
+    namespace_status: u8;
+}
+
+public machine select(
+    policy: |fs|::FilesystemContextPolicy,
+    target: u8,
+    host: u8,
+    library: @[u8],
+    symbol: @[u8],
+    version: @[u8]
+) -> Selection {
+    let linux: bool8 = target == |fs|::TARGET_LINUX_X64 || target == |fs|::TARGET_LINUX_ARM64;
+    let darwin: bool8 = target == |fs|::TARGET_MACOS_ARM64 || target == |fs|::TARGET_MACOS_X64;
+    let absent: Selection = Selection { route: |fs|::NO_ROUTE, .. };
+    transition {
+        !linux && !darwin -> absent,
+        !policy.is_private && target != host -> absent,
+        _ -> {
+            let route: u8 = match {
+                policy.is_private -> |fs|::CONFINED,
+                !policy.mapped -> |fs|::PROCESS,
+                linux -> |fs|::CONFINED,
+                _ -> |fs|::MAPPED_DARWIN
+            };
+            let namespace: u8 = |fs|::check_process_namespace(policy);
+            let kind: u8 = match linux {
+                true -> linux_call(target, library, symbol, version, route),
+                false -> darwin_call(library, symbol, version, route, namespace)
+            };
+            match kind == |fs|::LIBC_CALL_NONE {
+                true -> absent,
+                false -> Selection {
+                        route: route,
+                        target: target,
+                        call_kind: kind,
+                        namespace_status: namespace
+                    }
+            }
+        }
+    }
+}
+
+machine linux_call(
+    target: u8,
+    library: @[u8],
+    symbol: @[u8],
+    version: @[u8],
+    route: u8
+) -> u8 {
+    let libc: [u8; 9] = "libc.so.6";
+    let realpath: [u8; 8] = "realpath";
+    let errno: [u8; 16] = "__errno_location";
+    let x64_realpath: [u8; 9] = "GLIBC_2.3";
+    let x64_errno: [u8; 11] = "GLIBC_2.2.5";
+    let arm64: [u8; 10] = "GLIBC_2.17";
+    let arm: bool8 = target == |fs|::TARGET_LINUX_ARM64;
+    transition {
+        !bytes_equal(library, @libc[..]) -> |fs|::LIBC_CALL_NONE,
+        arm && !bytes_equal(version, @arm64[..]) -> |fs|::LIBC_CALL_NONE,
+        bytes_equal(symbol, @realpath[..]) && (arm || bytes_equal(version, @x64_realpath[..])) -> |fs|::LIBC_CALL_REALPATH,
+        route == |fs|::CONFINED && bytes_equal(symbol, @errno[..]) && (arm || bytes_equal(version, @x64_errno[..])) -> |fs|::LIBC_CALL_ERRNO,
+        _ -> |fs|::LIBC_CALL_NONE
+    }
+}
+
+machine darwin_call(
+    library: @[u8],
+    symbol: @[u8],
+    version: @[u8],
+    route: u8,
+    namespace: u8
+) -> u8 {
+    let system: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+    let symbol_open: [u8; 5] = "_open";
+    let symbol_open_mode: [u8; 7] = "___open";
+    let symbol_creat: [u8; 6] = "_creat";
+    let symbol_close: [u8; 6] = "_close";
+    let symbol_pread: [u8; 6] = "_pread";
+    let symbol_pwrite: [u8; 7] = "_pwrite";
+    let symbol_unlink: [u8; 7] = "_unlink";
+    let symbol_rmdir: [u8; 6] = "_rmdir";
+    let symbol_realpath: [u8; 9] = "_realpath";
+    let symbol_mkdir: [u8; 6] = "_mkdir";
+    let symbol_rename: [u8; 7] = "_rename";
+    let symbol_link: [u8; 5] = "_link";
+    let symbol_symlink: [u8; 8] = "_symlink";
+    let symbol_chmod: [u8; 6] = "_chmod";
+    let symbol_chown: [u8; 6] = "_chown";
+    let symbol_lchown: [u8; 7] = "_lchown";
+    let symbol_openat: [u8; 7] = "_openat";
+    let symbol_unlinkat: [u8; 9] = "_unlinkat";
+    let symbol_fstatat: [u8; 8] = "_fstatat";
+    let symbol_fstat: [u8; 6] = "_fstat";
+    let symbol_fchmod: [u8; 7] = "_fchmod";
+    let symbol_fchown: [u8; 7] = "_fchown";
+    let symbol_ftruncate: [u8; 10] = "_ftruncate";
+    let symbol_lseek: [u8; 6] = "_lseek";
+    let symbol_futimens: [u8; 9] = "_futimens";
+    let symbol_fsync: [u8; 6] = "_fsync";
+    let symbol_fdatasync: [u8; 10] = "_fdatasync";
+    let symbol_flock: [u8; 6] = "_flock";
+    let symbol_dup: [u8; 4] = "_dup";
+    let symbol_getdirentries64: [u8; 18] = "___getdirentries64";
+    let symbol_readlink: [u8; 9] = "_readlink";
+    let symbol_errno: [u8; 8] = "___error";
+    let symbol_fstat_inode64: [u8; 14] = "_fstat$INODE64";
+    let symbol_fstatat_inode64: [u8; 16] = "_fstatat$INODE64";
+    let symbol_read: [u8; 5] = "_read";
+    let symbol_write: [u8; 6] = "_write";
+    transition {
+        version.length != 0 || !bytes_equal(library, @system[..]) -> |fs|::LIBC_CALL_NONE,
+        bytes_equal(symbol, @symbol_open[..]) -> |fs|::LIBC_CALL_OPEN,
+        bytes_equal(symbol, @symbol_open_mode[..]) -> |fs|::LIBC_CALL_OPEN_MODE,
+        bytes_equal(symbol, @symbol_creat[..]) -> |fs|::LIBC_CALL_CREAT,
+        bytes_equal(symbol, @symbol_close[..]) -> |fs|::LIBC_CALL_CLOSE,
+        bytes_equal(symbol, @symbol_pread[..]) -> |fs|::LIBC_CALL_PREAD,
+        bytes_equal(symbol, @symbol_pwrite[..]) -> |fs|::LIBC_CALL_PWRITE,
+        bytes_equal(symbol, @symbol_unlink[..]) -> |fs|::LIBC_CALL_UNLINK,
+        bytes_equal(symbol, @symbol_rmdir[..]) -> |fs|::LIBC_CALL_RMDIR,
+        bytes_equal(symbol, @symbol_realpath[..]) -> |fs|::LIBC_CALL_REALPATH,
+        bytes_equal(symbol, @symbol_mkdir[..]) -> |fs|::LIBC_CALL_MKDIR,
+        bytes_equal(symbol, @symbol_rename[..]) -> |fs|::LIBC_CALL_RENAME,
+        bytes_equal(symbol, @symbol_link[..]) -> |fs|::LIBC_CALL_LINK,
+        bytes_equal(symbol, @symbol_symlink[..]) -> |fs|::LIBC_CALL_SYMLINK,
+        bytes_equal(symbol, @symbol_chmod[..]) -> |fs|::LIBC_CALL_CHMOD,
+        bytes_equal(symbol, @symbol_chown[..]) -> |fs|::LIBC_CALL_CHOWN,
+        bytes_equal(symbol, @symbol_lchown[..]) -> |fs|::LIBC_CALL_LCHOWN,
+        bytes_equal(symbol, @symbol_openat[..]) -> |fs|::LIBC_CALL_OPENAT,
+        bytes_equal(symbol, @symbol_unlinkat[..]) -> |fs|::LIBC_CALL_UNLINKAT,
+        bytes_equal(symbol, @symbol_fstatat[..]) -> |fs|::LIBC_CALL_FSTATAT,
+        bytes_equal(symbol, @symbol_fstat[..]) -> |fs|::LIBC_CALL_FSTAT,
+        bytes_equal(symbol, @symbol_fchmod[..]) -> |fs|::LIBC_CALL_FCHMOD,
+        bytes_equal(symbol, @symbol_fchown[..]) -> |fs|::LIBC_CALL_FCHOWN,
+        bytes_equal(symbol, @symbol_ftruncate[..]) -> |fs|::LIBC_CALL_FTRUNCATE,
+        bytes_equal(symbol, @symbol_lseek[..]) -> |fs|::LIBC_CALL_LSEEK,
+        bytes_equal(symbol, @symbol_futimens[..]) -> |fs|::LIBC_CALL_FUTIMENS,
+        bytes_equal(symbol, @symbol_fsync[..]) -> |fs|::LIBC_CALL_FSYNC,
+        bytes_equal(symbol, @symbol_fdatasync[..]) -> |fs|::LIBC_CALL_FDATASYNC,
+        bytes_equal(symbol, @symbol_flock[..]) -> |fs|::LIBC_CALL_FLOCK,
+        bytes_equal(symbol, @symbol_dup[..]) -> |fs|::LIBC_CALL_DUP,
+        bytes_equal(symbol, @symbol_getdirentries64[..]) -> |fs|::LIBC_CALL_GETDIRENTRIES64,
+        route != |fs|::PROCESS && bytes_equal(symbol, @symbol_readlink[..]) -> |fs|::LIBC_CALL_READLINK,
+        route != |fs|::PROCESS && bytes_equal(symbol, @symbol_errno[..]) -> |fs|::LIBC_CALL_ERRNO,
+        route != |fs|::CONFINED && bytes_equal(symbol, @symbol_fstat_inode64[..]) -> |fs|::LIBC_CALL_FSTAT,
+        route != |fs|::CONFINED && bytes_equal(symbol, @symbol_fstatat_inode64[..]) -> |fs|::LIBC_CALL_FSTATAT,
+        route == |fs|::PROCESS && namespace == |fs|::NAMESPACE_STATUS_OK && bytes_equal(symbol, @symbol_read[..]) -> |fs|::LIBC_CALL_DESCRIPTOR_IO,
+        route == |fs|::PROCESS && namespace == |fs|::NAMESPACE_STATUS_OK && bytes_equal(symbol, @symbol_write[..]) -> |fs|::LIBC_CALL_DESCRIPTOR_IO,
+        _ -> |fs|::LIBC_CALL_NONE
+    }
+}
+
+// The result is either a by-value integer or an integer reference.
+public data ResultType [copy] {
+    access: u8;
+    integer: |fs|::ScalarParameterInfo;
+}
+
+public machine admit(
+    selection: Selection,
+    order: @[u8],
+    scalars: @[|fs|::ScalarParameterInfo],
+    structurals: @[|fs|::StructuralParameterInfo],
+    result_type: ResultType,
+    service_status: u8
+) -> |fs|::LibcFilesystemCallState {
+    let kind: u8 = selection.call_kind;
+    let process: bool8 = selection.route == |fs|::PROCESS;
+    mutable call: |fs|::LibcFilesystemCallState = |fs|::LibcFilesystemCallState {
+        route: selection.route,
+        target: selection.target,
+        admit_status: |fs|::LIBC_ADMIT_ERR_SIGNATURE,
+        namespace_admission_status: service_status,
+        call_kind: kind,
+        flags_without_mode_index: |fs|::NO_FLAGS_WITHOUT_MODE,
+        ..
+    };
+    transition {
+        selection.route == |fs|::NO_ROUTE || selection.route > |fs|::MAPPED_DARWIN || kind == |fs|::LIBC_CALL_NONE -> {
+            call.admit_status = |fs|::LIBC_ADMIT_NONE;
+            call
+        },
+        process && selection.namespace_status != |fs|::NAMESPACE_STATUS_OK -> {
+            call.admit_status = |fs|::LIBC_ADMIT_ERR_NAMESPACE;
+            call.namespace_admission_status = selection.namespace_status;
+            call
+        },
+        process && kind != |fs|::LIBC_CALL_DESCRIPTOR_IO && service_status != |fs|::NAMESPACE_STATUS_OK -> {
+            call.admit_status = |fs|::LIBC_ADMIT_ERR_SERVICES;
+            call
+        },
+        kind == |fs|::LIBC_CALL_DESCRIPTOR_IO && process -> {
+            // Descriptor I/O has a separate stream contract. Keep the authority
+            // failure on the call for any access beyond the modeled streams.
+            call.admit_status = |fs|::LIBC_ADMIT_OK;
+            call.descriptor_effect = |fs|::DESCRIPTOR_EFFECT_IO;
+            call
+        },
+        kind == |fs|::LIBC_CALL_ERRNO -> {
+            let signed32: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 32, .. };
+            match !process && order.length == 0 && scalars.length == 0 && structurals.length == 0 && result_type.access == |fs|::ACCESS_SHARED_BORROW
+                    && |fs|::scalar_matches_formal(result_type.integer, signed32) {
+                true -> {
+                    call.admit_status = |fs|::LIBC_ADMIT_OK;
+                },
+                false -> {}
+            };
+            call
+        },
+        result_type.access != |fs|::ACCESS_OWNED -> call,
+        _ -> {
+            call.descriptor_effect = descriptor_effect(kind);
+            call.allows_current_directory = kind == |fs|::LIBC_CALL_UNLINKAT || kind == |fs|::LIBC_CALL_FSTATAT || kind == |fs|::LIBC_CALL_OPENAT;
+            call.flags_without_mode_index = match {
+                kind == |fs|::LIBC_CALL_OPEN -> 0,
+                kind == |fs|::LIBC_CALL_OPENAT -> 1,
+                _ -> |fs|::NO_FLAGS_WITHOUT_MODE
+            };
+            check_signature(call, order, scalars, structurals, result_type.integer)
+        }
+    }
+}
+
+machine descriptor_effect(
+    kind: u8
+) -> u8 {
+    transition {
+        kind == |fs|::LIBC_CALL_OPEN || kind == |fs|::LIBC_CALL_OPEN_MODE || kind == |fs|::LIBC_CALL_CREAT -> |fs|::DESCRIPTOR_EFFECT_ACQUIRE,
+        kind == |fs|::LIBC_CALL_OPENAT -> |fs|::DESCRIPTOR_EFFECT_OPEN_AT,
+        kind == |fs|::LIBC_CALL_CLOSE -> |fs|::DESCRIPTOR_EFFECT_CLOSE,
+        kind == |fs|::LIBC_CALL_DUP -> |fs|::DESCRIPTOR_EFFECT_DUPLICATE,
+        kind == |fs|::LIBC_CALL_PREAD || kind == |fs|::LIBC_CALL_PWRITE || kind == |fs|::LIBC_CALL_UNLINKAT || kind == |fs|::LIBC_CALL_FSTATAT || kind == |fs|::LIBC_CALL_FSTAT || kind == |fs|::LIBC_CALL_FCHMOD || kind == |fs|::LIBC_CALL_FCHOWN || kind == |fs|::LIBC_CALL_FTRUNCATE || kind == |fs|::LIBC_CALL_LSEEK || kind == |fs|::LIBC_CALL_FUTIMENS || kind == |fs|::LIBC_CALL_FSYNC || kind == |fs|::LIBC_CALL_FDATASYNC || kind == |fs|::LIBC_CALL_FLOCK || kind == |fs|::LIBC_CALL_GETDIRENTRIES64 ->
+            |fs|::DESCRIPTOR_EFFECT_USE,
+        _ -> |fs|::DESCRIPTOR_EFFECT_NONE
+    }
+}
+
+machine check_signature(
+    call: |fs|::LibcFilesystemCallState,
+    order: @[u8],
+    scalars: @[|fs|::ScalarParameterInfo],
+    structurals: @[|fs|::StructuralParameterInfo],
+    result_type: |fs|::ScalarParameterInfo
+) -> |fs|::LibcFilesystemCallState {
+    let kind: u8 = call.call_kind;
+    let signed32: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 32, .. };
+    let signed64: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 64, .. };
+    let unsigned16: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_UNSIGNED, bits: 16, .. };
+    let unsigned32: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_UNSIGNED, bits: 32, .. };
+    let unsigned64: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_UNSIGNED, bits: 64, .. };
+    let path: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_UNSIGNED_ARRAY,
+        bits: 8,
+        count_or_minimum: 4096,
+        access: |fs|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    let out_path: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_UNSIGNED_ARRAY,
+        bits: 8,
+        count_or_minimum: 4096,
+        access: |fs|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let metadata: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_UNSIGNED_ARRAY,
+        bits: 8,
+        count_or_minimum: 144,
+        access: |fs|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let output: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_BYTE_VIEW,
+        access: |fs|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let input: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_BYTE_VIEW,
+        access: |fs|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    let times: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_SIGNED_RECORD_ARRAY,
+        count_or_minimum: 2,
+        words: 2,
+        bits: 64,
+        alignment: 8,
+        access: |fs|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    let position: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_INTEGER_REFERENCE,
+        sign: |fs|::SIGN_SIGNED,
+        bits: 64,
+        access: |fs|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    transition {
+        kind == |fs|::LIBC_CALL_OPEN -> {
+            let formals: [|fs|::FormalParameter; 2] = [path, signed32];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_OPEN_MODE -> {
+            let formals: [|fs|::FormalParameter; 3] = [path, signed32, unsigned16];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_CREAT || kind == |fs|::LIBC_CALL_MKDIR || kind == |fs|::LIBC_CALL_CHMOD -> {
+            let formals: [|fs|::FormalParameter; 2] = [path, unsigned16];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_OPENAT || kind == |fs|::LIBC_CALL_UNLINKAT -> {
+            let formals: [|fs|::FormalParameter; 3] = [signed32, path, signed32];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_CLOSE || kind == |fs|::LIBC_CALL_DUP || kind == |fs|::LIBC_CALL_FSYNC || kind == |fs|::LIBC_CALL_FDATASYNC -> {
+            let formals: [|fs|::FormalParameter; 1] = [signed32];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_LSEEK -> {
+            let formals: [|fs|::FormalParameter; 3] = [signed32, signed64, signed32];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed64)
+        },
+        kind == |fs|::LIBC_CALL_PREAD -> {
+            let formals: [|fs|::FormalParameter; 3] = [signed32, output, signed64];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed64)
+        },
+        kind == |fs|::LIBC_CALL_PWRITE -> {
+            let formals: [|fs|::FormalParameter; 3] = [signed32, input, signed64];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed64)
+        },
+        kind == |fs|::LIBC_CALL_UNLINK || kind == |fs|::LIBC_CALL_RMDIR -> {
+            let formals: [|fs|::FormalParameter; 1] = [path];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_RENAME || kind == |fs|::LIBC_CALL_LINK || kind == |fs|::LIBC_CALL_SYMLINK -> {
+            let formals: [|fs|::FormalParameter; 2] = [path, path];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_REALPATH -> {
+            let formals: [|fs|::FormalParameter; 2] = [path, out_path];
+            check(call, order, scalars, structurals, result_type, @formals[..], unsigned64)
+        },
+        kind == |fs|::LIBC_CALL_READLINK -> {
+            let formals: [|fs|::FormalParameter; 2] = [path, output];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed64)
+        },
+        kind == |fs|::LIBC_CALL_FSTAT -> {
+            let formals: [|fs|::FormalParameter; 2] = [signed32, metadata];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_FSTATAT -> {
+            let formals: [|fs|::FormalParameter; 4] = [signed32, path, metadata, signed32];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_FCHMOD -> {
+            let formals: [|fs|::FormalParameter; 2] = [signed32, unsigned16];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_CHOWN || kind == |fs|::LIBC_CALL_LCHOWN -> {
+            let formals: [|fs|::FormalParameter; 3] = [path, unsigned32, unsigned32];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_FCHOWN -> {
+            let formals: [|fs|::FormalParameter; 3] = [signed32, unsigned32, unsigned32];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_FTRUNCATE -> {
+            let formals: [|fs|::FormalParameter; 2] = [signed32, signed64];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_FUTIMENS -> {
+            let formals: [|fs|::FormalParameter; 2] = [signed32, times];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_FLOCK -> {
+            let formals: [|fs|::FormalParameter; 2] = [signed32, signed32];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed32)
+        },
+        kind == |fs|::LIBC_CALL_GETDIRENTRIES64 -> {
+            let formals: [|fs|::FormalParameter; 3] = [signed32, output, position];
+            check(call, order, scalars, structurals, result_type, @formals[..], signed64)
+        },
+        _ -> call
+    }
+
+    machine check(
+        call: |fs|::LibcFilesystemCallState,
+        order: @[u8],
+        scalars: @[|fs|::ScalarParameterInfo],
+        structurals: @[|fs|::StructuralParameterInfo],
+        result_type: |fs|::ScalarParameterInfo,
+        formals: @[|fs|::FormalParameter],
+        expected_result: |fs|::FormalParameter
+    ) -> |fs|::LibcFilesystemCallState {
+        mutable admitted: |fs|::LibcFilesystemCallState = call;
+        let plan: |fs|::ArgumentPlan = |fs|::plan_arguments(order, scalars, structurals, formals);
+        transition {
+            !plan.valid || !|fs|::scalar_matches_formal(result_type, expected_result) -> call,
+            _ -> {
+                admitted.admit_status = |fs|::LIBC_ADMIT_OK;
+                admitted.path_argument_mask = plan.paths;
+                match call.route != |fs|::PROCESS {
+                    true -> {
+                        admitted.captured_count = plan.captured;
+                    },
+                    false -> {}
+                };
+                admitted
+            }
+        }
+    }
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool8 {
+    match left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> compare_bytes_loop(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_bytes_loop(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires first_slice.length == second_slice.length && byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index {
+        transition byte_index < first_slice.length {
+            true ->
+                match first_slice[byte_index] == second_slice[byte_index] {
+                    true -> compare_bytes_loop(first_slice, second_slice, byte_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
