@@ -1,5 +1,5 @@
 // Emit pipeline patches call sites here after layout. The image/validation
-// modules check the resulting image, and callback_stack handles callbacks.
+// modules check the resulting image.
 use {backend_target}/target_profile.omg;
 use {encoding_and_layout}/resolve_layout.omg as layout;
 use {native_image}/relocations.omg;

@@ -1,7 +1,7 @@
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi;
 use {backend_native_artifact}/layout_and_identity/runtime_layout.omg as na_runtime;
-use {backend_image_emission}/callback_stack.omg as img_emit_cb;
+use {backend_image_emission}/image_emission.omg;
 use {image_macho}/dyld_linking/rebases.omg as macho_reb;
 use {native_image_elf}/dynamic/version_requirements.omg as elf_vr;
 use {native_image_elf}/dynamic/imports.omg as elf_imp;
@@ -75,11 +75,9 @@ public machine test_emit_subpackages()
     require_ok(|img_extent|::align_to_u64(17u64, 0u64) == 17u64);
 
     // 3. image-emission (`backend_image_emission`)
-    let callback_ids: [u64; 4] = [7u64, 3u64, 7u64, 9u64];
-    mutable unique_callbacks: [u64; 4];
-    require_ok(|img_emit_cb|::dedup_callbacks(@callback_ids[..], @mutable unique_callbacks[..]) == 3u64);
-    let empty_callbacks: [u64; 0] = [];
-    require_ok(|img_emit_cb|::dedup_callbacks(@empty_callbacks[..], @mutable unique_callbacks[..]) == 0u64);
+    mutable body_call: [u8; 6] = [0xe8, 0, 0, 0, 0, 0xc3];
+    require_ok(|image_emission|::resolve_direct_call(|target_profile_mod|::ARCH_X86_64, @mutable body_call[..], 1, 0));
+    require_ok(body_call[1] == 0xfb && body_call[4] == 0xff);
 
     // 4. native-artifact (`backend_native_artifact`)
     let first: |na_runtime|::RootDescriptorKey = |na_runtime|::RootDescriptorKey { machine_id: 1u64, data_offset: 16u64 };

@@ -1,4 +1,3 @@
-use callback_stack.omg as cs;
 use image/validation/attribution_and_receipts.omg as ar;
 use image/validation/final_image_validation.omg as fiv;
 use image/validation/final_image_targets.omg as fit;
@@ -35,8 +34,6 @@ use {image_emission_stack_demand}/stack_demand.omg as ie_sd;
 use {image_emission_structural_validation}/structural_validation.omg as ie_sv;
 
 public data IeTestBufs {
-    ws: |cs|::CallbackStackWorkspace;
-    dedup_out: [u64; 8];
     attr_rows: [|ar|::SemanticAttributionRow; 4];
     bad_rows: [|ar|::SemanticAttributionRow; 2];
     scratch_bytes: [u8; 192];
@@ -67,161 +64,6 @@ machine require_ok(
             crash Trap;
         }
     }
-}
-
-public machine test_callback_stack_composition_diamond_and_cycle(
-    bufs: @mutable IeTestBufs
-)
-    satisfies ImageEmissionTests::run
-    crashes? Trap {
-    let raw_edges: [u64; 5] = [10u64, 20u64, 10u64, 30u64, 20u64];
-    let dedup_len: u64 = |cs|::dedup_callbacks(@raw_edges[..], @mutable bufs.dedup_out[..]);
-    require_ok(dedup_len == 3u64);
-    require_ok(bufs.dedup_out[0u64] == 10u64);
-    require_ok(bufs.dedup_out[1u64] == 20u64);
-    require_ok(bufs.dedup_out[2u64] == 30u64);
-
-    // Diamond DAG:
-    //   leaf (id 30): 16 + 8 = 24 -> align(16) = 32
-    //   cbA  (id 10): 24 + 32 + 8 = 64 -> align(16) = 64
-    //   cbB  (id 20): 48 + 32 + 16 = 96 -> align(32) = 96
-    //   root (id 1):  32 + max(64, 96) = 128 -> align(32) = 128
-    let roster: [|cs|::CallbackBody; 4] = [
-        |cs|::CallbackBody {
-            identity: 1u64,
-            entry_machine: 0u32,
-            local_peak_bytes: 32u64,
-            stack_alignment: 16u64,
-            entry_cost: 99u64,
-            callback_start: 0u64,
-            callback_count: 3u64
-        },
-        |cs|::CallbackBody {
-            identity: 10u64,
-            entry_machine: 1u32,
-            local_peak_bytes: 24u64,
-            stack_alignment: 16u64,
-            entry_cost: 8u64,
-            callback_start: 3u64,
-            callback_count: 1u64
-        },
-        |cs|::CallbackBody {
-            identity: 20u64,
-            entry_machine: 2u32,
-            local_peak_bytes: 48u64,
-            stack_alignment: 32u64,
-            entry_cost: 16u64,
-            callback_start: 4u64,
-            callback_count: 1u64
-        },
-        |cs|::CallbackBody {
-            identity: 30u64,
-            entry_machine: 3u32,
-            local_peak_bytes: 16u64,
-            stack_alignment: 16u64,
-            entry_cost: 8u64,
-            callback_start: 5u64,
-            callback_count: 0u64
-        }
-    ];
-    let dag_edges: [u64; 5] = [10u64, 20u64, 10u64, 30u64, 30u64];
-    let res: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@roster[..], @dag_edges[..], 0u64, @mutable bufs.ws);
-    require_ok(res.status == |cs|::STATUS_OK);
-    require_ok(res.total_bytes == 128u64);
-    require_ok(res.stack_alignment == 32u64);
-
-    // Cycle detection: node 0 -> id 2 -> id 1 (node 0) reports entry_machine 7.
-    let cycle_roster: [|cs|::CallbackBody; 2] = [
-        |cs|::CallbackBody {
-            identity: 1u64,
-            entry_machine: 7u32,
-            local_peak_bytes: 16u64,
-            stack_alignment: 16u64,
-            entry_cost: 0u64,
-            callback_start: 0u64,
-            callback_count: 1u64
-        },
-        |cs|::CallbackBody {
-            identity: 2u64,
-            entry_machine: 8u32,
-            local_peak_bytes: 16u64,
-            stack_alignment: 16u64,
-            entry_cost: 8u64,
-            callback_start: 1u64,
-            callback_count: 1u64
-        }
-    ];
-    let cycle_edges: [u64; 2] = [2u64, 1u64];
-    let cyc: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@cycle_roster[..], @cycle_edges[..], 0u64, @mutable bufs.ws);
-    require_ok(cyc.status == |cs|::STATUS_CYCLE);
-    require_ok(cyc.cycle_machine == 7u32);
-
-    // Missing body detection.
-    let missing_edges: [u64; 2] = [999u64, 1u64];
-    let miss: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@cycle_roster[..], @missing_edges[..], 0u64, @mutable bufs.ws);
-    require_ok(miss.status == |cs|::STATUS_MISSING_BODY);
-
-    // Align-up overflow near u64::MAX must report STATUS_OVERFLOW rather than saturating.
-    let align_ovf_roster: [|cs|::CallbackBody; 1] = [|cs|::CallbackBody { identity: 1u64, entry_machine: 0u32, local_peak_bytes: 18446744073709551610u64, stack_alignment: 16u64, entry_cost: 0u64, callback_start: 0u64, callback_count: 0u64 }];
-    let empty_edges: [u64; 0] = [];
-    let ovf_root: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@align_ovf_roster[..], @empty_edges[..], 0u64, @mutable bufs.ws);
-    require_ok(ovf_root.status == |cs|::STATUS_OVERFLOW);
-
-    let child_ovf_roster: [|cs|::CallbackBody; 2] = [
-        |cs|::CallbackBody {
-            identity: 1u64,
-            entry_machine: 0u32,
-            local_peak_bytes: 0u64,
-            stack_alignment: 16u64,
-            entry_cost: 0u64,
-            callback_start: 0u64,
-            callback_count: 1u64
-        },
-        |cs|::CallbackBody {
-            identity: 2u64,
-            entry_machine: 1u32,
-            local_peak_bytes: 18446744073709551600u64,
-            stack_alignment: 32u64,
-            entry_cost: 8u64,
-            callback_start: 1u64,
-            callback_count: 0u64
-        }
-    ];
-    let child_edge: [u64; 1] = [2u64];
-    let ovf_child: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@child_ovf_roster[..], @child_edge[..], 0u64, @mutable bufs.ws);
-    require_ok(ovf_child.status == |cs|::STATUS_OVERFLOW);
-
-    // Zero or non-power-of-two stack alignments must be rejected.
-    let zero_align_roster: [|cs|::CallbackBody; 1] = [|cs|::CallbackBody { identity: 1u64, entry_machine: 0u32, local_peak_bytes: 16u64, stack_alignment: 0u64, entry_cost: 0u64, callback_start: 0u64, callback_count: 0u64 }];
-    let zero_align_res: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@zero_align_roster[..], @empty_edges[..], 0u64, @mutable bufs.ws);
-    require_ok(zero_align_res.status == |cs|::STATUS_INVALID_ALIGNMENT);
-
-    let non_pow2_roster: [|cs|::CallbackBody; 2] = [
-        |cs|::CallbackBody {
-            identity: 1u64,
-            entry_machine: 0u32,
-            local_peak_bytes: 16u64,
-            stack_alignment: 8u64,
-            entry_cost: 0u64,
-            callback_start: 0u64,
-            callback_count: 1u64
-        },
-        |cs|::CallbackBody {
-            identity: 2u64,
-            entry_machine: 1u32,
-            local_peak_bytes: 12u64,
-            stack_alignment: 6u64,
-            entry_cost: 0u64,
-            callback_start: 1u64,
-            callback_count: 0u64
-        }
-    ];
-    let non_pow2_res: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@non_pow2_roster[..], @child_edge[..], 0u64, @mutable bufs.ws);
-    require_ok(non_pow2_res.status == |cs|::STATUS_INVALID_ALIGNMENT);
-
-    // Out-of-range root index reports STATUS_MISSING_BODY.
-    let missing_root: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@zero_align_roster[..], @empty_edges[..], 1u64, @mutable bufs.ws);
-    require_ok(missing_root.status == |cs|::STATUS_MISSING_BODY);
 }
 
 public machine test_semantic_attribution_coalescing_and_overlap_rejection(
@@ -349,7 +191,6 @@ public machine test_completion_receipts_and_published_entry_bytes(
 )
     satisfies ImageEmissionTests::run
     crashes? Trap {
-    require_ok(bufs.ws.states[0u64] <= 255u8);
     let args: [|ar|::StructuralArg; 2] = [
         |ar|::StructuralArg { place_id: 10u32, has_path: true, path_hash: 100u64 },
         |ar|::StructuralArg { place_id: 20u32, has_path: false, path_hash: 0u64 }
@@ -455,7 +296,7 @@ public machine test_final_image_validation_and_unwind_check(
 )
     satisfies ImageEmissionTests::run
     crashes? Trap {
-    // 1. x86-64 relative target decoder (positive and negative displacements).
+    // x86-64 relative target decoder (positive and negative displacements).
     // text_address = 0x401000, offset = 4, rip_end = 0x401008, disp = +0x100 -> 0x401108
     bufs.scratch_bytes[4u64] = 0x00u8;
     bufs.scratch_bytes[5u64] = 0x01u8;
@@ -472,7 +313,7 @@ public machine test_final_image_validation_and_unwind_check(
     let rx_neg: |fiv|::TargetAddrResult = |fiv|::decode_x86_relative_target(0x401000u64, @bufs.scratch_bytes[0..16], 4u64);
     require_ok(rx_neg.status == |fiv|::FIV_OK && rx_neg.address == 0x401000u64);
 
-    // 2. AArch64 ADRP (+1 page = 0xb000_0000) + ADD (#0x40 -> imm12=0x40 << 10 = 0x10000 -> 0x9101_0000) -> 0x402040
+    // AArch64 ADRP (+1 page = 0xb000_0000) + ADD (#0x40 -> imm12=0x40 << 10 = 0x10000 -> 0x9101_0000) -> 0x402040
     bufs.scratch_bytes[0u64] = 0x00u8;
     bufs.scratch_bytes[1u64] = 0x00u8;
     bufs.scratch_bytes[2u64] = 0x00u8;
@@ -484,7 +325,7 @@ public machine test_final_image_validation_and_unwind_check(
     let ra_pos: |fiv|::TargetAddrResult = |fiv|::decode_aarch64_page_target(0x401000u64, @bufs.scratch_bytes[0..16], 0u64, 4u64);
     require_ok(ra_pos.status == |fiv|::FIV_OK && ra_pos.address == 0x402040u64);
 
-    // 3. Layout/count checks + Mach-O padded data length + native code layout word verification + region bijection.
+    // Layout/count checks + Mach-O padded data length + native code layout word verification + region bijection.
     require_ok(|fiv|::validate_layout_and_counts(
         2u64,
         5u64,
@@ -617,7 +458,7 @@ public machine test_final_image_validation_and_unwind_check(
         @rogue_r_syms[..]
     ) == |fiv|::FIV_ERR_REGION_MISMATCH);
 
-    // 4. PE32+ unwind image base, RVA span calculation, register name parsing, and frame comparison.
+    // PE32+ unwind image base, RVA span calculation, register name parsing, and frame comparison.
     // Put e_lfanew = 64 at offset 60, and ImageBase = 0x1_4000_0000 at 64 + 48 = 112.
     bufs.scratch_bytes[60u64] = 64u8;
     bufs.scratch_bytes[61u64] = 0u8;
@@ -1682,22 +1523,16 @@ public machine test_validate_terminal_image_end_to_end(
     require_ok(r_bl.status == |tiv|::TIV_ERR_BYTE_LITERAL_TARGETS && r_bl.sub_status == |fit|::FIT_ERR_ADDRESS_MISMATCH);
 }
 
-public machine test_validation_and_callback_inputs(
+public machine test_validation_inputs(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
     crashes? Trap {
-    // 1. attribution_and_receipts
+    // attribution_and_receipts
     let empty_attr: [|ar|::SemanticAttributionRow; 0] = [];
     require_ok(|ar|::validate_attributions_canonical(@empty_attr[..], 0u64));
 
-    // 2. callback_stack
-    let cb_in: [u64; 3] = [7u64, 7u64, 11u64];
-    mutable cb_out: [u64; 3] = [0u64, 0u64, 0u64];
-    let cb_n: u64 = |cs|::dedup_callbacks(@cb_in[..], @mutable cb_out[..]);
-    require_ok(cb_n == 2u64 && cb_out[0u64] == 7u64 && cb_out[1u64] == 11u64);
-
-    // 3. final_image_targets
+    // final_image_targets
     let empty_cd_addrs: [|fit|::CodeDescriptorAddressRow; 0] = [];
     let empty_cd_descs: [|fit|::CodeDescriptorRow; 0] = [];
     let empty_cd_cells: [|fit|::CodeDescriptorCellRow; 0] = [];
@@ -1716,13 +1551,13 @@ public machine test_validation_and_callback_inputs(
         @empty_bytes[..]
     ) == |fit|::FIT_OK);
 
-    // 4. final_image_validation
+    // final_image_validation
     let x86_rel: [u8; 4] = [4u8, 0u8, 0u8, 0u8];
     let tgt_ok: |fiv|::TargetAddrResult = |fiv|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 0u64);
     require_ok(tgt_ok.status == |fiv|::FIV_OK && tgt_ok.address == 0x1008u64);
     require_ok(|fiv|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 2u64).status != |fiv|::FIV_OK);
 
-    // 5. terminal_image_validation (non-ordinary root fails closed with TIV_ERR_NOT_ORDINARY_ROOT)
+    // terminal_image_validation (non-ordinary root fails closed with TIV_ERR_NOT_ORDINARY_ROOT)
     mutable inp: |tiv|::TerminalImageValidationInput;
     inp.is_ordinary_image_root = false;
     let empty_relocs: [|fit|::ObjectRelocationRow; 0] = [];
@@ -1764,7 +1599,7 @@ public machine test_validation_and_callback_inputs(
     );
     require_ok(tiv_res.status == |tiv|::TIV_ERR_NOT_ORDINARY_ROOT);
 
-    // 6. unwind_check and Mach-O imports
+    // unwind_check and Mach-O imports
     let macho_ok: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(0u8, 16u64, @empty_bytes[..], @empty_relocs[..], @mutable seen[..]);
     require_ok(macho_ok.status == |fit|::FIT_OK && macho_ok.referenced_imports == 0u64);
     let pad_ok: |fiv|::TargetAddrResult = |fiv|::macho_import_padded_data_len(16u64, 2u64);
@@ -1777,8 +1612,6 @@ public machine test_validation_and_callback_inputs(
     require_ok(reg_ok.status == |uw|::UW_OK);
     let reg_bad: |uw|::UnwindRegResult = |uw|::parse_unwind_register("not_a_reg");
     require_ok(reg_bad.status != |uw|::UW_OK);
-    let _touch_bufs: u64 = bufs.dedup_out.length;
-    require_ok(_touch_bufs > 0u64);
 }
 
 public machine test_direct_call_relocation(
@@ -1797,270 +1630,4 @@ public machine test_direct_call_relocation(
     require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 4, 0));
     require_ok(|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 0, 4));
     require_ok(arm[0] == 1 && arm[3] == 0x94);
-}
-
-machine fill_unbounded_chain_sorted(
-    roster: @mutable [|cs|::CallbackBody],
-    edges: @mutable [u64],
-    idx: u64
-)
-    requires roster.length == 96u64 && edges.length == 95u64 && idx <= 95u64
-    terminates by 95u64 - idx {
-    transition idx < 95u64 {
-        true -> {
-            let has_edge: u64 = match idx < 94u64 {
-                true -> 1u64,
-                false -> 0u64
-            };
-            roster[idx] = |cs|::CallbackBody {
-                identity: 1000u64 + idx,
-                entry_machine: (idx + 1u64) as u32,
-                local_peak_bytes: 16u64,
-                stack_alignment: 16u64,
-                entry_cost: 16u64,
-                callback_start: idx,
-                callback_count: has_edge
-            };
-            match idx < 94u64 {
-                true -> {
-                    edges[idx] = 1000u64 + idx + 1u64;
-                },
-                false -> {}
-            };
-            fill_unbounded_chain_sorted(roster, edges, idx + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine fill_unbounded_chain_reversed(
-    roster: @mutable [|cs|::CallbackBody],
-    edges: @mutable [u64],
-    idx: u64
-)
-    requires roster.length == 96u64 && edges.length == 95u64 && idx <= 95u64
-    terminates by 95u64 - idx {
-    transition idx < 95u64 {
-        true -> {
-            let logical: u64 = 94u64 - idx;
-            let has_edge: u64 = match logical < 94u64 {
-                true -> 1u64,
-                false -> 0u64
-            };
-            roster[idx] = |cs|::CallbackBody {
-                identity: 1000u64 + logical,
-                entry_machine: (logical + 1u64) as u32,
-                local_peak_bytes: 16u64,
-                stack_alignment: 16u64,
-                entry_cost: 16u64,
-                callback_start: logical,
-                callback_count: has_edge
-            };
-            match logical < 94u64 {
-                true -> {
-                    edges[logical] = 1000u64 + logical + 1u64;
-                },
-                false -> {}
-            };
-            fill_unbounded_chain_reversed(roster, edges, idx + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine fill_dedup_inputs(
-    raw: @mutable [u64],
-    idx: u64
-)
-    requires raw.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
-        true -> {
-            let val: u64 = match idx < 24u64 {
-                true -> (23u64 - idx) * 7u64,
-                false -> (23u64 - (idx - 24u64)) * 7u64
-            };
-            raw[idx] = val;
-            fill_dedup_inputs(raw, idx + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine verify_dedup_order(
-    out: @[u64],
-    idx: u64
-)
-    requires out.length >= 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-    crashes? Trap {
-    transition idx < 24u64 {
-        true -> {
-            require_ok(out[idx] == (23u64 - idx) * 7u64);
-            verify_dedup_order(out, idx + 1u64)
-        },
-        false -> {}
-    }
-}
-
-public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed(
-    bufs: @mutable IeTestBufs
-)
-    satisfies ImageEmissionTests::run
-    crashes? Trap {
-    // 1. O(1) open-addressed dedup_callbacks_unbounded over 40 entries (24 unique incl. 0u64)
-    mutable raw_ids: [u64; 40];
-    mutable dedup_out: [u64; 40];
-    mutable buckets: [u64; 128];
-    fill_dedup_inputs(@mutable raw_ids[..], 0u64);
-    let unique_count: u64 = |cs|::dedup_callbacks_unbounded(@raw_ids[..], @mutable dedup_out[..], @mutable buckets[..]);
-    require_ok(unique_count == 24u64);
-    verify_dedup_order(@dedup_out[..], 0u64);
-
-    // 2. 96-node (> MAX_ROSTER_NODES = 64) non-decreasing sorted roster with trailing duplicate
-    // identity: zero-scratch sorted_index path (length 0), first retained row wins.
-    mutable roster: [|cs|::CallbackBody; 96];
-    mutable edges: [u64; 95];
-    fill_unbounded_chain_sorted(@mutable roster[..], @mutable edges[..], 0u64);
-    roster[95u64] = |cs|::CallbackBody {
-        identity: 1094u64,
-        entry_machine: 999u32,
-        local_peak_bytes: 4096u64,
-        stack_alignment: 16u64,
-        entry_cost: 4096u64,
-        callback_start: 0u64,
-        callback_count: 0u64
-    };
-    mutable states: [u8; 96];
-    mutable stack_node: [u64; 96];
-    mutable stack_edge: [u64; 96];
-    mutable post_order: [u64; 96];
-    mutable node_bytes: [u64; 96];
-    mutable node_align: [u64; 96];
-    mutable sorted_index: [u64; 96];
-    let sorted_res: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
-        @roster[..],
-        @edges[..],
-        0u64,
-        @mutable states[..],
-        @mutable stack_node[..],
-        @mutable stack_edge[..],
-        @mutable post_order[..],
-        @mutable node_bytes[..],
-        @mutable node_align[..],
-        @mutable sorted_index[0u64..0u64]
-    );
-    // Root local 16 + 94 descendants * (16 local + 16 entry_cost) = 16 + 3008 = 3024.
-    require_ok(sorted_res.status == |cs|::STATUS_OK && sorted_res.total_bytes == 3024u64 && sorted_res.stack_alignment == 16u64);
-
-    // 3. Fail-closed: undersized states slice returns STATUS_CAPACITY.
-    let small_states: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
-        @roster[..],
-        @edges[..],
-        0u64,
-        @mutable states[0u64..64u64],
-        @mutable stack_node[..],
-        @mutable stack_edge[..],
-        @mutable post_order[..],
-        @mutable node_bytes[..],
-        @mutable node_align[..],
-        @mutable sorted_index[..]
-    );
-    require_ok(small_states.status == |cs|::STATUS_CAPACITY);
-
-    // 4. 96-node reversed/unsorted roster with duplicate identity placed after its first row:
-    // exercises O(V log V) heapsort + lower-bound indexed binary search.
-    fill_unbounded_chain_reversed(@mutable roster[..], @mutable edges[..], 0u64);
-    roster[95u64] = |cs|::CallbackBody {
-        identity: 1094u64,
-        entry_machine: 999u32,
-        local_peak_bytes: 4096u64,
-        stack_alignment: 16u64,
-        entry_cost: 4096u64,
-        callback_start: 0u64,
-        callback_count: 0u64
-    };
-    // Fail-closed when sorted_index is omitted on an unsorted >8 roster.
-    let no_idx_unsorted: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
-        @roster[..],
-        @edges[..],
-        94u64,
-        @mutable states[..],
-        @mutable stack_node[..],
-        @mutable stack_edge[..],
-        @mutable post_order[..],
-        @mutable node_bytes[..],
-        @mutable node_align[..],
-        @mutable sorted_index[0u64..0u64]
-    );
-    require_ok(no_idx_unsorted.status == |cs|::STATUS_CAPACITY);
-
-    let unsorted_res: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
-        @roster[..],
-        @edges[..],
-        94u64,
-        @mutable states[..],
-        @mutable stack_node[..],
-        @mutable stack_edge[..],
-        @mutable post_order[..],
-        @mutable node_bytes[..],
-        @mutable node_align[..],
-        @mutable sorted_index[..]
-    );
-    require_ok(unsorted_res.status == |cs|::STATUS_OK && unsorted_res.total_bytes == 3024u64 && unsorted_res.stack_alignment == 16u64);
-
-    // 5. Fail-closed: cycle at depth 95 (leaf 1094 -> root 1000) reports STATUS_CYCLE and root entry_machine (1).
-    edges[94u64] = 1000u64;
-    roster[0u64].callback_start = 94u64;
-    roster[0u64].callback_count = 1u64;
-    let cyc_res: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
-        @roster[..],
-        @edges[..],
-        94u64,
-        @mutable states[..],
-        @mutable stack_node[..],
-        @mutable stack_edge[..],
-        @mutable post_order[..],
-        @mutable node_bytes[..],
-        @mutable node_align[..],
-        @mutable sorted_index[..]
-    );
-    require_ok(cyc_res.status == |cs|::STATUS_CYCLE && cyc_res.cycle_machine == 1u32);
-
-    // 6. Fail-closed: missing target identity reports STATUS_MISSING_BODY.
-    edges[94u64] = 999999u64;
-    let miss_res: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
-        @roster[..],
-        @edges[..],
-        94u64,
-        @mutable states[..],
-        @mutable stack_node[..],
-        @mutable stack_edge[..],
-        @mutable post_order[..],
-        @mutable node_bytes[..],
-        @mutable node_align[..],
-        @mutable sorted_index[..]
-    );
-    require_ok(miss_res.status == |cs|::STATUS_MISSING_BODY);
-
-    // 7. Fail-closed: invalid non-power-of-two alignment reports STATUS_INVALID_ALIGNMENT.
-    roster[0u64].callback_count = 0u64;
-    roster[0u64].stack_alignment = 12u64;
-    let bad_align: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
-        @roster[..],
-        @edges[..],
-        94u64,
-        @mutable states[..],
-        @mutable stack_node[..],
-        @mutable stack_edge[..],
-        @mutable post_order[..],
-        @mutable node_bytes[..],
-        @mutable node_align[..],
-        @mutable sorted_index[..]
-    );
-    require_ok(bad_align.status == |cs|::STATUS_INVALID_ALIGNMENT);
-
-    // Touch shared test buffer parameter.
-    let _touch_cb: u64 = bufs.dedup_out.length;
-    require_ok(_touch_cb > 0u64);
 }

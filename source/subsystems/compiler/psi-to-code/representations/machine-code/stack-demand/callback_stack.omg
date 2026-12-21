@@ -1,0 +1,583 @@
+// Compose the root and retained physical programs in first-encounter order.
+// Body zero is the root. Each span addresses its own pool and all offsets
+// inside that program are relative to the span. Callback IDs remain in call
+// order, including repeats at distinct call sites.
+use stack_demand.omg as demand;
+use model/physical_stack.omg as ps;
+
+public data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data Body [copy] {
+    identity: u64;
+    primary: u64;
+    target: u32;
+    entry_cost: u64;
+    functions: Span;
+    calls: Span;
+    foreign_calls: Span;
+    callbacks: Span;
+}
+
+public data Result [copy] {
+    case Measured(value: |demand|::StackDemandResult);
+    case BodyError(value: |demand|::StackDemandResult);
+    case EntryCostOverflow(identity: u64);
+    case Cycle(machine_id: u64);
+    case MissingBody(identity: u64);
+    case InvalidSpan;
+    case Capacity;
+}
+
+public data Key [copy] {
+    identity: u64;
+    row: u64;
+}
+
+public data Visit [copy] {
+    frame_body: u64;
+    frame_next: u64;
+    state: u8;
+    completed: |ps|::PrivateDemandEntry;
+}
+
+const UNSEEN: u8 = 0;
+const VISITING: u8 = 1;
+const FINISHED: u8 = 2;
+
+machine less(
+    a: Key,
+    b: Key
+) -> bool8 {
+    a.identity < b.identity || (a.identity == b.identity && a.row < b.row)
+}
+
+machine sift(
+    keys: @mutable [Key],
+    root: u64,
+    count: u64
+)
+    requires count <= keys.length && root < count
+    terminates by count - root {
+    transition {
+        root >= count / 2 || root > 9223372036854775806u64 -> {},
+        _ -> {
+            let left: u64 = root * 2 + 1;
+            let right: u64 = left + 1;
+            transition left < count && root < left {
+                true -> {
+                    let child: u64 = match right < count && less(keys[left], keys[right]) {
+                        true -> right,
+                        false -> left
+                    };
+                    transition child > root && child < count && less(keys[root], keys[child]) {
+                        true -> {
+                            let tmp: Key = keys[root];
+                            keys[root] = keys[child];
+                            keys[child] = tmp;
+                            sift(keys, child, count)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine heapify(
+    keys: @mutable [Key],
+    count: u64,
+    cursor: u64
+)
+    requires cursor <= count && count <= keys.length
+    terminates by cursor {
+    transition cursor > 0 {
+        true -> {
+            sift(keys, cursor - 1, count);
+            heapify(keys, count, cursor - 1)
+        },
+        false -> {}
+    }
+}
+
+machine extract(
+    keys: @mutable [Key],
+    count: u64
+)
+    requires count <= keys.length
+    terminates by count {
+    transition count > 1 {
+        true -> {
+            let last: u64 = count - 1;
+            let tmp: Key = keys[0];
+            keys[0] = keys[last];
+            keys[last] = tmp;
+            sift(keys, 0, last);
+            extract(keys, last)
+        },
+        false -> {}
+    }
+}
+
+machine sort(
+    keys: @mutable [Key],
+    count: u64
+)
+    requires count <= keys.length {
+    heapify(keys, count, count / 2);
+    extract(keys, count);
+}
+
+// Keep the first roster row for a repeated identity. Small rosters scan
+// directly, sorted rosters search in place, others sort an index once.
+const LINEAR: u8 = 0;
+const DIRECT: u8 = 1;
+const INDEXED: u8 = 2;
+
+machine ordered(
+    bodies: @[Body],
+    i: u64
+) -> bool8
+    requires i <= bodies.length && i > 0
+    terminates by bodies.length - i {
+    transition {
+        i == bodies.length -> true,
+        i > 1 && bodies[i].identity < bodies[i - 1].identity -> false,
+        _ -> ordered(bodies, i + 1)
+    }
+}
+
+machine index_roster(
+    bodies: @[Body],
+    index: @mutable [Key],
+    i: u64
+)
+    requires i <= bodies.length && bodies.length <= index.length
+    terminates by bodies.length - i {
+    transition i < bodies.length {
+        true -> {
+            index[i] = Key { identity: bodies[i].identity, row: i };
+            index_roster(bodies, index, i + 1)
+        },
+        false -> {}
+    }
+}
+
+machine find(
+    bodies: @[Body],
+    index: @[Key],
+    mode: u8,
+    identity: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= bodies.length && (mode != INDEXED || bodies.length <= index.length)
+    terminates by hi - lo {
+    transition {
+        lo == hi -> {
+            match {
+                lo >= bodies.length -> 0,
+                mode == INDEXED ->
+                    match index[lo].identity == identity {
+                        true -> index[lo].row,
+                        false -> 0
+                    },
+                bodies[lo].identity == identity -> lo,
+                _ -> 0
+            }
+        },
+        mode == LINEAR ->
+            match bodies[lo].identity == identity {
+                true -> lo,
+                false -> find(bodies, index, mode, identity, lo + 1, hi)
+            },
+        _ -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            transition {
+                mid < lo || mid >= hi -> 0,
+                _ -> {
+                    let key: u64 = match mode == INDEXED {
+                        true -> index[mid].identity,
+                        false -> bodies[mid].identity
+                    };
+                    match key < identity {
+                        true -> find(bodies, index, mode, identity, mid + 1, hi),
+                        false -> find(bodies, index, mode, identity, lo, mid)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prepare(
+    bodies: @[Body],
+    visits: @mutable [Visit],
+    i: u64,
+    steps: u64
+) -> u64
+    requires i <= bodies.length && bodies.length <= visits.length
+    terminates by bodies.length - i {
+    transition {
+        i == bodies.length -> steps,
+        _ -> {
+            visits[i] = Visit { state: UNSEEN, .. };
+            let span: Span = bodies[i].callbacks;
+            let next: u64 = steps +% (span.end -| span.start);
+            transition {
+                next < steps -> 0,
+                _ -> prepare(bodies, visits, i + 1, next)
+            }
+        }
+    }
+}
+
+machine collect_children(
+    bodies: @[Body],
+    index: @[Key],
+    mode: u8,
+    ids: @[u64],
+    children: @mutable [Key],
+    i: u64,
+    sorted: bool8
+) -> bool8
+    requires bodies.length > 0 && (mode != INDEXED || bodies.length <= index.length)
+    requires i <= ids.length && ids.length <= children.length
+    terminates by ids.length - i {
+    transition {
+        i == ids.length -> sorted,
+        _ -> {
+            let row: u64 = find(bodies, index, mode, ids[i], 1, bodies.length);
+            children[i] = Key { identity: ids[i], row: row };
+            collect_children(bodies, index, mode, ids, children, i + 1, sorted && (i == 0 || ids[i - 1] <= ids[i]))
+        }
+    }
+}
+
+// Project only this caller's direct children. Stack analysis performs its
+// own per-call maximum and combines it with the live bytes at that site.
+machine project(
+    keys: @[Key],
+    visits: @[Visit],
+    rows: @mutable [|ps|::PrivateDemandEntry],
+    i: u64,
+    used: u64
+) -> u64
+    requires i <= keys.length && used <= i
+    terminates by keys.length - i {
+    transition {
+        i == keys.length -> used,
+        i > 0 && keys[i - 1].identity == keys[i].identity -> project(keys, visits, rows, i + 1, used),
+        _ -> {
+            let child: u64 = keys[i].row;
+            transition {
+                child == 0 || child >= visits.length || visits[child].state != FINISHED || used >= rows.length -> 18446744073709551615u64,
+                _ -> {
+                    rows[used] = visits[child].completed;
+                    project(keys, visits, rows, i + 1, used + 1)
+                }
+            }
+        }
+    }
+}
+
+machine measure(
+    bodies: @[Body],
+    root: |demand|::StackEntry,
+    functions: @[|ps|::PhysicalStackFunction],
+    calls: @[|ps|::PhysicalStackCall],
+    foreign_calls: @[|ps|::PhysicalForeignStackCall],
+    callbacks: @[u64],
+    visits: @mutable [Visit],
+    index: @[Key],
+    children: @mutable [Key],
+    rows: @mutable [|ps|::PrivateDemandEntry],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    peak_path: @mutable [u64],
+    contributors: @mutable [u64],
+    mode: u8,
+    body: Body,
+    is_root: bool8
+) -> Result
+    requires bodies.length > 0 && (mode != INDEXED || bodies.length <= index.length) {
+    let f: Span = body.functions;
+    let c: Span = body.calls;
+    let x: Span = body.foreign_calls;
+    let e: Span = body.callbacks;
+    transition {
+        f.start > f.end || f.end > functions.length || c.start > c.end || c.end > calls.length || x.start > x.end || x.end > foreign_calls.length || e.start > e.end || e.end > callbacks.length ->
+            Result::InvalidSpan,
+        e.end - e.start > children.length -> Result::Capacity,
+        _ -> {
+            let ids: @[u64] = @callbacks[e.start..e.end];
+            let sorted: bool8 = collect_children(bodies, index, mode, ids, children, 0, true);
+            match sorted {
+                true -> {},
+                false -> sort(children, ids.length)
+            };
+            let count: u64 = project(@children[..ids.length], visits, rows, 0, 0);
+            transition {
+                count > rows.length -> Result::Capacity,
+                _ -> {
+                    let entry: |demand|::StackEntry = match is_root {
+                        true -> root,
+                        false -> |demand|::StackEntry::Primary { primary: body.primary }
+                    };
+                    let peak: |demand|::StackDemandResult = |demand|::derive_physical_stack_demand(
+                        body.primary,
+                        entry,
+                        body.target,
+                        @functions[f.start..f.end],
+                        @calls[c.start..c.end],
+                        @foreign_calls[x.start..x.end],
+                        ids,
+                        @rows[..count],
+                        nodes,
+                        stack,
+                        peak_path,
+                        contributors
+                    );
+                    transition {
+                        peak.status != |demand|::ERR_OK -> Result::BodyError { value: peak },
+                        is_root -> Result::Measured { value: peak },
+                        _ -> {
+                            let cost: |demand|::EntryCostResult = |demand|::stack_demand_with_entry_cost(peak, body.entry_cost, peak.stack_alignment);
+                            match cost.ok {
+                                true -> Result::Measured { value: cost.demand },
+                                false -> Result::EntryCostOverflow { identity: body.identity }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Finishing each body before reading its caller's next edge preserves the
+// first failure. A finished child is shared by all subsequent callers.
+machine walk(
+    bodies: @[Body],
+    root: |demand|::StackEntry,
+    functions: @[|ps|::PhysicalStackFunction],
+    calls: @[|ps|::PhysicalStackCall],
+    foreign_calls: @[|ps|::PhysicalForeignStackCall],
+    callbacks: @[u64],
+    visits: @mutable [Visit],
+    index: @[Key],
+    children: @mutable [Key],
+    rows: @mutable [|ps|::PrivateDemandEntry],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    peak_path: @mutable [u64],
+    contributors: @mutable [u64],
+    mode: u8,
+    depth: u64,
+    steps: u64
+) -> Result
+    requires bodies.length > 0 && bodies.length <= visits.length
+    requires mode != INDEXED || bodies.length <= index.length
+    terminates by steps {
+    transition {
+        steps == 0 || depth >= bodies.length -> Result::Capacity,
+        _ -> {
+            let node: u64 = visits[depth].frame_body;
+            let cursor: u64 = visits[depth].frame_next;
+            transition {
+                node >= bodies.length -> Result::InvalidSpan,
+                _ -> {
+                    let body: Body = bodies[node];
+                    let edges: Span = body.callbacks;
+                    transition {
+                        cursor < edges.start || cursor > edges.end || edges.end > callbacks.length -> Result::InvalidSpan,
+                        cursor < edges.end && cursor < callbacks.length -> {
+                            let id: u64 = callbacks[cursor];
+                            let child: u64 = find(bodies, index, mode, id, 1, bodies.length);
+                            visits[depth].frame_next = cursor + 1;
+                            transition {
+                                child == 0 || child >= bodies.length -> Result::MissingBody { identity: id },
+                                visits[child].state == VISITING -> Result::Cycle { machine_id: bodies[child].primary },
+                                visits[child].state == FINISHED ->
+                                    walk(
+                                        bodies,
+                                        root,
+                                        functions,
+                                        calls,
+                                        foreign_calls,
+                                        callbacks,
+                                        visits,
+                                        index,
+                                        children,
+                                        rows,
+                                        nodes,
+                                        stack,
+                                        peak_path,
+                                        contributors,
+                                        mode,
+                                        depth,
+                                        steps - 1
+                                    ),
+                                depth + 1 >= bodies.length -> Result::Capacity,
+                                _ -> {
+                                    visits[child].state = VISITING;
+                                    visits[depth + 1].frame_body = child;
+                                    visits[depth + 1].frame_next = bodies[child].callbacks.start;
+                                    walk(
+                                        bodies,
+                                        root,
+                                        functions,
+                                        calls,
+                                        foreign_calls,
+                                        callbacks,
+                                        visits,
+                                        index,
+                                        children,
+                                        rows,
+                                        nodes,
+                                        stack,
+                                        peak_path,
+                                        contributors,
+                                        mode,
+                                        depth + 1,
+                                        steps - 1
+                                    )
+                                }
+                            }
+                        },
+                        _ -> {
+                            let result: Result = measure(
+                                bodies,
+                                root,
+                                functions,
+                                calls,
+                                foreign_calls,
+                                callbacks,
+                                visits,
+                                index,
+                                children,
+                                rows,
+                                nodes,
+                                stack,
+                                peak_path,
+                                contributors,
+                                mode,
+                                body,
+                                node == 0
+                            );
+                            match result {
+                                Result::Measured { value } -> {
+                                    transition {
+                                        depth == 0 -> result,
+                                        _ -> {
+                                            visits[node].completed = |ps|::PrivateDemandEntry {
+                                                identity_id: body.identity,
+                                                ceiling_bytes: value.known_stack_bytes,
+                                                has_hosted_bindings: value.has_hosted_bindings,
+                                                has_compiler_imports: value.has_compiler_imports,
+                                                has_hosted_instruction: value.has_hosted_instruction,
+                                                compiler_import_target: value.target_id
+                                            };
+                                            visits[node].state = FINISHED;
+                                            walk(
+                                                bodies,
+                                                root,
+                                                functions,
+                                                calls,
+                                                foreign_calls,
+                                                callbacks,
+                                                visits,
+                                                index,
+                                                children,
+                                                rows,
+                                                nodes,
+                                                stack,
+                                                peak_path,
+                                                contributors,
+                                                mode,
+                                                depth - 1,
+                                                steps - 1
+                                            )
+                                        }
+                                    }
+                                },
+                                _ -> result
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One visit per body. Only an unsorted large roster needs an index.
+// Child keys and demand rows are reused across callers. Physical analysis
+// scratch need only fit the largest individual program.
+public machine derive(
+    bodies: @[Body],
+    root: |demand|::StackEntry,
+    functions: @[|ps|::PhysicalStackFunction],
+    calls: @[|ps|::PhysicalStackCall],
+    foreign_calls: @[|ps|::PhysicalForeignStackCall],
+    callbacks: @[u64],
+    visits: @mutable [Visit],
+    index: @mutable [Key],
+    children: @mutable [Key],
+    rows: @mutable [|ps|::PrivateDemandEntry],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    peak_path: @mutable [u64],
+    contributors: @mutable [u64]
+) -> Result {
+    transition {
+        bodies.length == 0 -> Result::InvalidSpan,
+        bodies.length > visits.length -> Result::Capacity,
+        _ -> {
+            let mode: u8 = match {
+                bodies.length <= 9 -> LINEAR,
+                ordered(bodies, 1) -> DIRECT,
+                _ -> INDEXED
+            };
+            let steps: u64 = prepare(bodies, visits, 0, bodies.length);
+            transition {
+                steps == 0 || (mode == INDEXED && bodies.length > index.length) -> Result::Capacity,
+                _ -> {
+                    match mode == INDEXED && bodies.length <= index.length {
+                        true -> {
+                            // Row zero is the separate root, outside the lookup.
+                            index_roster(bodies, index, 1);
+                            sort(@mutable index[1..bodies.length], bodies.length - 1);
+                        },
+                        false -> {}
+                    };
+                    visits[0].state = VISITING;
+                    visits[0].frame_next = bodies[0].callbacks.start;
+                    walk(
+                        bodies,
+                        root,
+                        functions,
+                        calls,
+                        foreign_calls,
+                        callbacks,
+                        visits,
+                        index,
+                        children,
+                        rows,
+                        nodes,
+                        stack,
+                        peak_path,
+                        contributors,
+                        mode,
+                        0,
+                        steps
+                    )
+                }
+            }
+        }
+    }
+}

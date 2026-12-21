@@ -1,3 +1,4 @@
+use callback_stack_test.omg as ct;
 use stack_demand_test.omg as test;
 
 machine build(
@@ -5,4 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "native_stack_demand" };
     _ = builder.tests.group::<|test|::NativeStackDemandTests::run, |test|::run_native_stack_demand_test>();
+    _ = builder.tests.group::<|ct|::CallbackTests::run, |ct|::run_test>();
 }
