@@ -157,16 +157,33 @@ public machine resolve_callback_thunk_for_application(
 machine find_machine_iter(
     machines: @[CallbackMachineRecord],
     machine_id: u32,
-    idx: u64
+    idx: u64,
+    found_count: u64,
+    found_index: u64
 ) -> u64
     requires idx <= machines.length
     terminates by machines.length - idx {
-    transition (idx >= machines.length) {
+    transition (machine_id == 0u32) {
         true -> 18446744073709551615u64,
         false -> {
-            transition (machines[idx].machine_id == machine_id) {
-                true -> idx,
-                false -> find_machine_iter(machines, machine_id, idx + 1u64)
+            transition (idx >= machines.length) {
+                true -> {
+                    transition (found_count == 1u64) {
+                        true -> found_index,
+                        false -> 18446744073709551615u64
+                    }
+                },
+                false -> {
+                    transition (machines[idx].machine_id == machine_id) {
+                        true -> {
+                            transition (found_count == 0u64) {
+                                true -> find_machine_iter(machines, machine_id, idx + 1u64, 1u64, idx),
+                                false -> 18446744073709551615u64
+                            }
+                        },
+                        false -> find_machine_iter(machines, machine_id, idx + 1u64, found_count, found_index)
+                    }
+                }
             }
         }
     }
@@ -177,17 +194,29 @@ machine has_boundary_call_op_iter(
     start: u64,
     len: u64,
     op_id: u32,
-    off: u64
+    off: u64,
+    found_count: u64,
+    found_is_boundary: bool8
 ) -> bool8
     requires start <= ops.length && len <= ops.length - start && off <= len
     terminates by len - off {
-    transition (off >= len) {
+    transition (op_id == 0u32) {
         true -> false,
         false -> {
-            let op: CallbackOperationRecord = ops[start + off];
-            transition (op.operation_id == op_id) {
-                true -> op.is_boundary_call,
-                false -> has_boundary_call_op_iter(ops, start, len, op_id, off + 1u64)
+            transition (off >= len) {
+                true -> found_count == 1u64 && found_is_boundary,
+                false -> {
+                    let op: CallbackOperationRecord = ops[start + off];
+                    transition (op.operation_id == op_id) {
+                        true -> {
+                            transition (found_count == 0u64) {
+                                true -> has_boundary_call_op_iter(ops, start, len, op_id, off + 1u64, 1u64, op.is_boundary_call),
+                                false -> false
+                            }
+                        },
+                        false -> has_boundary_call_op_iter(ops, start, len, op_id, off + 1u64, found_count, found_is_boundary)
+                    }
+                }
             }
         }
     }
@@ -218,7 +247,7 @@ machine validate_joins_iter(
                             transition (app.registrar_machine_id == 0u32 || app.registrar_operation_id == 0u32) {
                                 true -> CALLBACK_ERR_LOST_REGISTRAR,
                                 false -> {
-                                    let reg_m_idx: u64 = find_machine_iter(machines, app.registrar_machine_id, 0u64);
+                                    let reg_m_idx: u64 = find_machine_iter(machines, app.registrar_machine_id, 0u64, 0u64, 0u64);
                                     transition (reg_m_idx >= machines.length) {
                                         true -> CALLBACK_ERR_LOST_REGISTRAR,
                                         false -> {
@@ -231,7 +260,15 @@ machine validate_joins_iter(
                                                     transition (o_len > ops.length - o_start) {
                                                         true -> CALLBACK_ERR_LOST_REGISTRAR,
                                                         false -> {
-                                                            let has_bc: bool8 = has_boundary_call_op_iter(ops, o_start, o_len, app.registrar_operation_id, 0u64);
+                                                            let has_bc: bool8 = has_boundary_call_op_iter(
+                                                                ops,
+                                                                o_start,
+                                                                o_len,
+                                                                app.registrar_operation_id,
+                                                                0u64,
+                                                                0u64,
+                                                                false
+                                                            );
                                                             transition (!has_bc) {
                                                                 true -> CALLBACK_ERR_LOST_REGISTRAR,
                                                                 false -> {
@@ -241,6 +278,8 @@ machine validate_joins_iter(
                                                                             let body_m_idx: u64 = find_machine_iter(
                                                                                 machines,
                                                                                 occ.thunk_artifact.entry_machine_id,
+                                                                                0u64,
+                                                                                0u64,
                                                                                 0u64
                                                                             );
                                                                             transition (body_m_idx >= machines.length) {

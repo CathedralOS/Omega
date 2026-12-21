@@ -187,7 +187,7 @@ machine find_three_helper_bodies_iter(
         true -> acc,
         false -> {
             let m: |cb|::CallbackMachineRecord = machines[idx];
-            let next: ThreeHelperBodies = match m.has_declaration {
+            let next: ThreeHelperBodies = match m.machine_id != 0u32 && m.has_declaration {
                 false -> acc,
                 true -> {
                     let hit1: bool8 = |cb|::body_identity_eq(m.declaration, body1);
@@ -242,16 +242,7 @@ machine resolve_registration_helpers(
     machines: @[|cb|::CallbackMachineRecord],
     reg: InstalledInterruptRegistration
 ) -> InstalledHelperRootsEntry {
-    let empty_apps: ThreeHelperApps = ThreeHelperApps {
-        cnt1: 0u64,
-        idx1: 0u64,
-        cnt2: 0u64,
-        idx2: 0u64,
-        cnt3: 0u64,
-        idx3: 0u64
-    };
-    let apps: ThreeHelperApps = find_three_helper_apps_iter(applications, reg.machine_id, reg.operation_id, 0u64, empty_apps);
-    match apps.cnt1 != 1u64 || apps.idx1 >= applications.length {
+    match reg.machine_id == 0u32 || reg.operation_id == 0u32 {
         true ->
             InstalledHelperRootsEntry {
                 machine_id: reg.machine_id,
@@ -262,93 +253,115 @@ machine resolve_registration_helpers(
                 helper_3: 0u32
             },
         false -> {
-            let b1: |cb|::CallbackBodyIdentity = applications[apps.idx1].body_identity;
-            let has2: bool8 = apps.cnt2 == 1u64 && apps.idx2 < applications.length;
-            let has3: bool8 = apps.cnt3 == 1u64 && apps.idx3 < applications.length;
-            let b2: |cb|::CallbackBodyIdentity = match has2 {
-                true -> applications[apps.idx2].body_identity,
-                _ -> b1
-            };
-            let b3: |cb|::CallbackBodyIdentity = match has3 {
-                true -> applications[apps.idx3].body_identity,
-                _ -> b1
-            };
-            let empty_bodies: ThreeHelperBodies = ThreeHelperBodies {
+            let empty_apps: ThreeHelperApps = ThreeHelperApps {
                 cnt1: 0u64,
-                m1: 0u32,
+                idx1: 0u64,
                 cnt2: 0u64,
-                m2: 0u32,
+                idx2: 0u64,
                 cnt3: 0u64,
-                m3: 0u32
+                idx3: 0u64
             };
-            let bodies: ThreeHelperBodies = find_three_helper_bodies_iter(machines, b1, has2, b2, has3, b3, 0u64, empty_bodies);
-            match bodies.cnt1 != 1u64 {
+            let apps: ThreeHelperApps = find_three_helper_apps_iter(applications, reg.machine_id, reg.operation_id, 0u64, empty_apps);
+            match apps.cnt1 != 1u64 || apps.idx1 >= applications.length {
                 true ->
                     InstalledHelperRootsEntry {
                         machine_id: reg.machine_id,
                         operation_id: reg.operation_id,
-                        status: CBROOT_ERR_NO_UNIQUE_HELPER_BODY,
+                        status: CBROOT_ERR_NO_UNIQUE_HELPER_APP,
                         helper_1: 0u32,
                         helper_2: 0u32,
                         helper_3: 0u32
                     },
-                false ->
-                    match !has2 {
+                false -> {
+                    let b1: |cb|::CallbackBodyIdentity = applications[apps.idx1].body_identity;
+                    let has2: bool8 = apps.cnt2 == 1u64 && apps.idx2 < applications.length;
+                    let has3: bool8 = apps.cnt3 == 1u64 && apps.idx3 < applications.length;
+                    let b2: |cb|::CallbackBodyIdentity = match has2 {
+                        true -> applications[apps.idx2].body_identity,
+                        _ -> b1
+                    };
+                    let b3: |cb|::CallbackBodyIdentity = match has3 {
+                        true -> applications[apps.idx3].body_identity,
+                        _ -> b1
+                    };
+                    let empty_bodies: ThreeHelperBodies = ThreeHelperBodies {
+                        cnt1: 0u64,
+                        m1: 0u32,
+                        cnt2: 0u64,
+                        m2: 0u32,
+                        cnt3: 0u64,
+                        m3: 0u32
+                    };
+                    let bodies: ThreeHelperBodies = find_three_helper_bodies_iter(machines, b1, has2, b2, has3, b3, 0u64, empty_bodies);
+                    match bodies.cnt1 != 1u64 {
                         true ->
                             InstalledHelperRootsEntry {
                                 machine_id: reg.machine_id,
                                 operation_id: reg.operation_id,
-                                status: CBROOT_ERR_NO_UNIQUE_HELPER_APP,
+                                status: CBROOT_ERR_NO_UNIQUE_HELPER_BODY,
                                 helper_1: 0u32,
                                 helper_2: 0u32,
                                 helper_3: 0u32
                             },
                         false ->
-                            match bodies.cnt2 != 1u64 {
+                            match !has2 {
                                 true ->
                                     InstalledHelperRootsEntry {
                                         machine_id: reg.machine_id,
                                         operation_id: reg.operation_id,
-                                        status: CBROOT_ERR_NO_UNIQUE_HELPER_BODY,
+                                        status: CBROOT_ERR_NO_UNIQUE_HELPER_APP,
                                         helper_1: 0u32,
                                         helper_2: 0u32,
                                         helper_3: 0u32
                                     },
                                 false ->
-                                    match !has3 {
+                                    match bodies.cnt2 != 1u64 {
                                         true ->
                                             InstalledHelperRootsEntry {
                                                 machine_id: reg.machine_id,
                                                 operation_id: reg.operation_id,
-                                                status: CBROOT_ERR_NO_UNIQUE_HELPER_APP,
+                                                status: CBROOT_ERR_NO_UNIQUE_HELPER_BODY,
                                                 helper_1: 0u32,
                                                 helper_2: 0u32,
                                                 helper_3: 0u32
                                             },
                                         false ->
-                                            match bodies.cnt3 != 1u64 {
+                                            match !has3 {
                                                 true ->
                                                     InstalledHelperRootsEntry {
                                                         machine_id: reg.machine_id,
                                                         operation_id: reg.operation_id,
-                                                        status: CBROOT_ERR_NO_UNIQUE_HELPER_BODY,
+                                                        status: CBROOT_ERR_NO_UNIQUE_HELPER_APP,
                                                         helper_1: 0u32,
                                                         helper_2: 0u32,
                                                         helper_3: 0u32
                                                     },
                                                 false ->
-                                                    InstalledHelperRootsEntry {
-                                                        machine_id: reg.machine_id,
-                                                        operation_id: reg.operation_id,
-                                                        status: CBROOT_OK,
-                                                        helper_1: bodies.m1,
-                                                        helper_2: bodies.m2,
-                                                        helper_3: bodies.m3
+                                                    match bodies.cnt3 != 1u64 {
+                                                        true ->
+                                                            InstalledHelperRootsEntry {
+                                                                machine_id: reg.machine_id,
+                                                                operation_id: reg.operation_id,
+                                                                status: CBROOT_ERR_NO_UNIQUE_HELPER_BODY,
+                                                                helper_1: 0u32,
+                                                                helper_2: 0u32,
+                                                                helper_3: 0u32
+                                                            },
+                                                        false ->
+                                                            InstalledHelperRootsEntry {
+                                                                machine_id: reg.machine_id,
+                                                                operation_id: reg.operation_id,
+                                                                status: CBROOT_OK,
+                                                                helper_1: bodies.m1,
+                                                                helper_2: bodies.m2,
+                                                                helper_3: bodies.m3
+                                                            }
                                                     }
                                             }
                                     }
                             }
                     }
+                }
             }
         }
     }
@@ -556,19 +569,41 @@ public machine installed_helper_roots(
 
 // --- select_callback_declarations ---
 
+data PreparedRowMatch [copy] {
+    match_count: u64;
+    row_index: u64;
+}
+
 machine find_prepared_row_iter(
     rows: @[PreparedCallbackProviderRow],
     identity_id: u32,
-    idx: u64
-) -> u64
+    idx: u64,
+    found_count: u64,
+    found_index: u64
+) -> PreparedRowMatch
     requires idx <= rows.length
     terminates by rows.length - idx {
-    transition (idx >= rows.length) {
-        true -> 18446744073709551615u64,
+    transition (identity_id == 0u32) {
+        true -> PreparedRowMatch { match_count: 0u64, row_index: 0u64 },
         false -> {
-            transition (rows[idx].requirement_identity_id == identity_id) {
-                true -> idx,
-                false -> find_prepared_row_iter(rows, identity_id, idx + 1u64)
+            transition (idx >= rows.length) {
+                true -> PreparedRowMatch { match_count: found_count, row_index: found_index },
+                false -> {
+                    transition (rows[idx].requirement_identity_id == identity_id) {
+                        true -> {
+                            let next_count: u64 = match found_count == 0u64 {
+                                true -> 1u64,
+                                false -> 2u64
+                            };
+                            let next_index: u64 = match found_count == 0u64 {
+                                true -> idx,
+                                false -> found_index
+                            };
+                            find_prepared_row_iter(rows, identity_id, idx + 1u64, next_count, next_index)
+                        },
+                        false -> find_prepared_row_iter(rows, identity_id, idx + 1u64, found_count, found_index)
+                    }
+                }
             }
         }
     }
@@ -614,23 +649,32 @@ machine evaluate_registration_foreign(
                         is_foreign: false
                     },
                 false -> {
-                    let p_idx: u64 = find_prepared_row_iter(prepared_rows, usage.external_identity_id, 0u64);
-                    transition (p_idx >= prepared_rows.length) {
+                    let prepared_match: PreparedRowMatch = find_prepared_row_iter(prepared_rows, usage.external_identity_id, 0u64, 0u64, 0u64);
+                    transition (prepared_match.match_count == 0u64) {
                         true -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: false },
                         false -> {
-                            let row: PreparedCallbackProviderRow = prepared_rows[p_idx];
-                            transition (row.binding_kind == |ep|::BINDING_CHECKED_ADAPTER) {
-                                true -> {
-                                    transition (!row.adapter_body_ok || !row.adapter_supplies_checked_body) {
-                                        true -> ForeignEvalOutcome {
-                                                has_error: true,
-                                                error_code: CBDIAG_ADAPTER_NO_CHECKED_BODY,
-                                                is_foreign: false
-                                            },
-                                        false -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: false }
+                            transition (prepared_match.match_count != 1u64 || prepared_match.row_index >= prepared_rows.length) {
+                                true -> ForeignEvalOutcome {
+                                        has_error: true,
+                                        error_code: CBDIAG_REGISTRATION_ERROR,
+                                        is_foreign: false
+                                    },
+                                false -> {
+                                    let row: PreparedCallbackProviderRow = prepared_rows[prepared_match.row_index];
+                                    transition (row.binding_kind == |ep|::BINDING_CHECKED_ADAPTER) {
+                                        true -> {
+                                            transition (!row.adapter_body_ok || !row.adapter_supplies_checked_body) {
+                                                true -> ForeignEvalOutcome {
+                                                        has_error: true,
+                                                        error_code: CBDIAG_ADAPTER_NO_CHECKED_BODY,
+                                                        is_foreign: false
+                                                    },
+                                                false -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: false }
+                                            }
+                                        },
+                                        false -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: true }
                                     }
-                                },
-                                false -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: true }
+                                }
                             }
                         }
                     }
