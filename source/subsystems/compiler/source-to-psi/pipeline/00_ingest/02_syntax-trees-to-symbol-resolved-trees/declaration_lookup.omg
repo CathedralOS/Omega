@@ -1924,6 +1924,7 @@ public machine public_service(
 public data PathRole [copy] {
     // Prefer a direct definition, then a case on the named owner.
     case Constructor;
+    case ValuePattern;
     case StaticType;
     case StaticValue;
     case Conformance;
@@ -1966,6 +1967,7 @@ public machine resolve_named_path(
     ) -> u32 {
         match role {
             PathRole::Constructor -> |rside|::NS_TYPE | |rside|::NS_VALUE,
+            PathRole::ValuePattern -> |rside|::NS_TYPE | |rside|::NS_CONSTANT,
             PathRole::StaticType -> |rside|::NS_TYPE,
             PathRole::StaticValue -> |rside|::NS_VALUE,
             PathRole::ProofCall -> |rside|::NS_MATHEMATICAL,
@@ -2009,7 +2011,17 @@ public machine resolve_named_path(
         transition {
             pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length ->
                 match start > 0 {
-                    true -> imported_constructor(resolved, file, |rside|::lookup_name_id(@resolved.names, @spelling[start..])),
+                    true -> {
+                        let leaf: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[start..]);
+                        let constant: u32 = match role in PathRole::ValuePattern {
+                            true -> visible_symbol(resolved, file, leaf, |rside|::NS_CONSTANT),
+                            false -> |rside|::SYMBOL_NONE
+                        };
+                        match constant != |rside|::SYMBOL_NONE {
+                            true -> constant,
+                            false -> imported_constructor(resolved, file, leaf)
+                        }
+                    },
                     false -> |rside|::SYMBOL_NONE
                 },
             spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, role, file, start, pos + 1),
@@ -2040,11 +2052,12 @@ public machine resolve_named_path(
                             }
                         }
                     },
-                    role in PathRole::Constructor -> qualified(resolved, scope, source_id, spelling, role, selected, pos + 2, pos + 2),
+                    role in PathRole::Constructor || role in PathRole::ValuePattern ->
+                        qualified(resolved, scope, source_id, spelling, role, selected, pos + 2, pos + 2),
                     _ -> visible_symbol(resolved, selected, |rside|::lookup_name_id(@resolved.names, @spelling[pos + 2..]), path_namespace(role))
                 }
             },
-            !(role in PathRole::Constructor) -> |rside|::SYMBOL_NONE,
+            !(role in PathRole::Constructor) && !(role in PathRole::ValuePattern) -> |rside|::SYMBOL_NONE,
             _ -> {
                 let owner_name: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[start..pos]);
                 let owner: u32 = match start > 0 {
