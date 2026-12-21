@@ -203,6 +203,10 @@ impl TerminalExecution<'_> {
                 };
             }
         };
+        self.validate_ram_home(home)
+    }
+
+    fn validate_ram_home(&self, home: &AccessRamHome) -> Result<(), TerminalInterpretError> {
         match home {
             AccessRamHome::Frame {
                 depth,
@@ -931,8 +935,64 @@ fn write_private_entry_ram_field_bytes(
 
 #[cfg(test)]
 mod tests {
-    use super::write_private_entry_ram_field_bytes;
+    use super::{
+        AccessRamHome, TerminalExecution, TerminalStructuralValue,
+        write_private_entry_ram_field_bytes,
+    };
     use crate::boundary::errors::TerminalInterpretError;
+    use crate::engine::calls::frames::tests::empty_program;
+    use semantic_vocabulary::{MachineId, PlaceId, StructuralTypeId};
+
+    #[test]
+    fn captured_frame_requires_the_same_machine_place_and_allocation() {
+        let mut execution = TerminalExecution::start_with_program(
+            empty_program(),
+            &[],
+            Default::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let structural_type = StructuralTypeId::new(1).unwrap();
+        let allocation = TerminalStructuralValue::minted(42, structural_type, vec![]);
+        execution
+            .structural_values
+            .insert(place, allocation.clone())
+            .unwrap();
+        let depth = execution.call_stack.current();
+        let machine = execution.current_machine;
+        let captured = |depth, place| AccessRamHome::Frame {
+            depth,
+            machine,
+            place,
+            allocation: allocation.clone(),
+        };
+        let home = captured(depth, place);
+        execution.validate_ram_home(&home).unwrap();
+        assert!(
+            execution
+                .validate_ram_home(&captured(depth + 1, place))
+                .is_err()
+        );
+        let other_place = PlaceId::new(2).unwrap();
+        assert!(
+            execution
+                .validate_ram_home(&captured(depth, other_place))
+                .is_err()
+        );
+        execution.current_machine = MachineId::new(2).unwrap();
+        assert!(execution.validate_ram_home(&home).is_err());
+        execution.current_machine = machine;
+        execution
+            .structural_values
+            .insert(
+                place,
+                TerminalStructuralValue::minted(43, structural_type, vec![]),
+            )
+            .unwrap();
+        assert!(execution.validate_ram_home(&home).is_err());
+    }
 
     #[test]
     fn private_entry_ram_preserves_every_scalar_width_and_neighboring_bytes() {

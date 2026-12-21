@@ -736,7 +736,8 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     ref_priv.ram_home_kind = |pl|::RAM_HOME_PRIVATE_ENTRY;
     ref_priv.recipe_id = 614u64;
     ref_priv.allocation_identity = 7014u64;
-    assert_true(|mrefe|::mref_validate_access_backing_slice(ref_priv, false, false, 0u64, false, true, @priv_entries[..], 16u64) == |pl|::PLACED_ERR_OK);
+    let active: |pl|::AccessBacking = |pl|::AccessBacking::PrivateEntry { execution_finished: false };
+    assert_true(|mrefe|::mref_validate_access_backing(ref_priv, active, @priv_entries[..]) == |pl|::PLACED_ERR_OK);
     assert_true(|mrefe|::mref_validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 9999u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_OK);
     // Negative twin: duplicate allocation identity at slot 15 fails closed
     assert_true(|mrefe|::mref_validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 7015u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_MALFORMED);

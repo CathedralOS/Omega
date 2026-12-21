@@ -7,6 +7,7 @@ use interpreter.omg as interp;
 use admission_and_funding.omg as admit;
 use dispatch_and_frames.omg as disp;
 use memory_and_records.omg as memrec;
+use {interpreter_memory_references}/placed/placed.omg;
 use {interpreter_host_filesystem}/model.omg as hfs_core;
 use {interpreter_host_filesystem}/filesystem.omg as hfs_ep;
 use {interpreter_host_filesystem}/posix/linux.omg as hfs_linux;
@@ -358,6 +359,7 @@ public machine execute_embedded_hosted_request(
     frame_request: @|disp|::CallFrameLifecycleRequest,
     terminator_request: @|disp|::BlockAndTerminatorRequest,
     extent_request: @|memrec|::MemoryExtentAndHomeRequest,
+    private_entries: @[|placed|::PrivateEntryRecord],
     custody_request: @|memrec|::MemoryCustodyAndSlotsRequest,
     record_request: @|memrec|::RecordConstructionRequest,
     structural_request: @|memrec|::StructuralStorageAndMutateRequest
@@ -458,6 +460,7 @@ public machine execute_embedded_hosted_request(
                                                 @mutable session,
                                                 quantum_steps,
                                                 extent_request,
+                                                private_entries,
                                                 custody_request,
                                                 record_request,
                                                 structural_request

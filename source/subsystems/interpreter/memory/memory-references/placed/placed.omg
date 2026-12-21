@@ -270,102 +270,76 @@ public machine authorize_ram_transfer(
     }
 }
 
-machine find_private_entry_slice_loop(
-    entries: @[PrivateEntryRecord],
-    entry_count: u64,
-    entry_index: u64,
-    recipe_id: u64,
-    allocation_identity: u64
-) -> bool8
-    requires entry_count <= entries.length && entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    transition (entry_index == entry_count) {
-        true -> false,
-        false -> {
-            let candidate: PrivateEntryRecord = entries[entry_index];
-            transition (candidate.recipe_id == recipe_id && candidate.allocation_identity == allocation_identity) {
-                true -> true,
-                false -> find_private_entry_slice_loop(entries, entry_count, entry_index + 1u64, recipe_id, allocation_identity)
-            }
-        }
-    }
+// Evidence from the live interpreter, independent of the captured reference.
+// Supply Frame or Provider only for a live lookup. A missing or retired
+// binding uses the zero case. PrivateEntry borrows the current table at validation.
+public data AccessBacking [copy] {
+    # 0 case Missing;
+    # 1 case Frame(depth: u64, machine_id: u64, place_id: u64, allocation_identity: u64);
+    # 2 case Provider(owner_identity: u64, binding_handle: u64);
+    # 3 case PrivateEntry(execution_finished: bool8);
 }
 
-// Mirrors `validate_access_backing` over caller slices.
-public machine validate_access_backing_slice(
-    captured: AccessReference,
-    provider_descriptor_matches: bool8,
-    provider_descriptor_is_live: bool8,
-    frame_machine_id: u64,
-    frame_allocation_matches: bool8,
-    execution_result_is_none: bool8,
-    private_entries: @[PrivateEntryRecord],
-    private_entry_count: u64
-) -> u8
-    requires private_entry_count <= private_entries.length {
-    transition (captured.storage_kind == ACCESS_STORAGE_RESIDENT || captured.storage_kind == ACCESS_STORAGE_EXTERNAL) {
-        true -> {
-            transition (provider_descriptor_matches && provider_descriptor_is_live) {
-                true -> PLACED_ERR_OK,
-                false -> PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH
-            }
-        },
-        false -> {
-            transition (captured.storage_kind != ACCESS_STORAGE_RAM) {
-                true -> PLACED_ERR_MALFORMED,
-                false -> {
-                    transition (captured.ram_home_kind == RAM_HOME_FRAME) {
-                        true -> {
-                            transition (frame_machine_id == captured.home_machine_id && frame_allocation_matches) {
-                                true -> PLACED_ERR_OK,
-                                false -> PLACED_ERR_MALFORMED
-                            }
-                        },
-                        false -> {
-                            transition (captured.ram_home_kind != RAM_HOME_PRIVATE_ENTRY || !execution_result_is_none) {
-                                true -> PLACED_ERR_MALFORMED,
-                                false -> {
-                                    transition (find_private_entry_slice_loop(
-                                            private_entries,
-                                            private_entry_count,
-                                            0u64,
-                                            captured.recipe_id,
-                                            captured.allocation_identity
-                                        )) {
-                                        true -> PLACED_ERR_OK,
-                                        false -> PLACED_ERR_MALFORMED
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
+// Mirrors validate_access_backing and validate_ram_home in placed.rs.
 public machine validate_access_backing(
     captured: AccessReference,
-    provider_descriptor_matches: bool8,
-    provider_descriptor_is_live: bool8,
-    frame_machine_id: u64,
-    frame_allocation_matches: bool8,
-    execution_result_is_none: bool8,
-    private_entries: [PrivateEntryRecord; 4],
-    private_entry_count: u64
+    backing: AccessBacking,
+    private_entries: @[PrivateEntryRecord]
+) -> u8 {
+    transition {
+        captured.storage_kind == ACCESS_STORAGE_RESIDENT || captured.storage_kind == ACCESS_STORAGE_EXTERNAL -> {
+            transition backing {
+                AccessBacking::Provider { owner_identity, binding_handle } -> {
+                    transition owner_identity == captured.owner_identity && binding_handle == captured.binding_handle {
+                        true -> PLACED_ERR_OK,
+                        false -> PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH
+                    }
+                },
+                _ -> PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH
+            }
+        },
+        captured.storage_kind != ACCESS_STORAGE_RAM -> PLACED_ERR_MALFORMED,
+        _ -> validate_ram_home(captured, backing, private_entries)
+    }
+}
+
+machine validate_ram_home(
+    captured: AccessReference,
+    backing: AccessBacking,
+    private_entries: @[PrivateEntryRecord]
+) -> u8 {
+    transition backing {
+        AccessBacking::Frame { depth, machine_id, place_id, allocation_identity } -> {
+            transition captured.ram_home_kind == RAM_HOME_FRAME && captured.home_depth == depth && captured.home_machine_id == machine_id && captured.home_place_id == place_id
+                    && captured.allocation_identity == allocation_identity {
+                true -> PLACED_ERR_OK,
+                false -> PLACED_ERR_MALFORMED
+            }
+        },
+        AccessBacking::PrivateEntry { execution_finished } -> {
+            transition captured.ram_home_kind == RAM_HOME_PRIVATE_ENTRY && !execution_finished {
+                true -> find_private_entry(private_entries, 0u64, captured.recipe_id, captured.allocation_identity),
+                false -> PLACED_ERR_MALFORMED
+            }
+        },
+        AccessBacking::Missing -> PLACED_ERR_MALFORMED,
+        AccessBacking::Provider { owner_identity, binding_handle } -> PLACED_ERR_MALFORMED
+    }
+}
+
+machine find_private_entry(
+    entries: @[PrivateEntryRecord],
+    index: u64,
+    recipe_id: u64,
+    allocation_identity: u64
 ) -> u8
-    requires private_entry_count <= PLACED_MAX_PRIVATE_ENTRIES {
-    validate_access_backing_slice(
-        captured,
-        provider_descriptor_matches,
-        provider_descriptor_is_live,
-        frame_machine_id,
-        frame_allocation_matches,
-        execution_result_is_none,
-        @private_entries[..],
-        private_entry_count
-    )
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition {
+        index == entries.length -> PLACED_ERR_MALFORMED,
+        entries[index].recipe_id == recipe_id && entries[index].allocation_identity == allocation_identity -> PLACED_ERR_OK,
+        _ -> find_private_entry(entries, index + 1u64, recipe_id, allocation_identity)
+    }
 }
 
 // Mirrors `retain_returned_access_interpretation`.
