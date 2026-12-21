@@ -344,6 +344,8 @@ machine pin(
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue
 ) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Abort
     crashes? Trap {
     let joined: |pages|::Pages = |pages|::join(
         library,
@@ -382,11 +384,45 @@ machine pin(
                             transition joined {
                                 |pages|::Pages::Joined { member as product_file, used as extent,.. } -> {
                                     let total: u64 = execution.dependencies.native.formation_count;
-                                    transition {
-                                        !|query|::check_entry(library, 0, product_file, extent, "", scratch, scratch_slabs, product) -> false,
-                                        !verify_group(library.batch.sources[0].package_key, next, execution, scratch, scratch_slabs, product, queue, 0, total) ->
-                                            false,
-                                        _ -> absorb(scratch)
+                                    match |query|::check_entry(library, 0, product_file, extent, "", scratch, scratch_slabs, product) {
+                                        |query|::CheckedPages::Refused -> false,
+                                        |query|::CheckedPages::Capacity -> false,
+                                        |query|::CheckedPages::Ready ->
+                                            verify_group(
+                                                library.batch.sources[0].package_key,
+                                                next,
+                                                execution,
+                                                scratch,
+                                                scratch_slabs,
+                                                product,
+                                                queue,
+                                                0,
+                                                total
+                                            ) && absorb(scratch),
+                                        |query|::CheckedPages::Expanded { storage as owned } -> {
+                                            mutable storage: |page_slabs|::PageStorage = move owned;
+                                            mutable loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+                                            |page_slabs|::borrow_pages(@mutable storage, @mutable loan);
+                                            mutable scaled: |page_slabs|::PageSlabs = match loan {
+                                                |page_slabs|::Loan::Active { pages } -> move pages,
+                                                |page_slabs|::Loan::Idle -> {
+                                                    crash Trap;
+                                                }
+                                            };
+                                            let verified: bool8 = verify_group(
+                                                library.batch.sources[0].package_key,
+                                                next,
+                                                execution,
+                                                scratch,
+                                                @scaled,
+                                                product,
+                                                queue,
+                                                0,
+                                                total
+                                            );
+                                            |page_slabs|::release(move storage);
+                                            verified && absorb(scratch)
+                                        }
                                     }
                                 },
                                 _ -> false
@@ -416,6 +452,8 @@ machine check_pages_with_product(
     queue: @mutable Queue,
     limit: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Abort
     crashes? Trap {
     transition slots.length > 0 {
         false -> false,
@@ -442,6 +480,8 @@ machine check_pages(
     index: u64,
     limit: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Abort
     requires index <= limit
     terminates by limit - index
     crashes? Trap {
