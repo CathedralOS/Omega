@@ -398,6 +398,7 @@ machine check_entries(
     check(left != 0 && right != 0 && helper != 0 && left != right);
     mutable workspace: |frontend|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
+    check(|frontend|::publish_checked_application("test_helper", 2, @product.workspace, @mutable workspace, @mutable bytes[..]).ok);
     check(!|frontend|::publish_checked_application("left", 2, @product.workspace, @mutable workspace, @mutable bytes[..]).ok);
     check(!publish(session, pool, build, product, 0, left, @mutable workspace, @mutable bytes[..]).ok);
     check(!publish(session, pool, build, product, 1, unrelated, @mutable workspace, @mutable bytes[..]).ok);
@@ -451,11 +452,21 @@ machine check_entries(
     check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
     product.binding.type_syms[0] = owner;
 
+    // Literal clauses never authorize a leftover proof obligation.
+    check(first <= product.workspace.lowered.residual_requires.length && first <= product.workspace.lowered.residual_ensures.length);
+    product.workspace.lowered.residual_requires[first - 1] = true;
+    check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
+    product.workspace.lowered.residual_requires[first - 1] = false;
+    product.workspace.lowered.residual_ensures[first - 1] = true;
+    check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
+    product.workspace.lowered.residual_ensures[first - 1] = false;
+
     // A matching name cannot replace the checked satisfaction edge.
     check(second <= product.workspace.lowered.machine_requirement.length);
     let required: u32 = product.workspace.lowered.machine_requirement[second - 1];
     check(required != 0);
     product.workspace.lowered.machine_requirement[second - 1] = 0;
+    check(!|frontend|::publish_checked_application("test_helper", 2, @product.workspace, @mutable workspace, @mutable bytes[..]).ok);
     check(!publish(session, pool, build, product, 0, right, @mutable workspace, @mutable bytes[..]).ok);
     product.workspace.lowered.machine_requirement[second - 1] = required;
 
@@ -472,7 +483,7 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     satisfies RegistrationTests::run
     terminates?
     crashes? Trap {
-    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha() reaches none terminates? blocks? suspends?; machine beta() terminates? crashes? Trap; } machine left() satisfies Tests::alpha reaches none blocks? suspends? {} machine right() satisfies Tests::beta terminates? crashes? Trap { crash Trap; } machine test_helper() {} public trait Other { machine alpha(value: u32); } machine unrelated(value: u32) satisfies Other::alpha {}";
+    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha() requires true ensures true reaches none terminates? blocks? suspends?; machine beta() terminates? crashes? Trap; } machine left() satisfies Tests::alpha requires true ensures true reaches none blocks? suspends? {} machine right() satisfies Tests::beta terminates? crashes? Trap { crash Trap; } machine test_helper() {} public trait Other { machine alpha(value: u32); } machine unrelated(value: u32) satisfies Other::alpha {}";
     mutable build: Entry;
     prepare(pool, true, @mutable build);
     exercise_product(pool, @build)

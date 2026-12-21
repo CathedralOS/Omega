@@ -6,6 +6,7 @@ use driver/source_batch/resolve_source_batch.omg as resolution;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {syntax_trees_text}/types/types.omg as references;
@@ -40,21 +41,77 @@ machine name(
     }
 }
 
+// The runner has no caller facts. A bodyless requirement can have a
+// literal with no prepared row. For a computed predicate, use only the
+// Boolean folded for this exact fact in the checked source page.
+machine proven_fact(
+    roots: @|parser|::ParsedRootItems,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    slot: u64,
+    value: |syntax|::PageHandle
+) -> bool8 {
+    let id: u64 = value.arena_index as u64;
+    transition {
+        value.generation != roots.tables.text.sources[0].generation || id == 0 || id > roots.tables.expressions.count || id > roots.tables.expressions.nodes.length ->
+            false,
+        _ ->
+            match roots.tables.expressions.nodes[id - 1] {
+                |values|::ExpressionNode::Boolean { value as literal } -> literal,
+                _ ->
+                    slot < typed.fact_values.length && typed.fact_values[slot].arena_index == value.arena_index && typed.fact_values[slot].generation == value.generation
+                        && id <= typed.expr_types.length && |types|::is_boolean_type(@typed.pool, typed.expr_types[id - 1]) && id <= prepared.expr_const.length
+                        && prepared.expr_const[id - 1].kind == |preparation|::CONST_BOOL && prepared.expr_const[id - 1].bool_val
+            }
+    }
+}
+
+machine proven_contract(
+    roots: @|parser|::ParsedRootItems,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    facts: |syntax|::PageHandleSpan,
+    remaining: u32
+) -> bool8
+    terminates by remaining {
+    let first: u64 = facts.start.arena_index as u64;
+    let slot: u64 = (first -| 1) + ((facts.count -| remaining) as u64);
+    transition {
+        facts.count == 0 || first == 0 || facts.start.generation != roots.tables.text.sources[0].generation -> false,
+        remaining == 0 -> true,
+        slot >= roots.clauses.fact_count as u64 || slot >= roots.clauses.facts.length -> false,
+        _ -> {
+            let proven: bool8 = match roots.clauses.facts[slot] {
+                |machines|::ProofFact::Expression { value } -> proven_fact(roots, typed, prepared, slot, value),
+                _ -> false
+            };
+            transition proven {
+                true -> proven_contract(roots, typed, prepared, facts, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}
+
 // These checked clauses impose no obligations on the runner. In
 // particular, permitting a wait or opting out of a termination guarantee
 // does not grant an input, a service, or an unbounded execution budget.
 machine direct_clauses(
-    page: @|machines|::ClausePage,
+    roots: @|parser|::ParsedRootItems,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
     first: u64,
     count: u64
 ) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
-        first == 0 || first > page.used as u64 || first > page.items.length -> false,
+        first == 0 || first > roots.clauses.used as u64 || first > roots.clauses.items.length -> false,
         _ -> {
-            let clause: |machines|::OperationalClause = page.items[first - 1];
+            let clause: |machines|::OperationalClause = roots.clauses.items[first - 1];
             let allowed: bool8 = match clause.kind {
+                |machines|::ClauseKind::Requires -> proven_contract(roots, typed, prepared, clause.facts, clause.facts.count),
+                |machines|::ClauseKind::Ensures -> proven_contract(roots, typed, prepared, clause.facts, clause.facts.count),
                 |machines|::ClauseKind::ReachesNone -> true,
                 |machines|::ClauseKind::TerminatesQuestion -> true,
                 |machines|::ClauseKind::TerminatesBy -> true,
@@ -65,7 +122,7 @@ machine direct_clauses(
                 _ -> false
             };
             transition allowed {
-                true -> direct_clauses(page, first + 1, count - 1),
+                true -> direct_clauses(roots, typed, prepared, first + 1, count - 1),
                 false -> false
             }
         }
@@ -79,6 +136,7 @@ machine direct(
     generation: u32,
     body: |machines|::Machine,
     typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
     let at: u64 = (symbol as u64) -| 1;
@@ -87,7 +145,7 @@ machine direct(
         body.boundary || body.parameters.count != 0 || body.native_callback_parameters.count != 0 || body.return_type.arena_index != 0 -> false,
         body.generics.type_parameters.count != 0 || body.generics.lifetime_parameters.count != 0 || body.invokes.count != 0 -> false,
         body.clauses.count != 0 && body.clauses.start.generation != generation -> false,
-        !direct_clauses(@roots.clauses, body.clauses.start.arena_index as u64, body.clauses.count as u64) -> false,
+        !direct_clauses(roots, typed, prepared, body.clauses.start.arena_index as u64, body.clauses.count as u64) -> false,
         body.service_reaches.count != 0 || body.service_reach_is_installation_bound -> false,
         body.suspend_modality > |semantics|::MODALITY_MAY || body.block_modality > |semantics|::MODALITY_MAY -> false,
         _ -> {
@@ -134,10 +192,11 @@ machine direct_requirement(
     signature: |machines|::Machine,
     body: |machines|::Machine,
     typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
     id: u32
 ) -> bool8 {
     (!signature.terminates_guarantee || body.terminates_guarantee) && |semantics|::modality_satisfies(body.block_modality, signature.block_modality)
-        && |semantics|::modality_satisfies(body.suspend_modality, signature.suspend_modality) && direct(roots, generation, signature, typed, id)
+        && |semantics|::modality_satisfies(body.suspend_modality, signature.suspend_modality) && direct(roots, generation, signature, typed, prepared, id)
 }
 
 machine requirement(
@@ -146,6 +205,7 @@ machine requirement(
     binding: @|resolution|::ResolvedPage,
     table: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
     body: |machines|::Machine
 ) -> Requirement {
     let missing: Requirement = Requirement { .. };
@@ -183,12 +243,64 @@ machine requirement(
                                 _ ->
                                     Requirement {
                                         symbol: id,
-                                        direct: direct_requirement(roots, binding.generation, roots.signatures.items[index], body, typed, id)
+                                        direct: direct_requirement(roots, binding.generation, roots.signatures.items[index], body, typed, prepared, id)
                                     }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine checked_requirement(
+    page: @|machines|::ClausePage,
+    edge: u32,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    member: u32
+) -> bool8 {
+    transition {
+        edge == 0 || edge > page.realization_count || edge as u64 > page.realizations.length -> false,
+        member <= |symbols|::ROOT_SYMBOL || member > table.symbol_count || member as u64 > |symbols|::MAX_SYMBOLS -> false,
+        _ -> {
+            let reference: u64 = page.realizations[(edge - 1) as u64].trait_reference.arena_index as u64;
+            let slot: u64 = (member - 1) as u64;
+            reference > 0 && reference <= table.type_syms.length && table.symbol_kind[slot] == |symbols|::KIND_STATE && table.symbol_parent[slot] > |symbols|::ROOT_SYMBOL
+                && table.symbol_parent[slot] == table.type_syms[reference - 1]
+        }
+    }
+}
+
+// Publishing an ordinary application does not invoke a neighboring
+// satisfier. Require its checked body and lowered requirement, and never
+// let this path select a satisfier by its application-visible name.
+public machine application_sibling(
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    declaration: |machines|::Machine,
+    index: u32,
+    entry_name: u32
+) -> bool8 {
+    let edge: |syntax|::PageHandle = declaration.satisfies_clause;
+    let symbol: u32 = |symbols|::find_child_by_decl_and_kind(table, |symbols|::ROOT_SYMBOL, index, |symbols|::KIND_MACHINE);
+    transition {
+        !table.has_file_selection || entry_name == 0 || roots.tables.text.count != 1 || edge.arena_index == 0 || edge.generation != roots.tables.text.sources[0].generation ->
+            false,
+        symbol <= |symbols|::ROOT_SYMBOL || symbol > table.symbol_count || symbol as u64 > |symbols|::MAX_SYMBOLS -> false,
+        table.symbol_name[(symbol - 1) as u64] == entry_name -> false,
+        _ -> {
+            let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
+            let id: u64 = |ir|::find_machine_by_spec(program, spec) as u64;
+            transition {
+                spec == 0 || id == 0 || id > program.machine_count as u64 || id > program.machines.length || id > program.machine_requirement.length -> false,
+                program.machines[id - 1].sym_id != symbol || !checked_requirement(@roots.clauses, edge.arena_index, table, program.machine_requirement[id - 1]) ->
+                    false,
+                declaration.parameters.count != 0 -> true,
+                _ -> direct(roots, edge.generation, declaration, typed, prepared, symbol)
             }
         }
     }
@@ -251,7 +363,7 @@ machine walk(
                             false,
                         name(source, binding, table, roots.members[component - 1]) != table.symbol_name[slot] -> false,
                         _ -> {
-                            let target: Requirement = requirement(source, roots, binding, table, typed, declaration);
+                            let target: Requirement = requirement(source, roots, binding, table, typed, prepared, declaration);
                             let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
                             let machine_id: u32 = |ir|::find_machine_by_spec(program, spec);
                             let body: u64 = machine_id as u64;
@@ -261,8 +373,10 @@ machine walk(
                                 body > program.machine_requirement.length || program.machine_requirement[body - 1] != target.symbol -> false,
                                 program.machines[body - 1].sym_id != symbol -> false,
                                 _ -> {
-                                    let runnable: bool8 = target.direct && direct(roots, binding.generation, declaration, typed, symbol) && program.machines[body - 1].param_count == 0
-                                        && program.machines[body - 1].return_type == |types|::TYPE_UNIT;
+                                    let runnable: bool8 = target.direct && direct(roots, binding.generation, declaration, typed, prepared, symbol)
+                                        && program.machines[body - 1].param_count == 0 && program.machines[body - 1].return_type == |types|::TYPE_UNIT
+                                        && body <= program.residual_requires.length && !program.residual_requires[body - 1] && body <= program.residual_ensures.length
+                                        && !program.residual_ensures[body - 1];
                                     output[index] = Entry {
                                         root: index,
                                         requirement: target.symbol,
