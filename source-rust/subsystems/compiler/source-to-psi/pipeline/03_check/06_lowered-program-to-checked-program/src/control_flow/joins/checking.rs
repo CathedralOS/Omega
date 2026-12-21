@@ -60,11 +60,6 @@ pub(crate) fn check<'a>(
             {
                 let facts = checked.take().expect("checked present");
                 let materialized = facts.verdicts.and_then(|saved| {
-                    let mut arrivals = machine
-                        .plan
-                        .verified_arrivals
-                        .lock()
-                        .expect("verified arrivals");
                     let mut out = Vec::with_capacity(saved.len());
                     for (index, item) in saved {
                         let discharged = match item {
@@ -73,7 +68,13 @@ pub(crate) fn check<'a>(
                                 assumptions,
                                 axioms,
                             } => {
-                                let cached = arrivals.get_mut(slot)?.take()?;
+                                let cached = machine
+                                    .plan
+                                    .verified_arrivals
+                                    .get(slot)?
+                                    .lock()
+                                    .expect("verified arrival")
+                                    .take()?;
                                 Discharged::ProofEvidence(Box::new(
                                     cached.into_evidence(assumptions, axioms)?,
                                 ))

@@ -70,7 +70,8 @@ pub(crate) struct JoinPlan {
     pub(super) checked: std::sync::Mutex<Option<CheckedJoinFacts>>,
     // Per-obligation kernel-verified arrival evidence that survives discard_checked() so
     // unchanged arrivals skip re-proving after a callee contract update.
-    pub(super) verified_arrivals: std::sync::Mutex<Vec<Option<crate::VerifiedArrivalEvidence>>>,
+    // A worker resolves potentially large premises under its own slot's lock.
+    pub(super) verified_arrivals: Vec<std::sync::Mutex<Option<crate::VerifiedArrivalEvidence>>>,
     // Immutable topology fixed at JoinPlan::form time.
     pub(super) candidates: Vec<Candidate>, // RPO-ordered candidate join headers with parameters.
     pub(super) snapshots: Vec<(ValueId, ScalarType)>, // Flat storage for Candidate::snapshots ranges.
@@ -318,8 +319,9 @@ impl JoinPlan {
                 skip,
             });
         }
-        let verified_arrivals =
-            std::sync::Mutex::new((0..obligations.len()).map(|_| None).collect());
+        let verified_arrivals = (0..obligations.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
         Ok(Self {
             checked: Default::default(),
             verified_arrivals,
@@ -341,9 +343,8 @@ impl JoinPlan {
     /// per-obligation proof evidence records.
     pub(crate) fn release_caches(&self) {
         self.checked.lock().expect("join facts").take();
-        let mut arrivals = self.verified_arrivals.lock().expect("verified arrivals");
-        for entry in arrivals.iter_mut() {
-            *entry = None;
+        for entry in &self.verified_arrivals {
+            *entry.lock().expect("verified arrival") = None;
         }
     }
 

@@ -243,11 +243,11 @@ mod tests;
 pub(crate) use counterexample::{CallResultWitness, ResultWitness};
 pub(crate) use ordering::{CounterexampleSubject, OrderCounterexample};
 pub use search::ProofSearchActivity;
+pub(crate) use search::fact_tables::PropositionSlice;
 #[cfg(test)]
 use search::fact_tables::exact_fact_hash_eligible;
 use search::fact_tables::{
     ActiveCut, Assumptions, BoundFactCursor, BoundFacts, ExactFacts, ImplicationConclusions,
-    PropositionSlice,
 };
 
 use crate::known::{Fact, ProofValues, ValueRows, is_branch_fact};
@@ -1670,17 +1670,12 @@ impl<'a> Prover<'a> {
         values: &'a dyn ProofValues,
         activity: &'a mut ProofSearchActivity,
     ) -> Self {
-        Self::prepare(
+        Self::from_slice(
             context,
-            Assumptions {
-                original: PropositionSlice::Contiguous(assumptions),
-                local: Vec::new(),
-                scoped_depth: 0,
-            },
+            PropositionSlice::Contiguous(assumptions),
             axioms,
             values,
             activity,
-            None,
         )
     }
 
@@ -1691,10 +1686,26 @@ impl<'a> Prover<'a> {
         values: &'a dyn ProofValues,
         activity: &'a mut ProofSearchActivity,
     ) -> Self {
+        Self::from_slice(
+            context,
+            PropositionSlice::Borrowed(assumptions),
+            axioms,
+            values,
+            activity,
+        )
+    }
+
+    pub(crate) fn from_slice(
+        context: &'a PropositionContext,
+        original: PropositionSlice<'a>,
+        axioms: &'a [Proposition],
+        values: &'a dyn ProofValues,
+        activity: &'a mut ProofSearchActivity,
+    ) -> Self {
         Self::prepare(
             context,
             Assumptions {
-                original: PropositionSlice::Borrowed(assumptions),
+                original,
                 local: Vec::new(),
                 scoped_depth: 0,
             },

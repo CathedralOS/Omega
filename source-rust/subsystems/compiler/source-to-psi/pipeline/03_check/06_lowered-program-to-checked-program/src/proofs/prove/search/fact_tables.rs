@@ -1507,34 +1507,34 @@ pub(in crate::proofs::prove) struct ActiveCut {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::proofs::prove) enum PropositionSlice<'a> {
+pub(crate) enum PropositionSlice<'a> {
     Contiguous(&'a [Proposition]),
     Borrowed(&'a [&'a Proposition]),
 }
 
 impl<'a> PropositionSlice<'a> {
-    pub(in crate::proofs::prove) fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match self {
             Self::Contiguous(slice) => slice.len(),
             Self::Borrowed(slice) => slice.len(),
         }
     }
 
-    pub(in crate::proofs::prove) fn get(&self, index: usize) -> Option<&'a Proposition> {
+    pub(crate) fn get(&self, index: usize) -> Option<&'a Proposition> {
         match self {
             Self::Contiguous(slice) => slice.get(index),
             Self::Borrowed(slice) => slice.get(index).copied(),
         }
     }
 
-    pub(in crate::proofs::prove) fn iter(&self) -> PropositionSliceIter<'a> {
+    pub(crate) fn iter(&self) -> PropositionSliceIter<'a> {
         PropositionSliceIter {
             slice: *self,
             index: 0,
         }
     }
 
-    pub(in crate::proofs::prove) fn to_cow(self) -> std::borrow::Cow<'a, [Proposition]> {
+    pub(crate) fn to_cow(self) -> std::borrow::Cow<'a, [Proposition]> {
         match self {
             Self::Contiguous(slice) => std::borrow::Cow::Borrowed(slice),
             Self::Borrowed(slice) => {
@@ -1544,7 +1544,7 @@ impl<'a> PropositionSlice<'a> {
     }
 }
 
-pub(in crate::proofs::prove) struct PropositionSliceIter<'a> {
+pub(crate) struct PropositionSliceIter<'a> {
     slice: PropositionSlice<'a>,
     index: usize,
 }
