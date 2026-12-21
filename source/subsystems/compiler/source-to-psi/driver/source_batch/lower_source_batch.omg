@@ -741,7 +741,13 @@ public machine lower_policy(
     |typing|::load_binding(entry, resolved);
     |typing|::load_page(provider, typed);
     |prepare|::load_page(@facts[0], @mutable body.facts);
-    result in ModuleResult::Complete
+    transition result in ModuleResult::Complete {
+        false -> false,
+        true -> {
+            |stage05|::finish_lowered_program(resolved, typed, @mutable body.program);
+            |lpir|::is_ok(@body.program)
+        }
+    }
 }
 
 // Specialization IDs refer to the shared prepared table. Machine IDs

@@ -568,7 +568,8 @@ public data Stage06Workspace {
     verdict: |cverdict|::CheckedProgramVerdict;
 }
 
-// Stage 06 consumes the shared type pool and the complete lowered program.
+// The public frontend keeps its existing argument list for application callers.
+// Stage 06 reads its type facts exclusively from the completed program.
 // All frontends retain the same checked verdict for publication or execution.
 public machine check_lowered(
     program: @|lpir|::LoweredProgram,

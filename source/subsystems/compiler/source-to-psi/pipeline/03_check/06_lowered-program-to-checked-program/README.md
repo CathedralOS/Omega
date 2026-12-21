@@ -1,6 +1,6 @@
 # Checking lowered programs
 
-The checker accepts only a [lowered program](../../representations/lowered-program/lowered_program_ir.omg) and a mutable verdict. Its [type facts](../../representations/lowered-program/lowered_types.omg) retain type and field IDs, array lengths, contracts, domain masks and Build selections. The checker never needs to reopen a syntax page.
+The checker accepts only a [lowered program](../../../representations/lowered-program/lowered_program_ir.omg) and a mutable verdict. Its [type facts](../../../representations/lowered-program/lowered_types.omg) retain type and field IDs, array lengths, contracts, domain masks and Build selections. The checker never needs to reopen a syntax page.
 
 Start at [check_lowered.omg](check_lowered.omg). Follow [call arguments](calls)
 or [storage places](storage/places) for a particular operation.
