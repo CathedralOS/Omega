@@ -97,7 +97,7 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
         }
     }
     machine field(slot: i32) {
-        transition (slot >= 0) && (slot < 16384) && (self.extent_peers[slot] >= 0) {
+        transition (slot >= 0) && (slot < self.payload_field_base()) && (self.extent_peers[slot] >= 0) {
             true -> incomplete()
             _ -> bound(slot)
         }

@@ -846,7 +846,7 @@ machine OmegaScalarCompiler::intern_record_application(@mutable self, owner: i32
     machine room(slot: i32) {
         // Negative second arguments denote positive array lengths. Reserve
         // one field from the end, leaving the source and payload rows intact.
-        transition (slot < 4096) && ((second >= 0) || (self.parser.data_field_count < 16384 - self.application_count)) {
+        transition (slot < 4096) && ((second >= 0) || (self.record_field_count() < self.payload_field_base() - self.application_count)) {
             true -> install(slot)
             _ -> 0
         }
@@ -862,7 +862,7 @@ machine OmegaScalarCompiler::intern_record_application(@mutable self, owner: i32
         self.demand.types[slot] = 1;
         self.record_templates[slot] = OmegaRecordTemplate::None;
         transition second < 0 {
-            true -> field(slot, 16383 - self.application_count)
+            true -> field(slot, self.payload_field_base() - 1 - self.application_count)
             _ -> shared(slot)
         }
     }

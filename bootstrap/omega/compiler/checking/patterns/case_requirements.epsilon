@@ -140,7 +140,7 @@ machine OmegaScalarCompiler::check_case_interval(
         }
     }
     machine floor_field(low: i32, high: i32) {
-        transition (low >= 16384) && (low == high) && (self.field_types[low] == 33) {
+        transition (low >= self.payload_field_base()) && (low == high) && (self.field_types[low] == 33) {
             true -> ceiling(low, self.parser.binary_expressions[predicate.payload0])
             _ -> 0
         }

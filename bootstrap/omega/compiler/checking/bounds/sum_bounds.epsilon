@@ -451,7 +451,7 @@ machine OmegaScalarCompiler::record_extent_requirement(@mutable self, source: @[
         transition true { true -> slots(self.extent_self_field(source, owner, base), self.extent_self_field(source, owner, length)) }
     }
     machine slots(base: i32, length: i32) {
-        transition (base >= 0) && (base < 16384) && (length >= 0) && (length < 16384) &&
+        transition (base >= 0) && (base < self.payload_field_base()) && (length >= 0) && (length < self.payload_field_base()) &&
             (self.field_types[base] == omega_address_carrier()) && (self.field_types[length] == 64) {
             true -> role(base, length)
             _ -> 0
@@ -588,7 +588,7 @@ machine OmegaScalarCompiler::prove_address_extent(@mutable self, state: i32, bas
     machine invariant(a: i32, ao: i32, af: i32, b: i32, bo: i32, bf: i32) {
         let first: i32 = self.state_first_parameter(state);
         transition (a == b) && (a >= first) && (a < first + self.state_parameter_count(state)) &&
-            (af >= 0) && (af < 16384) && (bf >= 0) && (bf < 16384) &&
+            (af >= 0) && (af < self.payload_field_base()) && (bf >= 0) && (bf < self.payload_field_base()) &&
             (self.extent_peers[af] == bf) && (self.field_types[af] == omega_address_carrier()) &&
             (ao >= self.field_offsets[af]) && (bo >= self.field_offsets[bf]) &&
             (ao - self.field_offsets[af] == bo - self.field_offsets[bf]) &&

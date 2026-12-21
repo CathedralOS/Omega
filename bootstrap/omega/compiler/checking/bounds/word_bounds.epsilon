@@ -1858,7 +1858,7 @@ machine OmegaScalarCompiler::prove_signed_place_range(
     // A pattern captures the selected case's payload by value. Only its
     // checked i32 interval establishes both zero and a declared ceiling.
     // Another case may use the same offset with a different field slot.
-    transition (kind == 33) && (root >= 98304) && (field >= 16384) {
+    transition (kind == 33) && (root >= 98304) && (field >= self.payload_field_base()) {
         true -> payload(self.field_upper_bounds[field])
         _ -> guarded()
     }

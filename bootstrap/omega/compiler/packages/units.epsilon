@@ -387,9 +387,10 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
                     self.parser.type_alias_count + self.parser.domain_count + self.parser.ordinary_trait_count))) &&
             (self.parser.type_alias_count <= 4096 - self.construction.total.alias_count) &&
             (self.parser.data_count <= 4096 - self.construction.total.data_count) &&
-            // Field layout and case lookup each own 16384 slots. Their
-            // combined member ordinals fit the 65536-row syntax pool.
-            (self.parser.data_field_count <= 16384 - self.construction.total.field_count) &&
+            // Record and payload fields share the layout and retained array rows.
+            // Cases have their own index and also occupy the syntax member pool.
+            (self.parser.data_field_count + self.parser.data_payload_field_count <=
+                32768 - self.construction.total.field_count - self.construction.total.payload_count) &&
             (self.parser.data_case_count <= 16384 - self.construction.total.case_count) &&
             (self.parser.data_payload_field_count <= 16384 - self.construction.total.payload_count) &&
             (self.parser.machine_count <= 16384 - self.construction.total.machine_count) &&
@@ -1050,7 +1051,7 @@ machine OmegaScalarCompiler::retain_construction_data_fields(@mutable self, sour
         }
     }
     machine payload(case_idx: i32, case_limit: i32, index: i32, limit: i32) {
-        self.retain_construction_field(source, 16384 + index, self.parser.data_payload_fields[index].type_reference);
+        self.retain_construction_field(source, self.payload_field_base() + index, self.parser.data_payload_fields[index].type_reference);
         transition true { true -> payloads(case_idx, case_limit, index + 1, limit) }
     }
 }
@@ -1074,7 +1075,7 @@ machine OmegaScalarCompiler::retain_construction_field_types(@mutable self, sour
         }
     }
     machine payload(index: i32, limit: i32) {
-        self.retain_construction_field(source, 16384 + index, self.parser.data_payload_fields[index].type_reference);
+        self.retain_construction_field(source, self.payload_field_base() + index, self.parser.data_payload_fields[index].type_reference);
         transition true { true -> payloads(index + 1, limit) }
     }
 }
@@ -1797,4 +1798,21 @@ machine OmegaScalarCompiler::evaluate_request_build(
         return 1;
     }
     machine collect() { return self.collect_process_choices(); }
+}
+
+// Indexed construction freezes the complete inventory before resolving any
+// fields. Pack payloads at the end so record applications can use the gap.
+// Pooled parsing keeps its fixed split while the inventory is still growing.
+machine OmegaScalarCompiler::payload_field_base(@mutable self) -> i32 {
+    transition self.construction.active == 1 {
+        true -> 32768 - self.construction.total.payload_count
+        _ -> 16384
+    }
+}
+
+machine OmegaScalarCompiler::record_field_count(@mutable self) -> i32 {
+    transition self.construction.active == 1 {
+        true -> self.construction.total.field_count
+        _ -> self.parser.data_field_count
+    }
 }

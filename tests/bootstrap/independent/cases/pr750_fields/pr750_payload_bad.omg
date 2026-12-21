@@ -1,0 +1,24 @@
+data Packet {
+    bytes: [u8; 2];
+}
+
+data Selection [copy] {
+    case At(index: u64);
+    case Empty;
+}
+
+machine read(packet: @Packet, selection: Selection) -> u8 {
+    transition selection {
+        Selection::At { index } -> match index <= 2u64 {
+            true -> packet.bytes[index],
+            false -> 0u8
+        },
+        Selection::Empty -> 0u8
+    }
+}
+
+machine main() -> u8 {
+    mutable packet: Packet;
+    packet.bytes[1u64] = 42u8;
+    read(@packet, Selection::At { index: 1u64 })
+}

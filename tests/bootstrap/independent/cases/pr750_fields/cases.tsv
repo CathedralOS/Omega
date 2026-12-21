@@ -1,0 +1,2 @@
+pr750_payload_ok	exit	42
+pr750_payload_bad	refuse	2	0	machine read

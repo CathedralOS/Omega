@@ -418,12 +418,12 @@ data OmegaScalarCompiler {
     data_layouts: [OmegaDataLayoutStatus; 4096];
     data_sizes: [i32; 4096];
     data_copy: [i32; 4096];
-    // Slots 0..16384 name record fields; the upper half names case payload fields.
+    // Records grow from zero. Case payloads start at payload_field_base().
     field_types: [i32; 32768];
     field_offsets: [i32; 32768];
     field_extents: [i32; 32768];
     field_upper_bounds: [i32; 32768];
-    extent_peers: [i32; 16384];
+    extent_peers: [i32; 32768];
     extent_domains: [OmegaExtentDomain; 4096];
     layout_depth: i32;
     // Storage keeps scalar cells and compound values in one bounded arena.
@@ -9681,7 +9681,7 @@ machine OmegaScalarCompiler::resolve_payload_field(
     }
     machine compare(slot: i32, limit: i32, name: OmegaRelativeSpan) {
         transition self.span_equals(source, start, end, source[name.start..name.end]) {
-            1 -> 16384 + slot
+            1 -> self.payload_field_base() + slot
             _ -> next(slot + 1, limit)
         }
     }
@@ -9810,14 +9810,14 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         }
     }
     machine name(slot: i32, limit: i32, size: i32, item: OmegaDataFieldSyntax) {
-        transition self.resolve_payload_field(source, case_slot, item.name.start, item.name.end) == 16384 + slot {
+        transition self.resolve_payload_field(source, case_slot, item.name.start, item.name.end) == self.payload_field_base() + slot {
             true -> payload_type(slot, limit, size, item.type_reference)
             _ -> duplicate(item.name.start)
         }
     }
     machine payload_type(slot: i32, limit: i32, size: i32, type_index: i32) {
         transition self.construction.active {
-            1 -> kind(slot, limit, size, self.field_types[16384 + slot])
+            1 -> kind(slot, limit, size, self.field_types[self.payload_field_base() + slot])
             _ -> kind(slot, limit, size, self.stored_field_type(source, type_index))
         }
     }
@@ -9873,10 +9873,10 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         }
     }
     machine retain(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
-        self.field_types[16384 + slot] = kind;
-        self.field_offsets[16384 + slot] = size;
-        self.field_extents[16384 + slot] = extent;
-        self.field_upper_bounds[16384 + slot] = -1;
+        self.field_types[self.payload_field_base() + slot] = kind;
+        self.field_offsets[self.payload_field_base() + slot] = size;
+        self.field_extents[self.payload_field_base() + slot] = extent;
+        self.field_upper_bounds[self.payload_field_base() + slot] = -1;
         transition true { true -> field(slot + 1, limit, size + extent) }
     }
     machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
@@ -10670,7 +10670,7 @@ machine OmegaScalarCompiler::check_place_syntax(
         }
     }
     machine payload_slot(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan, field: i32) {
-        transition field >= 16384 {
+        transition field >= self.payload_field_base() {
             true -> payload_access(row, offset, declaration, name, field)
             _ -> missing(name.start)
         }
@@ -11261,7 +11261,7 @@ machine OmegaScalarCompiler::check_field_bound(
         }
     }
     machine failed(row: OmegaExpressionSyntax) {
-        transition (field >= 16384) && (self.field_types[field] == 33) {
+        transition (field >= self.payload_field_base()) && (self.field_types[field] == 33) {
             true -> signed_literal(row)
             _ -> unsupported()
         }
@@ -13581,7 +13581,7 @@ machine OmegaScalarCompiler::prove_place_bound(
     }
     machine declared() {
         // Only the current case's checked payload field confers this floor.
-        transition (kind == 33) && (field >= 16384) && (minimum == 0) && (maximum < 0) {
+        transition (kind == 33) && (field >= self.payload_field_base()) && (minimum == 0) && (maximum < 0) {
             true -> signed_payload()
             _ -> upper_bound()
         }
@@ -17124,7 +17124,7 @@ machine OmegaScalarCompiler::type_zeroable(
         }
     }
     machine payload_field_check(slot: i32, limit: i32) {
-        transition self.type_zeroable(source, self.field_types[16384 + slot], depth - 1) {
+        transition self.type_zeroable(source, self.field_types[self.payload_field_base() + slot], depth - 1) {
             1 -> payload_field(slot + 1, limit)
             _ -> 0
         }
