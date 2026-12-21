@@ -6045,7 +6045,26 @@ machine OmegaScalarCompiler::prove_within_subrange_diff(
         transition (self.stable_subrange_floor(state, before, sub_start, sub_end, need, guard, truth) == 1) ||
             ((guard >= 0) && (self.cond_implies_diff_floor(state, index, sub_end, sub_start, need, guard, truth, 8) == 1)) {
             true -> 1
+            _ -> check_active_facts(need)
+        }
+    }
+    machine check_active_facts(need: i32) {
+        transition (guard >= 0) && (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
+            true -> walk_facts(need, self.first_operand_fact)
             _ -> walk_arms(need)
+        }
+    }
+    machine walk_facts(need: i32, cursor: i32) {
+        transition cursor < self.operand_fact_count {
+            true -> inspect_fact(need, cursor, self.operand_facts[cursor])
+            _ -> walk_arms(need)
+        }
+    }
+    machine inspect_fact(need: i32, cursor: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) &&
+            (self.cond_implies_diff_floor(state, index, sub_end, sub_start, need, fact.condition, fact.truth, 8) == 1) {
+            true -> 1
+            _ -> walk_facts(need, cursor + 1)
         }
     }
     machine walk_arms(need: i32) {
