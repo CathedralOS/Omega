@@ -440,4 +440,63 @@ public machine test_full_linux_private_syscalls_and_unsorted_import_prep()
     raw_imports[47].locator_digest = 9999u64;
     raw_imports[47].requires_private_fs = 2u64;
     require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::ERR_INVALID_INPUT);
+
+    // Unknown target in captured_process_grant, grant, leaf, and import table fails closed.
+    let bad_target_grant: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(999u64, 0u64, 0u64);
+    require_true(bad_target_grant.classes_mask == |ie|::CLASS_NONE && bad_target_grant.private_filesystem > 1u64);
+    require_true(|ie|::check_isolated_execution_grant(bad_target_grant, 0u64, @win_leaf[..], 1u64, @sorted_imports[..], 0u64) == |ie|::ERR_INVALID_INPUT);
+
+    let forged_target_grant: |ie|::IsolatedExecutionGrant = |ie|::IsolatedExecutionGrant {
+        classes_mask: |ie|::CLASS_CAPTURED_BASE,
+        target: 999u64,
+        private_filesystem: 0u64
+    };
+    require_true(|ie|::check_closure_leaf(forged_target_grant, win_leaf[0], @sorted_imports[..], 0u64) == |ie|::ERR_INVALID_INPUT);
+
+    // Unknown class bits in grant, leaf, and import table fail closed.
+    let forged_mask_grant: |ie|::IsolatedExecutionGrant = |ie|::IsolatedExecutionGrant {
+        classes_mask: |ie|::CLASS_CAPTURED_BASE | 2048u64,
+        target: |ie|::TARGET_WINDOWS_ARM64,
+        private_filesystem: 0u64
+    };
+    require_true(|ie|::check_closure_leaf(forged_mask_grant, win_leaf[0], @sorted_imports[..], 0u64) == |ie|::ERR_INVALID_INPUT);
+
+    mutable bad_leaf: |ie|::ClosureLeaf = win_leaf[0];
+    bad_leaf.target = 999u64;
+    require_true(|ie|::check_closure_leaf(win_arm_fs, bad_leaf, @sorted_imports[..], 0u64) == |ie|::ERR_INVALID_INPUT);
+    bad_leaf.target = |ie|::TARGET_WINDOWS_ARM64;
+    bad_leaf.exercised_mask = 2048u64;
+    require_true(|ie|::check_closure_leaf(win_arm_fs, bad_leaf, @sorted_imports[..], 0u64) == |ie|::ERR_INVALID_INPUT);
+
+    raw_imports[47].requires_private_fs = 1u64;
+    raw_imports[47].target = 999u64;
+    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::ERR_INVALID_INPUT);
+    raw_imports[47].target = |ie|::TARGET_WINDOWS_ARM64;
+    raw_imports[47].disposition_mask = 2048u64;
+    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::ERR_INVALID_INPUT);
+    require_true(|ie|::lookup_scoped_foreign(@sorted_imports[..], 48u64, 999u64, 4850u64, 1u64).found == 0u64);
+
+    // Linux virtual-memory syscalls (mmap/munmap) are scoped with zero authority on x86_64 and arm64.
+    let x64_base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_X64, 0u64, 0u64);
+    let arm_base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_ARM64, 0u64, 0u64);
+    let x64_mmap: |ie|::ClosureLeaf = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_SYSCALL,
+        target: |ie|::TARGET_LINUX_X64,
+        contract_nonzero: 1u64,
+        syscall_number: |ie|::SYS_X64_MMAP,
+        locator_digest: 0u64,
+        has_exercised: 0u64,
+        exercised_mask: 0u64
+    };
+    let arm_munmap: |ie|::ClosureLeaf = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_SYSCALL,
+        target: |ie|::TARGET_LINUX_ARM64,
+        contract_nonzero: 1u64,
+        syscall_number: |ie|::SYS_ARM64_MUNMAP,
+        locator_digest: 0u64,
+        has_exercised: 0u64,
+        exercised_mask: 0u64
+    };
+    require_true(|ie|::check_closure_leaf(x64_base, x64_mmap, @empty_table[..], 0u64) == |ie|::IE_OK);
+    require_true(|ie|::check_closure_leaf(arm_base, arm_munmap, @empty_table[..], 0u64) == |ie|::IE_OK);
 }

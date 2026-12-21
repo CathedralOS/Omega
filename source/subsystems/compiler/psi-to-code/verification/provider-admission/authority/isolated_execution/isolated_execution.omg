@@ -39,6 +39,7 @@ public const CLASS_ALL_FS: u64 = 504; // 8 | 16 | 32 | 64 | 128 | 256
 public const CLASS_CAPTURED_BASE: u64 = 3; // ProcessOutput | ProcessTermination
 public const CLASS_CAPTURED_INPUT: u64 = 7; // ProcessOutput | ProcessTermination | ProcessInput
 public const CLASS_CAPTURED_PRIVATE_FS: u64 = 511; // ProcessOutput | ProcessTermination | ProcessInput | ALL_FS
+public const CLASS_ALL_KNOWN: u64 = 1023; // CLASS_CAPTURED_PRIVATE_FS | CLASS_MACHINE_CONTROL
 
 // Mechanism kinds.
 public const MECH_COMPILER_INTRINSIC: u64 = 1;
@@ -46,6 +47,12 @@ public const MECH_CHECKED_PHYSICAL: u64 = 2;
 public const MECH_SYSCALL: u64 = 3;
 public const MECH_NORMALIZED_FOREIGN: u64 = 4;
 public const MECH_TABLE: u64 = 5;
+
+// Linux virtual-memory syscall numbers (mmap/munmap) matching isolated_execution.rs.
+public const SYS_X64_MMAP: u64 = 9;
+public const SYS_X64_MUNMAP: u64 = 11;
+public const SYS_ARM64_MUNMAP: u64 = 215;
+public const SYS_ARM64_MMAP: u64 = 222;
 
 // Linux syscall numbers (x86_64 and arm64) matching LinuxFilesystemOperation::from_syscall.
 public const SYS_X64_READ: u64 = 0;
@@ -139,6 +146,18 @@ public data ScopedAuthority [copy] {
     classes_mask: u64;
 }
 
+machine is_valid_target(
+    target: u64
+) -> bool8 {
+    target >= TARGET_LINUX_X64 && target <= TARGET_LINUX_RISCV64
+}
+
+machine is_valid_class_mask(
+    mask: u64
+) -> bool8 {
+    (mask & ~CLASS_ALL_KNOWN) == 0
+}
+
 machine is_valid_mech_kind(
     kind: u64
 ) -> bool8 {
@@ -150,7 +169,7 @@ public machine captured_process_grant(
     finite_input: u64,
     private_filesystem: u64
 ) -> IsolatedExecutionGrant {
-    match finite_input > 1 || private_filesystem > 1 {
+    match !is_valid_target(target) || finite_input > 1 || private_filesystem > 1 {
         true -> IsolatedExecutionGrant {
                 classes_mask: CLASS_NONE,
                 target: target,
@@ -171,6 +190,18 @@ public machine captured_process_grant(
                 private_filesystem: private_filesystem
             }
         }
+    }
+}
+
+machine scoped_linux_virtual_memory_syscall(
+    target: u64,
+    number: u64
+) -> ScopedAuthority {
+    let is_vm_syscall: bool8 = (target == TARGET_LINUX_X64 && (number == SYS_X64_MMAP || number == SYS_X64_MUNMAP)) || (target == TARGET_LINUX_ARM64
+        && (number == SYS_ARM64_MMAP || number == SYS_ARM64_MUNMAP));
+    match is_vm_syscall {
+        true -> ScopedAuthority { found: 1, classes_mask: CLASS_NONE },
+        _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
     }
 }
 
@@ -378,7 +409,7 @@ machine import_table_valid_and_sorted(
     transition i < n {
         true -> {
             let e: ScopedImportEntry = table[i];
-            match e.requires_private_fs > 1 {
+            match !is_valid_target(e.target) || e.requires_private_fs > 1 || !is_valid_class_mask(e.disposition_mask) {
                 true -> false,
                 _ ->
                     match i > 0 && !tuple2_lt(table[i - 1].locator_digest, table[i - 1].target, e.locator_digest, e.target) {
@@ -419,7 +450,7 @@ public machine lookup_scoped_foreign(
     locator_digest: u64,
     private_filesystem: u64
 ) -> ScopedAuthority {
-    match table_count > table.length || private_filesystem > 1 {
+    match table_count > table.length || !is_valid_target(target) || private_filesystem > 1 {
         true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
         _ ->
             match !import_table_valid_and_sorted(table, 0, table_count) {
@@ -436,15 +467,22 @@ machine check_closure_leaf_verified(
     import_count: u64
 ) -> u64
     requires import_count <= import_table.length && grant.private_filesystem <= 1 {
-    match leaf.contract_nonzero > 1 || leaf.has_exercised > 1 || !is_valid_mech_kind(leaf.mech_kind) {
+    match !is_valid_target(leaf.target) || leaf.contract_nonzero > 1 || leaf.has_exercised > 1 || (leaf.has_exercised == 1 && !is_valid_class_mask(leaf.exercised_mask))
+            || !is_valid_mech_kind(leaf.mech_kind) {
         true -> ERR_INVALID_INPUT,
         _ -> {
             let scoped: ScopedAuthority = match leaf.mech_kind == MECH_SYSCALL && leaf.target == grant.target && leaf.contract_nonzero == 1 {
-                true ->
-                    match grant.private_filesystem == 1 {
-                        true -> private_linux_syscall_authority(leaf.target, leaf.syscall_number),
-                        _ -> descriptor_syscall_authority(leaf.target, leaf.syscall_number, 0)
-                    },
+                true -> {
+                    let vm: ScopedAuthority = scoped_linux_virtual_memory_syscall(leaf.target, leaf.syscall_number);
+                    match vm.found == 1 {
+                        true -> vm,
+                        _ ->
+                            match grant.private_filesystem == 1 {
+                                true -> private_linux_syscall_authority(leaf.target, leaf.syscall_number),
+                                _ -> descriptor_syscall_authority(leaf.target, leaf.syscall_number, 0)
+                            }
+                    }
+                },
                 _ ->
                     match leaf.mech_kind == MECH_NORMALIZED_FOREIGN && leaf.target == grant.target && leaf.contract_nonzero == 1 {
                         true -> lookup_scoped_foreign_verified(import_table, import_count, leaf.target, leaf.locator_digest, grant.private_filesystem),
@@ -479,7 +517,11 @@ public machine check_closure_leaf(
     match import_count > import_table.length {
         true -> ERR_CAPACITY,
         _ ->
-            match grant.private_filesystem > 1 || !import_table_valid_and_sorted(import_table, 0, import_count) {
+            match !is_valid_target(grant.target) || grant.private_filesystem > 1 || !is_valid_class_mask(grant.classes_mask) || !import_table_valid_and_sorted(
+                    import_table,
+                    0,
+                    import_count
+                ) {
                 true -> ERR_INVALID_INPUT,
                 _ -> check_closure_leaf_verified(grant, leaf, import_table, import_count)
             }
@@ -519,7 +561,11 @@ public machine check_isolated_execution_grant(
     match leaf_count > leaves.length || import_count > import_table.length {
         true -> ERR_CAPACITY,
         _ ->
-            match grant.private_filesystem > 1 || !import_table_valid_and_sorted(import_table, 0, import_count) {
+            match !is_valid_target(grant.target) || grant.private_filesystem > 1 || !is_valid_class_mask(grant.classes_mask) || !import_table_valid_and_sorted(
+                    import_table,
+                    0,
+                    import_count
+                ) {
                 true -> ERR_INVALID_INPUT,
                 _ ->
                     match installed_interrupt_scope_count > 0 {
@@ -541,7 +587,7 @@ machine copy_scoped_imports(
     transition i < n {
         true -> {
             let entry: ScopedImportEntry = src[i];
-            match entry.requires_private_fs > 1 {
+            match !is_valid_target(entry.target) || entry.requires_private_fs > 1 || !is_valid_class_mask(entry.disposition_mask) {
                 true -> false,
                 _ -> {
                     dst[i] = entry;
