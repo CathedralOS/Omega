@@ -95,6 +95,7 @@ fn nzcv_effects_encoding(
             encoded: selected_instructions::MachineEncodedEffects {
                 external_operand_reads: (0..read_count as u16).collect(),
                 external_operand_writes: (read_count as u16..operands.len() as u16).collect(),
+                implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: Vec::new(),
                 implicit_unit_defs: Vec::new(),
                 implicit_unit_clobbers: nzcv,

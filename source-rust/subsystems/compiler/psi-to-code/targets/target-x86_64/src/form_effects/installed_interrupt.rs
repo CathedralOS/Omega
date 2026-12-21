@@ -82,6 +82,12 @@ pub fn effects(form: Form) -> MachineEncodedEffects {
         },
     );
     effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+    effects.implicit_state = match form {
+        Form::CpuCheck => selected_instructions::ImplicitMachineState::ControlRead,
+        Form::TaskCommit | Form::TablePublication => {
+            selected_instructions::ImplicitMachineState::ControlWrite
+        }
+    };
     effects.implicit_unit_clobbers = match form {
         Form::CpuCheck => cached.interrupt_cpu_check_clobbers.to_vec(),
         Form::TaskCommit => cached.interrupt_task_commit_clobbers.to_vec(),

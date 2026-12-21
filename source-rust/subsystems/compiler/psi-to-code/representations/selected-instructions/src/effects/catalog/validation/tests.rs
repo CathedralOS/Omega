@@ -667,6 +667,7 @@ fn explicit_crash_requires_operand_free_unconditional_no_cleanup_effects() {
                 MachineEncodedEffects {
                     trap: MachineEncodedTrapBehavior::ExplicitCrashV1,
                     control: MachineEncodedControlEffect::CrashV1,
+                    implicit_state: crate::ImplicitMachineState::None,
                     implicit_unit_uses: constraint.implicit_uses.clone(),
                     implicit_unit_defs: constraint.implicit_defs.clone(),
                     ..MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new())

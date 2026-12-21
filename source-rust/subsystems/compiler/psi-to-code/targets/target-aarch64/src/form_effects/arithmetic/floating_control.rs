@@ -25,6 +25,7 @@ pub fn effects(restore: bool) -> MachineEncodedEffects {
     MachineEncodedEffects {
         external_operand_reads: Vec::new(),
         external_operand_writes: Vec::new(),
+        implicit_state: selected_instructions::ImplicitMachineState::None,
         implicit_unit_uses: units.sp_fpcr_units.to_vec(),
         implicit_unit_defs: if restore {
             units.fpcr_units.to_vec()

@@ -182,6 +182,7 @@ fn ordinary_request(
         encoded: MachineEncodedEffects {
             external_operand_reads: reads,
             external_operand_writes: writes,
+            implicit_state: selected_instructions::ImplicitMachineState::None,
             implicit_unit_uses: constraint.implicit_uses.clone(),
             implicit_unit_defs: constraint.implicit_defs.clone(),
             implicit_unit_clobbers: constraint.clobbers.clone(),
@@ -337,6 +338,7 @@ fn mem_alu_request(
         encoded: MachineEncodedEffects {
             external_operand_reads: reads,
             external_operand_writes: writes,
+            implicit_state: selected_instructions::ImplicitMachineState::None,
             implicit_unit_uses: constraint.implicit_uses.clone(),
             implicit_unit_defs: constraint.implicit_defs.clone(),
             implicit_unit_clobbers: constraint.clobbers.clone(),

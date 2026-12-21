@@ -509,6 +509,7 @@ fn make_encoded_bytes(
             encoded: MachineEncodedEffects {
                 external_operand_reads: read_idx,
                 external_operand_writes: write_idx,
+                implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: Vec::new(),
                 implicit_unit_defs: Vec::new(),
                 implicit_unit_clobbers: clobber_units(clobbers),

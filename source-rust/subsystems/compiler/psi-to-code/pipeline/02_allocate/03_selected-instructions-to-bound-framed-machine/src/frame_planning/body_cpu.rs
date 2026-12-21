@@ -6,7 +6,6 @@ use calling_conventions::{
 };
 use installation_admission::cpu::{
     BodyCpuEffects, Error, Footprint, callable_cpu_targets, check_mask_operation, is_call,
-    record_register_family_state_effects,
 };
 use register_model::RegisterUnitKind;
 use selected_instructions::MachineAlternativeFamily;
@@ -216,7 +215,7 @@ fn collect(
                         .ok_or(Error::Mismatch("physical effect has no exact operand"))?;
                     footprint.view(model, operand.view)?;
                 }
-                footprint.effects(model, effects)
+                footprint.effects(model, row.alternative.key.family, effects)
             };
             if is_call(effects.control) {
                 if matches!(
@@ -271,11 +270,6 @@ fn collect(
                 footprint.add_states(ceiling, ceiling);
             }
             record_row_effects(&mut footprint)?;
-            record_register_family_state_effects(
-                &mut footprint,
-                row.alternative.key.family,
-                target.architecture == target::Architecture::Aarch64,
-            );
             if matches!(
                 row.alternative.key.family,
                 MachineAlternativeFamily::ModelSpecificRead

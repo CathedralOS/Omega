@@ -22,6 +22,8 @@
 
 mod constraint_keys;
 mod identity;
+mod implicit_state;
+pub use implicit_state::ImplicitMachineState;
 #[path = "validation/validation.rs"]
 mod validation;
 
@@ -2585,6 +2587,7 @@ pub enum MachineLatencyKnowledge {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineEncodedEffects {
+    pub implicit_state: ImplicitMachineState,
     pub external_operand_reads: Vec<u16>,
     pub external_operand_writes: Vec<u16>,
     pub implicit_unit_uses: Vec<register_model::RegisterUnitId>,
@@ -2618,6 +2621,7 @@ impl MachineEncodedEffects {
         Self {
             external_operand_reads,
             external_operand_writes,
+            implicit_state: ImplicitMachineState::None,
             implicit_unit_uses: Vec::new(),
             implicit_unit_defs: Vec::new(),
             implicit_unit_clobbers: Vec::new(),
@@ -2632,6 +2636,7 @@ impl MachineEncodedEffects {
         Self {
             external_operand_reads: row.operand_reads(),
             external_operand_writes: row.operand_writes(),
+            implicit_state: ImplicitMachineState::None,
             implicit_unit_uses: row.implicit_uses.clone(),
             implicit_unit_defs: row.implicit_defs.clone(),
             implicit_unit_clobbers: row.clobbers.clone(),

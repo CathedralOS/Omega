@@ -340,6 +340,7 @@ pub fn encode_machine_encoded_effects_identity<Sink: MachineIdentityBytes + ?Siz
     encode_units(bytes, &effects.implicit_unit_uses);
     encode_units(bytes, &effects.implicit_unit_defs);
     encode_units(bytes, &effects.implicit_unit_clobbers);
+    bytes.identity_bytes(&[effects.implicit_state as u8]);
     effects.memory.encode(bytes);
     match effects.stack {
         MachineEncodedStackEffect::TemporaryBytesV1 {

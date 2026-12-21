@@ -981,6 +981,7 @@ mod tests {
         let encoded = MachineEncodedEffects {
             external_operand_reads: Vec::new(),
             external_operand_writes: Vec::new(),
+            implicit_state: crate::ImplicitMachineState::None,
             implicit_unit_uses: Vec::new(),
             implicit_unit_defs: Vec::new(),
             implicit_unit_clobbers: Vec::new(),

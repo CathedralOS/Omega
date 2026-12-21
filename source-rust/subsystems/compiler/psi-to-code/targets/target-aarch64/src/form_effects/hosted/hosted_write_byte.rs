@@ -26,6 +26,7 @@ pub fn effects(target: NativeTarget) -> MachineEncodedEffects {
     MachineEncodedEffects {
         external_operand_reads: vec![0],
         external_operand_writes: Vec::new(),
+        implicit_state: selected_instructions::ImplicitMachineState::None,
         implicit_unit_uses: units.sp_pc_units.to_vec(),
         implicit_unit_defs: Vec::new(),
         implicit_unit_clobbers: clobbers,

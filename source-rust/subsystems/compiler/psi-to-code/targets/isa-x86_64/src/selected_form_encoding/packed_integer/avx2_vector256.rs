@@ -2144,6 +2144,7 @@ fn build_validated(spec: Vector256Spec, bytes: Vec<u8>) -> ValidatedX86_64Select
             encoded: MachineEncodedEffects {
                 external_operand_reads: spec.ext_reads,
                 external_operand_writes: spec.ext_writes,
+                implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: Vec::new(),
                 implicit_unit_defs: Vec::new(),
                 implicit_unit_clobbers: spec.clobbers,

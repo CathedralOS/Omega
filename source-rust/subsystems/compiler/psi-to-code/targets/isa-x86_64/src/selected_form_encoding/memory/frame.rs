@@ -405,6 +405,7 @@ fn finish(
             encoded: MachineEncodedEffects {
                 external_operand_reads: reads,
                 external_operand_writes: writes,
+                implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: constraint.implicit_uses.clone(),
                 implicit_unit_defs: constraint.implicit_defs.clone(),
                 implicit_unit_clobbers: constraint.clobbers.clone(),

@@ -33,6 +33,7 @@ pub fn effects() -> MachineEncodedEffects {
     MachineEncodedEffects {
         external_operand_reads: vec![0],
         external_operand_writes: Vec::new(),
+        implicit_state: selected_instructions::ImplicitMachineState::None,
         implicit_unit_uses: cached.rsp_rip.to_vec(),
         implicit_unit_defs: Vec::new(),
         implicit_unit_clobbers: cached.hosted_io_clobbers.to_vec(),

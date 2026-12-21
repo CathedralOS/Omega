@@ -88,6 +88,7 @@ fn request(
         encoded: MachineEncodedEffects {
             external_operand_reads: reads,
             external_operand_writes: writes,
+            implicit_state: selected_instructions::ImplicitMachineState::None,
             implicit_unit_uses: Vec::new(),
             implicit_unit_defs: Vec::new(),
             implicit_unit_clobbers,

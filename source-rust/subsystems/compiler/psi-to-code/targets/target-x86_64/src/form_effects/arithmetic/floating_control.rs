@@ -18,6 +18,7 @@ pub fn effects(restore: bool) -> MachineEncodedEffects {
     MachineEncodedEffects {
         external_operand_reads: Vec::new(),
         external_operand_writes: Vec::new(),
+        implicit_state: selected_instructions::ImplicitMachineState::None,
         implicit_unit_uses: if restore {
             cached.rsp.to_vec()
         } else {

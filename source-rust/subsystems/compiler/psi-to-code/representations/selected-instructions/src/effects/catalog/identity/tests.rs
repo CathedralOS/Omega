@@ -2220,6 +2220,7 @@ fn pinned_effects(
     MachineEncodedEffects {
         external_operand_reads: Vec::new(),
         external_operand_writes: Vec::new(),
+        implicit_state: crate::ImplicitMachineState::None,
         implicit_unit_uses: Vec::new(),
         implicit_unit_defs: Vec::new(),
         implicit_unit_clobbers: Vec::new(),
@@ -2230,7 +2231,7 @@ fn pinned_effects(
     }
 }
 
-const EMPTY_LIST_PREFIX: [u8; 40] = [0; 40];
+const EMPTY_LIST_PREFIX: [u8; 41] = [0; 41];
 
 fn encoded_identity(effects: &MachineEncodedEffects) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -2251,12 +2252,13 @@ fn encoded_effect_lists_are_length_prefixed_in_pinned_order() {
     effects.implicit_unit_uses = vec![RegisterUnitId(0x0807)];
     effects.implicit_unit_defs = vec![RegisterUnitId(0x0a09)];
     effects.implicit_unit_clobbers = vec![RegisterUnitId(0x0c0b)];
+    effects.implicit_state = crate::ImplicitMachineState::SegmentWrite;
     assert_eq!(
         encoded_identity(&effects),
         vec![
             1, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x02, 2, 0, 0, 0, 0, 0, 0, 0, 0x03, 0x04, 0x05, 0x06, 1,
             0, 0, 0, 0, 0, 0, 0, 0x07, 0x08, 1, 0, 0, 0, 0, 0, 0, 0, 0x09, 0x0a, 1, 0, 0, 0, 0, 0,
-            0, 0, 0x0b, 0x0c, 0, 0, 0, 0,
+            0, 0, 0x0b, 0x0c, 4, 0, 0, 0, 0,
         ],
     );
 }
