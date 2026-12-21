@@ -26,3 +26,19 @@ Discover the host's exposed Codex session schemas before dispatch:
 2. **Compact source batch-intake mode (when explicitly requested):**
    - Assign one integration session ownership of combined validation, review and publication. Source workers do not open or merge individual PRs in this mode; they package `committed.patch`, `staged.patch`, `unstaged.patch`, and a provenance manifest into a small source ZIP (`< 50 MiB`, no build caches or `.git`) and report `source_ready` with their actual checks and remaining limits.
    - The integration session materializes and verifies hashes locally, integrates compatible candidates sequentially onto a clean isolated worktree from fetched `origin/main`, and validates the combined changes under [testing](../../../../wiki/development/testing.md). It reviews the combined diff, publishes and lands under [landing](../../../../wiki/development/landing.md), and verifies remote main. Source intake alone does not complete the assigned outcome.
+
+## 3. Codex Cloud CLI Transport (`codex exec --cloud`)
+
+When dispatching from a local shell without MCP thread tools (and whenever `> 2–3` concurrent Rust `--release` workers would saturate local `mbx` CPU), launch disjoint workers directly on Codex Cloud:
+
+- **Exact command (PowerShell):** Always prefix the prompt with `/goal` so the remote worker verifies, marks the PR ready, waits for `admission`, and squash-merges instead of stopping at a Draft PR. Never pass `-c model_reasoning_effort=...` (`--cloud` rejects local reasoning-effort overrides):
+  ```powershell
+  $prompt = @'
+  /goal
+  You are a Codex Cloud worker on the first-party CathedralOS/Omega repository (Linux cloud sandbox; run commands via `bash tools/cloud_baseline.sh <cmd>`).
+  ...
+  '@
+  $prompt | codex exec --cloud -m gpt-6.3-astra - 2>&1
+  ```
+- **Model slugs:** Verify exact slugs with `codex debug models` (e.g., `gpt-6.3-astra`). Add `--env <ENV_ID>` only when overriding the default saved Cloud environment.
+- **Stream disconnects are non-fatal:** Local CLI streams routinely disconnect during quiet `mbx` builds; the remote container keeps executing. Record `thread id: <UUID>` from line 1 (`codex exec --cloud resume <THREAD_ID>` to follow up) and track live PRs via `gh pr list --author Smotto --state open`.
