@@ -14,7 +14,7 @@
 2 bootstrap/omega/compiler/checking/storage/terminal_loans.epsilon
 1 bootstrap/omega/compiler/packages/build/build.epsilon
 1 bootstrap/omega/compiler/packages/build/optimizations.epsilon
-9 bootstrap/omega/compiler/packages/lineage.epsilon
+8 bootstrap/omega/compiler/packages/lineage.epsilon
 1 bootstrap/omega/compiler/packages/parameters.epsilon
 11 bootstrap/omega/compiler/packages/reachability/declaration_demand.epsilon
 8 bootstrap/omega/compiler/packages/reachability/demand.epsilon
