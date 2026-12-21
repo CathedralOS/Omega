@@ -2,14 +2,17 @@
 // scalars, decided range comparisons, and identity bitwise ops can be skipped
 // during instruction selection.
 
-use crate::instruction_selection::selection::scalar_graph::arithmetic::scoped_ranges::ScopedValueRanges;
+use crate::instruction_selection::selection::scalar_graph::{
+    arithmetic::scoped_ranges::ScopedValueRanges,
+    structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
+};
 use legalized_operations::{
     LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturnValue,
     LegalizedScalarTerminator as Terminator,
 };
 use semantic_vocabulary::{ClosedScalarType, ValueId};
 
-const DENSE_VALUE_LIMIT: usize = 65_536;
+const DENSE_VALUE_LIMIT: u64 = 65_536;
 
 #[derive(Default)]
 pub(crate) struct RequiredValues {
@@ -33,8 +36,8 @@ impl RequiredValues {
 
     #[inline]
     pub(crate) fn contains(&self, value: &ValueId) -> bool {
-        let index = value.get() as usize;
-        if index < DENSE_VALUE_LIMIT {
+        if value.get() < DENSE_VALUE_LIMIT {
+            let index = value.get() as usize;
             let word = index >> 6;
             self.words
                 .get(word)
@@ -46,8 +49,8 @@ impl RequiredValues {
 
     #[inline]
     fn insert(&mut self, value: ValueId) -> bool {
-        let index = value.get() as usize;
-        if index < DENSE_VALUE_LIMIT {
+        if value.get() < DENSE_VALUE_LIMIT {
+            let index = value.get() as usize;
             let word = index >> 6;
             if word >= self.words.len() {
                 self.words.resize(word + 1, 0);
@@ -137,70 +140,82 @@ pub(crate) fn is_pooled_scalar_array(
     ) && publication.is_some_and(|pub_fn| pub_fn.byte_literal(instruction.operation).is_some())
 }
 
+/// Proofs and policy used when tracing live operands of one function.
+pub(crate) struct DemandInputs<'a> {
+    pub(crate) publication: Option<&'a target_vocabulary::NativeFunctionPublication>,
+    pub(crate) byte_slice_aliases: Option<&'a ByteSliceArrayAliasPlan>,
+    pub(crate) ranges: Option<&'a ScopedValueRanges>,
+    pub(crate) allow_scalar_cleanup: bool,
+}
+
 #[cfg(test)]
+impl Default for DemandInputs<'_> {
+    fn default() -> Self {
+        Self {
+            publication: None,
+            byte_slice_aliases: None,
+            ranges: None,
+            allow_scalar_cleanup: true,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Worklist {
+    required: RequiredValues,
+    pending: Vec<ValueId>,
+}
+
+impl Worklist {
+    // Mark on enqueue, including pinned and effectful roots. A value can
+    // occupy at most one slot even with repeated uses or cyclic bindings.
+    fn enqueue(&mut self, value: ValueId) {
+        if self.required.insert(value) {
+            self.pending.push(value);
+        }
+    }
+
+    fn propagate(mut self, mut incoming: Vec<(ValueId, ValueId)>) -> RequiredValues {
+        if self.pending.is_empty() || incoming.is_empty() {
+            return self.required;
+        }
+        if !incoming.is_sorted_by_key(|&(value, _)| value) {
+            incoming.sort_unstable_by_key(|&(value, _)| value);
+        }
+        while let Some(value) = self.pending.pop() {
+            let start = incoming.partition_point(|&(result, _)| result < value);
+            for &(_, operand) in incoming[start..]
+                .iter()
+                .take_while(|(result, _)| *result == value)
+            {
+                self.enqueue(operand);
+            }
+        }
+        self.required
+    }
+}
+
+impl Extend<ValueId> for Worklist {
+    fn extend<T: IntoIterator<Item = ValueId>>(&mut self, values: T) {
+        for value in values {
+            self.enqueue(value);
+        }
+    }
+}
+
 pub(crate) fn required_values(
     function: &legalized_operations::LegalizedScalarFunction,
     pinned: &[ValueId],
+    inputs: DemandInputs<'_>,
 ) -> RequiredValues {
-    required_values_with_publication(function, pinned, None)
-}
-
-#[cfg(test)]
-pub(crate) fn required_values_with_publication(
-    function: &legalized_operations::LegalizedScalarFunction,
-    pinned: &[ValueId],
-    publication: Option<&target_vocabulary::NativeFunctionPublication>,
-) -> RequiredValues {
-    required_values_with_publication_and_cleanup(function, pinned, publication, true)
-}
-
-pub(crate) fn required_values_with_publication_and_cleanup(
-    function: &legalized_operations::LegalizedScalarFunction,
-    pinned: &[ValueId],
-    publication: Option<&target_vocabulary::NativeFunctionPublication>,
-    allow_scalar_cleanup: bool,
-) -> RequiredValues {
-    required_values_with_ranges(
-        function,
-        pinned,
-        publication,
-        None,
-        &ScopedValueRanges::default(),
-        allow_scalar_cleanup,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn required_values_with_aliases(
-    function: &legalized_operations::LegalizedScalarFunction,
-    pinned: &[ValueId],
-    publication: Option<&target_vocabulary::NativeFunctionPublication>,
-    byte_slice_aliases: Option<
-        &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
-    >,
-) -> RequiredValues {
-    required_values_with_ranges(
-        function,
-        pinned,
+    let DemandInputs {
         publication,
         byte_slice_aliases,
-        &ScopedValueRanges::default(),
-        true,
-    )
-}
-
-pub(crate) fn required_values_with_ranges(
-    function: &legalized_operations::LegalizedScalarFunction,
-    pinned: &[ValueId],
-    publication: Option<&target_vocabulary::NativeFunctionPublication>,
-    byte_slice_aliases: Option<
-        &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
-    >,
-    ranges: &ScopedValueRanges,
-    allow_scalar_cleanup: bool,
-) -> RequiredValues {
-    let mut bitwise_sources = Vec::new();
-    let mut pending = pinned.to_vec();
+        ranges,
+        allow_scalar_cleanup,
+    } = inputs;
+    let mut roots = Worklist::default();
+    roots.extend(pinned.iter().copied());
     let mut incoming: Vec<(ValueId, ValueId)> = Vec::new();
     for block in &function.blocks {
         // A cleanup edge can require a real comparison. Boolean comparisons
@@ -231,14 +246,15 @@ pub(crate) fn required_values_with_ranges(
                             ..
                         }
                     )
-                    && ranges.decided_comparison(instruction).is_some()
+                    && ranges.is_some_and(|ranges| ranges.decided_comparison(instruction).is_some())
                 {
                     continue;
                 }
                 if allow_scalar_cleanup
-                    && let Some(source) = ranges.unchanged_bitwise_operand(instruction)
+                    && let Some(source) =
+                        ranges.and_then(|ranges| ranges.unchanged_bitwise_operand(instruction))
                 {
-                    bitwise_sources.push((result.value, source));
+                    roots.required.bitwise_sources.push((result.value, source));
                     incoming.push((result.value, source));
                     continue;
                 }
@@ -248,58 +264,57 @@ pub(crate) fn required_values_with_ranges(
                     && is_elidable_pure_scalar(instruction)
                     && let Some(result) = instruction.result
                 {
-                    pending.push(result.value);
+                    roots.enqueue(result.value);
                 }
-                instruction.visit_scalar_operands(|value| pending.push(value));
+                instruction.visit_scalar_operands(|value| roots.enqueue(value));
             }
         }
-        let mut bind = |successor: &legalized_operations::LegalizedScalarSuccessor,
-                        pending: &mut Vec<ValueId>| {
-            pending.extend(
-                successor
-                    .structural_bindings
-                    .iter()
-                    .flat_map(|binding| binding.indices.iter().map(|index| index.operand.value)),
-            );
-            for binding in &successor.bindings {
-                incoming.push((binding.parameter, binding.argument));
-            }
-        };
+        let mut bind =
+            |successor: &legalized_operations::LegalizedScalarSuccessor, roots: &mut Worklist| {
+                roots.extend(
+                    successor.structural_bindings.iter().flat_map(|binding| {
+                        binding.indices.iter().map(|index| index.operand.value)
+                    }),
+                );
+                for binding in &successor.bindings {
+                    incoming.push((binding.parameter, binding.argument));
+                }
+            };
         let record_call = |call: &legalized_operations::LegalizedScalarCall,
-                           pending: &mut Vec<ValueId>| {
+                           roots: &mut Worklist| {
             if let Some(selector) = call.target.selector() {
-                pending.push(selector);
+                roots.enqueue(selector);
             }
             for argument in &call.arguments {
                 if let Some(value) = argument.scalar_source() {
-                    pending.push(value);
+                    roots.enqueue(value);
                 }
                 if let legalized_operations::LegalizedScalarArgument::Structural {
                     indices, ..
                 } = argument
                 {
-                    pending.extend(indices.iter().map(|index| index.operand.value));
+                    roots.extend(indices.iter().map(|index| index.operand.value));
                 }
             }
         };
         for (_, call) in block.terminator.cleanup_calls() {
-            record_call(call, &mut pending);
+            record_call(call, &mut roots);
         }
         match &block.terminator {
             Terminator::InvokeNoNormal { call, .. } => {
-                record_call(call, &mut pending);
+                record_call(call, &mut roots);
             }
             Terminator::ExternalCompletion {
                 arguments,
                 structural_arguments,
                 ..
             } => {
-                pending.extend(
+                roots.extend(
                     arguments
                         .iter()
                         .map(|argument| argument.source.source_value()),
                 );
-                pending.extend(
+                roots.extend(
                     structural_arguments
                         .iter()
                         .flat_map(|argument| &argument.path)
@@ -308,23 +323,23 @@ pub(crate) fn required_values_with_ranges(
             }
             Terminator::Return(returned) | Terminator::ReturnCleanup { returned, .. } => {
                 if let LegalizedScalarReturnValue::Value { value, .. } = returned.value {
-                    pending.push(value);
+                    roots.enqueue(value);
                 }
             }
-            Terminator::Jump { successor, .. } => bind(successor, &mut pending),
+            Terminator::Jump { successor, .. } => bind(successor, &mut roots),
             Terminator::Conditional {
                 condition,
                 when_true,
                 when_false,
                 ..
             } => {
-                pending.push(*condition);
-                bind(when_true, &mut pending);
-                bind(when_false, &mut pending);
+                roots.enqueue(*condition);
+                bind(when_true, &mut roots);
+                bind(when_false, &mut roots);
             }
             Terminator::StructuralCase { cases, indices, .. } => {
-                pending.extend(indices.iter().map(|index| index.operand.value));
-                pending.extend(
+                roots.extend(indices.iter().map(|index| index.operand.value));
+                roots.extend(
                     cases
                         .iter()
                         .flat_map(|case| &case.structural_bindings)
@@ -334,7 +349,7 @@ pub(crate) fn required_values_with_ranges(
                 );
             }
             Terminator::EliminateEmpty { path, .. } => {
-                pending.extend(
+                roots.extend(
                     path.iter()
                         .filter_map(|segment| segment.runtime_index().map(|(index, _)| index)),
                 );
@@ -345,63 +360,18 @@ pub(crate) fn required_values_with_ranges(
                 restored_registers,
                 ..
             } => {
-                pending.extend(operands.iter().copied());
+                roots.extend(operands.iter().copied());
                 if let Some(regs) = restored_registers {
-                    pending.extend(regs.indices.iter().map(|index| index.operand.value));
+                    roots.extend(regs.indices.iter().map(|index| index.operand.value));
                 }
             }
         }
     }
+    let bitwise_sources = &mut roots.required.bitwise_sources;
     if !bitwise_sources.is_sorted_by_key(|&(value, _)| value) {
         bitwise_sources.sort_unstable_by_key(|&(value, _)| value);
     }
-    if pending.is_empty() {
-        return RequiredValues {
-            words: Vec::new(),
-            overflow: Vec::new(),
-            bitwise_sources,
-        };
-    }
-    if !incoming.is_sorted_by_key(|(parameter, _)| *parameter) {
-        incoming.sort_unstable_by_key(|(parameter, _)| *parameter);
-    }
-    let max_dense = pending
-        .iter()
-        .copied()
-        .chain(
-            incoming
-                .iter()
-                .flat_map(|&(parameter, argument)| [parameter, argument]),
-        )
-        .filter_map(|value| {
-            let idx = value.get() as usize;
-            (idx < DENSE_VALUE_LIMIT).then_some(idx)
-        })
-        .max();
-    let mut required = RequiredValues {
-        words: max_dense.map_or_else(Vec::new, |max| vec![0u64; (max >> 6) + 1]),
-        overflow: Vec::new(),
-        bitwise_sources,
-    };
-    if incoming.is_empty() {
-        for value in pending {
-            required.insert(value);
-        }
-        return required;
-    }
-    while let Some(value) = pending.pop() {
-        if !required.insert(value) {
-            continue;
-        }
-        let start = incoming.partition_point(|(parameter, _)| *parameter < value);
-        for &(_, argument) in incoming[start..]
-            .iter()
-            .take_while(|(parameter, _)| *parameter == value)
-        {
-            pending.push(argument);
-        }
-    }
-    required
+    roots.propagate(incoming)
 }
 
 #[cfg(test)]
@@ -420,6 +390,32 @@ mod tests {
         IntegerValue, MachineId, OperationId, ValueId,
     };
     use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
+
+    #[test]
+    fn demand_marks_each_value_once_across_dense_and_sparse_cycles() {
+        let low = ValueId::new(7).unwrap();
+        let high = ValueId::new((1u64 << 32) + 7).unwrap();
+        let last_dense = ValueId::new(super::DENSE_VALUE_LIMIT - 1).unwrap();
+        let sparse = ValueId::new(super::DENSE_VALUE_LIMIT).unwrap();
+        let dead = ValueId::new(8).unwrap();
+
+        let mut roots = super::Worklist::default();
+        roots.extend([high, high, low, low, high]);
+        assert_eq!(roots.pending, [high, low]);
+        assert_eq!(roots.required.words.len(), 1);
+        let required = roots.propagate(vec![
+            (sparse, last_dense),
+            (high, sparse),
+            (dead, high),
+            (low, sparse),
+            (high, sparse),
+            (last_dense, high),
+        ]);
+        for value in [low, high, last_dense, sparse] {
+            assert!(required.contains(&value));
+        }
+        assert!(!required.contains(&dead));
+    }
 
     fn u64_ty() -> ClosedScalarType {
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap())
@@ -540,7 +536,7 @@ mod tests {
                 ownership: Vec::new(),
             },
         );
-        let invoke_req = required_values(&invoke_fn, &[]);
+        let invoke_req = required_values(&invoke_fn, &[], Default::default());
         assert!(
             invoke_req.contains(&selector_val),
             "InvokeNoNormal callable selector must be demanded as a live value"
@@ -584,7 +580,7 @@ mod tests {
                 )],
             },
         );
-        let cleanup_req = required_values(&cleanup_fn, &[]);
+        let cleanup_req = required_values(&cleanup_fn, &[], Default::default());
         assert!(
             cleanup_req.contains(&cleanup_arg),
             "ReturnCleanup cleanup-call scalar argument must be demanded"

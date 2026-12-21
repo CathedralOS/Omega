@@ -2,6 +2,7 @@
 // by their calling convention or hardware entry contract.
 
 use crate::input::BoundExecutionPlan;
+use crate::instruction_selection::selection::value_transport;
 use selected_instructions::{SelectedFixedInputConstraint, SelectedSelectionConstraints};
 use semantic_vocabulary::MachineId;
 use target_vocabulary::MachineRegister;
@@ -25,13 +26,16 @@ pub(crate) fn selection_constraints(
                     .map(|version| version.value),
             );
         }
-        let required =
-            crate::instruction_selection::selection::value_transport::required_values_with_publication_and_cleanup(
-                function,
-                &assembly_values,
-                plan.publication.function(function.machine),
-                legalized.target_scalar_cleanup,
-            );
+        let required = value_transport::required_values(
+            function,
+            &assembly_values,
+            value_transport::DemandInputs {
+                publication: plan.publication.function(function.machine),
+                allow_scalar_cleanup: legalized.target_scalar_cleanup,
+                byte_slice_aliases: None,
+                ranges: None,
+            },
+        );
         let fn_start = fixed_inputs.len();
         if let Some(hardware_entry) = abi.and_then(|abi| abi.assembly_hardware_entry) {
             // x86-64 `syscall` clobbers `rcx` (saved RIP) and `r11` (saved RFLAGS) in

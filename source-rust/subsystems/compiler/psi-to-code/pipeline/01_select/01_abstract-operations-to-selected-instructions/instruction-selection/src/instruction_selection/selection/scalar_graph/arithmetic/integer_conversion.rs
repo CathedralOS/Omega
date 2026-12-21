@@ -385,6 +385,7 @@ pub(crate) fn emit(
 #[cfg(test)]
 mod tests {
     use super::ConversionAliasPlan;
+    use crate::instruction_selection::selection::value_transport;
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
     use legalized_operations::{
         LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
@@ -577,10 +578,7 @@ mod tests {
                 }),
             }],
         };
-        let required = crate::instruction_selection::selection::value_transport::required_values(
-            &function,
-            &[v_sum],
-        );
+        let required = value_transport::required_values(&function, &[v_sum], Default::default());
         let plan = ConversionAliasPlan::analyze(&function, &[], &required);
         assert!(plan.can_alias(v_aliased));
         assert!(!plan.can_alias(v_returned));
@@ -689,10 +687,7 @@ mod tests {
                 }),
             }],
         };
-        let required = crate::instruction_selection::selection::value_transport::required_values(
-            &function,
-            &[],
-        );
+        let required = value_transport::required_values(&function, &[], Default::default());
         let plan = ConversionAliasPlan::analyze(&function, &[], &required);
         assert!(plan.can_alias(v_len));
     }
@@ -828,10 +823,7 @@ mod tests {
                 }),
             }],
         };
-        let required = crate::instruction_selection::selection::value_transport::required_values(
-            &function,
-            &[v_pinned],
-        );
+        let required = value_transport::required_values(&function, &[v_pinned], Default::default());
         let plan = ConversionAliasPlan::analyze(&function, &[v_pinned], &required);
         assert_eq!(plan.states, [1]);
         assert_eq!(plan.overflow.len(), 2);
@@ -1013,10 +1005,7 @@ mod tests {
                 }),
             }],
         };
-        let required = crate::instruction_selection::selection::value_transport::required_values(
-            &function,
-            &[],
-        );
+        let required = value_transport::required_values(&function, &[], Default::default());
         let plan = ConversionAliasPlan::analyze(&function, &[], &required);
         assert!(
             !plan.can_alias_same_type(v_exact_field) && !plan.can_alias(v_exact_field),

@@ -2171,6 +2171,7 @@ fn propagate_float64_fp_uses_csr<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instruction_selection::selection::value_transport;
     use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
     use legalized_operations::*;
     use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
@@ -2288,8 +2289,7 @@ mod tests {
             structural: None,
             blocks: vec![block],
         };
-        let required =
-            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let required = value_transport::required_values(&func, &[], Default::default());
 
         let arm_env =
             register_environment::baseline_target_register_environment(arm_target).unwrap();
@@ -2442,8 +2442,7 @@ mod tests {
                 },
             ],
         };
-        let required =
-            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let required = value_transport::required_values(&func, &[], Default::default());
         let arm_env =
             register_environment::baseline_target_register_environment(arm_target).unwrap();
         let arm_keys = arm_env.selected_keys();
@@ -2561,8 +2560,7 @@ mod tests {
                 }),
             }],
         };
-        let required =
-            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let required = value_transport::required_values(&func, &[], Default::default());
         let arm_env =
             register_environment::baseline_target_register_environment(arm_target).unwrap();
         let arm_keys = arm_env.selected_keys();
@@ -2659,8 +2657,7 @@ mod tests {
                 }),
             }],
         };
-        let required =
-            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let required = value_transport::required_values(&func, &[], Default::default());
         let arm_env =
             register_environment::baseline_target_register_environment(arm_target).unwrap();
         let arm_plan = ScalarFloatPlan::analyze(
@@ -2833,8 +2830,7 @@ mod tests {
                 },
             ],
         };
-        let required =
-            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let required = value_transport::required_values(&func, &[], Default::default());
         let arm_env =
             register_environment::baseline_target_register_environment(arm_target).unwrap();
         let arm_plan = ScalarFloatPlan::analyze(
@@ -3135,8 +3131,7 @@ mod tests {
                 },
             ],
         };
-        let required =
-            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let required = value_transport::required_values(&func, &[], Default::default());
         let arm_env =
             register_environment::baseline_target_register_environment(arm_target).unwrap();
         let arm_plan = ScalarFloatPlan::analyze(
