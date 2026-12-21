@@ -162,7 +162,7 @@ public machine test_buffer_grow_and_sha256()
                             require_true(slice_bytes.length == 65536u64 && slice_bytes[0] == 32u8 && slice_bytes[65535] == 32u8);
                         }
                     };
-                    |buffer_lib|::buffer_close(move big);
+                    check_stream_growth(move big);
                 }
             };
         }
@@ -175,6 +175,39 @@ public machine test_buffer_grow_and_sha256()
     let decl_src: @[u8] = "const A:u8=1;\npublic data Carrier [copy] {\n  x: u8;\n}\nconst B:u8=2;\n";
     let sp: |src|::Span = |src|::declaration_span(decl_src, "public data Carrier ");
     require_true(sp.ok && sp.start == 14u64 && sp.end == 53u64);
+}
+
+// A short read crossing the first allocation must preserve the prefix
+// and leave space for another page without copying it again.
+machine check_stream_growth(
+    full: |buffer_lib|::ByteBuffer
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_push_slice(move full, "end") {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer } -> {
+            |buffer_lib|::buffer_close(move buffer);
+            crash Trap;
+        },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> {
+            require_true(grown.length == 65539u64 && grown.run.count >= 65539u64 + 4096u64);
+            transition |buffer_lib|::buffer_ensure_capacity(move grown, 18446744073709551615u64) {
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> {
+                    |buffer_lib|::buffer_close(move buffer);
+                    crash Trap;
+                },
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@kept.run);
+                    require_true(kept.length == 65539u64 && kept.length <= raw.length && raw[0] == 32u8 && raw[65535] == 32u8 && |buffer_lib|::bytes_equal(
+                        @raw[65536..65539],
+                        "end"
+                    ));
+                    |buffer_lib|::buffer_close(move kept);
+                }
+            }
+        }
+    }
 }
 
 public machine test_case_store_1200_cases()

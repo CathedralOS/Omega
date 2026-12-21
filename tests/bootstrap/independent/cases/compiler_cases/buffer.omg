@@ -121,43 +121,49 @@ public machine buffer_ensure_capacity(
     crashes? Abort {
     let current_length: u64 = buffer.length;
     let current_capacity: u64 = buffer.run.count;
-    transition current_length <= current_capacity {
-        false -> BufferGrowOutcome::Failed { buffer: move buffer },
-        true ->
-            match additional <= current_capacity - current_length {
-                true -> BufferGrowOutcome::Ok { buffer: move buffer },
-                false -> {
-                    transition current_length > 18446744073709551615u64 - additional {
-                        true -> BufferGrowOutcome::Failed { buffer: move buffer },
-                        false -> {
-                            let needed: u64 = current_length + additional;
-                            let page_size: u64 = |vm|::page_round_up_4k(needed);
-                            transition page_size == 0u64 || page_size < needed {
-                                true -> BufferGrowOutcome::Failed { buffer: move buffer },
-                                false -> allocate_and_copy(move buffer, page_size, needed)
-                            }
-                        }
-                    }
+    transition {
+        current_length > current_capacity || additional > 18446744073709551615u64 - current_length -> BufferGrowOutcome::Failed { buffer: move buffer },
+        additional <= current_capacity - current_length -> BufferGrowOutcome::Ok { buffer: move buffer },
+        _ -> allocate_and_copy(move buffer, current_length + additional)
+    }
+
+    // A compiler can publish its image through thousands of small pipe
+    // reads. Leave room for subsequent reads so copying stays linear.
+    // If the extra space is unavailable, still try the required extent.
+    machine open_larger(
+        capacity: u64,
+        needed: u64
+    ) -> BufferOpenOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let doubled: u64 = capacity *| 2u64;
+        transition {
+            doubled <= needed -> buffer_open(needed),
+            _ -> {
+                transition buffer_open(doubled) {
+                    BufferOpenOutcome::Failed -> buffer_open(needed),
+                    BufferOpenOutcome::Ok { buffer } -> BufferOpenOutcome::Ok { buffer: move buffer }
                 }
             }
+        }
     }
 
     machine allocate_and_copy(
         buffer: ByteBuffer,
-        page_size: u64,
         needed: u64
     ) -> BufferGrowOutcome
-        requires needed >= buffer.length && page_size >= needed
+        requires needed >= buffer.length
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition buffer_open(page_size) {
+        transition open_larger(buffer.run.count, needed) {
             BufferOpenOutcome::Failed -> BufferGrowOutcome::Failed { buffer: move buffer },
             BufferOpenOutcome::Ok { buffer as opened } -> {
                 mutable next: ByteBuffer = move opened;
                 let saved_length: u64 = buffer.length;
                 let destination: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable next.run);
-                transition saved_length <= destination.length && saved_length <= buffer.run.count {
+                transition needed <= destination.length && saved_length <= buffer.run.count {
                     true -> {
                         transfer_old_run(destination, @buffer.run, saved_length);
                         next.length = saved_length;
