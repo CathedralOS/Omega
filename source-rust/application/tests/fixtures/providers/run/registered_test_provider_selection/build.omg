@@ -9,5 +9,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     let group: TestGroup = builder.tests.group::<|app|::Tests::reading>();
     _ = builder.tests.group::<|app|::Tests::sibling>();
+    Build::select_provider::<|test_provider_kit|::Reading, |test_provider_kit|::ApplicationReading>(builder, windows_x86_64, group);
     Build::select_provider::<|test_provider_kit|::Reading, |test_provider_kit|::GroupReading>(builder, linux_x86_64, group);
 }

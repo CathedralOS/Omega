@@ -321,10 +321,11 @@ impl PlannedProduct {
 
 impl<'a> ProductStage<'a> {
     /// An application and each group own separate provider choices. Freeze the
-    /// complete group policy once, before partitioning it into execution cohorts.
+    /// policy for this target once, before partitioning tests into execution cohorts.
     pub(super) fn test_group_selections(
         &self,
         group: &source_declarations::declaration_selection::TestGroupConfiguration,
+        profile: TargetProfile,
     ) -> Arc<[source_declarations::declaration_selection::ExecutedProductSelection]> {
         use source_declarations::declaration_selection::BuildOperation;
         let configuration = &self.product.evaluated().configuration;
@@ -352,7 +353,18 @@ impl<'a> ProductStage<'a> {
                 | BuildOperation::ProviderExport => common.push(selection.clone()),
             }
         }
-        common.extend_from_slice(&group.providers);
+        let target_name = profile.target_name();
+        common.extend(
+            group
+                .providers
+                .iter()
+                .filter(|provider| {
+                    provider
+                        .target
+                        .is_none_or(|target| target.canonical_name() == target_name)
+                })
+                .cloned(),
+        );
         common.into()
     }
 

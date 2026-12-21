@@ -764,7 +764,7 @@ fn discover_registered_test_roots(
         if !selection_includes_group(selection, &parsed.group_name, &parsed.config.tags) {
             continue;
         }
-        let policy = stage.test_group_selections(parsed.config);
+        let policy = stage.test_group_selections(parsed.config, profile);
         let mut group_roots = Vec::new();
         let mut group_unrunnable: Vec<(String, usize, usize, Diagnostic)> = Vec::new();
         for &handle in syntax.root_item_handles() {
