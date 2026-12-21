@@ -1018,3 +1018,165 @@ fn preserves_implicit_fallthrough_adjacency_and_rejects_mid_block_branches() {
     let order3: Vec<SelectedBlockId> = mid_branch_frag.blocks.iter().map(|b| b.block).collect();
     assert_eq!(order3, vec![b0, b1, b2]);
 }
+
+#[test]
+fn static_loop_refill_falls_out_of_line_on_both_targets() {
+    use FunctionFragmentConditionalBranchPredicate as Predicate;
+    for (architecture, conditional, jump, predicate, inverted, nop, ret) in [
+        (
+            Architecture::X86_64,
+            x86_jz_alternatives(),
+            x86_jump_alternatives(),
+            Predicate::ZeroV1,
+            Predicate::NonZeroV1,
+            vec![0x90],
+            vec![0xc3],
+        ),
+        (
+            Architecture::Aarch64,
+            aarch64_cbz_alternatives(),
+            aarch64_jump_alternatives(),
+            Predicate::BranchIfZeroI64V1,
+            Predicate::BranchIfNonZeroI64V1,
+            0xd503201f_u32.to_le_bytes().to_vec(),
+            0xd65f03c0_u32.to_le_bytes().to_vec(),
+        ),
+    ] {
+        let [header, refill, body, latch, exit] = [0, 1, 2, 3, 4].map(SelectedBlockId);
+        let branch = |id, source_block, when_taken_block, when_fallthrough_block| {
+            FunctionFragmentInstructionSpan {
+                alternative: conditional.baseline.alternative,
+                bytes: conditional.baseline.bytes.clone(),
+                branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
+                    FunctionFragmentConditionalBranchEvidence {
+                        predicate,
+                        source_block,
+                        when_taken_block,
+                        when_fallthrough_block,
+                        when_taken_edge: Some(edge(u64::from(id) * 2)),
+                        when_fallthrough_edge: Some(edge(u64::from(id) * 2 + 1)),
+                        when_taken_offset: 0,
+                        when_fallthrough_offset: 0,
+                        byte_displacement: 0,
+                        decoded_register_reads: Vec::new(),
+                        decoded_effects: empty_effects(),
+                    },
+                ))),
+                ..aarch64_nop_row(id, 0)
+            }
+        };
+        let join = |id, source_block| FunctionFragmentInstructionSpan {
+            alternative: jump.baseline.alternative,
+            bytes: jump.baseline.bytes.clone(),
+            branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
+                ResolvedJumpEvidence {
+                    source_block,
+                    target_edge: Some(edge(u64::from(id) + 20)),
+                    target_block: latch,
+                    target_offset: 0,
+                    byte_displacement: 0,
+                    decoded_effects: empty_effects(),
+                },
+            ))),
+            ..aarch64_nop_row(id, 0)
+        };
+        let call = FunctionFragmentInstructionSpan {
+            bytes: nop.clone(),
+            control: FunctionFragmentControlProvenance::InternalCall {
+                target: SelectedCallTarget::Machine(machine(99)),
+                owner: CallSiteOwner::Operation(op(2)),
+            },
+            ..aarch64_nop_row(2, 0)
+        };
+        let mut fragment = build_fragment(
+            machine(1),
+            vec![
+                (header, vec![branch(1, header, body, refill)]),
+                (refill, vec![call, join(3, refill)]),
+                (
+                    body,
+                    vec![
+                        FunctionFragmentInstructionSpan {
+                            bytes: nop,
+                            ..aarch64_nop_row(4, 0)
+                        },
+                        join(5, body),
+                    ],
+                ),
+                (latch, vec![branch(6, latch, header, exit)]),
+                (
+                    exit,
+                    vec![FunctionFragmentInstructionSpan {
+                        bytes: ret,
+                        ..aarch64_ret_row(7, 0, 7)
+                    }],
+                ),
+            ],
+        );
+        // A direct bypass also identifies a private multi-block arm
+        // with no call. Its shared latch and exit must remain warm.
+        let optional = build_fragment(
+            machine(1),
+            vec![
+                (header, vec![branch(1, header, latch, refill)]),
+                (refill, vec![fragment.blocks[2].instructions[0].clone()]),
+                (body, vec![join(5, body)]),
+                (latch, vec![branch(6, latch, header, exit)]),
+                (exit, fragment.blocks[4].instructions.clone()),
+            ],
+        );
+        let weights = FunctionBranchWeights::analyze(&optional, &PgoProfile::empty());
+        assert_eq!(weights.is_cold, [false, true, true, false, false]);
+        assert_eq!(
+            super::compute_block_order(&optional, &weights, |_| true).order,
+            [0, 3, 4, 1, 2]
+        );
+
+        let mut profile = PgoProfile::empty();
+        profile.record_edge(machine(1), header, refill, 1000);
+        profile.record_edge(machine(1), header, body, 1);
+        let measured = FunctionBranchWeights::analyze(&fragment, &profile);
+        assert!(!measured.is_cold[1]);
+        assert!(
+            !super::compute_block_order(&fragment, &measured, |_| true).flipped_conditionals[0]
+        );
+
+        let controls = make_control_index(vec![
+            (SelectedInstructionId(1), conditional.clone()),
+            (SelectedInstructionId(3), jump.clone()),
+            (SelectedInstructionId(5), jump),
+            (SelectedInstructionId(6), conditional),
+        ]);
+        let mut epilogues = Vec::new();
+        let resolved = reorder_function_fragment(
+            &mut fragment,
+            &mut epilogues,
+            architecture,
+            &controls,
+            &PgoProfile::empty(),
+        )
+        .unwrap();
+        patch_branches(&mut fragment, &mut epilogues, architecture, &resolved).unwrap();
+        let blocks = &fragment.blocks;
+        assert_eq!(
+            blocks.iter().map(|block| block.block).collect::<Vec<_>>(),
+            [header, body, latch, exit, refill]
+        );
+        let guard = &blocks[0].instructions[0];
+        let Some(FunctionFragmentBranchEvidence::Conditional(condition)) = guard.branch.as_deref()
+        else {
+            panic!("missing loop guard")
+        };
+        assert_eq!(condition.predicate, inverted);
+        assert_eq!(condition.when_taken_edge, Some(edge(3)));
+        assert_eq!(condition.when_taken_offset, blocks[4].offset);
+        assert_eq!(condition.when_fallthrough_offset, blocks[1].offset);
+        assert!(blocks[1].instructions[1].bytes.is_empty());
+        assert!(!blocks[4].instructions[1].bytes.is_empty());
+        if architecture == Architecture::X86_64 {
+            assert_eq!(&fragment.bytes[..6], &[0x0f, 0x85, 8, 0, 0, 0]);
+        } else {
+            assert_eq!(&fragment.bytes[..4], &0xb5000080_u32.to_le_bytes());
+        }
+    }
+}

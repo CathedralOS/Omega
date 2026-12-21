@@ -657,10 +657,8 @@ impl FunctionBranchWeights {
             };
         }
 
-        // Static cold classification: restrict to direct trap/crash/abort/cleanup/no-normal-invoke
-        // blocks. Ordinary returning conditional call blocks (e.g., hot codec sub-block decoders
-        // such as AV1 AC-coefficient parsing) stay warm unless an empirical `OMEGA_PGO_PROFILE`
-        // reports zero or low execution counts for them.
+        // Returning calls can be hot. Seed backward propagation only from
+        // explicit cold controls, then consider optional loop arms below.
         let mut is_cold = directly_cold;
         let mut pred_csr: Option<(Vec<u32>, Vec<u32>)> = None;
 
@@ -706,6 +704,11 @@ impl FunctionBranchWeights {
             }
         }
 
+        // Blocks unreachable from entry must not compete for hot joins.
+        for (cold, visit) in is_cold.iter_mut().zip(state) {
+            *cold |= visit == 0;
+        }
+
         let mut in_loop = vec![false; count];
         if !back_edges.is_empty() {
             // Reuse flat CSR predecessors if already built for cold propagation, or build lazily.
@@ -730,6 +733,16 @@ impl FunctionBranchWeights {
                         }
                     }
                 }
+            }
+            if profile.is_empty() {
+                mark_loop_side_paths(
+                    fragment,
+                    &succ_offsets,
+                    &succ_targets,
+                    pred_offsets,
+                    &in_loop,
+                    &mut is_cold,
+                );
             }
         }
 
@@ -786,6 +799,79 @@ impl FunctionBranchWeights {
             is_cold,
             in_loop,
             edge_weights,
+        }
+    }
+}
+
+// A loop arm is optional when its sibling jumps directly to the join.
+// For two nonempty arms, prefer the one without calls. Only follow private,
+// straight-line blocks, so each block is scanned by at most one fork and
+// shared code (including the latch) never becomes part of a cold arm.
+fn mark_loop_side_paths(
+    fragment: &FunctionFragment,
+    succ_offsets: &[u32],
+    succ_targets: &[u32],
+    pred_offsets: &[u32],
+    in_loop: &[bool],
+    is_cold: &mut [bool],
+) {
+    let successors = |block: usize| {
+        &succ_targets[succ_offsets[block] as usize..succ_offsets[block + 1] as usize]
+    };
+    let trace = |mut block: usize| {
+        let mut calls = false;
+        let mut movable = false;
+        while block != 0 && pred_offsets[block + 1] - pred_offsets[block] == 1 {
+            let [next] = successors(block) else {
+                return None;
+            };
+            let rows = &fragment.blocks[block].instructions;
+            calls |= rows.iter().any(|row| {
+                matches!(
+                    row.control,
+                    FunctionFragmentControlProvenance::InternalCall { .. }
+                        | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+                )
+            });
+            // The last edge must be an explicit jump (possibly elided).
+            // An implicit fallthrough cannot be detached from the join.
+            movable = matches!(
+                rows.last().and_then(|row| row.branch.as_deref()),
+                Some(FunctionFragmentBranchEvidence::Jump(_))
+            );
+            block = *next as usize;
+        }
+        Some((block, calls, movable))
+    };
+    for (source, &inside) in in_loop.iter().enumerate() {
+        if !inside || is_cold[source] {
+            continue;
+        }
+        let &[taken, fall] = successors(source) else {
+            continue;
+        };
+        let (taken, fall) = (taken as usize, fall as usize);
+        if is_cold[taken] || is_cold[fall] || !in_loop[taken] || !in_loop[fall] {
+            continue;
+        }
+        let (Some((join, taken_calls, taken_movable)), Some((other, fall_calls, fall_movable))) =
+            (trace(taken), trace(fall))
+        else {
+            continue;
+        };
+        if join != other || !in_loop[join] || join == source || is_cold[join] {
+            continue;
+        }
+        let mut block = if taken_movable && (fall == join || (taken_calls && !fall_calls)) {
+            taken
+        } else if fall_movable && (taken == join || (fall_calls && !taken_calls)) {
+            fall
+        } else {
+            continue;
+        };
+        while block != join {
+            is_cold[block] = true;
+            block = successors(block)[0] as usize;
         }
     }
 }
