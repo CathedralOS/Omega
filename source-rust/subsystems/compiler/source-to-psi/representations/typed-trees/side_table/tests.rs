@@ -290,6 +290,7 @@ fn type_refusals_and_record_storage_roundtrip() {
     assert!(!table.is_ok());
     assert_eq!(table.refusals(), &[refusal]);
 
+    table.record_decimal(1, &numeric_literals::FloatLiteral::parse("0.125").unwrap());
     let limits = record_storage::RecordLimits::default();
     let encoded = record_storage::encode(&table, limits).expect("side table should encode");
     let decoded: TypedSideTable =

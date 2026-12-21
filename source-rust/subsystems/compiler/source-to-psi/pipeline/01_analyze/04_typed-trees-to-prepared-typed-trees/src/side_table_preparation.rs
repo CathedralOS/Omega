@@ -59,6 +59,7 @@ mod layout_queries;
 mod providers_and_binders;
 mod specialization;
 mod static_arguments;
+mod view_policies;
 
 #[cfg(test)]
 mod tests;
@@ -713,5 +714,15 @@ pub fn prepare_syntax_side_table_with_adapters(
         &mut non_const_exprs,
     );
 
+    view_policies::settle(
+        PreparationInputs {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+        },
+        &index,
+        &mut prepared,
+    );
     prepared
 }

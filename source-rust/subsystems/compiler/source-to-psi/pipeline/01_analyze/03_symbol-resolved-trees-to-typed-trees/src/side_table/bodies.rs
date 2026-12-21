@@ -90,6 +90,14 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn type_bodies(&mut self) {
+        // Include contract operands that never receive an executable type.
+        for (slot, handle) in self.dense_index.expressions.handles() {
+            if let ExpressionNode::Float(spelling) = self.ast.expressions.expression(handle)
+                && let Some(literal) = spelling.literal(self.ast)
+            {
+                self.typed.record_decimal(slot as u32, &literal);
+            }
+        }
         self.inferred_constants
             .sort_unstable_by_key(|entry| entry.0.raw());
         for index in 0..self.inferred_constants.len() {

@@ -27,6 +27,8 @@ source-text = { path = "../../../../../../foundation/source-text" }
 arena = { path = "../../../../../../foundation/arena" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
 layout-plans = { path = "../../../../psi/layouts/geometry" }
+wire = { path = "../../../../../../foundation/wire" }
+access-vocabulary = { path = "../../../../psi/access/policies" }
 layout-planning = { path = "../../../../psi/semantics/default-integer-layouts" }
 language-core = { path = "../../../../foundation/language-core" }
 numerics = { path = "../../../../foundation/numerics" }

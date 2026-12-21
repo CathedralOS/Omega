@@ -195,23 +195,6 @@ impl RationalMathTerm {
     }
 }
 
-fn unlanded_decimal_rational(
-    context: &SideTableContext<'_>,
-    spelling: &syntax_trees::FloatSpelling,
-) -> Option<bignum::BigRational> {
-    let raw = spelling.as_str(context.syntax).trim();
-    if raw.is_empty()
-        || raw.ends_with("f32")
-        || raw.ends_with("f64")
-        || raw.eq_ignore_ascii_case("nan")
-        || raw.eq_ignore_ascii_case("inf")
-        || raw.eq_ignore_ascii_case("infinity")
-    {
-        return None;
-    }
-    bignum::BigRational::from_decimal_str(raw)
-}
-
 fn big_int_to_math_term(value: &bignum::BigInt) -> Option<IntegerMathTerm> {
     let magnitude = value.abs().to_u128()?;
     let negative = value.is_negative() && magnitude != 0;
@@ -311,9 +294,10 @@ pub(super) fn pure_anonymous_rational_marker(
     }
     match context.syntax.expressions.expression(expr_handle) {
         ExpressionNode::Integer(literal) => literal.landing().is_none().then_some(false),
-        ExpressionNode::Float(spelling) => {
-            unlanded_decimal_rational(context, spelling).map(|_| true)
-        }
+        ExpressionNode::Float(_) => context
+            .typed
+            .exact_decimal(context.dense_index.expression_slot(expr_handle)?)
+            .map(|_| true),
         ExpressionNode::Binary(bin) => match bin.operator {
             BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply => {
                 let left = pure_anonymous_rational_marker(context, scope, bin.left)?;
@@ -366,22 +350,28 @@ pub(super) fn lower_rational_math_term(
 ) -> Checked<RationalMathTerm> {
     let node = context.syntax.expressions.expression(expr_handle).clone();
     match node {
-        ExpressionNode::Float(spelling) => {
-            let rational = unlanded_decimal_rational(context, &spelling).ok_or_else(|| {
-                refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("unsupported float literal in mathematical rational term"),
-                )
-            })?;
-            let numerator = big_int_to_math_term(rational.numerator()).ok_or_else(|| {
+        ExpressionNode::Float(_) => {
+            let (numerator, denominator) = context
+                .dense_index
+                .expression_slot(expr_handle)
+                .and_then(|slot| context.typed.exact_decimal(slot))
+                .ok_or_else(|| {
+                    refuse(
+                        scope.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression(
+                            "unsupported float literal in mathematical rational term",
+                        ),
+                    )
+                })?;
+            let numerator = big_int_to_math_term(numerator).ok_or_else(|| {
                 refuse(
                     scope.machine_id,
                     Construct::Machine,
                     Unserved::Expression("mathematical rational numerator exceeds 128 bits"),
                 )
             })?;
-            let denominator = big_int_to_math_term(rational.denominator()).ok_or_else(|| {
+            let denominator = big_int_to_math_term(denominator).ok_or_else(|| {
                 refuse(
                     scope.machine_id,
                     Construct::Machine,

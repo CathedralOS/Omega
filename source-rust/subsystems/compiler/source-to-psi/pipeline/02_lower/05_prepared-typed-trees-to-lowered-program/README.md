@@ -1,5 +1,7 @@
 # 05 - Prepared typed trees to lowered program
 
+Access views bind prepared layout and policy rows to lowered field geometry before admission. Mathematical terms read exact decimal operands from their typed slots.
+
 When [record lowering](src/side_table_lowering/context/records.rs) specializes a run, it checks the element type for borrowed storage. The run retains those loans through an erased lifetime because its inline fields hold only the backing extent and count. [Boundary declarations](src/declare/boundaries.rs) use that lifetime to connect initialization and extraction to their inputs.
 
 Casts and width queries consume typed references and applied call arguments. Domain diagnostics receive the integer width separately from its display label.

@@ -827,6 +827,9 @@ pub struct PreparedSideTable {
     pub provider_bindings: Vec<ProviderBindingEntry>,
     /// Settled compile-time `FixedLayout` evaluations for closed `LayoutStorage<Value, Policy>` applications.
     pub fixed_layouts: Vec<PreparedFixedLayoutEntry>,
+    pub view_layouts: Vec<crate::view_policies::PreparedViewLayout>,
+    pub view_access: Vec<crate::view_policies::PreparedViewAccess>,
+    pub access_policies: Vec<crate::view_policies::PreparedPolicy>,
     /// Fail-closed Stage 04 preparation refusals in insertion order.
     pub prepare_refusals: Vec<PrepareRefusal>,
     /// Details captured while the offending static arguments are in scope.
@@ -856,6 +859,9 @@ impl PartialEq for PreparedSideTable {
             && self.initializer_callbacks == other.initializer_callbacks
             && self.provider_bindings == other.provider_bindings
             && self.fixed_layouts == other.fixed_layouts
+            && self.view_layouts == other.view_layouts
+            && self.view_access == other.view_access
+            && self.access_policies == other.access_policies
             && self.prepare_refusals == other.prepare_refusals
             && self.refusal_details == other.refusal_details
             && self.metrics == other.metrics

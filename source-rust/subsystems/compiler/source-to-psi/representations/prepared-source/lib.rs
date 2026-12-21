@@ -14,6 +14,7 @@
 #[path = "issuer/issuer.rs"]
 pub mod issuer;
 pub mod side_table;
+pub mod view_policies;
 
 mod constant_reads;
 pub use constant_reads::ConstantRead;

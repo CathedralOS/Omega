@@ -23,3 +23,5 @@ typed-trees = { path = "../typed-trees" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 arena = { path = "../../../../../foundation/arena" }
 symbols = { path = "../../../foundation/declaration-identity" }
+access-vocabulary = { path = "../../../psi/access/policies" }
+layout-plans = { path = "../../../psi/layouts/geometry" }
