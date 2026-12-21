@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "bound_framed_machine_to_image" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/runtime-abi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));

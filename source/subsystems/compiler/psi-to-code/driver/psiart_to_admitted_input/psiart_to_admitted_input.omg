@@ -1434,7 +1434,7 @@ machine profile_has_register_abi(
 public machine lower_input(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
-    external_imports: @|publication|::ExternalImportTable,
+    external_imports: |publication|::ExternalImportTable,
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
@@ -1464,6 +1464,7 @@ public machine lower_input(
                         _ -> {
                             input_program.bindings.count = 0;
                             input_program.arguments.count = 0;
+                            input_program.external_imports = external_imports;
                             input_program.target_arch = target_arch;
                             input_program.entry_machine_id = id;
                             input_program.entry = |abstract_ir|::EntryInput::Published {
@@ -1481,7 +1482,7 @@ public machine lower_input(
                             };
                             let translated: BlockTranslationStatus = translate_machines(
                                 program,
-                                external_imports,
+                                @external_imports,
                                 parameters,
                                 operations,
                                 arguments,
@@ -1552,7 +1553,7 @@ public machine inspect_and_lower_to_admitted(
         scratch
     );
     transition status.ok {
-        true -> lower_input(selected_profile, @mutable scratch.summary, @empty_imports, parameters, operations, arguments, input_program),
+        true -> lower_input(selected_profile, @mutable scratch.summary, empty_imports, parameters, operations, arguments, input_program),
         false -> status
     }
 }

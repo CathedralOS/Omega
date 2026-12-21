@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_macho" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/runtime-abi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
     _ = builder.tests.group::<|mtest|::ImageMachoTests::run, |mtest|::with_macho_bufs>();

@@ -164,7 +164,7 @@ machine inspect(
             let lowered: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
                 profile,
                 @mutable inspection.summary,
-                @imports,
+                imports,
                 @mutable workspace.parameters[..],
                 @mutable workspace.operations[..],
                 @mutable workspace.arguments[..],

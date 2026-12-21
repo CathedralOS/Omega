@@ -1,3 +1,4 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // Mach-O 64-bit header, segment, dynamic-linking, and LINKEDIT load command emitters.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/dyld_linking/load_commands/{header,segments,dynamic_linking,linkedit}.rs` 1:1.
 
@@ -456,13 +457,14 @@ public machine write_macho_linkedit_segment(
 // --- Dynamic Linking Commands -----------------------------------------------
 
 public machine macho_dylib_meta_for_install_name(
+    runtime: |runtime_imports|::DarwinRuntime,
     path: @[u8]
 ) -> MachoDylibMeta
     reaches none {
-    match bytes_eq(path, "/usr/lib/libSystem.B.dylib") {
+    match bytes_eq(path, @runtime.library [..]) {
         true -> MachoDylibMeta {
                 timestamp: 2u32,
-                current_version: 1351u32 << 16u32,
+                current_version: runtime.current_version,
                 compatibility_version: 1u32 << 16u32
             },
         false -> MachoDylibMeta {
@@ -475,7 +477,8 @@ public machine macho_dylib_meta_for_install_name(
 
 public machine write_macho_load_dylinker_command(
     out: @mutable [u8],
-    pos: u64
+    pos: u64,
+    runtime: |runtime_imports|::DarwinRuntime
 ) -> u64
     requires out.length >= 32u64 && pos <= out.length - 32u64
     ensures result == pos + 32u64
@@ -483,8 +486,8 @@ public machine write_macho_load_dylinker_command(
     let p0: u64 = write_le_u32_at(out, pos, LC_LOAD_DYLINKER);
     let p1: u64 = write_le_u32_at(out, p0, 32u32);
     let p2: u64 = write_le_u32_at(out, p1, 12u32);
-    let p3: u64 = copy_bytes_at(out, p2, "/usr/lib/dyld");
-    write_zero_bytes(out, p3, 7u64)
+    let p3: u64 = copy_bytes_at(out, p2, @runtime.loader[..]);
+    write_zero_bytes(out, p3, 6u64)
 }
 
 public machine write_macho_main_command(

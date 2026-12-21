@@ -130,6 +130,7 @@ machine emit_hosted_image(
                                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
                                         false ->
                                             |container|::emit_container(
+                                                @bound.external_imports,
                                                 text_store,
                                                 selected_profile,
                                                 native_target,
@@ -724,6 +725,7 @@ machine emit_hosted_image(
                                         match !packed && (inst.opcode == |selected_ir|::SEL_OP_STORE_MEM || inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM) {
                                             true ->
                                                 |x86|::encode_x86_64_instruction(
+                                                    @prog.external_imports,
                                                     bank,
                                                     text_store,
                                                     false,
@@ -743,6 +745,7 @@ machine emit_hosted_image(
                                                 );
                                                 next_flags = live.cursor;
                                                 |x86|::encode_x86_64_instruction(
+                                                    @prog.external_imports,
                                                     bank,
                                                     text_store,
                                                     live.dead,
@@ -756,7 +759,17 @@ machine emit_hosted_image(
                                             }
                                         }
                                     },
-                                    _ -> |arm64|::encode_aarch64_instruction(text_store, inst, islot, pre_cursor, ws, call_patch_offsets, call_target_machines)
+                                    _ ->
+                                        |arm64|::encode_aarch64_instruction(
+                                            @prog.external_imports,
+                                            text_store,
+                                            inst,
+                                            islot,
+                                            pre_cursor,
+                                            ws,
+                                            call_patch_offsets,
+                                            call_target_machines
+                                        )
                                 };
                                 transition encoded_cursor.status != |pipeline|::EMIT_OK {
                                     true -> encoded_cursor,

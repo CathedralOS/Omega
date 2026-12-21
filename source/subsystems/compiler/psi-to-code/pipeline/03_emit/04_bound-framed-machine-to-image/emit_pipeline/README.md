@@ -4,6 +4,7 @@
 [emit_batch](emit_pipeline.omg). The [canonical driver](../../../../driver/canonical_native_pipeline/canonical_native_pipeline.omg)
 can supply successive batches. The caller owns the text, patch tables and output.
 The entry point checks continuation state before dispatching a batch.
+External calls and image writers read the bound program’s import table. A continuation must retain the same declarations, names and runtime metadata as the first batch.
 
 - [Alpha](alpha_image.omg) emits tape bytes, resolves the entry and finalizes the image.
 - [Hosted emission](hosted_image.omg) walks functions and blocks. It records offsets

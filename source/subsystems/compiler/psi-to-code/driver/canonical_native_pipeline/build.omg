@@ -10,6 +10,10 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "canonical_native_pipeline" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/wasm" }));

@@ -1,3 +1,4 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // Mach-O `MH_DYLIB` shared component emission, deterministic BLAKE3
 // install-name derivation, component export validation, and LINKEDIT export
 // trie interval verification.
@@ -922,7 +923,7 @@ public machine emit_macho_dylib_image(
                     };
                     let h3: u64 = |mlc|::write_macho_uuid_command(out, h2);
                     let h4: u64 = |mlc|::write_macho_executable_build_version_command(out, h3);
-                    let id_meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(install_name);
+                    let id_meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), install_name);
                     let h5: u64 = |mlc|::write_macho_id_dylib_command(out, h4, install_name, id_meta);
                     let h6: u64 = write_dylibs(out, h5, dylib_pool, dylibs, 0u64);
                     match out.length >= 256u64 && h6 <= out.length - 256u64 {
@@ -1096,7 +1097,7 @@ public machine emit_macho_dylib_image(
                     false -> out.length,
                     true -> {
                         let path: @[u8] = @pool[sp.start..sp.start + sp.len];
-                        let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(path);
+                        let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), path);
                         let next_pos: u64 = |mlc|::write_macho_load_dylib_command(out, pos, path, meta);
                         write_dylibs(out, next_pos, pool, dylibs, idx + 1u64)
                     }

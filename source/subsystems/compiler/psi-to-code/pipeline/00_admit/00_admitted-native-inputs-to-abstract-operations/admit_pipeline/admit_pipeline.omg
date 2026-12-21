@@ -1,3 +1,4 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // Canonical Stage 00 (`00_admit`) lowering pipeline composing the ported Stage 00
 // admission subpackages (`execution-scope`, `program-entry`, `calling-policy-plans`,
 // `calling-policy-selection`, `machine-and-scalar-lowering`, `storage-lowering`,
@@ -1004,6 +1005,8 @@ public machine admit_native_inputs_to_abstract_operations(
                             out_program.refusal_site = 0;
                             out_program.target_arch = input.target_arch;
                             out_program.entry_machine_id = input.entry_machine_id;
+                            out_program.external_imports = input.external_imports;
+                            out_program.external_imports.darwin = |runtime_imports|::darwin_runtime();
                             out_program.function_count = function_limit;
                             out_program.block_count = block_limit;
                             out_program.operation_count = operation_limit;

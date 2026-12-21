@@ -308,6 +308,7 @@ public data SelectedInstructionProgram {
     target_arch: u8;
     entry_machine_id: u64;
     entry: |publication|::AdmittedEntry;
+    external_imports: |publication|::ExternalImportTable;
     function_count: u64;
     block_count: u64;
     instruction_count: u64;

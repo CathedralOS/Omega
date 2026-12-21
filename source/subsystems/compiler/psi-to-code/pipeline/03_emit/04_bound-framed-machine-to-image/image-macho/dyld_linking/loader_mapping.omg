@@ -1,3 +1,4 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // Mach-O container loader-mapping validator: independently reparses the
 // emitted Mach-O header, load commands, segments (`__PAGEZERO`, `__TEXT`,
 // `__DATA`, `__LINKEDIT`), section descriptors (`__text`, `__data`, `__bss`),
@@ -513,7 +514,7 @@ public machine validate_macho_container_mapping(
                 && expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
             reaches none {
             let expected_size: u64 = |mplan|::macho_dylib_command_size(expected_install_name.length);
-            let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(expected_install_name);
+            let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), expected_install_name);
             match !is_dylib || (st.singletons & 256u32) != 0u32 || sz != expected_size || sz < 24u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
                 true -> fail_state(),
                 false -> {
@@ -734,12 +735,13 @@ public machine validate_macho_container_mapping(
             match mask == 0u32 || disallowed_for_dylib || sz != exp_sz || (st.singletons & mask) != 0u32 {
                 true -> fail_state(),
                 false -> {
+                    let runtime: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
                     let body_ok: bool = match cmd {
                         0xeu32 ->
                             bytes.length >= 26u64 && cursor <= bytes.length - 26u64 && read_le_u32(bytes, cursor + 8u64) == 12u32 && bytes_eq_at(
                                 bytes,
                                 cursor + 12u64,
-                                "/usr/lib/dyld\0",
+                                @runtime.loader[..],
                                 0u64,
                                 14u64
                             ),

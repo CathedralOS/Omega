@@ -1,3 +1,4 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // Mach-O symtab (`nlist_64` + 8-byte-aligned string table) and single-buffer
 // executable container emitter (headers, segments, load commands, `.text`,
 // `.data`, `__LINKEDIT`, and live SHA-256 ad-hoc `CodeDirectory` superblob).
@@ -400,6 +401,7 @@ machine append_name(
 // single pass (no intermediate header allocation or `.text` memmove) and signs
 // the completed prefix with live SHA-256 `CodeDirectory` via `sig_scratch`.
 public machine emit_macho_executable_image(
+    runtime: |runtime_imports|::DarwinRuntime,
     sha_state: @mutable |sha|::Sha256,
     sig_scratch: @mutable [u8],
     text_bytes: @[u8],
@@ -490,11 +492,11 @@ public machine emit_macho_executable_image(
                             ),
                         false -> h2
                     };
-                    let h4: u64 = |mlc|::write_macho_load_dylinker_command(out, h3);
+                    let h4: u64 = |mlc|::write_macho_load_dylinker_command(out, h3, runtime);
                     let h5: u64 = |mlc|::write_macho_uuid_command(out, h4);
                     let h6: u64 = |mlc|::write_macho_executable_build_version_command(out, h5);
                     let h7: u64 = |mlc|::write_macho_main_command(out, h6, p.text_offset + entry_symbol_offset, stack_size);
-                    let h8: u64 = write_dylibs(out, h7, dylib_pool, dylibs, 0u64);
+                    let h8: u64 = write_dylibs(runtime, out, h7, dylib_pool, dylibs, 0u64);
                     match out.length >= 256u64 && h8 <= out.length - 256u64 {
                         false -> MachoEmitResult {
                                 status: EMIT_ERR_BUFFER_TOO_SMALL,
@@ -648,6 +650,7 @@ public machine emit_macho_executable_image(
     }
 
     machine write_dylibs(
+        runtime: |runtime_imports|::DarwinRuntime,
         out: @mutable [u8],
         pos: u64,
         pool: @[u8],
@@ -666,9 +669,9 @@ public machine emit_macho_executable_image(
                     false -> out.length,
                     true -> {
                         let path: @[u8] = @pool[sp.start..sp.start + sp.len];
-                        let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(path);
+                        let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(runtime, path);
                         let next_pos: u64 = |mlc|::write_macho_load_dylib_command(out, pos, path, meta);
-                        write_dylibs(out, next_pos, pool, dylibs, idx + 1u64)
+                        write_dylibs(runtime, out, next_pos, pool, dylibs, idx + 1u64)
                     }
                 }
             }

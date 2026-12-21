@@ -1,0 +1,84 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
+use {backend_target}/target_profile.omg as targets;
+use {target_vocabulary}/publication.omg;
+
+// Process exit is a property of the inspected program. It occupies one slot
+// after the ordinary external boundaries, independent of the number of exits.
+public machine complete_imports(
+    table: @mutable |publication|::ExternalImportTable,
+    target: u8,
+    uses_exit: bool
+) -> bool {
+    transition {
+        table.has_process_exit || table.count > table.entries.length || table.name_len > table.name_pool.length -> false,
+        !uses_exit -> true,
+        _ -> {
+            mutable entry: |publication|::ExternalImportEntry;
+            entry.is_process_exit = true;
+            entry.param_count = 1;
+            entry.param_kinds[0] = |publication|::EXTERNAL_PARAM_SCALAR;
+            let names: |runtime_imports|::ProcessExitNames = |runtime_imports|::process_exit_names();
+            let darwin: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
+            transition {
+                |targets|::profile_imports_through_pe(target) -> append_import(table, entry, @names.windows_library[..], @names.windows_symbol[..]),
+                |targets|::profile_platform_family(target) == |targets|::FAMILY_MACOS ->
+                    append_import(table, entry, @darwin.library [..], @names.darwin_symbol[..]),
+                target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64 -> {
+                    entry.is_linux_syscall = true;
+                    append_import(table, entry, "", "")
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine append_import(
+    table: @mutable |publication|::ExternalImportTable,
+    spec: |publication|::ExternalImportEntry,
+    library: @[u8],
+    symbol: @[u8]
+) -> bool {
+    let slot: u64 = table.count;
+    let start: u64 = table.name_len;
+    let capacity: u64 = table.name_pool.length;
+    mutable entry: |publication|::ExternalImportEntry = spec;
+    let syscall: bool = spec.is_linux_syscall;
+    // Reserve both names together. A refusal leaves the complete prefix intact.
+    transition slot >= table.entries.length || (!syscall && (library.length == 0 || symbol.length == 0)) || start > capacity || library.length > capacity - start
+            || symbol.length > capacity - start - library.length {
+        true -> false,
+        false -> {
+            let lib_start: u64 = match syscall {
+                true -> 0u64,
+                false -> |publication|::append_external_import_name(table, library)
+            };
+            let sym_start: u64 = match syscall {
+                true -> 0u64,
+                false -> |publication|::append_external_import_name(table, symbol)
+            };
+            transition lib_start > capacity || sym_start > capacity || library.length > capacity || symbol.length > capacity {
+                true -> {
+                    table.name_len = start;
+                    false
+                },
+                false -> {
+                    entry.library_start = lib_start as u32;
+                    entry.library_len = library.length as u32;
+                    entry.symbol_start = sym_start as u32;
+                    entry.symbol_len = symbol.length as u32;
+                    table.entries[slot] = entry;
+                    table.count = slot + 1;
+                    match entry.is_process_exit {
+                        true -> {
+                            table.has_process_exit = true;
+                            table.process_exit_import_index = slot;
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
