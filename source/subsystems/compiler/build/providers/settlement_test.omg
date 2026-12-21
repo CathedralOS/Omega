@@ -1,0 +1,288 @@
+// Exercise acceptance, plan validation and closure recovery as one provider decision.
+use providers.omg;
+use validation/acceptance.omg as provider_acceptance;
+use validation/selections.omg as provider_selections;
+use {build_provider_schema_method_validation}/schema_method_validation.omg as schema_validation;
+
+public trait ProviderSettlementTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+data ProviderFixture [copy] {
+    permissions: [|provider_acceptance|::ServiceTerminalAuthorityPermission; 1];
+    identities: [|provider_acceptance|::TextSpan; 2];
+    plan_header: |schema_validation|::PlanHeaderCheck;
+    schema_methods: [|provider_selections|::SchemaMethodSummary; 1];
+    plan_rows: [|provider_selections|::PlanRowSummary; 1];
+    selected_plans: [|provider_selections|::SelectedPlanSummary; 2];
+    recovered_settled_ids: [u64; 1];
+    resolved_service_ids: [u64; 2];
+    upper_bound_service_ids: [u64; 3];
+}
+
+machine provider_digest(
+    key: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    digest[0] = key;
+    digest[31] = 33u8;
+    digest
+}
+
+machine fixture(
+) -> ProviderFixture {
+    let schema: [u8; 32] = provider_digest(0x22u8);
+    ProviderFixture {
+        permissions: [|provider_acceptance|::ServiceTerminalAuthorityPermission { service_schema: schema, requirement_identity: 1u32, permitted_mask: |provider_acceptance|::AUTH_PROCESS_OUTPUT }],
+        identities: [
+            |provider_acceptance|::TextSpan { start: 0u32, len: 0u32 },
+            |provider_acceptance|::TextSpan { start: 0u32, len: 12u32 }
+        ],
+        plan_header: |schema_validation|::PlanHeaderCheck {
+            numeric_realization_count: 0u64,
+            row_count: 1u64,
+            has_provider_declaration: true,
+            provider_declaration_empty: false,
+            receiver_roster_valid: true,
+            selection_name_empty: false,
+            trait_name_empty: false
+        },
+        schema_methods: [|provider_selections|::SchemaMethodSummary { requirement_id: 1001u64, is_template: false, has_calling_commitment: true }],
+        plan_rows: [|provider_selections|::PlanRowSummary { requirement_id: 1001u64, declared_requirement_id: 1001u64, binding_kind: |provider_selections|::BINDING_IMPORT, has_calling_signature: true, numeric_arg: 0i64, machine_id: 55u64, machine_pkg_id: 7u64 }],
+        selected_plans: [
+            |provider_selections|::SelectedPlanSummary {
+                plan_digest: provider_digest(1u8),
+                schema_digest: schema,
+                toolchain_settled: false,
+                slot_id: 10,
+                target_id: 2,
+                provider_id: 100,
+                receiver_mask: 1,
+                origin_pkg_id: 7
+            },
+            |provider_selections|::SelectedPlanSummary {
+                plan_digest: provider_digest(2u8),
+                schema_digest: schema,
+                toolchain_settled: true,
+                slot_id: 20,
+                target_id: 2,
+                provider_id: 200,
+                receiver_mask: 2,
+                origin_pkg_id: 8
+            }
+        ],
+        recovered_settled_ids: [2u64],
+        resolved_service_ids: [10u64, 20u64],
+        upper_bound_service_ids: [10u64, 20u64, 30u64]
+    }
+}
+
+machine provider_request(
+    f: @ProviderFixture
+) -> |providers|::ProviderPhaseRequest {
+    |providers|::ProviderPhaseRequest {
+        binding: |provider_acceptance|::AcceptedSemanticBinding {
+            role: |provider_acceptance|::ROLE_CONSOLE_IO,
+            package_digest: provider_digest(0x11u8),
+            normalized_schema_digest: provider_digest(0x22u8),
+            has_selected_plan_digest: true,
+            selected_provider_plan_digest: provider_digest(1u8)
+        },
+        plan_header: f.plan_header,
+        selected_index: 0
+    }
+}
+
+machine admit_fixture(
+    f: @ProviderFixture
+) -> |providers|::ProviderPhaseResult {
+    |providers|::admit_and_settle_providers(
+        provider_request(f),
+        "core/console/ConsoleIo",
+        @f.permissions[..],
+        "write_stdout",
+        @f.identities[..],
+        @f.schema_methods[..],
+        @f.plan_rows[..],
+        @f.selected_plans[..],
+        @f.recovered_settled_ids[..],
+        @f.resolved_service_ids[..],
+        @f.upper_bound_service_ids[..]
+    )
+}
+
+public machine test_settlement_requires_the_selected_plan_and_its_authority()
+    satisfies ProviderSettlementTests::run
+    crashes? Trap {
+    let valid: ProviderFixture = fixture();
+    let result: |providers|::ProviderPhaseResult = admit_fixture(@valid);
+    require_true(result.status == |providers|::PROVIDER_OK && result.admitted_plan_count == 2 && result.settled_roster_count == 1);
+
+    mutable bad_perm_req: ProviderFixture = fixture();
+    bad_perm_req.permissions[0].permitted_mask = |provider_acceptance|::AUTH_FILESYSTEM;
+    let bad_perm_res: |providers|::ProviderPhaseResult = admit_fixture(@bad_perm_req);
+    require_true(bad_perm_res.status == |providers|::PROVIDER_ERR_PERMISSIONS);
+
+    mutable dup_slot_req: ProviderFixture = fixture();
+    dup_slot_req.selected_plans[1].slot_id = 10u64;
+    let dup_slot_res: |providers|::ProviderPhaseResult = admit_fixture(@dup_slot_req);
+    require_true(dup_slot_res.status == |providers|::PROVIDER_ERR_DUPLICATE_OR_CONFLICT);
+
+    mutable bad_reach_req: ProviderFixture = fixture();
+    bad_reach_req.resolved_service_ids[1] = 99u64;
+    let bad_reach_res: |providers|::ProviderPhaseResult = admit_fixture(@bad_reach_req);
+    require_true(bad_reach_res.status == |providers|::PROVIDER_ERR_REACH_BOUND);
+}
+
+public machine test_recovery_cannot_substitute_another_plan_or_service()
+    satisfies ProviderSettlementTests::run
+    crashes? Trap {
+    mutable roster_collision_req: ProviderFixture = fixture();
+    roster_collision_req.recovered_settled_ids[0] = 1u64;
+    let roster_collision_res: |providers|::ProviderPhaseResult = admit_fixture(@roster_collision_req);
+    require_true(roster_collision_res.status == |providers|::PROVIDER_ERR_CLOSURE_RECOVERY);
+
+    // Matching report keys cannot authorize a different plan or service.
+    mutable changed: ProviderFixture = fixture();
+    changed.selected_plans[0].plan_digest[31] = 12u8;
+    require_true(admit_fixture(@changed).status == |providers|::PROVIDER_ERR_ACCEPTANCE);
+    changed = fixture();
+    changed.selected_plans[0].schema_digest[31] = 12u8;
+    require_true(admit_fixture(@changed).status == |providers|::PROVIDER_ERR_ACCEPTANCE);
+    changed = fixture();
+    changed.plan_header.row_count = 2u64;
+    require_true(admit_fixture(@changed).status == |providers|::PROVIDER_ERR_PLAN_HEADER);
+
+    changed = fixture();
+    changed.selected_plans[1].plan_digest = provider_digest(1u8);
+    changed.selected_plans[1].plan_digest[31] = 34u8;
+    require_true(admit_fixture(@changed).status == |providers|::PROVIDER_ERR_DUPLICATE_OR_CONFLICT);
+    changed = fixture();
+    changed.selected_plans[0].toolchain_settled = true;
+    changed.selected_plans[1].toolchain_settled = false;
+    changed.recovered_settled_ids[0] = 1u64;
+    require_true(admit_fixture(@changed).status == |providers|::PROVIDER_ERR_CLOSURE_RECOVERY);
+}
+
+machine fill_roster(
+    schema_methods: @mutable [|provider_selections|::SchemaMethodSummary],
+    plan_rows: @mutable [|provider_selections|::PlanRowSummary],
+    selected_plans: @mutable [|provider_selections|::SelectedPlanSummary],
+    recovered_settled_ids: @mutable [u64],
+    resolved_service_ids: @mutable [u64],
+    upper_bound_service_ids: @mutable [u64],
+    entry_cursor: u64
+)
+    requires schema_methods.length == 12u64
+    requires plan_rows.length == 12u64
+    requires selected_plans.length == 12u64
+    requires recovered_settled_ids.length == 12u64
+    requires resolved_service_ids.length == 12u64
+    requires upper_bound_service_ids.length == 16u64
+    requires entry_cursor <= 16u64
+    terminates by 16u64 - entry_cursor {
+    transition entry_cursor < 16u64 {
+        false -> {},
+        true -> {
+            upper_bound_service_ids[entry_cursor] = 100u64 + entry_cursor;
+            match entry_cursor < 12u64 {
+                true -> {
+                    let req_id: u64 = 1000u64 + entry_cursor;
+                    let slot_id: u64 = 10u64 + entry_cursor;
+                    let identity_id: u64 = 1u64 + entry_cursor;
+                    schema_methods[entry_cursor] = |provider_selections|::SchemaMethodSummary {
+                        requirement_id: req_id,
+                        is_template: false,
+                        has_calling_commitment: true
+                    };
+                    plan_rows[entry_cursor] = |provider_selections|::PlanRowSummary {
+                        requirement_id: req_id,
+                        declared_requirement_id: req_id,
+                        binding_kind: |provider_selections|::BINDING_IMPORT,
+                        has_calling_signature: true,
+                        numeric_arg: 0i64,
+                        machine_id: 50u64 + entry_cursor,
+                        machine_pkg_id: 7u64
+                    };
+                    selected_plans[entry_cursor] = |provider_selections|::SelectedPlanSummary {
+                        plan_digest: provider_digest(identity_id as u8),
+                        schema_digest: provider_digest(0x22u8),
+                        toolchain_settled: true,
+                        slot_id: slot_id,
+                        target_id: 2u64,
+                        provider_id: 100u64 + entry_cursor,
+                        receiver_mask: 1u64 << entry_cursor,
+                        origin_pkg_id: 7u64 + entry_cursor
+                    };
+                    recovered_settled_ids[entry_cursor] = identity_id;
+                    resolved_service_ids[entry_cursor] = 100u64 + entry_cursor;
+                },
+                false -> {}
+            };
+            fill_roster(schema_methods, plan_rows, selected_plans, recovered_settled_ids, resolved_service_ids, upper_bound_service_ids, entry_cursor + 1u64)
+        }
+    }
+}
+
+public machine test_recovery_requires_the_complete_roster()
+    satisfies ProviderSettlementTests::run
+    crashes? Trap {
+    mutable prov_req: ProviderFixture = fixture();
+    prov_req.plan_header.row_count = 12u64;
+    mutable schema_methods: [|provider_selections|::SchemaMethodSummary; 12];
+    mutable plan_rows: [|provider_selections|::PlanRowSummary; 12];
+    mutable selected_plans: [|provider_selections|::SelectedPlanSummary; 12];
+    mutable recovered_settled_ids: [u64; 12];
+    mutable resolved_service_ids: [u64; 12];
+    mutable upper_bound_service_ids: [u64; 16];
+    fill_roster(
+        @mutable schema_methods[..],
+        @mutable plan_rows[..],
+        @mutable selected_plans[..],
+        @mutable recovered_settled_ids[..],
+        @mutable resolved_service_ids[..],
+        @mutable upper_bound_service_ids[..],
+        0u64
+    );
+    let prov_ok: |providers|::ProviderPhaseResult = |providers|::admit_and_settle_providers(
+        provider_request(@prov_req),
+        "core/console/ConsoleIo",
+        @prov_req.permissions[..],
+        "write_stdout",
+        @prov_req.identities[..],
+        @schema_methods[..],
+        @plan_rows[..],
+        @selected_plans[..],
+        @recovered_settled_ids[..],
+        @resolved_service_ids[..],
+        @upper_bound_service_ids[..]
+    );
+    require_true(prov_ok.status == |providers|::PROVIDER_OK && prov_ok.admitted_plan_count == 12u64 && prov_ok.settled_roster_count == 12u64);
+    let prov_short: |providers|::ProviderPhaseResult = |providers|::admit_and_settle_providers(
+        provider_request(@prov_req),
+        "core/console/ConsoleIo",
+        @prov_req.permissions[..],
+        "write_stdout",
+        @prov_req.identities[..],
+        @schema_methods[..],
+        @plan_rows[..],
+        @selected_plans[..],
+        @recovered_settled_ids[..11],
+        @resolved_service_ids[..],
+        @upper_bound_service_ids[..]
+    );
+    require_true(prov_short.status == |providers|::PROVIDER_ERR_CLOSURE_RECOVERY);
+}
