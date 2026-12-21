@@ -2664,7 +2664,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 "statement after an unconditional arm",
                             ));
                         }
-                        Some(Box::new(self.lower_expression(block.tail)?))
+                        Some(Box::new(self.lower_expression_into(
+                            block.tail,
+                            destination,
+                            expected.or(result_type),
+                            suspension_position,
+                        )?))
                     } else {
                         None
                     };

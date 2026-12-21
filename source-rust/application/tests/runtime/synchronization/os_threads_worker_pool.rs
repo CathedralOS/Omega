@@ -1031,6 +1031,27 @@ fn linear_synchronization_primitives() {
         );
     }
 
+    // Omitting `close_receiver` leaves `ChannelReceiver` unconsumed (mandatory linear token).
+    let close_rx_line = source
+        .lines()
+        .find(|line| {
+            line.contains("|synchronization|::close_receiver::<u64>(move stream.receiver)")
+        })
+        .unwrap();
+    let report = compile(
+        &source.replacen(
+            close_rx_line,
+            "    let closed_empty: |synchronization|::ReceiverCloseOutcome<u64> = |synchronization|::ReceiverCloseOutcome::<u64>::Empty;",
+            1,
+        ),
+        false,
+    );
+    assert!(
+        report.contains("a linear value is still held")
+            || report.contains("component disposition needs an established active case"),
+        "close_receiver: {report}"
+    );
+
     let release = "|synchronization|::release::<u64>(move guard);";
     let assertion = "require_true(protected == 7u64);";
     let before_release = source.replacen(assertion, "", 1).replacen(
@@ -1039,6 +1060,18 @@ fn linear_synchronization_primitives() {
         1,
     );
     let report = compile(&before_release, false);
+    assert!(
+        report.contains("a recoverable crash can strand a live synchronization token"),
+        "{report}"
+    );
+
+    // Rule 1 applies symmetrically to live `ChannelReceiver` tokens.
+    let rx_crash = source.replacen(
+        close_rx_line,
+        &format!("    require_true(true);\n{close_rx_line}"),
+        1,
+    );
+    let report = compile(&rx_crash, false);
     assert!(
         report.contains("a recoverable crash can strand a live synchronization token"),
         "{report}"
@@ -1055,6 +1088,22 @@ fn linear_synchronization_primitives() {
     let report = compile(&source.replacen(release, &dismantle, 1), false);
     assert!(
         report.contains("ReleaseSeal") && report.contains("not public"),
+        "{report}"
+    );
+
+    // Same seal privacy applies to `ChannelReceiver` / `ReceiverCloseSeal`.
+    let erase_rx = "let raw_rx: |synchronization|::ChannelReceiver<u64> = move stream.receiver as -Listening<u64>;";
+    let discard_rx = format!(
+        "{erase_rx} let |synchronization|::ChannelReceiver {{ .. }} = move raw_rx;\n    let closed_empty: |synchronization|::ReceiverCloseOutcome<u64> = |synchronization|::ReceiverCloseOutcome::<u64>::Empty;"
+    );
+    let report = compile(&source.replacen(close_rx_line, &discard_rx, 1), false);
+    assert!(report.contains("a linear value is still held"), "{report}");
+    let dismantle_rx = format!(
+        "{erase_rx} let |synchronization|::ChannelReceiver {{ seal, .. }} = move raw_rx;\n        transition move seal {{ |synchronization|::ReceiverCloseSeal::Active {{ debt }} -> {{ let {{ .. }} = move debt; }} }}\n    let closed_empty: |synchronization|::ReceiverCloseOutcome<u64> = |synchronization|::ReceiverCloseOutcome::<u64>::Empty;"
+    );
+    let report = compile(&source.replacen(close_rx_line, &dismantle_rx, 1), false);
+    assert!(
+        report.contains("ReceiverCloseSeal") && report.contains("not public"),
         "{report}"
     );
 }

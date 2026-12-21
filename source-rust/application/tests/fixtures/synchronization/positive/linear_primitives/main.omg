@@ -65,23 +65,105 @@ machine communication()
     |synchronization|::fulfill::<u64>(move completion.obligation, 42u64);
     let result: u64 = blocks? |synchronization|::wait::<u64>(move completion.awaiter);
     require_true(result == 42u64);
+
+    // 1. Single-threaded send -> receive -> send -> close -> receive -> Closed -> close_receiver.
     mutable stream: |synchronization|::Channel<u64> = |synchronization|::channel::<u64>(@mutable channel_slot);
-    blocks? |synchronization|::send::<u64>(@mutable stream.sender, 23u64);
-    |synchronization|::close::<u64>(move stream.sender);
+    let sent_first: |synchronization|::SendOutcome<u64> = blocks? |synchronization|::send::<u64>(@mutable stream.sender, 23u64);
     let first: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable stream.receiver);
+    let sent_second: |synchronization|::SendOutcome<u64> = blocks? |synchronization|::send::<u64>(@mutable stream.sender, 29u64);
+    |synchronization|::close::<u64>(move stream.sender);
+    let second: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable stream.receiver);
+    let last: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable stream.receiver);
+    let closed_empty: |synchronization|::ReceiverCloseOutcome<u64> = |synchronization|::close_receiver::<u64>(move stream.receiver);
+    require_true(
+        match move sent_first {
+            |synchronization|::SendOutcome::Sent -> true,
+            |synchronization|::SendOutcome::Closed { .. } -> false
+        }
+    );
     require_true(
         match move first {
             |synchronization|::Delivery::Item { value } -> value == 23u64,
             |synchronization|::Delivery::Closed -> false
         }
     );
-    let last: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable stream.receiver);
+    require_true(
+        match move sent_second {
+            |synchronization|::SendOutcome::Sent -> true,
+            |synchronization|::SendOutcome::Closed { .. } -> false
+        }
+    );
+    require_true(
+        match move second {
+            |synchronization|::Delivery::Item { value } -> value == 29u64,
+            |synchronization|::Delivery::Closed -> false
+        }
+    );
     require_true(
         match move last {
-            |synchronization|::Delivery::Item { value } -> false,
+            |synchronization|::Delivery::Item { .. } -> false,
             |synchronization|::Delivery::Closed -> true
         }
     );
+    require_true(
+        match move closed_empty {
+            |synchronization|::ReceiverCloseOutcome::Empty -> true,
+            |synchronization|::ReceiverCloseOutcome::Drained { .. } -> false
+        }
+    );
+}
+
+machine channel_nonblocking_and_drain()
+    satisfies Checks::exercise
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap {
+    // 2. Non-blocking try_send/try_receive, early close_receiver draining a buffered item,
+    // and send after receiver closure returning ownership of the unsent value.
+    mutable drain_slot: |synchronization|::Slot<u64>;
+    mutable drain_stream: |synchronization|::Channel<u64> = |synchronization|::channel::<u64>(@mutable drain_slot);
+    let ok_try_sent: bool8 = match |synchronization|::try_send::<u64>(@mutable drain_stream.sender, 71u64) {
+        |synchronization|::TrySendOutcome::Sent -> true,
+        |synchronization|::TrySendOutcome::Full { .. } -> false,
+        |synchronization|::TrySendOutcome::Closed { .. } -> false
+    };
+    let ok_try_full: bool8 = match |synchronization|::try_send::<u64>(@mutable drain_stream.sender, 72u64) {
+        |synchronization|::TrySendOutcome::Full { value } -> value == 72u64,
+        |synchronization|::TrySendOutcome::Sent -> false,
+        |synchronization|::TrySendOutcome::Closed { .. } -> false
+    };
+    let ok_try_item: bool8 = match |synchronization|::try_receive::<u64>(@mutable drain_stream.receiver) {
+        |synchronization|::TryReceiveOutcome::Item { value } -> value == 71u64,
+        |synchronization|::TryReceiveOutcome::Empty -> false,
+        |synchronization|::TryReceiveOutcome::Closed -> false
+    };
+    let ok_try_empty: bool8 = match |synchronization|::try_receive::<u64>(@mutable drain_stream.receiver) {
+        |synchronization|::TryReceiveOutcome::Empty -> true,
+        |synchronization|::TryReceiveOutcome::Item { .. } -> false,
+        |synchronization|::TryReceiveOutcome::Closed -> false
+    };
+    let ok_buffered: bool8 = match |synchronization|::try_send::<u64>(@mutable drain_stream.sender, 77u64) {
+        |synchronization|::TrySendOutcome::Sent -> true,
+        |synchronization|::TrySendOutcome::Full { .. } -> false,
+        |synchronization|::TrySendOutcome::Closed { .. } -> false
+    };
+    let ok_drained: bool8 = match |synchronization|::close_receiver::<u64>(move drain_stream.receiver) {
+        |synchronization|::ReceiverCloseOutcome::Drained { value } -> value == 77u64,
+        |synchronization|::ReceiverCloseOutcome::Empty -> false
+    };
+    let ok_after_close: bool8 = match blocks? |synchronization|::send::<u64>(@mutable drain_stream.sender, 88u64) {
+        |synchronization|::SendOutcome::Closed { value } -> value == 88u64,
+        |synchronization|::SendOutcome::Sent -> false
+    };
+    |synchronization|::close::<u64>(move drain_stream.sender);
+    require_true(ok_try_sent);
+    require_true(ok_try_full);
+    require_true(ok_try_item);
+    require_true(ok_try_empty);
+    require_true(ok_buffered);
+    require_true(ok_drained);
+    require_true(ok_after_close);
 }
 
 public machine main()

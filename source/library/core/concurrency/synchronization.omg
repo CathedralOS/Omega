@@ -207,6 +207,7 @@ public data Slot<T> {
 const EMPTY: u64 = 0u64;
 const FULL: u64 = 1u64;
 const CLOSED: u64 = 2u64;
+const RECEIVER_CLOSED: u64 = 4u64;
 
 machine wait_for_change(
     state: @AtomicU64,
@@ -294,12 +295,17 @@ data CloseSeal {
     case Active(debt: Debt);
 }
 
+data ReceiverCloseSeal {
+    case Active(debt: Debt);
+}
+
 public data ChannelSender<'storage, T> {
     seal: CloseSeal;
     slot: @'storage Slot<T>;
 }
 
 public data ChannelReceiver<'storage, T> {
+    seal: ReceiverCloseSeal;
     slot: @'storage Slot<T>;
 }
 
@@ -311,9 +317,31 @@ public data Channel<'storage, T> {
     receiver: ChannelReceiver<'storage, T> in Listening<T>;
 }
 
+public data SendOutcome<T> {
+    case Sent;
+    case Closed(value: T);
+}
+
+public data TrySendOutcome<T> {
+    case Sent;
+    case Full(value: T);
+    case Closed(value: T);
+}
+
 public data Delivery<T> {
     case Item(value: T);
     case Closed;
+}
+
+public data TryReceiveOutcome<T> {
+    case Item(value: T);
+    case Empty;
+    case Closed;
+}
+
+public data ReceiverCloseOutcome<T> {
+    case Empty;
+    case Drained(value: T);
 }
 
 public machine channel<'storage, T>(
@@ -322,7 +350,10 @@ public machine channel<'storage, T>(
     reaches none {
     slot.state.store(EMPTY, Publish);
     let sender: ChannelSender<'storage, T> = ChannelSender { slot: slot, seal: CloseSeal::Active { debt: Debt { } } };
-    let receiver: ChannelReceiver<'storage, T> = ChannelReceiver { slot: slot };
+    let receiver: ChannelReceiver<'storage, T> = ChannelReceiver {
+        slot: slot,
+        seal: ReceiverCloseSeal::Active { debt: Debt { } }
+    };
     Channel {
         sender: sender as + Open<T>,
         receiver: receiver as + Listening<T>
@@ -330,17 +361,65 @@ public machine channel<'storage, T>(
 }
 
 // Exclusive endpoint borrows serialize producers and consumers separately.
+// Publishing `FULL` uses `compare_exchange(EMPTY -> FULL)` so a concurrent
+// `close_receiver` cannot lose or double-consume a buffered linear element.
 public machine send<'storage, T>(
     sender: @mutable ChannelSender<'storage, T> in Open<T>,
     value: T
-)
+) -> SendOutcome<T>
     reaches |wait_wake|::WaitWake
     blocks?
     terminates? {
-    let _empty: u64 = blocks? wait_for_change(@sender.slot.state, FULL);
-    sender.slot.payload.store(move value, NoOrdering);
-    sender.slot.state.store(FULL, Publish);
-    notify(@sender.slot.state);
+    let observed: u64 = blocks? wait_for_change(@sender.slot.state, FULL);
+    transition (observed & RECEIVER_CLOSED) != 0u64 {
+        true -> SendOutcome::<T>::Closed { value: move value },
+        false -> {
+            sender.slot.payload.store(move value, NoOrdering);
+            let attempt: |layout|::AtomicCompareExchangeOutcome<u64> = sender.slot.state
+                .compare_exchange(EMPTY, FULL, ReceivePublish, Receive);
+            transition attempt {
+                |layout|::AtomicCompareExchangeOutcome::Exchanged -> {
+                    notify(@sender.slot.state);
+                    SendOutcome::<T>::Sent
+                },
+                |layout|::AtomicCompareExchangeOutcome::Mismatched { .. } -> {
+                    let returned: T = sender.slot.payload.load(NoOrdering);
+                    SendOutcome::<T>::Closed { value: move returned }
+                }
+            }
+        }
+    }
+}
+
+public machine try_send<'storage, T>(
+    sender: @mutable ChannelSender<'storage, T> in Open<T>,
+    value: T
+) -> TrySendOutcome<T>
+    reaches |wait_wake|::WaitWake {
+    let observed: u64 = sender.slot.state.load(Receive);
+    transition (observed & RECEIVER_CLOSED) != 0u64 {
+        true -> TrySendOutcome::<T>::Closed { value: move value },
+        false -> {
+            transition (observed & FULL) != 0u64 {
+                true -> TrySendOutcome::<T>::Full { value: move value },
+                false -> {
+                    sender.slot.payload.store(move value, NoOrdering);
+                    let attempt: |layout|::AtomicCompareExchangeOutcome<u64> = sender.slot.state
+                        .compare_exchange(EMPTY, FULL, ReceivePublish, Receive);
+                    transition attempt {
+                        |layout|::AtomicCompareExchangeOutcome::Exchanged -> {
+                            notify(@sender.slot.state);
+                            TrySendOutcome::<T>::Sent
+                        },
+                        |layout|::AtomicCompareExchangeOutcome::Mismatched { .. } -> {
+                            let returned: T = sender.slot.payload.load(NoOrdering);
+                            TrySendOutcome::<T>::Closed { value: move returned }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine close<'storage, T>(
@@ -361,7 +440,7 @@ public machine receive<'storage, T>(
     blocks?
     terminates? {
     let observed: u64 = blocks? wait_for_change(@receiver.slot.state, EMPTY);
-    transition observed == CLOSED {
+    transition (observed & FULL) == 0u64 {
         true -> Delivery::<T>::Closed,
         false -> {
             let value: T = receiver.slot.payload.load(NoOrdering);
@@ -369,6 +448,49 @@ public machine receive<'storage, T>(
             let _previous: u64 = receiver.slot.state.fetch_and(CLOSED, ReceivePublish);
             notify(@receiver.slot.state);
             Delivery::<T>::Item { value: move value }
+        }
+    }
+}
+
+public machine try_receive<'storage, T>(
+    receiver: @mutable ChannelReceiver<'storage, T> in Listening<T>
+) -> TryReceiveOutcome<T>
+    reaches |wait_wake|::WaitWake {
+    let observed: u64 = receiver.slot.state.load(Receive);
+    transition (observed & FULL) != 0u64 {
+        true -> {
+            let value: T = receiver.slot.payload.load(NoOrdering);
+            // Preserve a concurrent close while returning capacity.
+            let _previous: u64 = receiver.slot.state.fetch_and(CLOSED, ReceivePublish);
+            notify(@receiver.slot.state);
+            TryReceiveOutcome::<T>::Item { value: move value }
+        },
+        false -> {
+            transition (observed & CLOSED) != 0u64 {
+                true -> TryReceiveOutcome::<T>::Closed,
+                false -> TryReceiveOutcome::<T>::Empty
+            }
+        }
+    }
+}
+
+public machine close_receiver<'storage, T>(
+    receiver: ChannelReceiver<'storage, T> in Listening<T>
+) -> ReceiverCloseOutcome<T>
+    reaches |wait_wake|::WaitWake {
+    let token: ChannelReceiver<'storage, T> = move receiver as - Listening<T>;
+    let ChannelReceiver { slot, seal } = move token;
+    settle_receiver_close(move seal);
+    let previous: u64 = slot.state.fetch_or(RECEIVER_CLOSED, ReceivePublish);
+    transition (previous & FULL) != 0u64 {
+        true -> {
+            let value: T = slot.payload.load(NoOrdering);
+            notify(@slot.state);
+            ReceiverCloseOutcome::<T>::Drained { value: move value }
+        },
+        false -> {
+            notify(@slot.state);
+            ReceiverCloseOutcome::<T>::Empty
         }
     }
 }
@@ -436,6 +558,17 @@ machine settle_close(
     reaches none {
     transition move seal {
         CloseSeal::Active { debt } -> {
+            let Debt {} = move debt;
+        }
+    }
+}
+
+machine settle_receiver_close(
+    seal: ReceiverCloseSeal
+)
+    reaches none {
+    transition move seal {
+        ReceiverCloseSeal::Active { debt } -> {
             let Debt {} = move debt;
         }
     }

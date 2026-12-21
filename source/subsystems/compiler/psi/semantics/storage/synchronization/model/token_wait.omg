@@ -112,6 +112,14 @@ public const OBLIGATION: u64 = 1u64;
 public const CHANNEL_SENDER: u64 = 2u64;
 public const PERMIT: u64 = 3u64;
 public const INTERRUPT_MASK_GUARD: u64 = 4u64;
+public const CHANNEL_RECEIVER: u64 = 5u64;
+
+public const TARGET_ROLE_ANY: u64 = 0u64;
+public const TARGET_ROLE_LOCK: u64 = 1u64;
+public const TARGET_ROLE_OBLIGATION: u64 = 2u64;
+public const TARGET_ROLE_CHANNEL_SENDER: u64 = 3u64;
+public const TARGET_ROLE_PERMIT: u64 = 4u64;
+public const TARGET_ROLE_CHANNEL_RECEIVER: u64 = 5u64;
 
 public const PROVED: u32 = 0u32;
 public const RECOVERABLE_CRASH: u32 = 7u32;
@@ -120,6 +128,26 @@ public const TOKEN_ESCAPE: u32 = 9u32;
 public const MASKED_BLOCKING: u32 = 10u32;
 public const WAIT_CYCLE: u32 = 11u32;
 public const UNPROVED: u32 = 3u32;
+
+public machine held_role_of_kind(
+    kind: u64
+) -> u64 {
+    match kind {
+        GUARD -> TARGET_ROLE_LOCK,
+        OBLIGATION -> TARGET_ROLE_OBLIGATION,
+        CHANNEL_SENDER -> TARGET_ROLE_CHANNEL_SENDER,
+        PERMIT -> TARGET_ROLE_PERMIT,
+        CHANNEL_RECEIVER -> TARGET_ROLE_CHANNEL_RECEIVER,
+        _ -> TARGET_ROLE_ANY
+    }
+}
+
+public machine is_opposite_channel_wait(
+    kind: u64,
+    target_role: u64
+) -> bool {
+    (kind == CHANNEL_SENDER && target_role == TARGET_ROLE_CHANNEL_RECEIVER) || (kind == CHANNEL_RECEIVER && target_role == TARGET_ROLE_CHANNEL_SENDER)
+}
 
 // One row per live token per program point. The producer repeats a point's
 // effects and internal wait target on every live row. Escape is token-local.
@@ -136,12 +164,14 @@ public data LiveToken [copy] {
     may_suspend: bool;
     internal_wait: bool;
     target: PlacePath;
+    target_role: u64;
+    paired_channel_endpoint: bool;
 }
 
 machine local_rule(
     token: LiveToken
 ) -> u32 {
-    match token.kind > INTERRUPT_MASK_GUARD {
+    match token.kind > CHANNEL_RECEIVER || token.target_role > TARGET_ROLE_CHANNEL_RECEIVER {
         true -> UNPROVED,
         false ->
             match token.recoverable_crash {
@@ -183,7 +213,9 @@ machine masked(
 // Each wait is a vertex in the line graph. Join target to next holder
 // directly, never transitively union potentially overlapping paths.
 public data WaitEdge [copy] {
+    held_role: u64;
     held: PlacePath;
+    target_role: u64;
     target: PlacePath;
     incoming: u64;
     removed: bool;
@@ -192,11 +224,20 @@ public data WaitEdge [copy] {
 machine append_wait(
     edges: @mutable [WaitEdge],
     position: u64,
+    held_role: u64,
     held: PlacePath,
+    target_role: u64,
     target: PlacePath
 )
     requires position < edges.length {
-    edges[position] = WaitEdge { held: held, target: target, incoming: 0u64, removed: false };
+    edges[position] = WaitEdge {
+        held_role: held_role,
+        held: held,
+        target_role: target_role,
+        target: target,
+        incoming: 0u64,
+        removed: false
+    };
 }
 
 machine append_interrupts(
@@ -215,11 +256,18 @@ machine append_interrupts(
             match position < edges.length && valid_path(installed[handler], projections) {
                 false -> UNKNOWN_ROOT,
                 true -> {
-                    append_wait(edges, position, held, installed[handler]);
+                    append_wait(edges, position, TARGET_ROLE_LOCK, held, TARGET_ROLE_LOCK, installed[handler]);
                     append_interrupts(held, installed, projections, edges, handler + 1u64, position + 1u64)
                 }
             }
     }
+}
+
+machine roles_match(
+    target_role: u64,
+    held_role: u64
+) -> bool {
+    target_role == TARGET_ROLE_ANY || held_role == TARGET_ROLE_ANY || target_role == held_role
 }
 
 machine connected(
@@ -228,9 +276,13 @@ machine connected(
     projections: @[Projection],
     exact: bool
 ) -> bool {
-    match exact {
-        true -> must_equal(previous.target, following.held, projections),
-        false -> may_overlap(previous.target, following.held, projections)
+    match roles_match(previous.target_role, following.held_role) {
+        false -> false,
+        true ->
+            match exact {
+                true -> must_equal(previous.target, following.held, projections),
+                false -> may_overlap(previous.target, following.held, projections)
+            }
     }
 }
 
@@ -402,10 +454,12 @@ machine collect(
                             match !valid_path(token.held, projections) || (token.internal_wait && (!valid_path(token.target, projections) || count >= edges.length)) {
                                 true -> UNPROVED,
                                 false -> {
-                                    let after_wait: u64 = match token.internal_wait && count < edges.length {
+                                    let paired: bool = is_opposite_channel_wait(token.kind, token.target_role) && (token.paired_channel_endpoint
+                                        || must_equal(token.held, token.target, projections));
+                                    let after_wait: u64 = match token.internal_wait && !paired && count < edges.length {
                                         false -> count,
                                         true -> {
-                                            append_wait(edges, count, token.held, token.target);
+                                            append_wait(edges, count, held_role_of_kind(token.kind), token.held, token.target_role, token.target);
                                             count + 1u64
                                         }
                                     };

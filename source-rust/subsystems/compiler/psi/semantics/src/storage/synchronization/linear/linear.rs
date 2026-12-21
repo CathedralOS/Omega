@@ -4,7 +4,7 @@
 mod flow;
 
 use super::sync_model::token_wait_dag::{
-    self as dag, Effect, Failure, Handler, Kind, PlacePath, Site, Token, Wait,
+    self as dag, Effect, Failure, Handler, Kind, PlacePath, ResourceRole, Site, Token, Wait,
 };
 use super::{PrivateWaitFailure, ProgressFailure, ProgressScope, ProgressStart};
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
@@ -25,6 +25,23 @@ struct Held {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+struct WaitTarget {
+    role: ResourceRole,
+    target: PlacePath,
+    paired: Vec<usize>,
+}
+
+impl WaitTarget {
+    fn new(role: ResourceRole, target: PlacePath) -> Self {
+        Self {
+            role,
+            target,
+            paired: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Action {
     Local,
     Crash,
@@ -35,8 +52,8 @@ enum Action {
     Foreign,
     Block,
     Suspend,
-    Wait(PlacePath),
-    Callback(PlacePath),
+    Wait(WaitTarget),
+    Callback(WaitTarget),
     Unknown,
     MissingImport,
 }
@@ -108,10 +125,12 @@ impl TokenSummary {
             .sites
             .iter()
             .map(|site| {
-                if let Action::Callback(target) = &site.action {
+                if let Action::Callback(wait) = &site.action {
                     Some(Wait {
-                        target,
+                        role: wait.role,
+                        target: &wait.target,
                         smaller_slots: &[],
+                        paired_slots: &wait.paired,
                     })
                 } else {
                     None
@@ -137,9 +156,11 @@ impl TokenSummary {
                     Action::Block => Effect::ExternalBlock,
                     Action::Suspend => Effect::ExternalSuspend,
                     Action::Callback(_) => Effect::Callback(callback.as_slice()),
-                    Action::Wait(target) => Effect::Wait(Wait {
-                        target,
+                    Action::Wait(wait) => Effect::Wait(Wait {
+                        role: wait.role,
+                        target: &wait.target,
                         smaller_slots: &[],
+                        paired_slots: &wait.paired,
                     }),
                     Action::Unknown | Action::MissingImport => Effect::UnknownCallback,
                 },
@@ -168,6 +189,25 @@ impl Snapshot {
             machine: self.machine,
             operation: self.operation,
             cause,
+        }
+    }
+
+    fn record_paired_channel_slots(&mut self) {
+        let (Action::Wait(wait) | Action::Callback(wait)) = &mut self.action else {
+            return;
+        };
+        for (slot, held) in self.live.iter().enumerate() {
+            let opposite = matches!(
+                (held.kind, wait.role),
+                (Kind::ChannelSender, ResourceRole::ChannelReceiver)
+                    | (Kind::ChannelReceiver, ResourceRole::ChannelSender)
+            );
+            if opposite
+                && dag::must_equal(&held.resource, &wait.target)
+                && !wait.paired.contains(&slot)
+            {
+                wait.paired.push(slot);
+            }
         }
     }
 }
@@ -235,9 +275,11 @@ pub fn token_wait_failure(
     };
     let mut summary = flow::collect(module, entry, &resolve, false);
     if scope == ProgressScope::Executable {
-        // Entry references have no proved distinctness. A symbolic provider
-        // summary instead substitutes its actuals at the receiving call.
+        // Entry references have no proved distinctness. Record paired same-slot
+        // channel endpoints before widening entry inputs to unknown so a single
+        // endpoint parameter does not alias itself with its own opposite side.
         for site in &mut summary.sites {
+            site.record_paired_channel_slots();
             site.map_paths(|path| {
                 if path.root.is_some_and(|root| root < summary.inputs) {
                     unknown()
@@ -255,8 +297,8 @@ impl Snapshot {
         for held in &mut self.live {
             held.resource = map(&held.resource);
         }
-        if let Action::Wait(target) | Action::Callback(target) = &mut self.action {
-            *target = map(target);
+        if let Action::Wait(wait) | Action::Callback(wait) = &mut self.action {
+            wait.target = map(&wait.target);
         }
     }
 }
