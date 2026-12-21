@@ -376,16 +376,19 @@ fn lowered_addition() -> super::Elaboration {
     .expect("scalar arithmetic lowering should succeed")
 }
 
-// Time complete lowering of independent, termination-promising declarations.
 // Selecting an entry would prune the other machines. Keep input construction,
 // worker creation and wire comparison outside the measured interval.
-#[test]
-fn stage05_scale() {
-    let (count, trials) = if std::env::var_os("OMEGA_STAGE05_BENCH").is_some() {
+fn stage05_scale_settings() -> (usize, usize) {
+    if std::env::var_os("OMEGA_STAGE05_BENCH").is_some() {
         (12_288, 3)
     } else {
         (64, 1)
-    };
+    }
+}
+
+#[test]
+fn stage05_scale() {
+    let (count, trials) = stage05_scale_settings();
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let inputs: Vec<_> = (0..count)
         .map(|ordinal| push_addition(&mut syntax, &format!("sum{ordinal}"), ordinal * 16 + 1))
@@ -418,6 +421,303 @@ fn stage05_scale() {
             )
             .unwrap();
     }
+    measure_stage05(
+        SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        },
+        count,
+        trials,
+        |_| {},
+    );
+}
+
+// Each caller matches a sum, calls its own arithmetic helper and releases
+// four shared references to that sum held by its record parameter.
+#[test]
+fn stage05_scale_stored_references() {
+    let (count, trials) = stage05_scale_settings();
+    let groups = count / 2;
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let inputs: Vec<_> = (0..groups)
+        .map(|ordinal| {
+            let addition_name = format!("sum{ordinal}");
+            let addition = push_addition(&mut syntax, &addition_name, ordinal * 16 + 1);
+            let sum_name = format!("MaybeAmount{ordinal}");
+            let record_name = format!("Inputs{ordinal}");
+            let match_name = format!("unwrap_or_zero{ordinal}");
+            let field_ty = ["low", "high", "current", "previous"].map(|name| {
+                let referee = make_named_type(&mut syntax, &sum_name);
+                let reference = syntax.type_references.insert(
+                    syntax_trees::types::TypeReferenceNode::Reference {
+                        referee,
+                        access: language_core::ReferenceAccess::Shared,
+                        lifetime: None,
+                    },
+                );
+                (name, referee, reference)
+            });
+            let fields = push_data_members(
+                &mut syntax,
+                field_ty
+                    .iter()
+                    .map(|&(name, _, reference)| {
+                        DataMember::Field(DataField {
+                            name: make_ident(name, 1),
+                            type_reference: reference,
+                            ..Default::default()
+                        })
+                    })
+                    .collect(),
+            );
+            let record_item = syntax.push_root_item(Item::Data(DataDefinition {
+                name: make_ident(&record_name, 1),
+                is_public: true,
+                supply_mode: Default::default(),
+                lifetime_parameters: Vec::new(),
+                type_parameters: Default::default(),
+                generic_instance: None,
+                conformance_bounds: Vec::new(),
+                properties: DataProperties {
+                    multiplicity: language_core::Multiplicity::Unrestricted,
+                    erased: false,
+                },
+                quotient: None,
+                cleanup_selection: None,
+                requires_facts: Default::default(),
+                members: fields,
+            }));
+
+            let (sum_item, payload_ty) = push_amount_sum(&mut syntax, &sum_name);
+            let param_ty = make_named_type(&mut syntax, &sum_name);
+            let ret_ty = make_named_type(&mut syntax, "u64");
+            let param = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: make_ident("input", 30),
+                    type_reference: param_ty,
+                    ..Default::default()
+                });
+            let record_ref = make_named_type(&mut syntax, &record_name);
+            let second = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: make_ident("inputs", 35),
+                    type_reference: record_ref,
+                    ..Default::default()
+                });
+            let params = push_params(&mut syntax, &[param, second]);
+
+            let [
+                subject_expr,
+                some_head,
+                bound_ref,
+                fallback_zero,
+                match_expr,
+            ] = push_amount_match(&mut syntax, &sum_name);
+            let callee_name = make_name_expr(&mut syntax, &[&addition_name]);
+            let bias = syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+
+            let call_args = syntax
+                .expressions
+                .insert_expression_handles([match_expr, bias]);
+            let call_expr =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                        callee: callee_name,
+                        receiver: ExpressionHandle::invalid(),
+                        target: make_ident(&addition_name, 20),
+                        target_is_static: false,
+                        lifetime_arguments: Box::new([]),
+                        machine_arguments: Box::new([]),
+                        arguments: call_args,
+                        evidence_arguments: Default::default(),
+                        operational_acknowledgement: Default::default(),
+                    })));
+
+            let tail_stmt = syntax
+                .statements
+                .insert(StatementNode::Expression(call_expr));
+            let stmts = push_statements(&mut syntax, &[tail_stmt]);
+
+            let state = syntax.items.insert_state(&State {
+                name: make_ident(&match_name, 30),
+                parameters: params,
+                return_type: ret_ty,
+                statements: stmts,
+                ..Default::default()
+            });
+            let states = push_states(&mut syntax, &[state]);
+            let machine_item = syntax.push_root_item(Item::Machine(Machine {
+                name: make_ident(&match_name, 30),
+                is_public: true,
+                terminates_guarantee: true,
+                declares_no_crash_route: true,
+                states,
+                ..Default::default()
+            }));
+
+            let items = [record_item, sum_item, machine_item];
+            let types = [record_ref, payload_ty, param_ty, ret_ty];
+            let expressions = [
+                subject_expr,
+                some_head,
+                bound_ref,
+                fallback_zero,
+                match_expr,
+                bias,
+                callee_name,
+                call_expr,
+            ];
+            (addition, items, field_ty, types, expressions)
+        })
+        .collect();
+    let (dense_index, mut resolved, mut typed, mut prepared) =
+        build_side_tables(&syntax, groups * 5 + 1);
+    for (ordinal, (addition, items, fields, types, expressions)) in inputs.into_iter().enumerate() {
+        let (helper, helper_types, helper_expressions) = addition;
+        let [record, sum, caller] = items;
+        let [record_ref, payload_ty, param_ty, ret_ty] = types;
+        let [
+            subject,
+            variant,
+            bound,
+            fallback,
+            matched,
+            bias,
+            callee,
+            call,
+        ] = expressions;
+        let [helper_id, record_id, sum_id, caller_id, variant_id] =
+            std::array::from_fn(|offset| SymbolId::new((ordinal * 5 + offset + 1) as u32).unwrap());
+        for (item, symbol) in [
+            (helper, helper_id),
+            (record, record_id),
+            (sum, sum_id),
+            (caller, caller_id),
+        ] {
+            resolved.bind_item_symbol(&dense_index, item, symbol);
+        }
+        resolved.bind_expression_symbol(&dense_index, variant, variant_id);
+        resolved.record_variant_owner(variant_id, sum_id, 1);
+        resolved.bind_expression_symbol(&dense_index, callee, helper_id);
+        resolved.bind_expression_symbol(&dense_index, call, helper_id);
+        let record_type = typed.type_pool.intern_data(record_id.raw());
+        let amount = typed.type_pool.intern_data(sum_id.raw());
+        let borrowed = typed
+            .type_pool
+            .intern_reference(amount, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
+        for (_, referee, reference) in fields {
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(referee).unwrap(),
+                amount,
+            );
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(reference).unwrap(),
+                borrowed,
+            );
+        }
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(record_ref).unwrap(),
+            record_type,
+        );
+        typed.bind_type_reference_type(dense_index.type_reference_slot(param_ty).unwrap(), amount);
+        for reference in helper_types.into_iter().chain([payload_ty, ret_ty]) {
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(reference).unwrap(),
+                TypeId::U64,
+            );
+        }
+        typed.bind_expression_type(dense_index.expression_slot(subject).unwrap(), amount);
+        for expression in helper_expressions
+            .into_iter()
+            .chain([bound, fallback, matched, bias, call])
+        {
+            typed.bind_expression_type(
+                dense_index.expression_slot(expression).unwrap(),
+                TypeId::U64,
+            );
+        }
+        let helper_base = dense_index.expression_slot(helper_expressions[0]).unwrap();
+        let caller_base = dense_index.expression_slot(subject).unwrap();
+        let call_slot = dense_index.expression_slot(call).unwrap();
+        let spec_id = prepared
+            .register_monomorphic_specialization(
+                helper_id.raw(),
+                ordinal as u32 * 4,
+                false,
+                helper_base,
+                helper_expressions.len() as u32,
+            )
+            .unwrap();
+        let owner = prepared
+            .register_monomorphic_specialization(
+                caller_id.raw(),
+                ordinal as u32 * 4 + 3,
+                false,
+                caller_base,
+                expressions.len() as u32,
+            )
+            .unwrap();
+        assert!(prepared.record_closed_call(
+            owner,
+            call_slot - caller_base,
+            PreparedCallTarget::Machine { spec_id }
+        ));
+    }
+    measure_stage05(
+        SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        },
+        count,
+        trials,
+        |module| {
+            let releases = module
+                .machines
+                .iter()
+                .flat_map(|machine| machine.operations())
+                .filter(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::ReleaseReference { .. }
+                    )
+                })
+                .count();
+            assert_eq!(releases, groups * 4);
+            let descriptors = module
+                .types
+                .structural_types
+                .iter()
+                .filter(|declaration| {
+                    matches!(
+                        declaration.shape,
+                        terminal_psi::StructuralTypeShape::Reference { .. }
+                    )
+                })
+                .count();
+            assert_eq!(descriptors, groups);
+        },
+    );
+}
+
+fn measure_stage05(
+    input: SideTableLoweringInput<'_>,
+    count: usize,
+    trials: usize,
+    verify: impl Fn(&terminal_psi::TerminalModule),
+) {
     let mut reference = None;
     for workers in [1, 16] {
         let pool = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
@@ -425,20 +725,15 @@ fn stage05_scale() {
         for trial in 0..trials {
             let (elapsed, (program, _, stats)) = pool.run(|| {
                 let start = std::time::Instant::now();
-                let result = crate::lower_from_side_tables_with_metrics(SideTableLoweringInput {
-                    syntax: &syntax,
-                    dense_index: &dense_index,
-                    resolved: &resolved,
-                    typed: &typed,
-                    prepared: &prepared,
-                    entry_specialization: None,
-                })
-                .unwrap();
+                let result =
+                    crate::lower_from_side_tables_with_metrics(SideTableLoweringInput { ..input })
+                        .unwrap();
                 (start.elapsed(), std::hint::black_box(result))
             });
             assert_eq!(program.module.machines.len(), count);
             times.push(elapsed.as_secs_f64() * 1000.0);
             if trial == 0 {
+                verify(&program.module);
                 let bytes =
                     terminal_codec::encode_module(&program.module).expect("encode lowered Psi");
                 eprintln!(
@@ -1904,15 +2199,14 @@ fn lowers_multi_state_loop_with_ranking() {
     assert_eq!(calls[0].path, "step");
 }
 
-#[test]
-fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
-    use syntax_trees::expression::{
-        MatchFieldAction, MatchPattern, TableDestructurePattern, TableMatchArm,
-        TableMatchExpression, TableMatchField,
-    };
-
-    let mut syntax = SyntaxTrees::new(SourceId(1));
-    let payload_ty = make_named_type(&mut syntax, "u64");
+fn push_amount_sum(
+    syntax: &mut SyntaxTrees,
+    sum_name: &str,
+) -> (
+    syntax_trees::item::ItemHandle,
+    syntax_trees::types::TypeReferenceHandle,
+) {
+    let payload_ty = make_named_type(syntax, "u64");
     let payload_field_handle = syntax.items.append_data_payload_field(DataField {
         name: make_ident("amount", 1),
         type_reference: payload_ty,
@@ -1920,7 +2214,7 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
     });
     let payload_fields = HandleSpan::from_parts(payload_field_handle, 1);
     let sum_members = push_data_members(
-        &mut syntax,
+        syntax,
         vec![
             DataMember::Variant(DataVariant {
                 name: make_ident("Empty", 10),
@@ -1935,7 +2229,7 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
         ],
     );
     let sum_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("MaybeAmount", 1),
+        name: make_ident(sum_name, 1),
         is_public: true,
         supply_mode: Default::default(),
         lifetime_parameters: Vec::new(),
@@ -1952,22 +2246,20 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
         members: sum_members,
     }));
 
-    let param_ty = make_named_type(&mut syntax, "MaybeAmount");
-    let ret_ty = make_named_type(&mut syntax, "u64");
-    let param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("input", 30),
-            type_reference: param_ty,
-            ..Default::default()
-        });
-    let params = push_params(&mut syntax, &[param]);
+    (sum_item, payload_ty)
+}
 
-    let subject_expr = make_name_expr(&mut syntax, &["input"]);
+fn push_amount_match(syntax: &mut SyntaxTrees, sum_name: &str) -> [ExpressionHandle; 5] {
+    use syntax_trees::expression::{
+        MatchFieldAction, MatchPattern, TableDestructurePattern, TableMatchArm,
+        TableMatchExpression, TableMatchField,
+    };
+
+    let subject_expr = make_name_expr(syntax, &["input"]);
     let capture = syntax.expressions.insert_match_subject(subject_expr);
     let subject_capture_span = syntax.expressions.insert_match_captures([capture]);
 
-    let some_head = make_name_expr(&mut syntax, &["MaybeAmount", "Some"]);
+    let some_head = make_name_expr(syntax, &[sum_name, "Some"]);
     let bind_field = syntax.expressions.insert_match_fields([TableMatchField {
         component: language_core::PatternComponent::default(),
         selector: language_core::PatternSelector::default(),
@@ -1985,7 +2277,7 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
             guard: ExpressionHandle::invalid(),
             proof_selectors: HandleSpan::empty(),
         })]);
-    let bound_ref = make_name_expr(&mut syntax, &["bound_amount"]);
+    let bound_ref = make_name_expr(syntax, &["bound_amount"]);
     let wildcard_pat = syntax
         .expressions
         .insert_match_patterns([MatchPattern::Wildcard]);
@@ -2013,6 +2305,38 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
             subjects: subject_capture_span,
             arms,
         }));
+
+    [
+        subject_expr,
+        some_head,
+        bound_ref,
+        fallback_zero,
+        match_expr,
+    ]
+}
+
+#[test]
+fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let (sum_item, payload_ty) = push_amount_sum(&mut syntax, "MaybeAmount");
+    let param_ty = make_named_type(&mut syntax, "MaybeAmount");
+    let ret_ty = make_named_type(&mut syntax, "u64");
+    let param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("input", 30),
+            type_reference: param_ty,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+
+    let [
+        subject_expr,
+        some_head,
+        bound_ref,
+        fallback_zero,
+        match_expr,
+    ] = push_amount_match(&mut syntax, "MaybeAmount");
     let tail_stmt = syntax
         .statements
         .insert(StatementNode::Expression(match_expr));

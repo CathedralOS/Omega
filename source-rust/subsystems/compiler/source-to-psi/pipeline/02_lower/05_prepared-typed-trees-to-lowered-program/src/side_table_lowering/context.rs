@@ -894,6 +894,8 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) data_instances: DataInstanceTable,
     /// Small flat cache of `StorageShape::PrimitiveScalar` element types for arrays/slices.
     scalar_element_records: Vec<(ScalarType, StructuralTypeId)>,
+    /// Stored reference descriptors by access mode, then by referent record ID.
+    reference_records: [IdTable<StructuralTypeId, Option<StructuralTypeId>>; 4],
     /// Shared canonical `RecordType` for `str` and `@[u8]` (`BorrowedView { access: Some(SharedBorrow) }`).
     shared_byte_view_record: Option<StructuralTypeId>,
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
@@ -1095,6 +1097,7 @@ impl<'a> SideTableContext<'a> {
             type_to_record: vec![None; initial_type_capacity],
             data_instances: DataInstanceTable::default(),
             scalar_element_records: Vec::new(),
+            reference_records: Default::default(),
             shared_byte_view_record: None,
             domain_items: Vec::new(),
             domain_name_by_symbol: FlatFnvMap::new(),

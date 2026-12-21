@@ -203,7 +203,9 @@ pub(crate) fn install(
     let mut pending_sources: Vec<(MachineId, Vec<terminal_check_tables::program::SourceOrigin>)> =
         Vec::new();
     let mut dirty = Vec::new();
-    let structural_types = &module.types.structural_types;
+    // Planning has released its module borrow. Only operations change during
+    // installation, so all release paths can share one declaration index.
+    let structural_types = std::cell::OnceCell::new();
     for (index, planned) in planned_machines {
         let machine = &mut module.machines[index];
         let owner = machine.id;
@@ -267,7 +269,11 @@ pub(crate) fn install(
                     new_operations
                         .push(SourceOrigin::Unpositioned(Unpositioned::ReferenceLastUse).into());
                     let path = terminal_semantics::canonical_inline_region(
-                        structural_types.iter(),
+                        structural_types.get_or_init(|| {
+                            terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                                &module.types.structural_types,
+                            )
+                        }),
                         end.structural_type,
                         &argument.path,
                     )
