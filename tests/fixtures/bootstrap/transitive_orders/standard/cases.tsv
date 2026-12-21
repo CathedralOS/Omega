@@ -2054,3 +2054,6 @@ pr402_half_extent_other_bad	refuse	2	0	reserve(items, true, slots)
 pr403_slice_capacity_ok	exit	42
 pr403_slice_capacity_equal_bad	refuse	2	0	backing[index] = 42u8;
 pr403_slice_capacity_limit_bad	refuse	2	0	select_item(items, backing, 2u64)
+pr404_nested_capacity_ok	exit	42
+pr404_nested_capacity_limit_bad	refuse	2	0	reserve(items, backing)
+pr404_nested_capacity_negated_bad	refuse	2	0	reserve(items, backing)

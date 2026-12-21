@@ -15663,7 +15663,9 @@ machine OmegaScalarCompiler::prove_slice_capacity(
     }
     machine guards(small: OmegaGuardGoal, enough: OmegaGuardGoal) {
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
-        transition self.covers_guard_alternatives(state, small, enough, guard, truth, 8) {
+        transition ((guard == self.value_guard.condition) && (truth == self.value_guard.truth) &&
+            (self.active_guards_cover(state, small, enough) == 1)) ||
+            (self.covers_guard_alternatives(state, small, enough, guard, truth, 8) == 1) {
             1 -> 1
             _ -> enclosing(body, small, enough)
         }
@@ -15676,18 +15678,18 @@ machine OmegaScalarCompiler::prove_slice_capacity(
     }
     machine edge(current: i32, small: OmegaGuardGoal, enough: OmegaGuardGoal) {
         transition current > 0 {
-            true -> arm(current - 1, small, enough)
+            true -> arm(current - 1, 1, small, enough)
             _ -> otherwise(current, small, enough)
         }
     }
     machine otherwise(current: i32, small: OmegaGuardGoal, enough: OmegaGuardGoal) {
         transition current < 0 {
-            true -> edge(self.enclosing_match_edges[-1 - current], small, enough)
+            true -> arm(-1 - current, 0, small, enough)
             _ -> 0
         }
     }
-    machine arm(test: i32, small: OmegaGuardGoal, enough: OmegaGuardGoal) {
-        transition self.covers_guard_alternatives(state, small, enough, self.parser.statements[test].item_index, 1, 8) {
+    machine arm(test: i32, outcome: i32, small: OmegaGuardGoal, enough: OmegaGuardGoal) {
+        transition self.covers_guard_alternatives(state, small, enough, self.parser.statements[test].item_index, outcome, 8) {
             1 -> 1
             _ -> edge(self.enclosing_match_edges[test], small, enough)
         }

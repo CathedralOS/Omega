@@ -6528,26 +6528,29 @@ machine OmegaScalarCompiler::guard_covers_order(
             (self.immutable_integer_place(state, upper) == 1) &&
             (omega_unsigned_width(self.place_types[lower]) > 0) &&
             (self.place_types[lower] == self.place_types[upper]) {
-            true -> check(state, OmegaGuardGoal::ValueOrder(state, lower, upper, strict))
+            true -> self.active_guards_cover(state, goal, OmegaGuardGoal::ValueOrder(state, lower, upper, strict))
             _ -> 0
         }
     }
-    machine check(state: i32, order_goal: OmegaGuardGoal) {
-        transition self.covers_guard_alternatives(state, goal, order_goal, self.value_guard.condition, self.value_guard.truth, 8) {
-            1 -> 1
-            _ -> scan(state, order_goal, self.operand_fact_count)
-        }
+}
+
+machine OmegaScalarCompiler::active_guards_cover(
+    @mutable self, state: i32, goal: OmegaGuardGoal, order_goal: OmegaGuardGoal
+) -> i32 {
+    transition self.covers_guard_alternatives(state, goal, order_goal, self.value_guard.condition, self.value_guard.truth, 8) {
+        1 -> 1
+        _ -> scan(self.operand_fact_count)
     }
-    machine scan(state: i32, order_goal: OmegaGuardGoal, count: i32) {
+    machine scan(count: i32) {
         transition count > self.first_operand_fact {
-            true -> fact(state, order_goal, count - 1)
+            true -> fact(count - 1)
             _ -> 0
         }
     }
-    machine fact(state: i32, order_goal: OmegaGuardGoal, index: i32) {
+    machine fact(index: i32) {
         transition self.covers_guard_alternatives(state, goal, order_goal, self.operand_facts[index].condition, self.operand_facts[index].truth, 8) {
             1 -> 1
-            _ -> scan(state, order_goal, index)
+            _ -> scan(index)
         }
     }
 }
@@ -6556,16 +6559,21 @@ machine OmegaScalarCompiler::covers_guard_alternatives(
     @mutable self, state: i32, goal: OmegaGuardGoal, order_goal: OmegaGuardGoal,
     condition: i32, truth: i32, depth: i32
 ) -> i32 {
-    transition (depth > 0) && (condition >= 0) && (truth == 1) &&
+    transition (depth > 0) && (condition >= 0) && ((truth == 0) || (truth == 1)) &&
         (self.value_states[condition] == state) {
         true -> kind()
         _ -> 0
     }
     machine kind() {
         transition self.value_kinds[condition] {
-            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[condition]])
+            OmegaCheckedValueKind::LogicalNot -> self.covers_guard_alternatives(state, goal, order_goal,
+                self.value_payloads[condition], 1 - truth, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> positive(self.parser.binary_expressions[self.value_payloads[condition]])
             _ -> 0
         }
+    }
+    machine positive(row: OmegaBinaryExpressionSyntax) {
+        transition truth { 1 -> binary(row) _ -> 0 }
     }
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
