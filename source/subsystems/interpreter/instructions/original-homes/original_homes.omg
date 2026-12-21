@@ -1,21 +1,30 @@
-// Original storage homes for native-provider calls, keyed by the root and path.
-// Mirrors native_provider/original_homes.rs. POSIX guest descriptors live
-// in host/filesystem/guest_descriptors.omg.
+// Original storage admission for native-provider calls. The caller retains
+// a sorted slice of homes. Only the namespace and allocation select a row.
+// Reuse also requires the original artifact, storage type and geometry.
+// Mirrors native_provider/original_homes.rs.
 
 public const HOME_OK: i32 = 0i32;
 public const HOME_ERR_MISMATCH: i32 = -1i32;
 public const HOME_ERR_CAPACITY: i32 = -2i32;
 
-// -----------------------------------------------------------------------------
-// Sorted original-home root table keyed by `(namespace, allocation)`
-// -----------------------------------------------------------------------------
-
-public data OriginalHomeEntry [copy] {
-    namespace: u64;
-    allocation: u64;
-    home_id: u64;
+// Structural type IDs are nonzero. Zero represents Rust's None for raw bytes.
+public data OriginalHomeLayout [copy] {
+    structural_type_id: u64;
     extent: u64;
     alignment: u64;
+}
+
+public data OriginalHomeRequest [copy] {
+    artifact_identity: u64;
+    namespace_id: u64;
+    allocation_id: u64;
+    layout: OriginalHomeLayout;
+}
+
+public data OriginalHomeEntry [copy] {
+    binding: OriginalHomeRequest;
+    // One-based native worker ordinal. Zero is an unbound entry.
+    home_id: u64;
 }
 
 public data IndexLookup [copy] {
@@ -29,62 +38,48 @@ public data HomeInsertResult [copy] {
     new_count: u64;
 }
 
-machine cmp_root_key(
-    ns_a: u64,
-    alloc_a: u64,
-    ns_b: u64,
-    alloc_b: u64
-) -> i32 {
-    transition (ns_a < ns_b) {
-        true -> -1i32,
-        false -> {
-            transition (ns_a > ns_b) {
-                true -> 1i32,
-                false -> {
-                    transition (alloc_a < alloc_b) {
-                        true -> -1i32,
-                        false -> {
-                            transition (alloc_a > alloc_b) {
-                                true -> 1i32,
-                                false -> 0i32
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+machine valid_layout(
+    request: OriginalHomeRequest
+) -> bool8 {
+    let alignment: u64 = request.layout.alignment;
+    request.artifact_identity != 0u64 && alignment != 0u64 && (alignment & (alignment - 1u64)) == 0u64 && (request.layout.structural_type_id != 0u64
+        || alignment == 1u64)
 }
 
-machine bsearch_homes(
+machine same_binding(
+    entry: OriginalHomeEntry,
+    requested: OriginalHomeRequest
+) -> bool8 {
+    let retained: OriginalHomeRequest = entry.binding;
+    entry.home_id != 0u64 && retained.artifact_identity == requested.artifact_identity && retained.namespace_id == requested.namespace_id && retained.allocation_id == requested.allocation_id
+        && retained.layout.structural_type_id == requested.layout.structural_type_id && retained.layout.extent == requested.layout.extent && retained.layout.alignment == requested.layout.alignment
+}
+
+// The insertion position is private. A caller must never interpret a
+// matching allocation number as authority to use another artifact's home.
+machine locate_root(
     homes: @[OriginalHomeEntry],
-    count: u64,
-    lo: u64,
-    span: u64,
-    namespace: u64,
-    allocation: u64
+    namespace_id: u64,
+    allocation_id: u64,
+    start: u64,
+    end: u64
 ) -> IndexLookup
-    requires count <= homes.length
-    requires lo <= count
-    requires span <= count - lo
-    terminates by span {
-    match span == 0u64 {
-        true -> IndexLookup { found: false, index: lo },
+    requires start <= end && end <= homes.length
+    terminates by end - start {
+    match start == end {
+        true -> IndexLookup { found: false, index: start },
         false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - lo {
-                false -> IndexLookup { found: false, index: lo },
+            let middle: u64 = start + (end - start) / 2u64;
+            match middle >= start && middle < end {
+                false -> IndexLookup { found: false, index: end },
                 true -> {
-                    let mid: u64 = lo + half;
-                    let ord: i32 = cmp_root_key(homes[mid].namespace, homes[mid].allocation, namespace, allocation);
-                    match ord == 0i32 {
-                        true -> IndexLookup { found: true, index: mid },
-                        false ->
-                            match ord < 0i32 {
-                                true -> bsearch_homes(homes, count, mid + 1u64, span_minus_one - half, namespace, allocation),
-                                false -> bsearch_homes(homes, count, lo, half, namespace, allocation)
-                            }
+                    let candidate: OriginalHomeRequest = homes[middle].binding;
+                    transition {
+                        candidate.namespace_id < namespace_id -> locate_root(homes, namespace_id, allocation_id, middle + 1u64, end),
+                        candidate.namespace_id > namespace_id -> locate_root(homes, namespace_id, allocation_id, start, middle),
+                        candidate.allocation_id < allocation_id -> locate_root(homes, namespace_id, allocation_id, middle + 1u64, end),
+                        candidate.allocation_id > allocation_id -> locate_root(homes, namespace_id, allocation_id, start, middle),
+                        _ -> IndexLookup { found: true, index: middle }
                     }
                 }
             }
@@ -94,123 +89,62 @@ machine bsearch_homes(
 
 public machine lookup_original_home(
     homes: @[OriginalHomeEntry],
-    count: u64,
-    namespace: u64,
-    allocation: u64
-) -> IndexLookup
-    requires count <= homes.length {
-    match count == 0u64 {
-        true -> IndexLookup { found: false, index: 0u64 },
-        false -> {
-            let first: OriginalHomeEntry = homes[0u64];
-            let first_ord: i32 = cmp_root_key(first.namespace, first.allocation, namespace, allocation);
-            match first_ord == 0i32 {
-                true -> IndexLookup { found: true, index: 0u64 },
-                false ->
-                    match first_ord > 0i32 {
-                        true -> IndexLookup { found: false, index: 0u64 },
-                        false -> {
-                            let last_index: u64 = count - 1u64;
-                            match last_index == 0u64 {
-                                true -> IndexLookup { found: false, index: 1u64 },
-                                false -> {
-                                    let last: OriginalHomeEntry = homes[last_index];
-                                    let last_ord: i32 = cmp_root_key(last.namespace, last.allocation, namespace, allocation);
-                                    match last_ord == 0i32 {
-                                        true -> IndexLookup { found: true, index: last_index },
-                                        false ->
-                                            match last_ord < 0i32 {
-                                                true -> IndexLookup { found: false, index: count },
-                                                false ->
-                                                    match last_index <= 1u64 {
-                                                        true -> IndexLookup { found: false, index: 1u64 },
-                                                        false -> bsearch_homes(homes, count, 1u64, last_index - 1u64, namespace, allocation)
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    request: OriginalHomeRequest
+) -> IndexLookup {
+    let row: IndexLookup = locate_root(homes, request.namespace_id, request.allocation_id, 0u64, homes.length);
+    match row.found && row.index < homes.length {
+        false -> IndexLookup { found: false, index: 0u64 },
+        true ->
+            match valid_layout(request) && same_binding(homes[row.index], request) {
+                true -> row,
+                false -> IndexLookup { found: false, index: 0u64 }
             }
-        }
+    }
+}
+
+// A replacement home ID is ignored on reuse. Never change an established
+// binding or consume capacity when validation fails.
+public machine ensure_original_home(
+    homes: @mutable [OriginalHomeEntry],
+    count: u64,
+    request: OriginalHomeRequest,
+    home_id: u64
+) -> HomeInsertResult
+    requires count <= homes.length
+    ensures result.new_count <= homes.length {
+    let row: IndexLookup = locate_root(@homes[..], request.namespace_id, request.allocation_id, 0u64, count);
+    transition {
+        !valid_layout(request) -> HomeInsertResult { status: HOME_ERR_MISMATCH, index: 0u64, new_count: count },
+        row.found && row.index < count -> {
+            let status: i32 = match same_binding(homes[row.index], request) {
+                true -> HOME_OK,
+                false -> HOME_ERR_MISMATCH
+            };
+            HomeInsertResult { status: status, index: row.index, new_count: count }
+        },
+        home_id == 0u64 -> HomeInsertResult { status: HOME_ERR_MISMATCH, index: 0u64, new_count: count },
+        !row.found && count < homes.length && row.index <= count -> {
+            shift_homes_right(homes, count, row.index);
+            homes[row.index] = OriginalHomeEntry { binding: request, home_id: home_id };
+            HomeInsertResult { status: HOME_OK, index: row.index, new_count: count + 1u64 }
+        },
+        _ -> HomeInsertResult { status: HOME_ERR_CAPACITY, index: 0u64, new_count: count }
     }
 }
 
 machine shift_homes_right(
     homes: @mutable [OriginalHomeEntry],
-    dst_idx: u64,
-    stop_idx: u64
+    destination: u64,
+    stop: u64
 )
-    requires stop_idx <= dst_idx && dst_idx < homes.length
-    terminates by dst_idx {
-    transition (dst_idx == stop_idx) {
+    requires stop <= destination && destination < homes.length
+    terminates by destination {
+    transition destination == stop {
         true -> {},
         false -> {
-            let prev: u64 = dst_idx - 1u64;
-            homes[dst_idx] = homes[prev];
-            shift_homes_right(homes, prev, stop_idx)
-        }
-    }
-}
-
-public machine ensure_original_home(
-    homes: @mutable [OriginalHomeEntry],
-    count: u64,
-    namespace: u64,
-    allocation: u64,
-    home_id: u64,
-    extent: u64,
-    alignment: u64
-) -> HomeInsertResult
-    requires count <= homes.length
-    ensures result.new_count <= homes.length {
-    let lookup: IndexLookup = match count > 0u64 {
-        false -> IndexLookup { found: false, index: 0u64 },
-        true -> {
-            let tail_index: u64 = count - 1u64;
-            let tail_entry: OriginalHomeEntry = homes[tail_index];
-            let tail_order: i32 = cmp_root_key(tail_entry.namespace, tail_entry.allocation, namespace, allocation);
-            match tail_order < 0i32 {
-                true -> IndexLookup { found: false, index: count },
-                false ->
-                    match tail_order == 0i32 {
-                        true -> IndexLookup { found: true, index: tail_index },
-                        false -> lookup_original_home(@homes[..], count, namespace, allocation)
-                    }
-            }
-        }
-    };
-    transition (lookup.found) {
-        true -> {
-            let idx: u64 = lookup.index;
-            transition (idx >= count) {
-                true -> HomeInsertResult { status: HOME_ERR_CAPACITY, index: 0u64, new_count: count },
-                false -> {
-                    let existing: OriginalHomeEntry = homes[idx];
-                    transition (existing.extent == extent && existing.alignment == alignment) {
-                        true -> HomeInsertResult { status: HOME_OK, index: idx, new_count: count },
-                        false -> HomeInsertResult { status: HOME_ERR_MISMATCH, index: idx, new_count: count }
-                    }
-                }
-            }
-        },
-        false -> {
-            let insert_idx: u64 = lookup.index;
-            transition (count >= homes.length || insert_idx > count) {
-                true -> HomeInsertResult { status: HOME_ERR_CAPACITY, index: 0u64, new_count: count },
-                false -> {
-                    shift_homes_right(homes, count, insert_idx);
-                    homes[insert_idx] = OriginalHomeEntry {
-                        namespace: namespace,
-                        allocation: allocation,
-                        home_id: home_id,
-                        extent: extent,
-                        alignment: alignment
-                    };
-                    HomeInsertResult { status: HOME_OK, index: insert_idx, new_count: count + 1u64 }
-                }
-            }
+            let previous: u64 = destination - 1u64;
+            homes[destination] = homes[previous];
+            shift_homes_right(homes, previous, stop)
         }
     }
 }

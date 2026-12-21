@@ -218,21 +218,42 @@ impl OriginalHomeTable {
             .find(&self.entries, hash_root_key(key), |home| home.key() == key)
     }
 
-    fn find(&self, key: (u64, u64)) -> Option<&OriginalHome> {
-        let home_index = self.find_index(key)?;
-        Some(&self.entries[home_index])
+    // The namespace and allocation select a candidate. Only a matching
+    // artifact can borrow it, and preparation must also match the layout.
+    fn find(&self, root: TerminalOriginalStorageRoot) -> Option<&OriginalHome> {
+        let row = self.find_index((root.namespace(), root.allocation()))?;
+        let home = &self.entries[row];
+        (home.root == root).then_some(home)
     }
 
-    fn entry_mut(&mut self, home_index: usize) -> &mut OriginalHome {
-        &mut self.entries[home_index]
-    }
+    fn ensure(
+        &mut self,
+        root: TerminalOriginalStorageRoot,
+        layout: OriginalHomeLayout,
+        create: impl FnOnce(usize, usize) -> Result<NativeHomeId, TerminalEffectRejection>,
+    ) -> Result<&mut OriginalHome, TerminalEffectRejection> {
+        if let Some(row) = self.find_index((root.namespace(), root.allocation())) {
+            let existing = &mut self.entries[row];
+            if existing.root != root || existing.layout != layout {
+                return Err(rejection(
+                    "original native root changed artifact, type or geometry",
+                ));
+            }
+            return Ok(existing);
+        }
 
-    fn insert(&mut self, home: OriginalHome) -> &mut OriginalHome {
+        let home = create(layout.extent.max(1), layout.alignment)?;
         let row = self.entries.len();
-        self.entries.push(home);
+        self.entries.push(OriginalHome {
+            root,
+            layout,
+            home,
+            cells: CoordinateEntryTable::default(),
+            references: CoordinateEntryTable::default(),
+        });
         self.index
             .index_append(&self.entries, |entry| hash_root_key(entry.key()));
-        &mut self.entries[row]
+        Ok(&mut self.entries[row])
     }
 
     fn iter(&self) -> impl Iterator<Item = &OriginalHome> {
@@ -339,12 +360,49 @@ impl<'req> EstablishedScalarSet<'req> {
     }
 }
 
-struct OriginalHome {
-    root: TerminalOriginalStorageRoot,
-    structural_type: Option<StructuralTypeId>, // None for raw byte allocations; Some for typed roots.
-    home: NativeHomeId,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OriginalHomeLayout {
+    structural_type: Option<StructuralTypeId>,
     extent: usize,
     alignment: usize,
+}
+
+impl OriginalHomeLayout {
+    fn resolve(
+        layouts: &[NativeBorrowedStorageLayout],
+        structural_type: StructuralTypeId,
+        byte_extent: Option<usize>,
+        has_references: bool,
+    ) -> Result<(Self, Option<&NativeBorrowedStorageLayout>), TerminalEffectRejection> {
+        if let Some(extent) = byte_extent {
+            if has_references {
+                return Err(rejection(
+                    "original byte backing contains unsupported reference slots",
+                ));
+            }
+            return Ok((
+                Self {
+                    structural_type: None,
+                    extent,
+                    alignment: 1,
+                },
+                None,
+            ));
+        }
+        let recipe = exact_layout(layouts, structural_type)?;
+        let layout = Self {
+            structural_type: Some(recipe.structural_type),
+            extent: recipe.byte_size as usize,
+            alignment: usize::from(recipe.alignment),
+        };
+        Ok((layout, Some(recipe)))
+    }
+}
+
+struct OriginalHome {
+    root: TerminalOriginalStorageRoot,
+    layout: OriginalHomeLayout,
+    home: NativeHomeId,
     cells: CoordinateEntryTable<Rc<Resident>>, // Resident scalar backings keyed by canonical path.
     references: CoordinateEntryTable<(usize, Option<NativePointerTarget>)>, // Pointer slot offsets and last-linked worker targets for post-call validation.
 }
@@ -533,70 +591,24 @@ impl NativeContext {
         let mut homes = self.homes.borrow_mut();
         let mut established_here = EstablishedScalarSet::default();
         for request in requests {
-            let layout = if request.byte_extent().is_some() {
-                None
-            } else {
-                Some(exact_layout(&codecs.layouts, request.structural_type())?)
-            };
-            let (extent, alignment) = match (request.byte_extent(), layout) {
-                (Some(extent), None) if request.references().is_empty() => (extent, 1),
-                (None, Some(layout)) => (layout.byte_size as usize, usize::from(layout.alignment)),
-                _ => {
-                    return Err(rejection(
-                        "original byte backing contains unsupported reference slots",
-                    ));
-                }
-            };
-            let structural_type = layout.map(|_| request.structural_type());
-            let root = request.root();
-            let key = (root.namespace(), root.allocation());
-            let original = match homes.find_index(key) {
-                Some(home_index) => homes.entry_mut(home_index),
-                None => {
-                    let home = self
-                        .sponsor
-                        .borrow_mut()
-                        .with(|process| process.create_home(extent.max(1), alignment))?;
-                    homes.insert(OriginalHome {
-                        root,
-                        structural_type,
-                        home,
-                        extent,
-                        alignment,
-                        cells: CoordinateEntryTable::default(),
-                        references: CoordinateEntryTable::default(),
-                    })
-                }
-            };
-            if original.root != root
-                || original.structural_type != structural_type
-                || original.extent != extent
-                || original.alignment != alignment
-            {
-                return Err(rejection(
-                    "original native root changed artifact, type or geometry",
-                ));
-            }
+            let (home_layout, layout) = OriginalHomeLayout::resolve(
+                &codecs.layouts,
+                request.structural_type(),
+                request.byte_extent(),
+                !request.references().is_empty(),
+            )?;
+            let original = homes.ensure(request.root(), home_layout, |extent, alignment| {
+                self.sponsor
+                    .borrow_mut()
+                    .with(|process| process.create_home(extent, alignment))
+            })?;
             for value in request.allocation_contents() {
-                self.prepare_scalar(
-                    original,
-                    layout,
-                    extent,
-                    &mut established_here,
-                    value,
-                    false,
-                )?;
+                self.prepare_scalar(original, layout, &mut established_here, value, false)?;
             }
             let mut row = Vec::with_capacity(request.values().len());
             for value in request.values() {
-                let backing = self.prepare_scalar(
-                    original,
-                    layout,
-                    extent,
-                    &mut established_here,
-                    value,
-                    true,
-                )?;
+                let backing =
+                    self.prepare_scalar(original, layout, &mut established_here, value, true)?;
                 row.push(backing.ok_or_else(|| {
                     rejection("original scalar lost its returned resident backing")
                 })?);
@@ -642,7 +654,6 @@ impl NativeContext {
         &self,
         original: &mut OriginalHome,
         layout: Option<&NativeBorrowedStorageLayout>,
-        extent: usize,
         established_here: &mut EstablishedScalarSet<'req>,
         value: &'req TerminalOriginalScalarValue,
         resident: bool,
@@ -656,7 +667,7 @@ impl NativeContext {
                 let offset = usize::try_from(*index)
                     .map_err(|_| rejection("original byte index exceeds the host address space"))?;
                 let logical = value.value().scalar_type();
-                if offset >= extent
+                if offset >= original.layout.extent
                     || !matches!(logical, ScalarType::Integer(integer) if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && integer.bits() == Some(8))
                 {
                     return Err(rejection(
@@ -725,11 +736,9 @@ impl NativeContext {
         loan: &TerminalOriginalStorageLoan,
         relative: &[Path],
     ) -> Result<NativePointerSlot, TerminalEffectRejection> {
-        let root = loan.root();
         let homes = self.homes.borrow();
         let original = homes
-            .find((root.namespace(), root.allocation()))
-            .filter(|home| home.root == root)
+            .find(loan.root())
             .ok_or_else(|| rejection("native reference slot lost its original root"))?;
         let offset = if relative.is_empty() {
             original
@@ -803,11 +812,9 @@ impl NativeContext {
         loan: &TerminalOriginalStorageLoan,
         view: &super::values::StorageCodec,
     ) -> Result<(NativeHomeId, usize), TerminalEffectRejection> {
-        let root = loan.root();
         let homes = self.homes.borrow();
         let original = homes
-            .find((root.namespace(), root.allocation()))
-            .filter(|home| home.root == root)
+            .find(loan.root())
             .ok_or_else(|| rejection("original native allocation is absent"))?;
         let mut base = None;
         for field in &view.fields {
@@ -855,10 +862,10 @@ impl NativeContext {
         let base =
             base.ok_or_else(|| rejection("native view has no represented initialized contents"))?;
         if base % view.alignment != 0
-            || original.alignment < view.alignment
+            || original.layout.alignment < view.alignment
             || base
                 .checked_add(view.extent)
-                .is_none_or(|end| end > original.extent)
+                .is_none_or(|end| end > original.layout.extent)
         {
             return Err(rejection(
                 "native view exceeds the original allocation geometry",
@@ -874,11 +881,9 @@ impl NativeContext {
         let (captured_offset, length) = loan
             .byte_window()
             .ok_or_else(|| rejection("native byte view lost its sealed original window"))?;
-        let root = loan.root();
         let homes = self.homes.borrow();
         let original = homes
-            .find((root.namespace(), root.allocation()))
-            .filter(|home| home.root == root)
+            .find(loan.root())
             .ok_or_else(|| rejection("native byte view has no original allocation"))?;
         let mut base = None;
         for index in 0..length {
@@ -908,7 +913,7 @@ impl NativeContext {
         }
         let base = match base {
             Some(base) => base,
-            None if original.structural_type.is_none() => captured_offset,
+            None if original.layout.structural_type.is_none() => captured_offset,
             None => {
                 return Err(rejection(
                     "empty typed byte view requires its retained target anchor",
@@ -917,7 +922,7 @@ impl NativeContext {
         };
         if base
             .checked_add(length)
-            .is_none_or(|end| end > original.extent)
+            .is_none_or(|end| end > original.layout.extent)
         {
             return Err(rejection(
                 "native byte view exceeds its original allocation",
@@ -1175,6 +1180,42 @@ fn host_address_value(value: TerminalScalarValue) -> Result<u64, TerminalEffectR
 mod tests {
     use super::*;
     use semantic_vocabulary::{IntegerType, IntegerValue};
+
+    #[test]
+    fn original_home_layout_distinguishes_typed_roots_and_raw_storage() {
+        let first_type = StructuralTypeId::new(1).unwrap();
+        let second_type = StructuralTypeId::new(2).unwrap();
+        let recipes = [
+            NativeBorrowedStorageLayout::new(first_type, 16, 1, [], [], []),
+            NativeBorrowedStorageLayout::new(second_type, 16, 1, [], [], []),
+        ];
+        let (typed, recipe) =
+            OriginalHomeLayout::resolve(&recipes, first_type, None, false).unwrap();
+        assert_eq!(recipe.unwrap().structural_type, first_type);
+        let (other_type, _) =
+            OriginalHomeLayout::resolve(&recipes, second_type, None, false).unwrap();
+        let (bytes, recipe) =
+            OriginalHomeLayout::resolve(&[], first_type, Some(16), false).unwrap();
+        assert!(recipe.is_none());
+        assert_eq!((bytes.extent, bytes.alignment), (16, 1));
+        assert_ne!(typed, bytes);
+        assert_ne!(typed, other_type);
+        assert_ne!(
+            typed,
+            OriginalHomeLayout {
+                extent: 17,
+                ..typed
+            }
+        );
+        assert_ne!(
+            typed,
+            OriginalHomeLayout {
+                alignment: 2,
+                ..typed
+            }
+        );
+        assert!(OriginalHomeLayout::resolve(&recipes, first_type, Some(16), true).is_err());
+    }
 
     #[test]
     fn only_host_addresses_and_null_return_to_a_native_import() {
