@@ -1,3 +1,4 @@
+use {native_machine_forms}/opcodes.omg as machine_forms;
 // Canonical Stage 03 (`03_selected-instructions-to-bound-framed-machine`)
 // executable pipeline: consumes a Stage 01/02 `SelectedInstructionProgram`,
 // performs target-ABI physical register allocation (backward CFG liveness,
@@ -1052,10 +1053,10 @@ machine scan_reverse(
             let left_v: u64 = program.instructions[idx].source_left_vreg;
             let right_v: u64 = program.instructions[idx].source_right_vreg;
             let reads: u64 = arguments | domain_bit(state, left_v, word) | domain_bit(state, right_v, word);
-            let word_pair: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && |selected_ir|::word_division(op);
+            let word_pair: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && |machine_forms|::word_division(op);
             match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && (word_pair || op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER) {
                 true -> {
-                    let layout: |selected_ir|::IntegerRegisters = |selected_ir|::integer_registers(
+                    let layout: |machine_forms|::IntegerRegisters = |machine_forms|::integer_registers(
                         program.target_arch,
                         op,
                         program.instructions[idx].trapping.form,
@@ -1090,7 +1091,10 @@ machine scan_reverse(
             };
             // The byte loop needs its scratch even when the pointer
             // or value dies here. Protect both operands and the result.
-            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && |selected_ir|::packed_memory(op, program.instructions[idx].memory_width_bytes) {
+            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && |machine_forms|::packed_memory(
+                    op,
+                    program.instructions[idx].memory_width_bytes
+                ) {
                 true -> {
                     let scratch: u64 = pinned_mask(state, state.spills.right, 0);
                     state.has_fixed_registers = true;
@@ -1995,6 +1999,12 @@ public machine allocate_selected_instructions(
                                                         false -> inst.opcode
                                                     },
                                                     result_storage_bytes: inst.result_storage_bytes,
+                                                    integer_registers: |machine_forms|::integer_registers(
+                                                        src.target_arch,
+                                                        inst.opcode,
+                                                        inst.trapping.form,
+                                                        inst.saturating
+                                                    ),
                                                     saturating: inst.saturating,
                                                     word_extension: inst.word_extension,
                                                     trapping: |bound_ir|::TrappingInteger {

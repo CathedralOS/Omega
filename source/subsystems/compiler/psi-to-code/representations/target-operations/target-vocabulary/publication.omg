@@ -1,4 +1,4 @@
-use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
+use {native_machine_forms}/entry.omg as entry_contract;
 // Source identities, quoted bytes, entry custody, emission admission,
 // and v3 BLAKE3 publication sealing.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/` 1:1.
@@ -78,67 +78,6 @@ public const CALL_TARGET_CALLABLE: u8 = 2u8;
 public const RAM_SOURCE_PLACED_BACKING: u8 = 0u8;
 public const RAM_SOURCE_BOUNDARY: u8 = 1u8;
 public const RAM_SOURCE_EXTERNAL_COMPLETION: u8 = 2u8;
-
-// Scalar inspection has already selected the entry and checked any
-// installed calling policy against its own schema and ABI signatures.
-// A portable program has no target contract (contract_entry is zero).
-public data PublishedEntry [copy] {
-    terminal: |fi|::TerminalPsiIdentity;
-    target_profile: u8;
-    contract_entry: u64;
-    schema_declaration: u32;
-    schema_application: u32;
-    physical_source_digest: [u8; 32];
-}
-
-public data DeclaredEntry [copy] {
-    policy_verdict: u64;
-    application: u64;
-    declaration_hash: u64;
-    callable_hash: u64;
-}
-
-// The selected program and its bound form retain the same admitted
-// entry. Rewriting or splitting the instruction stream cannot reissue it.
-public data AdmittedEntry [copy] {
-    case Declared(entry: DeclaredEntry);
-    case Published(entry: PublishedEntry);
-}
-
-public machine same_entry(
-    a: AdmittedEntry,
-    b: AdmittedEntry
-) -> bool {
-    match a {
-        AdmittedEntry::Declared { entry as left } ->
-            match b {
-                AdmittedEntry::Declared { entry as right } ->
-                    left.policy_verdict == right.policy_verdict && left.application == right.application && left.declaration_hash == right.declaration_hash
-                        && left.callable_hash == right.callable_hash,
-                _ -> false
-            },
-        AdmittedEntry::Published { entry as left } ->
-            match b {
-                AdmittedEntry::Published { entry as right } ->
-                    terminal_id_eq(left.terminal, right.terminal) && left.target_profile == right.target_profile && left.contract_entry == right.contract_entry
-                        && left.schema_declaration == right.schema_declaration && left.schema_application == right.schema_application && digest32_eq(
-                        @left.physical_source_digest,
-                        @right.physical_source_digest
-                    ),
-                _ -> false
-            }
-    }
-}
-
-public machine entry_matches_profile(
-    facts: AdmittedEntry,
-    selected_profile: u8
-) -> bool {
-    match facts {
-        AdmittedEntry::Declared { .. } -> true,
-        AdmittedEntry::Published { entry } -> entry.target_profile == selected_profile
-    }
-}
 
 public data DeploymentEntryFacts [copy] {
     terminal: |fi|::TerminalPsiIdentity;
@@ -233,38 +172,6 @@ public data OptU32 [copy] {
     value: u32;
 }
 
-public machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
-) -> bool {
-    scan(a, b, 0u64)
-
-    machine scan(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
-    ) -> bool
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
-            true -> {
-                transition a[i] != b[i] {
-                    true -> false,
-                    _ -> scan(a, b, i + 1u64)
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
-public machine terminal_id_eq(
-    a: |fi|::TerminalPsiIdentity,
-    b: |fi|::TerminalPsiIdentity
-) -> bool {
-    |fi|::terminal_identity_equals(a, b)
-}
-
 // Mirrors `NativeEntryFacts::selected_terminal_entry`.
 public machine entry_facts_selected_terminal_entry(
     facts: NativeEntryFacts,
@@ -273,7 +180,7 @@ public machine entry_facts_selected_terminal_entry(
     native_target: |tp|::NativeTarget,
     host_target: |tp|::NativeTarget
 ) -> SelectedEntryResult {
-    transition !terminal_id_eq(facts.terminal, identity) || facts.entry != entry {
+    transition !|entry_contract|::terminal_id_eq(facts.terminal, identity) || facts.entry != entry {
         true -> SelectedEntryResult {
                 error: ENTRY_ERR_DIFFERENT_INPUT,
                 has_machine: false,
@@ -330,7 +237,7 @@ public machine entry_facts_admits_hosted_entry(
 ) -> bool {
     transition facts.has_deployment {
         true -> {
-            let same_term: bool = terminal_id_eq(facts.deployment.terminal, identity);
+            let same_term: bool = |entry_contract|::terminal_id_eq(facts.deployment.terminal, identity);
             same_term && facts.deployment.profile_ok && facts.deployment.profile == profile && facts.deployment.machine_ok && facts.deployment.machine_id == entry
         },
         _ -> {
@@ -366,9 +273,12 @@ public machine entry_facts_native_execution_scope_for(
                         _ -> {
                             let has_real: bool = |tp|::profile_has_native_realization(facts.deployment.profile);
                             let prof_target: |tp|::NativeTarget = |tp|::profile_native_target(facts.deployment.profile, host_target);
-                            let same_self_term: bool = terminal_id_eq(facts.terminal, terminal);
-                            let same_dep_term: bool = terminal_id_eq(facts.deployment.terminal, terminal);
-                            let same_closure: bool = facts.has_provider_closure && digest32_eq(@facts.selected_provider_closure, @selected_provider_closure);
+                            let same_self_term: bool = |entry_contract|::terminal_id_eq(facts.terminal, terminal);
+                            let same_dep_term: bool = |entry_contract|::terminal_id_eq(facts.deployment.terminal, terminal);
+                            let same_closure: bool = facts.has_provider_closure && |entry_contract|::digest32_eq(
+                                @facts.selected_provider_closure,
+                                @selected_provider_closure
+                            );
                             let all_match: bool = has_real && same_self_term && same_dep_term && |tp|::native_target_eq(prof_target, target) && facts.entry == entry
                                 && same_closure;
                             transition !all_match {
@@ -416,9 +326,9 @@ public machine emission_facts_semantic_eq(
     a: SemanticEmissionFacts,
     b: SemanticEmissionFacts
 ) -> bool {
-    let same_adm: bool = digest32_eq(@a.admission_hash, @b.admission_hash);
-    let same_prog: bool = digest32_eq(@a.program_hash, @b.program_hash);
-    let same_proj: bool = digest32_eq(@a.projection_hash, @b.projection_hash);
+    let same_adm: bool = |entry_contract|::digest32_eq(@a.admission_hash, @b.admission_hash);
+    let same_prog: bool = |entry_contract|::digest32_eq(@a.program_hash, @b.program_hash);
+    let same_proj: bool = |entry_contract|::digest32_eq(@a.projection_hash, @b.projection_hash);
     same_adm && same_prog && same_proj
 }
 
@@ -942,157 +852,6 @@ public machine seal_publication_facts(
         }
 
         machine done() {
-        }
-    }
-}
-
-public const EXTERNAL_PARAM_SCALAR: u8 = 1u8;
-public const EXTERNAL_PARAM_POINTER: u8 = 2u8;
-public const EXTERNAL_PARAM_SLICE: u8 = 3u8;
-public const MAX_EXTERNAL_IMPORTS: u64 = 32u64;
-public const MAX_EXTERNAL_IMPORT_BYTES: u64 = 2048u64;
-public const MAX_EXTERNAL_PARAMS: u64 = 8u64;
-
-public data ExternalImportEntry [copy] {
-    boundary_id: u64;
-    library_start: u32;
-    library_len: u32;
-    symbol_start: u32;
-    symbol_len: u32;
-    param_count: u8;
-    param_kinds: [u8; MAX_EXTERNAL_PARAMS];
-    is_process_exit: bool;
-    // Linux read is syscall zero, so the number cannot double as a presence flag.
-    is_linux_syscall: bool;
-    syscall_number: u32;
-}
-
-public data ExternalImportTable [copy] {
-    darwin: |runtime_imports|::DarwinRuntime;
-    count: u64;
-    entries: [ExternalImportEntry; MAX_EXTERNAL_IMPORTS];
-    name_pool: [u8; MAX_EXTERNAL_IMPORT_BYTES];
-    name_len: u64;
-    has_process_exit: bool;
-    process_exit_import_index: u64;
-}
-
-public machine reset_external_imports(
-    table: @mutable ExternalImportTable
-) {
-    table.count = 0u64;
-    table.name_len = 0u64;
-    table.has_process_exit = false;
-    table.process_exit_import_index = 0u64;
-}
-
-public machine append_external_import_name(
-    table: @mutable ExternalImportTable,
-    bytes: @[u8]
-) -> u64 {
-    let start: u64 = table.name_len;
-    transition bytes.length == 0 || start > table.name_pool.length || bytes.length > table.name_pool.length - start {
-        true -> table.name_pool.length + 1u64,
-        false -> {
-            copy_name(@mutable table.name_pool[..], bytes, start, 0u64);
-            table.name_len = start + bytes.length;
-            start
-        }
-    }
-
-    machine copy_name(
-        dst: @mutable [u8],
-        src: @[u8],
-        base: u64,
-        index: u64
-    )
-        requires index <= src.length && base <= dst.length && src.length <= dst.length - base
-        terminates by src.length - index {
-        transition index < src.length {
-            true -> {
-                dst[base + index] = src[index];
-                copy_name(dst, src, base, index + 1u64)
-            },
-            false -> {}
-        }
-    }
-}
-
-public machine find_external_import_by_boundary(
-    table: @ExternalImportTable,
-    boundary_id: u64
-) -> u64 {
-    scan(table, boundary_id, 0u64)
-
-    machine scan(
-        table: @ExternalImportTable,
-        boundary_id: u64,
-        index: u64
-    ) -> u64
-        requires index <= MAX_EXTERNAL_IMPORTS
-        terminates by MAX_EXTERNAL_IMPORTS - index {
-        transition {
-            index >= table.count || index >= MAX_EXTERNAL_IMPORTS -> MAX_EXTERNAL_IMPORTS,
-            table.entries[index].boundary_id == boundary_id -> index,
-            _ -> scan(table, boundary_id, index + 1u64)
-        }
-    }
-}
-
-// Only the initialized prefixes participate in continuation identity.
-public machine same_imports(
-    left: @ExternalImportTable,
-    right: @ExternalImportTable
-) -> bool {
-    left.count == right.count && left.count <= left.entries.length && left.name_len == right.name_len && left.name_len <= left.name_pool.length
-        && left.has_process_exit == right.has_process_exit && (!left.has_process_exit || left.process_exit_import_index == right.process_exit_import_index)
-        && left.darwin.current_version == right.darwin.current_version && equal_bytes(@left.darwin.library [..], @right.darwin.library [..], 0)
-        && equal_bytes(@left.darwin.loader[..], @right.darwin.loader[..], 0) && equal_bytes(
-        @left.name_pool[..left.name_len],
-        @right.name_pool[..right.name_len],
-        0
-    ) && same_entries(left, right, 0)
-
-    machine equal_bytes(
-        first: @[u8],
-        second: @[u8],
-        index: u64
-    ) -> bool
-        requires index <= first.length
-        terminates by first.length - index {
-        transition {
-            first.length != second.length -> false,
-            index == first.length -> true,
-            first[index] != second[index] -> false,
-            _ -> equal_bytes(first, second, index + 1)
-        }
-    }
-
-    machine same_entries(
-        first: @ExternalImportTable,
-        second: @ExternalImportTable,
-        index: u64
-    ) -> bool
-        requires index <= first.entries.length
-        terminates by first.entries.length - index {
-        transition {
-            index == first.count -> true,
-            index >= first.entries.length -> false,
-            _ -> {
-                let before: ExternalImportEntry = first.entries[index];
-                let after: ExternalImportEntry = second.entries[index];
-                transition before.boundary_id == after.boundary_id && before.library_start == after.library_start && before.library_len == after.library_len
-                        && before.symbol_start == after.symbol_start && before.symbol_len == after.symbol_len && before.is_process_exit == after.is_process_exit
-                        && before.is_linux_syscall == after.is_linux_syscall && before.syscall_number == after.syscall_number && before.param_count == after.param_count
-                        && (before.param_count as u64) <= before.param_kinds.length && equal_bytes(
-                        @before.param_kinds[..before.param_count as u64],
-                        @after.param_kinds[..after.param_count as u64],
-                        0
-                    ) {
-                    false -> false,
-                    true -> same_entries(first, second, index + 1)
-                }
-            }
         }
     }
 }

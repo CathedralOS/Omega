@@ -1,10 +1,11 @@
+use {native_machine_forms}/entry.omg as entry_contract;
 use {wire}/hashes/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
 use {function_identity}/function_identity.omg as fi;
 use facts/provenance.omg as prov;
 use facts/execution_facts.omg as ef;
 use publication.omg as pubf;
-use arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 use operations.omg as ops;
 use calling/calling.omg as callv;
 use calling/fixed_activation.omg as fact;
@@ -153,7 +154,7 @@ public machine test_provenance_and_execution_facts()
         @entry_reached_pool[..],
         @entry_bytes_pool[..]
     );
-    require_true(|pubf|::digest32_eq(@ok_res.identity, @ok_res2.identity));
+    require_true(|entry_contract|::digest32_eq(@ok_res.identity, @ok_res2.identity));
 
     // Work schedule markers exceeding u32::MAX fail closed instead of clamping.
     mutable overflow_roots: |ef|::NativeExecutionRoots = roots;
@@ -955,10 +956,10 @@ public machine test_boundary_execution_and_realizations()
     mutable enc: |de|::DomainDigestEncoder;
     let sc_hosted: [u8; 32] = |bnd|::native_binding_stack_commitment(@mutable enc, hosted_stack);
     let sc_bounded: [u8; 32] = |bnd|::native_binding_stack_commitment(@mutable enc, bounded_stack);
-    require_true(!|pubf|::digest32_eq(@sc_hosted, @sc_bounded));
+    require_true(!|entry_contract|::digest32_eq(@sc_hosted, @sc_bounded));
     let tb_prov: [u8; 32] = |bnd|::table_binding_source_commitment(@mutable enc, |bnd|::TABLE_SRC_PROVIDER, @d1, hosted_stack, @d1, "req.a");
     let tb_build: [u8; 32] = |bnd|::table_binding_source_commitment(@mutable enc, |bnd|::TABLE_SRC_BUILD_BINDING, @d1, bounded_stack, @d1, "req.a");
-    require_true(!|pubf|::digest32_eq(@tb_prov, @tb_build));
+    require_true(!|entry_contract|::digest32_eq(@tb_prov, @tb_build));
 
     // ForeignCallOperands & O(N) semantic_positions (mirrors operand_tests.rs 1:1).
     let dummy_pl: |callv|::ValuePlacementDesc = |callv|::ValuePlacementDesc {
@@ -1224,7 +1225,7 @@ public machine test_values_and_identity_codec()
     |idc|::encode_suspension_site(@mutable enc2, false, 0u64);
     |idc|::encode_code_catalog_frame(@mutable enc2, @cat_bytes[..]);
     let digest_b: [u8; 32] = |de|::dde_finish(@enc2);
-    require_true(|pubf|::digest32_eq(@digest_a, @digest_b));
+    require_true(|entry_contract|::digest32_eq(@digest_a, @digest_b));
 
     // RISC-V register and calling-policy wire tags produce distinct canonical digests.
     |de|::dde_init(@mutable enc1, @domain[..]);
@@ -1235,7 +1236,7 @@ public machine test_values_and_identity_codec()
     |idc|::encode_register(@mutable enc2, |idc|::MachineRegister { tag: |idc|::REG_RISCV_F, index: 10u8 });
     |de|::dde_byte(@mutable enc2, |cfi|::POLICY_LINUX_SYSCALL_RISCV64);
     let rv_d2: [u8; 32] = |de|::dde_finish(@enc2);
-    require_true(!|pubf|::digest32_eq(@rv_d1, @rv_d2));
+    require_true(!|entry_contract|::digest32_eq(@rv_d1, @rv_d2));
 
     // Changing option absence vs Some(0) changes canonical bytes.
     |de|::dde_init(@mutable enc2, @domain[..]);
@@ -1244,7 +1245,7 @@ public machine test_values_and_identity_codec()
     |de|::dde_init(@mutable enc2, @domain[..]);
     |idc|::encode_option_u64(@mutable enc2, true, 0u64);
     let d_some_zero: [u8; 32] = |de|::dde_finish(@enc2);
-    require_true(!|pubf|::digest32_eq(@d_none, @d_some_zero));
+    require_true(!|entry_contract|::digest32_eq(@d_none, @d_some_zero));
 
     // Dense 1-based lookup fast path + sparse fallback (`LegalizedStructuralContract`).
     let dense_ids: [u64; 3] = [1u64, 2u64, 3u64];
@@ -2309,9 +2310,9 @@ public machine test_wired_all_target_vocabulary_entrypoints()
     require_true(!|tv_ep|::tv_atomic_ordering_is_legal(255u8, 255u8));
     let own: |prov|::CallSiteOwner = |tv_ep|::tv_owner_operation(99u64);
     require_true(own.id == 99u64);
-    mutable decl_ent: |pubf|::DeclaredEntry;
+    mutable decl_ent: |entry_contract|::DeclaredEntry;
     decl_ent.application = 5u64;
-    let ent: |pubf|::AdmittedEntry = |pubf|::AdmittedEntry::Declared { entry: decl_ent };
+    let ent: |entry_contract|::AdmittedEntry = |entry_contract|::AdmittedEntry::Declared { entry: decl_ent };
     require_true(|tv_ep|::tv_same_entry(ent, ent));
     let slot: |vals|::TargetCasePointerSlot = |vals|::TargetCasePointerSlot {
         byte_offset: 0u32,

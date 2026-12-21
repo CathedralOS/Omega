@@ -6,7 +6,7 @@ use frames.omg;
 use conditions.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
@@ -129,7 +129,7 @@ machine encode_terminator(
     let kind: u8 = term.terminator_kind;
     let elide_fallthrough: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS);
     transition {
-        kind == |selected_ir|::SEL_TERM_JUMP -> {
+        kind == |machine_forms|::TERM_JUMP -> {
             // Fallthrough jump elision: when the jump target is the immediately following block,
             // emit 0 bytes and 0 branch patches.
             match elide_fallthrough && has_next_block && term.taken_target_block == next_block_id {
@@ -160,7 +160,7 @@ machine encode_terminator(
                 }
             }
         },
-        kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH -> {
+        kind == |machine_forms|::TERM_TEST_BIT_BRANCH -> {
             let raw_cond: u64 = term.branch_condition_kind;
             match raw_cond >= 128u64 {
                 true ->
@@ -398,8 +398,8 @@ machine encode_terminator(
                 }
             }
         },
-        kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH -> {
-            let is_fused: bool = kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+        kind == |machine_forms|::TERM_COND_BRANCH || kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> {
+            let is_fused: bool = kind == |machine_forms|::TERM_FUSED_CMP_BRANCH;
             let raw_cond: u64 = term.branch_condition_kind;
             let cond_valid: bool = match is_fused {
                 true -> raw_cond >= 2u64 && raw_cond <= 11u64,
@@ -655,7 +655,7 @@ machine encode_terminator(
                 }
             }
         },
-        kind == |selected_ir|::SEL_TERM_CRASH -> {
+        kind == |machine_forms|::TERM_CRASH -> {
             let final_len: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                 true -> {
                     let ud2: [u8; 2] = [15u8, 11u8]; // 0F 0B (`ud2`)
@@ -679,7 +679,7 @@ machine encode_terminator(
                     }
             }
         },
-        kind != |selected_ir|::SEL_TERM_RETURN_VALUE && kind != |selected_ir|::SEL_TERM_RETURN_UNIT ->
+        kind != |machine_forms|::TERM_RETURN_VALUE && kind != |machine_forms|::TERM_RETURN_UNIT ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
@@ -690,7 +690,7 @@ machine encode_terminator(
             transition target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                 true -> {
                     let after_move: u64 = match {
-                        kind == |selected_ir|::SEL_TERM_RETURN_VALUE && term.condition_preg != 0u8 ->
+                        kind == |machine_forms|::TERM_RETURN_VALUE && term.condition_preg != 0u8 ->
                             match term.condition_preg < 16u8 {
                                 true -> {
                                     let mv: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(
@@ -705,7 +705,7 @@ machine encode_terminator(
                                 },
                                 false -> |text|::INVALID_OFFSET
                             },
-                        is_entry_fn && kind == |selected_ir|::SEL_TERM_RETURN_UNIT -> {
+                        is_entry_fn && kind == |machine_forms|::TERM_RETURN_UNIT -> {
                             // Hosted unit entry exits cleanly with status 0: `xor eax, eax` (31 c0).
                             let zero_eax: [u8; 2] = [49u8, 192u8];
                             |text|::append_text_slice(@zero_eax[..], 2u64, cursor.text_len, text_store)
@@ -780,7 +780,7 @@ machine encode_terminator(
                 },
                 false -> {
                     let after_move: u64 = match {
-                        kind == |selected_ir|::SEL_TERM_RETURN_VALUE && term.condition_preg != 0u8 ->
+                        kind == |machine_forms|::TERM_RETURN_VALUE && term.condition_preg != 0u8 ->
                             match term.condition_preg <= 30u8 {
                                 true -> {
                                     let mv_word: u32 = |opcodes|::ARM64_OPC_ORR_X | ((term.condition_preg as u32) << 16u32) | (31u32 << 5u32);
@@ -788,7 +788,7 @@ machine encode_terminator(
                                 },
                                 false -> |text|::INVALID_OFFSET
                             },
-                        is_entry_fn && kind == |selected_ir|::SEL_TERM_RETURN_UNIT ->
+                        is_entry_fn && kind == |machine_forms|::TERM_RETURN_UNIT ->
                             // Hosted unit entry exits cleanly with status 0: `movz x0, #0` (0xD280_0000).
                             |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVZ_X, cursor.text_len, text_store),
                         _ -> cursor.text_len

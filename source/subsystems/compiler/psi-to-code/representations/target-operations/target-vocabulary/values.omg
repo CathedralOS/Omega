@@ -3,7 +3,7 @@
 // Mirrors `operations/case_slots.rs`, `operations/descriptor_input.rs`,
 // `operations/values.rs`, and `operations/values/expression_ops.rs` 1:1.
 
-use arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 
 // TargetReferenceOriginBase tags.
 public const REF_BASE_NATIVE_ADDRESS: u8 = 0u8;

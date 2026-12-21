@@ -2,7 +2,7 @@
 // Streams exact canonical little-endian wire bytes into `DomainDigestEncoder` with zero allocation.
 
 use {wire}/hashes/digest_encoder.omg as de;
-use arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 use identity/identity_codec.omg as idc;
 use identity/calling_and_foreign_identity.omg as cfi;
 

@@ -3,7 +3,7 @@
 // Stage 01 reads `AbstractOperationProgram` by immutable reference with zero cross-stage imports.
 
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
-use {target_vocabulary}/publication.omg;
+use {native_machine_forms}/entry.omg as publication;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use operations/calls.omg as call_defs;
 use operations/control_flow.omg as control_defs;

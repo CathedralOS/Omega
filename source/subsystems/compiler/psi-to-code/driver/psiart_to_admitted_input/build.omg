@@ -4,12 +4,12 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psiart_to_admitted_input" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-forms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations/optimization-unit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/operation-operands" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/function-identity" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/target-operations/target-vocabulary" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/calling-conventions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));

@@ -8,7 +8,7 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {function_identity}/function_identity.omg as fi;
-use {target_vocabulary}/publication.omg;
+use {native_machine_forms}/entry.omg as publication;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;

@@ -1,6 +1,6 @@
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
-use {native_selected_instructions}/selected_instruction_program.omg as selected;
-use {target_vocabulary}/arithmetic.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {native_machine_forms}/arithmetic.omg;
 use encoding.omg;
 use lowering/frame.omg;
 use selection/operations.omg;
@@ -145,12 +145,12 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
     program.functions[8].blocks_len = 505;
     program.blocks[0].instructions_len = 1;
     program.instructions[0] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         call_target_id: 9,
         destination_preg: |bound|::PHYS_REG_NONE,
         ..
     };
-    program.terminators[8].terminator_kind = |selected|::SEL_TERM_JUMP;
+    program.terminators[8].terminator_kind = |machine_forms|::TERM_JUMP;
     program.terminators[8].taken_target_block = 513;
     mutable out: [u8; 6144];
     out[0] = 77;
@@ -189,7 +189,7 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
                     false -> {}
                 };
                 rows.blocks[index].block_id = index + 1;
-                rows.terminators[index].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+                rows.terminators[index].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
                 populate(rows, index + 1)
             }
         }
@@ -225,7 +225,7 @@ public machine test_saturating_branches_target_the_final_store()
     crashes? Trap {
     mutable func: |bound|::BoundFunctionEntry;
     mutable op: |bound|::BoundInstructionEntry;
-    op.opcode = |selected|::SEL_OP_SATURATING_INTEGER;
+    op.opcode = |machine_forms|::OP_SATURATING_INTEGER;
     op.saturating = |arithmetic|::SaturatingForm {
         operation: |arithmetic|::SAT_OP_SUBTRACT,
         carrier: |arithmetic|::SAT_I64
@@ -257,7 +257,7 @@ public machine test_saturating_branches_target_the_final_store()
     op.saturating.operation = 5u8;
     require_true(!|operations|::emit(@mutable t, @mutable out[..], @func, @op));
     t.length = 0;
-    op.opcode = |selected|::SEL_OP_ALPHA_MIN_MAX;
+    op.opcode = |machine_forms|::OP_ALPHA_MIN_MAX;
     op.auxiliary_kind = 7;
     require_true(!|operations|::emit(@mutable t, @mutable out[..], @func, @op));
 }
@@ -577,7 +577,7 @@ public machine test_saturating_mul_64_executes_all_boundaries()
 
     mutable func: |bound|::BoundFunctionEntry;
     mutable op: |bound|::BoundInstructionEntry;
-    op.opcode = |selected|::SEL_OP_SATURATING_INTEGER;
+    op.opcode = |machine_forms|::OP_SATURATING_INTEGER;
     op.source_left_preg = 16;
     op.source_right_preg = 17;
     op.destination_preg = 17; // Aliased destination!
@@ -696,7 +696,7 @@ public machine test_neg_and_div_rem_executes_all_modes_and_traps()
     op.destination_preg = 17;
 
     // 1. SEL_OP_NEG (`0 -% R5`): 0 -> 0, 7 -> -7, -7 -> 7, i64::MIN -> i64::MIN.
-    op.opcode = |selected|::SEL_OP_NEG;
+    op.opcode = |machine_forms|::OP_NEG;
     mutable code: [u8; 512];
     let len_neg: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_neg, 0u64, 0u64, 0u64);
@@ -705,38 +705,38 @@ public machine test_neg_and_div_rem_executes_all_modes_and_traps()
     check_ok(@code[..], len_neg, i64_min, 0u64, i64_min);
 
     // 2. Exact signed DIV & REM: `-7 / 2 == -3`, `-7 % 2 == -1`, traps on `/ 0` and `INT64_MIN / -1`.
-    op.opcode = |selected|::SEL_OP_DIV_RR;
-    op.auxiliary_kind = |selected|::SEL_DIV_SIGNED;
+    op.opcode = |machine_forms|::OP_DIV_RR;
+    op.auxiliary_kind = |machine_forms|::DIV_SIGNED;
     let len_sdiv: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_sdiv, neg_7, 2u64, neg_3);
     check_traps(@code[..], len_sdiv, 7u64, 0u64);
     check_traps(@code[..], len_sdiv, i64_min, neg_1);
 
-    op.opcode = |selected|::SEL_OP_REM_RR;
-    op.auxiliary_kind = |selected|::SEL_DIV_SIGNED;
+    op.opcode = |machine_forms|::OP_REM_RR;
+    op.auxiliary_kind = |machine_forms|::DIV_SIGNED;
     let len_srem: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_srem, neg_7, 2u64, neg_1);
     check_traps(@code[..], len_srem, 7u64, 0u64);
     check_traps(@code[..], len_srem, i64_min, neg_1);
 
     // 3. Wrapping signed DIV & REM: `INT64_MIN /% -1 == INT64_MIN`, `INT64_MIN %% -1 == 0`, `/ 0` still traps.
-    op.opcode = |selected|::SEL_OP_DIV_RR;
-    op.auxiliary_kind = |selected|::SEL_DIV_WRAPPING_SIGNED;
+    op.opcode = |machine_forms|::OP_DIV_RR;
+    op.auxiliary_kind = |machine_forms|::DIV_WRAPPING_SIGNED;
     let len_wdiv: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_wdiv, i64_min, neg_1, i64_min);
     check_ok(@code[..], len_wdiv, neg_7, 2u64, neg_3);
     check_traps(@code[..], len_wdiv, i64_min, 0u64);
 
-    op.opcode = |selected|::SEL_OP_REM_RR;
-    op.auxiliary_kind = |selected|::SEL_DIV_WRAPPING_SIGNED;
+    op.opcode = |machine_forms|::OP_REM_RR;
+    op.auxiliary_kind = |machine_forms|::DIV_WRAPPING_SIGNED;
     let len_wrem: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_wrem, i64_min, neg_1, 0u64);
     check_ok(@code[..], len_wrem, neg_7, 2u64, neg_1);
     check_traps(@code[..], len_wrem, i64_min, 0u64);
 
     // 4. Unsigned 64-bit DIV & REM across fast path, big divisor (`>= 2^63`), and big dividend (`>= 2^63`).
-    op.opcode = |selected|::SEL_OP_DIV_RR;
-    op.auxiliary_kind = |selected|::SEL_DIV_UNSIGNED;
+    op.opcode = |machine_forms|::OP_DIV_RR;
+    op.auxiliary_kind = |machine_forms|::DIV_UNSIGNED;
     let len_udiv: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_udiv, 100u64, 7u64, 14u64);
     check_ok(@code[..], len_udiv, u64_max, 1u64, u64_max);
@@ -750,8 +750,8 @@ public machine test_neg_and_div_rem_executes_all_modes_and_traps()
     check_ok(@code[..], len_udiv, i64_min, u64_max, 0u64);
     check_traps(@code[..], len_udiv, u64_max, 0u64);
 
-    op.opcode = |selected|::SEL_OP_REM_RR;
-    op.auxiliary_kind = |selected|::SEL_DIV_UNSIGNED;
+    op.opcode = |machine_forms|::OP_REM_RR;
+    op.auxiliary_kind = |machine_forms|::DIV_UNSIGNED;
     let len_urem: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_urem, 100u64, 7u64, 2u64);
     check_ok(@code[..], len_urem, u64_max, 1u64, 0u64);
@@ -847,7 +847,7 @@ public machine test_shifts_execute_all_directions_and_counts()
     mutable code: [u8; 512];
 
     // 1. Register SHL (`a <<% (b & 63)`): 0, 1, 63, 64 (wraps to 0), -1 (wraps to 63).
-    op.opcode = |selected|::SEL_OP_SHL_RR;
+    op.opcode = |machine_forms|::OP_SHL_RR;
     let len_shl: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_shl, 5u64, 0u64, 5u64);
     check_ok(@code[..], len_shl, 5u64, 3u64, 40u64);
@@ -857,7 +857,7 @@ public machine test_shifts_execute_all_directions_and_counts()
     check_ok(@code[..], len_shl, i64_min, 1u64, 0u64);
 
     // 2. Register SHR_U (`a >>% (b & 63)` unsigned): high bit peel, 0, 1, 63, 64, -1.
-    op.opcode = |selected|::SEL_OP_SHR_U_RR;
+    op.opcode = |machine_forms|::OP_SHR_U_RR;
     let len_shru: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_shru, u64_max, 0u64, u64_max);
     check_ok(@code[..], len_shru, u64_max, 1u64, i64_max);
@@ -868,7 +868,7 @@ public machine test_shifts_execute_all_directions_and_counts()
     check_ok(@code[..], len_shru, 40u64, 3u64, 5u64);
 
     // 3. Register SHR_S (`a >>% (b & 63)` arithmetic): sign extension & floor rounding for negative values.
-    op.opcode = |selected|::SEL_OP_SHR_S_RR;
+    op.opcode = |machine_forms|::OP_SHR_S_RR;
     let len_shrs: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_shrs, neg_1, 0u64, neg_1);
     check_ok(@code[..], len_shrs, neg_1, 1u64, neg_1);
@@ -882,17 +882,17 @@ public machine test_shifts_execute_all_directions_and_counts()
     check_ok(@code[..], len_shrs, i64_max, 63u64, 0u64);
 
     // 4. Immediate forms (`SHL_RI`, `SHR_U_RI`, `SHR_S_RI`) + fail-closed rejection on `shift_amount >= 64`.
-    op.opcode = |selected|::SEL_OP_SHL_RI;
+    op.opcode = |machine_forms|::OP_SHL_RI;
     op.shift_amount = 4u8;
     let len_shli: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_shli, 3u64, 0u64, 48u64);
 
-    op.opcode = |selected|::SEL_OP_SHR_U_RI;
+    op.opcode = |machine_forms|::OP_SHR_U_RI;
     op.shift_amount = 63u8;
     let len_shrui: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_shrui, i64_min, 0u64, 1u64);
 
-    op.opcode = |selected|::SEL_OP_SHR_S_RI;
+    op.opcode = |machine_forms|::OP_SHR_S_RI;
     op.shift_amount = 1u8;
     let len_shrsi: u64 = emit_with_halt(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_shrsi, neg_3, 0u64, neg_2);
@@ -955,7 +955,7 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
 
     mutable func: |bound|::BoundFunctionEntry;
     mutable op: |bound|::BoundInstructionEntry;
-    op.opcode = |selected|::SEL_OP_TRAPPING_INTEGER;
+    op.opcode = |machine_forms|::OP_TRAPPING_INTEGER;
     op.source_left_preg = 16;
     op.source_right_preg = 17;
     op.destination_preg = 17;
@@ -1208,7 +1208,7 @@ public machine test_saturating_div_rem_and_memory_load_store()
 
     mutable func: |bound|::BoundFunctionEntry;
     mutable op: |bound|::BoundInstructionEntry;
-    op.opcode = |selected|::SEL_OP_SATURATING_INTEGER;
+    op.opcode = |machine_forms|::OP_SATURATING_INTEGER;
     op.source_left_preg = 16;
     op.source_right_preg = 17;
     op.destination_preg = 17;
@@ -1288,7 +1288,7 @@ public machine test_saturating_div_rem_and_memory_load_store()
 
     // 3. Fail-closed checks for invalid widths and operand/destination contracts.
     mutable bad_load: |bound|::BoundInstructionEntry;
-    bad_load.opcode = |selected|::SEL_OP_LOAD_MEM;
+    bad_load.opcode = |machine_forms|::OP_LOAD_MEM;
     bad_load.source_left_preg = 16;
     bad_load.source_right_preg = |bound|::PHYS_REG_NONE;
     bad_load.source_right_spill_slot = |bound|::SPILL_SLOT_NONE;
@@ -1301,7 +1301,7 @@ public machine test_saturating_div_rem_and_memory_load_store()
     require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @bad_load));
 
     mutable bad_store: |bound|::BoundInstructionEntry;
-    bad_store.opcode = |selected|::SEL_OP_STORE_MEM;
+    bad_store.opcode = |machine_forms|::OP_STORE_MEM;
     bad_store.source_left_preg = 16;
     bad_store.source_right_preg = 17;
     bad_store.destination_preg = 18;
@@ -1346,7 +1346,7 @@ public machine test_saturating_div_rem_and_memory_load_store()
     )
         crashes? Trap {
         mutable st: |bound|::BoundInstructionEntry;
-        st.opcode = |selected|::SEL_OP_STORE_MEM;
+        st.opcode = |machine_forms|::OP_STORE_MEM;
         st.source_left_preg = 16;
         st.source_right_preg = 17;
         st.destination_preg = |bound|::PHYS_REG_NONE;
@@ -1355,7 +1355,7 @@ public machine test_saturating_div_rem_and_memory_load_store()
         st.memory_offset = store_off;
 
         mutable ld: |bound|::BoundInstructionEntry;
-        ld.opcode = |selected|::SEL_OP_LOAD_MEM;
+        ld.opcode = |machine_forms|::OP_LOAD_MEM;
         ld.source_left_preg = 16;
         ld.source_right_preg = |bound|::PHYS_REG_NONE;
         ld.source_right_spill_slot = |bound|::SPILL_SLOT_NONE;
@@ -1443,51 +1443,51 @@ public machine test_bitwise_or_xor_ror_and_mneg()
     mutable code: [u8; 512];
 
     // 0. SEL_OP_AND_RR, SEL_OP_AND_RI, and SEL_OP_AND_MASK.
-    op.opcode = |selected|::SEL_OP_AND_RR;
+    op.opcode = |machine_forms|::OP_AND_RR;
     let len_and: u64 = emit_one(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_and, alt_a, alt_5, 0u64);
     check_ok(@code[..], len_and, pat, u64_max, pat);
     check_ok(@code[..], len_and, i64_min + 42u64, i64_min, i64_min);
     check_ok(@code[..], len_and, pat, alt_a, pat & alt_a);
 
-    op.opcode = |selected|::SEL_OP_AND_RI;
+    op.opcode = |machine_forms|::OP_AND_RI;
     op.immediate_value = 65535u64;
     let len_andi: u64 = emit_one(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_andi, pat, 0u64, 52719u64);
 
-    op.opcode = |selected|::SEL_OP_AND_MASK;
+    op.opcode = |machine_forms|::OP_AND_MASK;
     op.immediate_value = 255u64;
     let len_andm: u64 = emit_one(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_andm, pat, 0u64, 239u64);
     check_ok(@code[..], len_andm, i64_min + 7u64, 0u64, 7u64);
 
     // 1. SEL_OP_OR_RR and SEL_OP_OR_RI.
-    op.opcode = |selected|::SEL_OP_OR_RR;
+    op.opcode = |machine_forms|::OP_OR_RR;
     let len_or: u64 = emit_one(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_or, 0u64, 0u64, 0u64);
     check_ok(@code[..], len_or, alt_a, alt_5, u64_max);
     check_ok(@code[..], len_or, i64_min, 1u64, i64_min + 1u64);
     check_ok(@code[..], len_or, pat, pat, pat);
 
-    op.opcode = |selected|::SEL_OP_OR_RI;
+    op.opcode = |machine_forms|::OP_OR_RI;
     op.immediate_value = i64_min;
     let len_ori: u64 = emit_one(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_ori, 42u64, 0u64, i64_min + 42u64);
 
     // 2. SEL_OP_XOR_RR and SEL_OP_XOR_RI.
-    op.opcode = |selected|::SEL_OP_XOR_RR;
+    op.opcode = |machine_forms|::OP_XOR_RR;
     let len_xor: u64 = emit_one(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_xor, pat, pat, 0u64);
     check_ok(@code[..], len_xor, alt_a, alt_5, u64_max);
     check_ok(@code[..], len_xor, pat, u64_max, u64_max - pat);
 
-    op.opcode = |selected|::SEL_OP_XOR_RI;
+    op.opcode = |machine_forms|::OP_XOR_RI;
     op.immediate_value = u64_max;
     let len_xori: u64 = emit_one(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_xori, alt_a, 0u64, alt_5);
 
     // 3. SEL_OP_ROR_RI (`0`, `1`, `4`, `63`) + fail-closed rejection on `shift_amount >= 64`.
-    op.opcode = |selected|::SEL_OP_ROR_RI;
+    op.opcode = |machine_forms|::OP_ROR_RI;
     op.shift_amount = 0u8;
     let len_ror0: u64 = emit_one(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_ror0, pat, 0u64, pat);
@@ -1506,7 +1506,7 @@ public machine test_bitwise_or_xor_ror_and_mneg()
     require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
 
     // 4. SEL_OP_MNEG (`0 -% (a *% b)`).
-    op.opcode = |selected|::SEL_OP_MNEG;
+    op.opcode = |machine_forms|::OP_MNEG;
     let len_mneg: u64 = emit_one(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_mneg, 6u64, 7u64, 0u64 -% 42u64);
     check_ok(@code[..], len_mneg, 0u64 -% 6u64, 7u64, 42u64);
@@ -1569,13 +1569,13 @@ public machine test_bitfield_extract_mul_add_and_shifted_alu()
     mutable code: [u8; 768];
 
     // 1. SEL_OP_UBFX & SEL_OP_SBFX + fail-closed invalid lsb/width/rhs checks.
-    op.opcode = |selected|::SEL_OP_UBFX;
+    op.opcode = |machine_forms|::OP_UBFX;
     op.shift_amount = 8u8;
     op.immediate_value = 16u64;
     let len_ubfx: u64 = emit_one(@func, @op, @mutable code[..]);
     check_ok(@code[..], len_ubfx, pat, 0u64, 43981u64); // 0xabcd
 
-    op.opcode = |selected|::SEL_OP_SBFX;
+    op.opcode = |machine_forms|::OP_SBFX;
     op.shift_amount = 4u8;
     op.immediate_value = 4u64;
     let len_sbfx4: u64 = emit_one(@func, @op, @mutable code[..]);
@@ -1595,7 +1595,7 @@ public machine test_bitfield_extract_mul_add_and_shifted_alu()
     require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
 
     // 2. SEL_OP_MUL_ADD_SHIFTED: `lhs * ((1 + 2^a) * 2^b)`.
-    op.opcode = |selected|::SEL_OP_MUL_ADD_SHIFTED;
+    op.opcode = |machine_forms|::OP_MUL_ADD_SHIFTED;
     op.auxiliary_kind = 2u8; // 1 + 4 = 5
     op.shift_amount = 1u8; // * 2 = 10
     let len_mul10: u64 = emit_one(@func, @op, @mutable code[..]);
@@ -1606,7 +1606,7 @@ public machine test_bitfield_extract_mul_add_and_shifted_alu()
     require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
 
     // 3. SEL_OP_SHIFTED_ALU_RR: ADD<<3, SUB>>u2, BIC>>s1, ORN ror4, ADD_EXT sxtb<<2.
-    op.opcode = |selected|::SEL_OP_SHIFTED_ALU_RR;
+    op.opcode = |machine_forms|::OP_SHIFTED_ALU_RR;
     op.source_right_preg = 17;
 
     // aux=1 (ADD), LSL #3 -> `lhs + (rhs << 3)`.
@@ -1758,25 +1758,25 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
             instructions_len: 1u64
         };
         prog.instructions[0] = |bound|::BoundInstructionEntry {
-            opcode: |selected|::SEL_OP_MOV_IMM64,
+            opcode: |machine_forms|::OP_MOV_IMM64,
             destination_preg: 16u8,
             immediate_value: val,
             ..
         };
         prog.instructions[1] = |bound|::BoundInstructionEntry {
-            opcode: |selected|::SEL_OP_MOV_IMM64,
+            opcode: |machine_forms|::OP_MOV_IMM64,
             destination_preg: 16u8,
             immediate_value: 10u64,
             ..
         };
         prog.instructions[2] = |bound|::BoundInstructionEntry {
-            opcode: |selected|::SEL_OP_MOV_IMM64,
+            opcode: |machine_forms|::OP_MOV_IMM64,
             destination_preg: 16u8,
             immediate_value: 20u64,
             ..
         };
         prog.terminators[0] = |bound|::BoundTerminatorEntry {
-            terminator_kind: |selected|::SEL_TERM_TEST_BIT_BRANCH,
+            terminator_kind: |machine_forms|::TERM_TEST_BIT_BRANCH,
             condition_preg: 16u8,
             branch_condition_kind: cond,
             taken_target_block: 2u64,
@@ -1784,12 +1784,12 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
             ..
         };
         prog.terminators[1] = |bound|::BoundTerminatorEntry {
-            terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+            terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
             condition_preg: 16u8,
             ..
         };
         prog.terminators[2] = |bound|::BoundTerminatorEntry {
-            terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+            terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
             condition_preg: 16u8,
             ..
         };
@@ -1887,41 +1887,41 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
         instructions_len: 1u64
     };
     prog.instructions[0] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         call_target_id: 100u64,
         destination_preg: 16u8,
         ..
     };
     prog.instructions[1] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 11u64,
         ..
     };
     prog.instructions[2] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 42u64,
         ..
     };
     prog.terminators[0] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };
-    prog.terminators[1] = |bound|::BoundTerminatorEntry { terminator_kind: |selected|::SEL_TERM_RETURN_UNIT, .. };
+    prog.terminators[1] = |bound|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
     prog.terminators[2] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 500u64,
         ..
     };
     prog.terminators[3] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };
     prog.terminators[4] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };
@@ -1968,17 +1968,17 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
     prog.blocks[4].instructions_len = 1u64;
     prog.instructions[2].immediate_value = 99u64;
     prog.terminators[2] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };
     prog.terminators[3] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 300u64,
         ..
     };
     prog.terminators[4] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };
@@ -2077,68 +2077,68 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
 
     // Caller loads: R16=1, R17=2, R18=3, R19=4, R20=5, R21=6, R22=7, R23=8, R24=90, spill1=100.
     prog.instructions[0] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 1u64,
         ..
     };
     prog.instructions[1] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 17u8,
         immediate_value: 2u64,
         ..
     };
     prog.instructions[2] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 18u8,
         immediate_value: 3u64,
         ..
     };
     prog.instructions[3] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 19u8,
         immediate_value: 4u64,
         ..
     };
     prog.instructions[4] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 20u8,
         immediate_value: 5u64,
         ..
     };
     prog.instructions[5] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 21u8,
         immediate_value: 6u64,
         ..
     };
     prog.instructions[6] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 22u8,
         immediate_value: 7u64,
         ..
     };
     prog.instructions[7] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 23u8,
         immediate_value: 8u64,
         ..
     };
     prog.instructions[8] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 24u8,
         immediate_value: 90u64,
         ..
     };
     prog.instructions[9] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: |bound|::PHYS_REG_NONE,
         destination_spill_slot: 1u16,
         immediate_value: 100u64,
         ..
     };
     prog.instructions[10] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: 16u8,
         call_target_id: 2u64,
         outgoing_bytes: 16u16,
@@ -2148,7 +2148,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
     };
     // Add caller's spill1 (100) to call result (1 + 8 + 90 + 100 = 199) => 299.
     prog.instructions[11] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 16u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -2210,21 +2210,21 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
 
     // Callee body: R16 = R16 + R23; R16 = R16 + R24; R16 = R16 + spill1.
     prog.instructions[12] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 16u8,
         source_left_preg: 16u8,
         source_right_preg: 23u8,
         ..
     };
     prog.instructions[13] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 16u8,
         source_left_preg: 16u8,
         source_right_preg: 24u8,
         ..
     };
     prog.instructions[14] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 16u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -2233,12 +2233,12 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
     };
 
     prog.terminators[0] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };
     prog.terminators[1] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };
@@ -2272,14 +2272,14 @@ public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
     let all_ones: u64 = 18446744073709551615u64;
     mutable func: |bound|::BoundFunctionEntry;
     mutable op: |bound|::BoundInstructionEntry;
-    op.opcode = |selected|::SEL_OP_BIT_OP;
+    op.opcode = |machine_forms|::OP_BIT_OP;
     op.source_left_preg = 16u8;
     op.source_right_preg = |bound|::PHYS_REG_NONE;
     op.destination_preg = 17u8;
     mutable code: [u8; 512];
 
     // 1. Leading zeros across u8, u16, u32, u64 (including 0, 1, MSB set, and dirty upper bits).
-    op.auxiliary_kind = |selected|::SEL_BIT_OP_LEADING_ZEROS;
+    op.auxiliary_kind = |machine_forms|::BIT_OP_LEADING_ZEROS;
     op.shift_amount = 8u8;
     let clz8: u64 = emit_bit_op(@func, @op, @mutable code[..]);
     check_bit(@code[..], clz8, 0u64, 8u64);
@@ -2311,7 +2311,7 @@ public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
     check_bit(@code[..], clz64, all_ones, 0u64);
 
     // 2. Trailing zeros across u8, u16, u32, u64 (including 0, 1, 2^63, and high-bit-set values).
-    op.auxiliary_kind = |selected|::SEL_BIT_OP_TRAILING_ZEROS;
+    op.auxiliary_kind = |machine_forms|::BIT_OP_TRAILING_ZEROS;
     op.shift_amount = 8u8;
     let ctz8: u64 = emit_bit_op(@func, @op, @mutable code[..]);
     check_bit(@code[..], ctz8, 0u64, 8u64);
@@ -2341,7 +2341,7 @@ public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
     check_bit(@code[..], ctz64, all_ones, 0u64);
 
     // 3. Byte swap across u8, u16, u32, u64 (including high-byte sign bit set).
-    op.auxiliary_kind = |selected|::SEL_BIT_OP_SWAP_BYTES;
+    op.auxiliary_kind = |machine_forms|::BIT_OP_SWAP_BYTES;
     op.shift_amount = 8u8;
     let bswap8: u64 = emit_bit_op(@func, @op, @mutable code[..]);
     check_bit(@code[..], bswap8, 171u64, 171u64);
@@ -2367,7 +2367,7 @@ public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
     mutable t_bad: |tape|::Tape;
     op.auxiliary_kind = 0u8;
     require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
-    op.auxiliary_kind = |selected|::SEL_BIT_OP_LEADING_ZEROS;
+    op.auxiliary_kind = |machine_forms|::BIT_OP_LEADING_ZEROS;
     op.shift_amount = 24u8;
     require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
     op.shift_amount = 64u8;
@@ -7344,7 +7344,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     // main instructions:
     // 0: spill[1] = 100
     prog.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: |bound|::PHYS_REG_NONE,
         destination_spill_slot: 1u16,
         immediate_value: 100u64,
@@ -7352,7 +7352,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     };
     // 1: (R24, R25) = call fn 2 (direct 2-word aggregate)
     prog.instructions[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         call_target_id: 2u64,
         destination_preg: 24u8,
         high_result: |bound|::ResultHome { present: true, preg: 25u8, spill_slot: 0u16 },
@@ -7360,7 +7360,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     };
     // 2: R16 = frame_address(offset = 8)
     prog.instructions[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_FRAME_ADDRESS,
+        opcode: |machine_forms|::OP_FRAME_ADDRESS,
         destination_preg: 16u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -7369,7 +7369,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     };
     // 3: store R24 to [R16 + 0] (verifies local at offset 8 does not clobber spill[1])
     prog.instructions[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 16u8,
         source_right_preg: 24u8,
@@ -7379,7 +7379,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     };
     // 4: R17 = call fn 3 (24-byte indirect sret at offset 8)
     prog.instructions[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         call_target_id: 3u64,
         destination_preg: 17u8,
         result_storage_bytes: 24u16,
@@ -7388,7 +7388,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     };
     // 5..7: load sret[0], sret[8], sret[16] into R18, R19, R20
     prog.instructions[5u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 18u8,
         source_left_preg: 17u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -7397,7 +7397,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
         ..
     };
     prog.instructions[6u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 19u8,
         source_left_preg: 17u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -7406,7 +7406,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
         ..
     };
     prog.instructions[7u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 20u8,
         source_left_preg: 17u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -7416,42 +7416,42 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     };
     // 8..13: sum R18 + R19 + R20 + R24 + R25 + spill[1] -> R18
     prog.instructions[8u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 18u8,
         source_left_preg: 18u8,
         source_right_preg: 19u8,
         ..
     };
     prog.instructions[9u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 18u8,
         source_left_preg: 18u8,
         source_right_preg: 20u8,
         ..
     };
     prog.instructions[10u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 18u8,
         source_left_preg: 18u8,
         source_right_preg: 24u8,
         ..
     };
     prog.instructions[11u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 18u8,
         source_left_preg: 18u8,
         source_right_preg: 25u8,
         ..
     };
     prog.instructions[12u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_COPY_I64,
+        opcode: |machine_forms|::OP_COPY_I64,
         destination_preg: 21u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_left_spill_slot: 1u16,
         ..
     };
     prog.instructions[13u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 18u8,
         source_left_preg: 18u8,
         source_right_preg: 21u8,
@@ -7460,30 +7460,30 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     // 14: PROCESS_EXIT(R18)
     prog.arguments.rows[0u64] = |bound|::CallArgument { preg: 18u8, .. };
     prog.instructions[14u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
         destination_preg: |bound|::PHYS_REG_NONE,
         call_arg_start: 0u64,
         call_arg_count: 1u64,
         ..
     };
-    prog.terminators[0u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    prog.terminators[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     // fn 2 instructions: return (11, 22)
     prog.instructions[15u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 11u64,
         ..
     };
     prog.instructions[16u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 17u8,
         immediate_value: 22u64,
         ..
     };
     prog.terminators[1u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         high_result: |bound|::ResultHome { present: true, preg: 17u8, spill_slot: 0u16 },
         ..
@@ -7491,20 +7491,20 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
 
     // fn 3 instructions: capture sret ptr into R16, store 30, 40, 50 at +0, +8, +16
     prog.instructions[17u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_RESULT_POINTER,
+        opcode: |machine_forms|::OP_RESULT_POINTER,
         destination_preg: 16u8,
         source_left_preg: 0u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
         ..
     };
     prog.instructions[18u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 17u8,
         immediate_value: 30u64,
         ..
     };
     prog.instructions[19u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 16u8,
         source_right_preg: 17u8,
@@ -7513,13 +7513,13 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
         ..
     };
     prog.instructions[20u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 17u8,
         immediate_value: 40u64,
         ..
     };
     prog.instructions[21u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 16u8,
         source_right_preg: 17u8,
@@ -7528,13 +7528,13 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
         ..
     };
     prog.instructions[22u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 17u8,
         immediate_value: 50u64,
         ..
     };
     prog.instructions[23u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 16u8,
         source_right_preg: 17u8,
@@ -7542,7 +7542,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
         memory_width_bytes: 8u8,
         ..
     };
-    prog.terminators[2u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    prog.terminators[2u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     mutable code: [u8; 4096];
     let outcome: |encoding|::Outcome = |encoding|::encode(@prog, @mutable code[..]);
@@ -7584,9 +7584,9 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
     prog.instructions[1u64].high_result.preg = 25u8;
     // 7a. Positive: allocated indirect-result function (SEL_OP_COPY_I64 from R0 + SEL_TERM_RETURN_VALUE returning sret ptr)
-    prog.instructions[17u64].opcode = |selected|::SEL_OP_COPY_I64;
+    prog.instructions[17u64].opcode = |machine_forms|::OP_COPY_I64;
     prog.instructions[17u64].source_left_preg = 0u8;
-    prog.terminators[2u64].terminator_kind = |selected|::SEL_TERM_RETURN_VALUE;
+    prog.terminators[2u64].terminator_kind = |machine_forms|::TERM_RETURN_VALUE;
     prog.terminators[2u64].condition_preg = 16u8;
     let sret_outcome: |encoding|::Outcome = |encoding|::encode(@prog, @mutable code[..]);
     let sret_len: u64 = match sret_outcome {
@@ -7605,9 +7605,9 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     prog.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 17u8, spill_slot: 0u16 };
     require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
     prog.terminators[2u64].high_result = |bound|::ResultHome { .. };
-    prog.instructions[17u64].opcode = |selected|::SEL_OP_RESULT_POINTER;
+    prog.instructions[17u64].opcode = |machine_forms|::OP_RESULT_POINTER;
     prog.instructions[17u64].source_left_preg = 0u8;
-    prog.terminators[2u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    prog.terminators[2u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
     // 8. Return unit with high_result set
     prog.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 16u8, spill_slot: 0u16 };
     require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
@@ -7641,14 +7641,14 @@ public machine test_alpha_runtime_services_and_rejections()
 
     // 0: R16 = CONSOLE_READ() -> 'A' (65)
     prog.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: |encoding|::ALPHA_SERVICE_CONSOLE_READ,
         destination_preg: 16u8,
         ..
     };
     // 1: R17 = CONSOLE_READ() -> EOF (-1)
     prog.instructions[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: |encoding|::ALPHA_SERVICE_CONSOLE_READ,
         destination_preg: 17u8,
         ..
@@ -7656,7 +7656,7 @@ public machine test_alpha_runtime_services_and_rejections()
     // 2: CONSOLE_WRITE_BYTE(R16) -> writes 'A'
     prog.arguments.rows[0u64] = |bound|::CallArgument { preg: 16u8, .. };
     prog.instructions[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: |encoding|::ALPHA_SERVICE_CONSOLE_WRITE_BYTE,
         destination_preg: |bound|::PHYS_REG_NONE,
         call_arg_start: 0u64,
@@ -7665,14 +7665,14 @@ public machine test_alpha_runtime_services_and_rejections()
     };
     // 3: R18 = 5; R19 = HEAP_ALLOC(R18) -> rounds 5 up to 8, returns HEAP_ORIGIN + 8
     prog.instructions[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 18u8,
         immediate_value: 5u64,
         ..
     };
     prog.arguments.rows[1u64] = |bound|::CallArgument { preg: 18u8, .. };
     prog.instructions[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: |encoding|::ALPHA_SERVICE_HEAP_ALLOC,
         destination_preg: 19u8,
         call_arg_start: 1u64,
@@ -7681,7 +7681,7 @@ public machine test_alpha_runtime_services_and_rejections()
     };
     // 5: R20 = HEAP_ALLOC(R18) -> returns HEAP_ORIGIN + 16 (delta == 8)
     prog.instructions[5u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: |encoding|::ALPHA_SERVICE_HEAP_ALLOC,
         destination_preg: 20u8,
         call_arg_start: 1u64,
@@ -7690,13 +7690,13 @@ public machine test_alpha_runtime_services_and_rejections()
     };
     // 6..9: store "OK" at [R19 + 0], [R19 + 1]
     prog.instructions[6u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 21u8,
         immediate_value: 79u64,
         ..
     };
     prog.instructions[7u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 19u8,
         source_right_preg: 21u8,
@@ -7705,13 +7705,13 @@ public machine test_alpha_runtime_services_and_rejections()
         ..
     };
     prog.instructions[8u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 21u8,
         immediate_value: 75u64,
         ..
     };
     prog.instructions[9u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 19u8,
         source_right_preg: 21u8,
@@ -7721,7 +7721,7 @@ public machine test_alpha_runtime_services_and_rejections()
     };
     // 10..11: CONSOLE_WRITE_SLICE(R19, 2) -> writes "OK"
     prog.instructions[10u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 22u8,
         immediate_value: 2u64,
         ..
@@ -7729,7 +7729,7 @@ public machine test_alpha_runtime_services_and_rejections()
     prog.arguments.rows[2u64] = |bound|::CallArgument { preg: 19u8, .. };
     prog.arguments.rows[3u64] = |bound|::CallArgument { preg: 22u8, .. };
     prog.instructions[11u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: |encoding|::ALPHA_SERVICE_CONSOLE_WRITE_SLICE,
         destination_preg: |bound|::PHYS_REG_NONE,
         call_arg_start: 2u64,
@@ -7738,14 +7738,14 @@ public machine test_alpha_runtime_services_and_rejections()
     };
     // 12..14: exit_code = (R20 - R19) + (R17 & 1) -> 8 + 1 = 9
     prog.instructions[12u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_SUB_RR,
+        opcode: |machine_forms|::OP_SUB_RR,
         destination_preg: 23u8,
         source_left_preg: 20u8,
         source_right_preg: 19u8,
         ..
     };
     prog.instructions[13u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_SUB_RR,
+        opcode: |machine_forms|::OP_SUB_RR,
         destination_preg: 23u8,
         source_left_preg: 23u8,
         source_right_preg: 17u8,
@@ -7753,14 +7753,14 @@ public machine test_alpha_runtime_services_and_rejections()
     };
     prog.arguments.rows[4u64] = |bound|::CallArgument { preg: 23u8, .. };
     prog.instructions[14u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
         destination_preg: |bound|::PHYS_REG_NONE,
         call_arg_start: 4u64,
         call_arg_count: 1u64,
         ..
     };
-    prog.terminators[0u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    prog.terminators[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     mutable code: [u8; 4096];
     let ok_len: u64 = match |encoding|::encode(@prog, @mutable code[..]) {
@@ -7810,7 +7810,7 @@ public machine test_alpha_runtime_services_and_rejections()
     // Explicit ABORT service traps cleanly.
     prog.blocks[0u64].instructions_len = 1u64;
     prog.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: |encoding|::ALPHA_SERVICE_ABORT,
         destination_preg: |bound|::PHYS_REG_NONE,
         ..
@@ -7879,42 +7879,42 @@ public machine test_alpha_package_builds_and_linking()
     };
     // fn 10: R18 = R16 + R17; R19 = R16 * R17; return (R18, R19)
     pkg_a.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 18u8,
         source_left_preg: 16u8,
         source_right_preg: 17u8,
         ..
     };
     pkg_a.instructions[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MUL_RR,
+        opcode: |machine_forms|::OP_MUL_RR,
         destination_preg: 19u8,
         source_left_preg: 16u8,
         source_right_preg: 17u8,
         ..
     };
     pkg_a.terminators[0u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 18u8,
         high_result: |bound|::ResultHome { present: true, preg: 19u8, spill_slot: 0u16 },
         ..
     };
     // fn 11: R17 = sret ptr; [R17+0] = R16 + 1; [R17+8] = R16 + 2; return unit
     pkg_a.instructions[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_RESULT_POINTER,
+        opcode: |machine_forms|::OP_RESULT_POINTER,
         destination_preg: 17u8,
         source_left_preg: 0u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
         ..
     };
     pkg_a.instructions[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 18u8,
         source_left_preg: 16u8,
         immediate_value: 1u64,
         ..
     };
     pkg_a.instructions[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 17u8,
         source_right_preg: 18u8,
@@ -7923,14 +7923,14 @@ public machine test_alpha_package_builds_and_linking()
         ..
     };
     pkg_a.instructions[5u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 19u8,
         source_left_preg: 16u8,
         immediate_value: 2u64,
         ..
     };
     pkg_a.instructions[6u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 17u8,
         source_right_preg: 19u8,
@@ -7938,9 +7938,9 @@ public machine test_alpha_package_builds_and_linking()
         memory_width_bytes: 8u8,
         ..
     };
-    pkg_a.instructions[7u64] = |bound|::BoundInstructionEntry { opcode: |selected|::SEL_OP_NOP, .. };
-    pkg_a.instructions[8u64] = |bound|::BoundInstructionEntry { opcode: |selected|::SEL_OP_NOP, .. };
-    pkg_a.terminators[1u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    pkg_a.instructions[7u64] = |bound|::BoundInstructionEntry { opcode: |machine_forms|::OP_NOP, .. };
+    pkg_a.instructions[8u64] = |bound|::BoundInstructionEntry { opcode: |machine_forms|::OP_NOP, .. };
+    pkg_a.terminators[1u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     mutable linked_tape: [u8; 4096];
     let empty_imports: [|encoding|::AlphaPackageSymbol; 0] = [];
@@ -7997,13 +7997,13 @@ public machine test_alpha_package_builds_and_linking()
         instructions_len: 10u64
     };
     app_pkg.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 6u64,
         ..
     };
     app_pkg.instructions[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 17u8,
         immediate_value: 7u64,
         ..
@@ -8019,7 +8019,7 @@ public machine test_alpha_package_builds_and_linking()
         ..
     };
     app_pkg.instructions[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         call_target_id: 10u64,
         call_arg_start: 0u64,
         call_arg_count: 2u64,
@@ -8033,7 +8033,7 @@ public machine test_alpha_package_builds_and_linking()
         ..
     };
     app_pkg.instructions[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         call_target_id: 11u64,
         call_arg_start: 2u64,
         call_arg_count: 1u64,
@@ -8043,7 +8043,7 @@ public machine test_alpha_package_builds_and_linking()
         ..
     };
     app_pkg.instructions[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 19u8,
         source_left_preg: 18u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -8052,7 +8052,7 @@ public machine test_alpha_package_builds_and_linking()
         ..
     };
     app_pkg.instructions[5u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 20u8,
         source_left_preg: 18u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -8061,21 +8061,21 @@ public machine test_alpha_package_builds_and_linking()
         ..
     };
     app_pkg.instructions[6u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 19u8,
         source_left_preg: 19u8,
         source_right_preg: 20u8,
         ..
     };
     app_pkg.instructions[7u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 19u8,
         source_left_preg: 19u8,
         source_right_preg: 24u8,
         ..
     };
     app_pkg.instructions[8u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 19u8,
         source_left_preg: 19u8,
         source_right_preg: 25u8,
@@ -8083,14 +8083,14 @@ public machine test_alpha_package_builds_and_linking()
     };
     app_pkg.arguments.rows[3u64] = |bound|::CallArgument { preg: 19u8, .. };
     app_pkg.instructions[9u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
         destination_preg: |bound|::PHYS_REG_NONE,
         call_arg_start: 3u64,
         call_arg_count: 1u64,
         ..
     };
-    app_pkg.terminators[0u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    app_pkg.terminators[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     match pkg_a_len > 0u64 && pkg_a_len <= 2048u64 {
         false -> require_true(false),
@@ -8199,14 +8199,14 @@ public machine test_alpha_relocatable_forward_call_patching()
     };
 
     pkg_a.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 5u64,
         ..
     };
     pkg_a.arguments.rows[0u64] = |bound|::CallArgument { preg: 16u8, spill_slot: 0u16, .. };
     pkg_a.instructions[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: 17u8,
         call_target_id: 20u64,
         call_arg_start: 0u64,
@@ -8215,41 +8215,41 @@ public machine test_alpha_relocatable_forward_call_patching()
     };
     pkg_a.arguments.rows[1u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u16, .. };
     pkg_a.instructions[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         destination_preg: |bound|::PHYS_REG_NONE,
         call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
         call_arg_start: 1u64,
         call_arg_count: 1u64,
         ..
     };
-    pkg_a.terminators[0u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    pkg_a.terminators[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     pkg_a.instructions[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_COPY_I64,
+        opcode: |machine_forms|::OP_COPY_I64,
         destination_preg: 24u8,
         source_left_preg: 16u8,
         ..
     };
     pkg_a.terminators[1u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        terminator_kind: |machine_forms|::TERM_COND_BRANCH,
         condition_preg: 24u8,
         taken_target_block: 4u64,
         fallthrough_target_block: 3u64,
         ..
     };
     pkg_a.instructions[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 18u8,
         immediate_value: 0u64,
         ..
     };
     pkg_a.terminators[2u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 18u8,
         ..
     };
     pkg_a.instructions[5u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_SUB_RI,
+        opcode: |machine_forms|::OP_SUB_RI,
         destination_preg: 17u8,
         source_left_preg: 24u8,
         immediate_value: 1u64,
@@ -8257,7 +8257,7 @@ public machine test_alpha_relocatable_forward_call_patching()
     };
     pkg_a.arguments.rows[2u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u16, .. };
     pkg_a.instructions[6u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: 18u8,
         call_target_id: 20u64,
         call_arg_start: 2u64,
@@ -8265,14 +8265,14 @@ public machine test_alpha_relocatable_forward_call_patching()
         ..
     };
     pkg_a.instructions[7u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 19u8,
         source_left_preg: 24u8,
         source_right_preg: 18u8,
         ..
     };
     pkg_a.terminators[3u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 19u8,
         ..
     };
@@ -8312,31 +8312,31 @@ public machine test_alpha_relocatable_forward_call_patching()
         instructions_len: 4u64
     };
     pkg_b.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_COPY_I64,
+        opcode: |machine_forms|::OP_COPY_I64,
         destination_preg: 24u8,
         source_left_preg: 16u8,
         ..
     };
     pkg_b.terminators[0u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        terminator_kind: |machine_forms|::TERM_COND_BRANCH,
         condition_preg: 24u8,
         taken_target_block: 3u64,
         fallthrough_target_block: 2u64,
         ..
     };
     pkg_b.instructions[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 18u8,
         immediate_value: 0u64,
         ..
     };
     pkg_b.terminators[1u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 18u8,
         ..
     };
     pkg_b.instructions[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_SUB_RI,
+        opcode: |machine_forms|::OP_SUB_RI,
         destination_preg: 17u8,
         source_left_preg: 24u8,
         immediate_value: 1u64,
@@ -8344,7 +8344,7 @@ public machine test_alpha_relocatable_forward_call_patching()
     };
     pkg_b.arguments.rows[0u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u16, .. };
     pkg_b.instructions[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: 18u8,
         call_target_id: 10u64,
         call_arg_start: 0u64,
@@ -8352,21 +8352,21 @@ public machine test_alpha_relocatable_forward_call_patching()
         ..
     };
     pkg_b.instructions[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 19u8,
         source_left_preg: 24u8,
         immediate_value: 2u64,
         ..
     };
     pkg_b.instructions[5u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 20u8,
         source_left_preg: 19u8,
         source_right_preg: 18u8,
         ..
     };
     pkg_b.terminators[2u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 20u8,
         ..
     };
@@ -8508,14 +8508,14 @@ public machine test_alpha_console_read_slice_service()
     };
     // R16 = 8; R24 = HEAP_ALLOC(8)
     prog.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 8u64,
         ..
     };
     prog.arguments.rows[0u64] = |bound|::CallArgument { preg: 16u8, .. };
     prog.instructions[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         destination_preg: 24u8,
         call_target_id: |encoding|::ALPHA_SERVICE_HEAP_ALLOC,
         call_arg_start: 0u64,
@@ -8524,7 +8524,7 @@ public machine test_alpha_console_read_slice_service()
     };
     // R17 = 6; R25 = CONSOLE_READ_SLICE(R24, 6)
     prog.instructions[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 17u8,
         immediate_value: 6u64,
         ..
@@ -8532,7 +8532,7 @@ public machine test_alpha_console_read_slice_service()
     prog.arguments.rows[1u64] = |bound|::CallArgument { preg: 24u8, .. };
     prog.arguments.rows[2u64] = |bound|::CallArgument { preg: 17u8, .. };
     prog.instructions[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         destination_preg: 25u8,
         call_target_id: |encoding|::ALPHA_SERVICE_CONSOLE_READ_SLICE,
         call_arg_start: 1u64,
@@ -8543,7 +8543,7 @@ public machine test_alpha_console_read_slice_service()
     prog.arguments.rows[3u64] = |bound|::CallArgument { preg: 24u8, .. };
     prog.arguments.rows[4u64] = |bound|::CallArgument { preg: 25u8, .. };
     prog.instructions[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         destination_preg: |bound|::PHYS_REG_NONE,
         call_target_id: |encoding|::ALPHA_SERVICE_CONSOLE_WRITE_SLICE,
         call_arg_start: 3u64,
@@ -8553,14 +8553,14 @@ public machine test_alpha_console_read_slice_service()
     // PROCESS_EXIT(R25)
     prog.arguments.rows[5u64] = |bound|::CallArgument { preg: 25u8, .. };
     prog.instructions[5u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         destination_preg: |bound|::PHYS_REG_NONE,
         call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
         call_arg_start: 5u64,
         call_arg_count: 1u64,
         ..
     };
-    prog.terminators[0u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    prog.terminators[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     mutable code: [u8; 2048];
     match |encoding|::encode(@prog, @mutable code[..]) {
@@ -8638,25 +8638,25 @@ public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
         instructions_len: 3u64
     };
     prog.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 10u64,
         ..
     };
     prog.instructions[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 17u8,
         immediate_value: 52u64,
         ..
     };
     prog.instructions[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 24u8,
         immediate_value: 100u64,
         ..
     };
     prog.terminators[0u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 2u64,
         ..
     };
@@ -8668,7 +8668,7 @@ public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
         instructions_len: 0u64
     };
     prog.terminators[1u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        terminator_kind: |machine_forms|::TERM_COND_BRANCH,
         condition_preg: 16u8,
         taken_target_block: 3u64,
         fallthrough_target_block: 4u64,
@@ -8682,13 +8682,13 @@ public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
         instructions_len: 1u64
     };
     prog.instructions[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 18u8,
         immediate_value: 0u64,
         ..
     };
     prog.terminators[2u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        terminator_kind: |machine_forms|::TERM_COND_BRANCH,
         condition_preg: 18u8,
         taken_target_block: 1u64,
         fallthrough_target_block: 4u64,
@@ -8713,7 +8713,7 @@ public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
         instructions_len: 3u64
     };
     prog.instructions[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: 19u8,
         call_target_id: 2u64,
         call_arg_start: 0u64,
@@ -8722,21 +8722,21 @@ public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
     };
     // Verify R24 survived callee's clobber: R19 = R19 + R24 (42 + 100 = 142).
     prog.instructions[5u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 19u8,
         source_left_preg: 19u8,
         source_right_preg: 24u8,
         ..
     };
     prog.instructions[6u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         destination_preg: |bound|::PHYS_REG_NONE,
         call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
         call_arg_start: 2u64,
         call_arg_count: 1u64,
         ..
     };
-    prog.terminators[3u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    prog.terminators[3u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     // Function 2 block 4 (id=10): clobber R24 = 999, return R16 - R17 = 52 - 10 = 42.
     prog.blocks[4u64] = |bound|::BoundBlockEntry {
@@ -8745,20 +8745,20 @@ public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
         instructions_len: 2u64
     };
     prog.instructions[7u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 24u8,
         immediate_value: 999u64,
         ..
     };
     prog.instructions[8u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_SUB_RR,
+        opcode: |machine_forms|::OP_SUB_RR,
         destination_preg: 16u8,
         source_left_preg: 16u8,
         source_right_preg: 17u8,
         ..
     };
     prog.terminators[4u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };
@@ -8795,7 +8795,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
 
     // 1. SEL_OP_MOV_IMM64 -> direct 10-byte IMM into R16.
     mutable op: |bound|::BoundInstructionEntry;
-    op.opcode = |selected|::SEL_OP_MOV_IMM64;
+    op.opcode = |machine_forms|::OP_MOV_IMM64;
     op.destination_preg = 16u8;
     op.immediate_value = 1234605616436508552u64; // 0x1122334455667788
     let mov_imm_len: u64 = emit_single(@func, @op, @mutable code[..], 16u8);
@@ -8804,7 +8804,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
 
     // 2. SEL_OP_FRAME_ADDRESS -> direct 13 bytes into R16; rejects out-of-range offset and stray sources.
     op = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_FRAME_ADDRESS,
+        opcode: |machine_forms|::OP_FRAME_ADDRESS,
         destination_preg: 16u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -8823,7 +8823,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
 
     // 3. SEL_OP_RESULT_POINTER -> direct 3-byte MOV R16, R0 when indirect_result, rejects otherwise.
     op = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_RESULT_POINTER,
+        opcode: |machine_forms|::OP_RESULT_POINTER,
         destination_preg: 16u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -8837,7 +8837,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
 
     // 4. SEL_OP_COPY_I64 -> 0 bytes for identity R16->R16, 3 bytes for R16->R17.
     op = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_COPY_I64,
+        opcode: |machine_forms|::OP_COPY_I64,
         destination_preg: 16u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -8853,7 +8853,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
 
     // 5. SEL_OP_ALPHA_BOOL_NOT & SEL_OP_NEG -> 13 bytes when dst != left, safe fallback when dst == left.
     op = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ALPHA_BOOL_NOT,
+        opcode: |machine_forms|::OP_ALPHA_BOOL_NOT,
         destination_preg: 17u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -8869,7 +8869,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
     run_expect(@code[..], not_alias_len, 1u64, 0u64, 16u8, 0u64);
 
     op = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_NEG,
+        opcode: |machine_forms|::OP_NEG,
         destination_preg: 17u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -8885,7 +8885,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
     // 6. Direct zero-offset 8-byte and 1-byte STORE_MEM / LOAD_MEM (3 bytes each, including aliased LOAD dst==left).
     mutable mem_seq: [|bound|::BoundInstructionEntry; 5];
     mem_seq[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 16u8,
         source_right_preg: 17u8,
@@ -8893,7 +8893,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         ..
     };
     mem_seq[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 18u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -8901,7 +8901,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         ..
     };
     mem_seq[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 19u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -8909,7 +8909,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         ..
     };
     mem_seq[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 16u8,
         source_right_preg: 19u8,
@@ -8917,7 +8917,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         ..
     };
     mem_seq[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 16u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -8938,27 +8938,27 @@ public machine test_alpha_direct_register_ops_and_aliasing()
 
     // 7. Wrapping ADD/SUB/MUL_RR across all 4 aliasing regimes.
     // 7a. dst == left (3 bytes each).
-    check_rr(@func, @mutable code[..], |selected|::SEL_OP_ADD_RR, 16u8, 16u8, 17u8, 5u64, 50u64, 8u64, 58u64);
-    check_rr(@func, @mutable code[..], |selected|::SEL_OP_SUB_RR, 16u8, 16u8, 17u8, 5u64, 50u64, 8u64, 42u64);
-    check_rr(@func, @mutable code[..], |selected|::SEL_OP_MUL_RR, 16u8, 16u8, 17u8, 5u64, 6u64, 7u64, 42u64);
+    check_rr(@func, @mutable code[..], |machine_forms|::OP_ADD_RR, 16u8, 16u8, 17u8, 5u64, 50u64, 8u64, 58u64);
+    check_rr(@func, @mutable code[..], |machine_forms|::OP_SUB_RR, 16u8, 16u8, 17u8, 5u64, 50u64, 8u64, 42u64);
+    check_rr(@func, @mutable code[..], |machine_forms|::OP_MUL_RR, 16u8, 16u8, 17u8, 5u64, 6u64, 7u64, 42u64);
     // 7b. dst != left && dst != right (6 bytes each).
-    check_rr(@func, @mutable code[..], |selected|::SEL_OP_ADD_RR, 18u8, 16u8, 17u8, 8u64, 50u64, 8u64, 58u64);
-    check_rr(@func, @mutable code[..], |selected|::SEL_OP_SUB_RR, 18u8, 16u8, 17u8, 8u64, 50u64, 8u64, 42u64);
-    check_rr(@func, @mutable code[..], |selected|::SEL_OP_MUL_RR, 18u8, 16u8, 17u8, 8u64, 6u64, 7u64, 42u64);
+    check_rr(@func, @mutable code[..], |machine_forms|::OP_ADD_RR, 18u8, 16u8, 17u8, 8u64, 50u64, 8u64, 58u64);
+    check_rr(@func, @mutable code[..], |machine_forms|::OP_SUB_RR, 18u8, 16u8, 17u8, 8u64, 50u64, 8u64, 42u64);
+    check_rr(@func, @mutable code[..], |machine_forms|::OP_MUL_RR, 18u8, 16u8, 17u8, 8u64, 6u64, 7u64, 42u64);
     // 7c. dst == right commutative ADD/MUL (3 bytes each) vs non-commutative SUB (9 bytes, 50 - 8 == 42).
-    check_rr(@func, @mutable code[..], |selected|::SEL_OP_ADD_RR, 17u8, 16u8, 17u8, 5u64, 50u64, 8u64, 58u64);
-    check_rr(@func, @mutable code[..], |selected|::SEL_OP_MUL_RR, 17u8, 16u8, 17u8, 5u64, 6u64, 7u64, 42u64);
-    check_rr(@func, @mutable code[..], |selected|::SEL_OP_SUB_RR, 17u8, 16u8, 17u8, 11u64, 50u64, 8u64, 42u64);
+    check_rr(@func, @mutable code[..], |machine_forms|::OP_ADD_RR, 17u8, 16u8, 17u8, 5u64, 50u64, 8u64, 58u64);
+    check_rr(@func, @mutable code[..], |machine_forms|::OP_MUL_RR, 17u8, 16u8, 17u8, 5u64, 6u64, 7u64, 42u64);
+    check_rr(@func, @mutable code[..], |machine_forms|::OP_SUB_RR, 17u8, 16u8, 17u8, 11u64, 50u64, 8u64, 42u64);
 
     // 8. Wrapping ADD/SUB/MUL_RI identities and non-trivial immediates.
-    check_ri(@func, @mutable code[..], |selected|::SEL_OP_ADD_RI, 16u8, 16u8, 0u64, 2u64, 42u64, 42u64);
-    check_ri(@func, @mutable code[..], |selected|::SEL_OP_SUB_RI, 17u8, 16u8, 0u64, 5u64, 42u64, 42u64);
-    check_ri(@func, @mutable code[..], |selected|::SEL_OP_MUL_RI, 16u8, 16u8, 1u64, 2u64, 42u64, 42u64);
-    check_ri(@func, @mutable code[..], |selected|::SEL_OP_MUL_RI, 17u8, 16u8, 1u64, 5u64, 42u64, 42u64);
-    check_ri(@func, @mutable code[..], |selected|::SEL_OP_MUL_RI, 17u8, 16u8, 0u64, 12u64, 42u64, 0u64);
-    check_ri(@func, @mutable code[..], |selected|::SEL_OP_ADD_RI, 16u8, 16u8, 7u64, 15u64, 35u64, 42u64);
-    check_ri(@func, @mutable code[..], |selected|::SEL_OP_SUB_RI, 17u8, 16u8, 5u64, 18u64, 47u64, 42u64);
-    check_ri(@func, @mutable code[..], |selected|::SEL_OP_MUL_RI, 17u8, 16u8, 3u64, 18u64, 14u64, 42u64);
+    check_ri(@func, @mutable code[..], |machine_forms|::OP_ADD_RI, 16u8, 16u8, 0u64, 2u64, 42u64, 42u64);
+    check_ri(@func, @mutable code[..], |machine_forms|::OP_SUB_RI, 17u8, 16u8, 0u64, 5u64, 42u64, 42u64);
+    check_ri(@func, @mutable code[..], |machine_forms|::OP_MUL_RI, 16u8, 16u8, 1u64, 2u64, 42u64, 42u64);
+    check_ri(@func, @mutable code[..], |machine_forms|::OP_MUL_RI, 17u8, 16u8, 1u64, 5u64, 42u64, 42u64);
+    check_ri(@func, @mutable code[..], |machine_forms|::OP_MUL_RI, 17u8, 16u8, 0u64, 12u64, 42u64, 0u64);
+    check_ri(@func, @mutable code[..], |machine_forms|::OP_ADD_RI, 16u8, 16u8, 7u64, 15u64, 35u64, 42u64);
+    check_ri(@func, @mutable code[..], |machine_forms|::OP_SUB_RI, 17u8, 16u8, 5u64, 18u64, 47u64, 42u64);
+    check_ri(@func, @mutable code[..], |machine_forms|::OP_MUL_RI, 17u8, 16u8, 3u64, 18u64, 14u64, 42u64);
 
     machine run_expect(
         buf: @[u8],
@@ -9049,7 +9049,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         crashes? Trap {
         let inst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
             opcode: opcode,
-            auxiliary_kind: |selected|::SEL_ARITH_WRAPPING,
+            auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
             destination_preg: dst_reg,
             source_left_preg: left_reg,
             source_right_preg: right_reg,
@@ -9074,7 +9074,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         crashes? Trap {
         let inst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
             opcode: opcode,
-            auxiliary_kind: |selected|::SEL_ARITH_WRAPPING,
+            auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
             destination_preg: dst_reg,
             source_left_preg: left_reg,
             immediate_value: imm,
@@ -9097,7 +9097,7 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
     // 1. Direct non-zero-offset 8-byte and 1-byte STORE_MEM / LOAD_MEM (16 bytes each, including aliased dst==left).
     mutable mem_seq: [|bound|::BoundInstructionEntry; 5];
     mem_seq[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 16u8,
         source_right_preg: 17u8,
@@ -9106,7 +9106,7 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
         ..
     };
     mem_seq[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 18u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -9115,7 +9115,7 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
         ..
     };
     mem_seq[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 19u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -9123,7 +9123,7 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
         ..
     };
     mem_seq[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 16u8,
         source_right_preg: 19u8,
@@ -9132,7 +9132,7 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
         ..
     };
     mem_seq[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 16u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -9183,7 +9183,7 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
 
     // Invalid compare predicates fail closed.
     mutable bad_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ALPHA_COMPARE_RR,
+        opcode: |machine_forms|::OP_ALPHA_COMPARE_RR,
         auxiliary_kind: 5u8,
         destination_preg: 18u8,
         source_left_preg: 16u8,
@@ -9192,14 +9192,14 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
     };
     mutable bad_t: |tape|::Tape;
     require_true(!|operations|::emit(@mutable bad_t, @mutable code[..], @func, @bad_op));
-    bad_op.opcode = |selected|::SEL_OP_ALPHA_COMPARE_RI;
+    bad_op.opcode = |machine_forms|::OP_ALPHA_COMPARE_RI;
     bad_t.length = 0u64;
     require_true(!|operations|::emit(@mutable bad_t, @mutable code[..], @func, @bad_op));
 
     // 4. Direct SEL_OP_MUL_ADD_SHIFTED: factor = (1 + (1 << 2)) << 1 = 10.
     // dst == left -> 13 B (+ 2 B HALT = 15 B); dst != left -> 16 B (+ 2 B HALT = 18 B).
     mutable mas: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MUL_ADD_SHIFTED,
+        opcode: |machine_forms|::OP_MUL_ADD_SHIFTED,
         auxiliary_kind: 2u8,
         shift_amount: 1u8,
         destination_preg: 16u8,
@@ -9304,7 +9304,7 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
     )
         crashes? Trap {
         let inst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
-            opcode: |selected|::SEL_OP_ALPHA_COMPARE_RR,
+            opcode: |machine_forms|::OP_ALPHA_COMPARE_RR,
             auxiliary_kind: predicate,
             destination_preg: dst_reg,
             source_left_preg: 16u8,
@@ -9328,7 +9328,7 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
     )
         crashes? Trap {
         let inst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
-            opcode: |selected|::SEL_OP_ALPHA_COMPARE_RI,
+            opcode: |machine_forms|::OP_ALPHA_COMPARE_RI,
             auxiliary_kind: predicate,
             destination_preg: dst_reg,
             source_left_preg: 16u8,
@@ -9386,35 +9386,35 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
     };
     // R16 = 8 (reuses R2 -> 3 B)
     prog.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 8u64,
         ..
     };
     // R16 = 8 again (elided -> 0 B!)
     prog.instructions[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 8u64,
         ..
     };
     // R24 = 1000, R25 = 1000 (reuses R24 -> 3 B)
     prog.instructions[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 24u8,
         immediate_value: 1000u64,
         ..
     };
     prog.instructions[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 25u8,
         immediate_value: 1000u64,
         ..
     };
     // R24 = R24 + R16 (= 1008; invalidates R24=1000 while R25=1000 remains valid)
     prog.instructions[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
-        auxiliary_kind: |selected|::SEL_ARITH_WRAPPING,
+        opcode: |machine_forms|::OP_ADD_RR,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
         destination_preg: 24u8,
         source_left_preg: 24u8,
         source_right_preg: 16u8,
@@ -9422,43 +9422,43 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
     };
     // R26 = 1000 (must copy from still-valid R25, NOT invalidated R24!)
     prog.instructions[5u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 26u8,
         immediate_value: 1000u64,
         ..
     };
     // Call fn 2 (clobbers R16..R20, invalidates const cache except R2=8) -> returns 34 in R17
     prog.instructions[6u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: 17u8,
         call_target_id: 2u64,
         ..
     };
     // After call: R18 = 1000 (must emit fresh IMM, not copy from pre-call R16..R20!)
     prog.instructions[7u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 18u8,
         immediate_value: 1000u64,
         ..
     };
     // R19 = 8 (reuses R2=8 even after call!)
     prog.instructions[8u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 19u8,
         immediate_value: 8u64,
         ..
     };
     // Verify R24 - R18 == 8 (i.e. 1008 - 1000 == 8) -> R20 = (R24 - R18 == R19)
     prog.instructions[9u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_SUB_RR,
-        auxiliary_kind: |selected|::SEL_ARITH_WRAPPING,
+        opcode: |machine_forms|::OP_SUB_RR,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
         destination_preg: 24u8,
         source_left_preg: 24u8,
         source_right_preg: 18u8,
         ..
     };
     prog.instructions[10u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ALPHA_COMPARE_RR,
+        opcode: |machine_forms|::OP_ALPHA_COMPARE_RR,
         auxiliary_kind: 0u8,
         destination_preg: 20u8,
         source_left_preg: 24u8,
@@ -9467,7 +9467,7 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
     };
     // Direct cond-branch on R20 (taken -> block 1 id=2, fallthrough -> block 0 id=1)
     prog.terminators[0u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        terminator_kind: |machine_forms|::TERM_COND_BRANCH,
         condition_preg: 20u8,
         taken_target_block: 2u64,
         fallthrough_target_block: 1u64,
@@ -9481,8 +9481,8 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
         instructions_len: 2u64
     };
     prog.instructions[11u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
-        auxiliary_kind: |selected|::SEL_ARITH_WRAPPING,
+        opcode: |machine_forms|::OP_ADD_RR,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
         destination_preg: 17u8,
         source_left_preg: 17u8,
         source_right_preg: 24u8,
@@ -9490,14 +9490,14 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
     };
     prog.arguments.rows[0u64] = |bound|::CallArgument { preg: 17u8, .. };
     prog.instructions[12u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         destination_preg: |bound|::PHYS_REG_NONE,
         call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
         call_arg_start: 0u64,
         call_arg_count: 1u64,
         ..
     };
-    prog.terminators[1u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    prog.terminators[1u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     // Function 2 (block 2 id=10): clobber R24, R25, and R16, return 34.
     prog.blocks[2u64] = |bound|::BoundBlockEntry {
@@ -9506,25 +9506,25 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
         instructions_len: 3u64
     };
     prog.instructions[13u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 24u8,
         immediate_value: 777u64,
         ..
     };
     prog.instructions[14u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 25u8,
         immediate_value: 888u64,
         ..
     };
     prog.instructions[15u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         immediate_value: 34u64,
         ..
     };
     prog.terminators[2u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };
@@ -9626,7 +9626,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         instructions_len: 1u64
     };
     prog.instructions[0u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -9634,7 +9634,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         ..
     };
     prog.terminators[0u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };
@@ -9655,7 +9655,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         instructions_len: 5u64
     };
     prog.instructions[1u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_FRAME_ADDRESS,
+        opcode: |machine_forms|::OP_FRAME_ADDRESS,
         destination_preg: 16u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -9663,7 +9663,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         ..
     };
     prog.instructions[2u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 17u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -9671,7 +9671,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         ..
     };
     prog.instructions[3u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: 16u8,
         source_right_preg: 17u8,
@@ -9681,7 +9681,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
     // Immediately after 4-byte store_mem, const_tracking must be restored and cache reset,
     // so loading 8 reuses R2 (MOV R18, R2 = 3 bytes, not IMM R18, 8 = 10 bytes).
     prog.instructions[4u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 18u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -9689,7 +9689,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         ..
     };
     prog.instructions[5u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 19u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -9697,7 +9697,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         ..
     };
     prog.terminators[1u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 19u8,
         ..
     };
@@ -9716,7 +9716,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         instructions_len: 2u64
     };
     prog.instructions[6u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -9724,7 +9724,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         ..
     };
     prog.instructions[7u64] = |bound|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 16u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -9732,7 +9732,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         ..
     };
     prog.terminators[2u64] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
         ..
     };

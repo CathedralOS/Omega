@@ -9,7 +9,7 @@ use isa_alpha.omg as iae;
 use selection/operands.omg as opd;
 use tape.omg;
 use link.omg;
-use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 
 public trait AlphaBindingTests {
     machine run()
@@ -305,7 +305,7 @@ machine test_alpha_link_bounds()
     program.block_count = 1;
     program.functions[0] = |bound|::BoundFunctionEntry { machine_id: 7, entry_block_id: 1, blocks_len: 1, .. };
     program.blocks[0] = |bound|::BoundBlockEntry { block_id: 1, .. };
-    program.terminators[0].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    program.terminators[0].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
     mutable output: [u8; 512];
     mutable symbols: [|enc|::AlphaPackageSymbol; 1];
     mutable patches: [|enc|::AlphaCallPatch; 0];

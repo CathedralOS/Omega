@@ -5,7 +5,7 @@
 use {admit_native_pipeline}/external_imports.omg as admission;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {target_vocabulary}/publication.omg;
+use {native_machine_forms}/entry.omg as publication;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;

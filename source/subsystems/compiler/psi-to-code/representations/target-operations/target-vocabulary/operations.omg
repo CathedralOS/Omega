@@ -2,7 +2,7 @@
 // and structural/scalar home requirements.
 // Mirrors `operation_records.rs`, `scalar_operands.rs`, and `storage.rs` 1:1.
 
-use arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 
 // TargetFloatResultPolicy tags.
 public const FLOAT_POLICY_TRAPPING: u8 = 0u8;

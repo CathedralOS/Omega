@@ -400,7 +400,7 @@
 3 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/calling/calling.omg
 3 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/facts/execution_facts.omg
 1 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/identity/structural_identity.omg
-6 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/publication.omg
+5 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/publication.omg
 2 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/values.omg
 1 source/subsystems/compiler/psi-to-code/targets/calling-conventions/layout/aggregate_layout.omg
 1 source/subsystems/compiler/psi-to-code/targets/calling-conventions/layout/frame_unwind.omg

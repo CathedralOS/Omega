@@ -1,128 +1,102 @@
-use {selected_instruction_operations}/instructions/instruction_forms.omg as forms;
-use {target_vocabulary}/publication.omg;
-use {target_vocabulary}/arithmetic.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/arithmetic.omg;
 
 // Canonical flat handoff contract produced by Stage 01 (`01_abstract-operations-to-selected-instructions`)
 // and transformed in place by Stage 02 (`02_selected-instructions-to-selected-instructions`).
 // Zero cross-stage dependencies: representations never import `pipeline/` or `driver/`.
-// Target architecture tags for selected instructions.
-public const SEL_ARCH_X86_64: u8 = 0u8;
-public const SEL_ARCH_AARCH64: u8 = 1u8;
-public const SEL_ARCH_ALPHA: u8 = 3u8;
-
-// Register class tags.
-public const SEL_REG_CLASS_GPR64: u8 = 0u8;
-public const SEL_REG_CLASS_GPR32: u8 = 1u8;
-public const SEL_REG_CLASS_FLAGS: u8 = 2u8;
-public const SEL_REG_CLASS_VEC128: u8 = 3u8;
-
-// Selected instruction opcodes.
-public const SEL_OP_NOP: u8 = 0u8;
-public const SEL_OP_MOV_IMM64: u8 = 1u8;
-public const SEL_OP_COPY_I64: u8 = 2u8;
-public const SEL_OP_ADD_RR: u8 = 3u8;
-public const SEL_OP_ADD_RI: u8 = 4u8;
-public const SEL_OP_SUB_RR: u8 = 5u8;
-public const SEL_OP_SUB_RI: u8 = 6u8;
-public const SEL_OP_MUL_RR: u8 = 7u8;
-public const SEL_OP_DIV_RR: u8 = 8u8;
-public const SEL_OP_REM_RR: u8 = 9u8;
-public const SEL_OP_AND_RR: u8 = 10u8;
-public const SEL_OP_AND_RI: u8 = 11u8;
-public const SEL_OP_AND_MASK: u8 = 12u8;
-public const SEL_OP_OR_RR: u8 = 13u8;
-public const SEL_OP_OR_RI: u8 = 14u8;
-public const SEL_OP_XOR_RR: u8 = 15u8;
-public const SEL_OP_XOR_RI: u8 = 16u8;
-public const SEL_OP_SHL_RR: u8 = 17u8;
-public const SEL_OP_SHL_RI: u8 = 18u8;
-public const SEL_OP_SHR_U_RR: u8 = 19u8;
-public const SEL_OP_SHR_U_RI: u8 = 20u8;
-public const SEL_OP_SHR_S_RR: u8 = 21u8;
-public const SEL_OP_SHR_S_RI: u8 = 22u8;
-public const SEL_OP_SHIFTED_ALU_RR: u8 = 23u8;
-public const SEL_OP_CMP_RR: u8 = 24u8;
-public const SEL_OP_CMP_RI: u8 = 25u8;
-public const SEL_OP_CMP_ZERO: u8 = 26u8;
-public const SEL_OP_MAT_BOOL: u8 = 27u8;
-public const SEL_OP_CALL_DIRECT: u8 = 28u8;
-public const SEL_OP_CALL_EXTERNAL: u8 = 29u8;
-public const SEL_OP_LOAD_MEM: u8 = 30u8;
-public const SEL_OP_STORE_MEM: u8 = 31u8;
-public const SEL_OP_ZEXT_U8: u8 = 32u8;
-public const SEL_OP_ZEXT_U16: u8 = 33u8;
-public const SEL_OP_ZEXT_U32: u8 = 34u8;
-public const SEL_OP_MUL_ADD_SHIFTED: u8 = 35u8;
-public const SEL_OP_SEXT_I8: u8 = 36u8;
-public const SEL_OP_SEXT_I16: u8 = 37u8;
-public const SEL_OP_SEXT_I32: u8 = 38u8;
-public const SEL_OP_NEG: u8 = 39u8;
-public const SEL_OP_MUL_RI: u8 = 40u8;
-public const SEL_OP_TEST_RR: u8 = 41u8;
-public const SEL_OP_TEST_RI: u8 = 42u8;
-public const SEL_OP_ROR_RI: u8 = 43u8;
-public const SEL_OP_CSEL: u8 = 44u8;
-public const SEL_OP_MNEG: u8 = 45u8;
-public const SEL_OP_UBFX: u8 = 46u8;
-public const SEL_OP_SBFX: u8 = 47u8;
-public const SEL_OP_EXTEND_INTEGER_WORD: u8 = 54;
-// Copy the hidden result address before any call can clobber it.
-public const SEL_OP_RESULT_POINTER: u8 = 56;
-public const SEL_OP_FRAME_ADDRESS: u8 = 57;
-public const SEL_OP_BIT_OP: u8 = 55u8;
-public const SEL_OP_SATURATING_INTEGER: u8 = 53u8;
-public const SEL_OP_TRAPPING_INTEGER: u8 = 48u8;
-// Alpha materializes predicates directly, with no machine flags.
-public const SEL_OP_ALPHA_COMPARE_RR: u8 = 49u8;
-public const SEL_OP_ALPHA_COMPARE_RI: u8 = 50u8;
-public const SEL_OP_ALPHA_BOOL_NOT: u8 = 51u8;
-// Select one of the two compared values using the CSEL less/greater predicate.
-public const SEL_OP_ALPHA_MIN_MAX: u8 = 52u8;
-
-// Scalar bit operation kinds (`auxiliary_kind` on `SEL_OP_BIT_OP`; `shift_amount` holds carrier width 8/16/32/64).
-public const SEL_BIT_OP_LEADING_ZEROS: u8 = 1u8;
-public const SEL_BIT_OP_TRAILING_ZEROS: u8 = 2u8;
-public const SEL_BIT_OP_SWAP_BYTES: u8 = 3u8;
-
-// Auxiliary tags on ordinary arithmetic and division.
-public const SEL_ARITH_WRAPPING: u8 = 0u8;
-public const SEL_DIV_UNSIGNED: u8 = 0u8;
-public const SEL_DIV_SIGNED: u8 = 1u8;
-public const SEL_DIV_WRAPPING_SIGNED: u8 = 2u8;
-
-public machine word_division(
-    opcode: u8
-) -> bool {
-    opcode == SEL_OP_DIV_RR || opcode == SEL_OP_REM_RR
-}
-
-// Conditional-select variants (`shift_amount` on `SEL_OP_CSEL`; non-zero variants are AArch64-only).
-public const SEL_CSEL_PLAIN: u8 = 0u8;
-public const SEL_CSEL_INC: u8 = 1u8;
-public const SEL_CSEL_INV: u8 = 2u8;
-public const SEL_CSEL_NEG: u8 = 3u8;
-public const SEL_CSEL_ZERO: u8 = 4u8; // cond ? lhs : 0  (CSEL Xd, Xn, XZR, cond)
-public const SEL_CSEL_ONE: u8 = 5u8; // cond ? lhs : 1  (CSINC Xd, Xn, XZR, cond)
-public const SEL_CSEL_ALL_ONES: u8 = 6u8; // cond ? lhs : !0 (CSINV Xd, Xn, XZR, cond)
-
-// Compare-register variants (`auxiliary_kind` on `SEL_OP_CMP_RR`; non-zero variants are AArch64-only).
-public const SEL_CMP_RR_PLAIN: u8 = 0u8;
-public const SEL_CMP_RR_SHIFTED: u8 = 1u8; // shift_amount = (shift_kind<<6)|imm6, shift_kind in {0=LSL,1=LSR,2=ASR}
-public const SEL_CMP_RR_EXTENDED: u8 = 2u8; // shift_amount = (option<<3)|imm3, option in {0..2,4..6}, imm3 in 0..=4
-
-// Bit-test register variants (`auxiliary_kind` on `SEL_OP_TEST_RR`; non-zero variants are AArch64-only).
-public const SEL_TEST_RR_PLAIN: u8 = 0u8;
-public const SEL_TEST_RR_SHIFTED: u8 = 1u8; // shift_amount = (shift_kind<<6)|imm6, shift_kind in {0=LSL,1=LSR,2=ASR,3=ROR}
-public const SEL_TEST_RR_BICS: u8 = 2u8; // BICS XZR, Xn, Xm, <shift> #imm6 (a & ~(b <shift> imm6))
-
-// Selected terminator kinds.
-public const SEL_TERM_RETURN_VALUE: u8 = 1u8;
-public const SEL_TERM_RETURN_UNIT: u8 = 2u8;
-public const SEL_TERM_JUMP: u8 = 3u8;
-public const SEL_TERM_COND_BRANCH: u8 = 4u8;
-public const SEL_TERM_FUSED_CMP_BRANCH: u8 = 5u8;
-public const SEL_TERM_TEST_BIT_BRANCH: u8 = 6u8;
-public const SEL_TERM_CRASH: u8 = 7u8;
+public const SEL_ARCH_X86_64: u8 = |machine_forms|::ARCH_X86_64;
+public const SEL_ARCH_AARCH64: u8 = |machine_forms|::ARCH_AARCH64;
+public const SEL_ARCH_ALPHA: u8 = |machine_forms|::ARCH_ALPHA;
+public const SEL_REG_CLASS_GPR64: u8 = |machine_forms|::REG_CLASS_GPR64;
+public const SEL_REG_CLASS_GPR32: u8 = |machine_forms|::REG_CLASS_GPR32;
+public const SEL_REG_CLASS_FLAGS: u8 = |machine_forms|::REG_CLASS_FLAGS;
+public const SEL_REG_CLASS_VEC128: u8 = |machine_forms|::REG_CLASS_VEC128;
+public const SEL_OP_NOP: u8 = |machine_forms|::OP_NOP;
+public const SEL_OP_MOV_IMM64: u8 = |machine_forms|::OP_MOV_IMM64;
+public const SEL_OP_COPY_I64: u8 = |machine_forms|::OP_COPY_I64;
+public const SEL_OP_ADD_RR: u8 = |machine_forms|::OP_ADD_RR;
+public const SEL_OP_ADD_RI: u8 = |machine_forms|::OP_ADD_RI;
+public const SEL_OP_SUB_RR: u8 = |machine_forms|::OP_SUB_RR;
+public const SEL_OP_SUB_RI: u8 = |machine_forms|::OP_SUB_RI;
+public const SEL_OP_MUL_RR: u8 = |machine_forms|::OP_MUL_RR;
+public const SEL_OP_DIV_RR: u8 = |machine_forms|::OP_DIV_RR;
+public const SEL_OP_REM_RR: u8 = |machine_forms|::OP_REM_RR;
+public const SEL_OP_AND_RR: u8 = |machine_forms|::OP_AND_RR;
+public const SEL_OP_AND_RI: u8 = |machine_forms|::OP_AND_RI;
+public const SEL_OP_AND_MASK: u8 = |machine_forms|::OP_AND_MASK;
+public const SEL_OP_OR_RR: u8 = |machine_forms|::OP_OR_RR;
+public const SEL_OP_OR_RI: u8 = |machine_forms|::OP_OR_RI;
+public const SEL_OP_XOR_RR: u8 = |machine_forms|::OP_XOR_RR;
+public const SEL_OP_XOR_RI: u8 = |machine_forms|::OP_XOR_RI;
+public const SEL_OP_SHL_RR: u8 = |machine_forms|::OP_SHL_RR;
+public const SEL_OP_SHL_RI: u8 = |machine_forms|::OP_SHL_RI;
+public const SEL_OP_SHR_U_RR: u8 = |machine_forms|::OP_SHR_U_RR;
+public const SEL_OP_SHR_U_RI: u8 = |machine_forms|::OP_SHR_U_RI;
+public const SEL_OP_SHR_S_RR: u8 = |machine_forms|::OP_SHR_S_RR;
+public const SEL_OP_SHR_S_RI: u8 = |machine_forms|::OP_SHR_S_RI;
+public const SEL_OP_SHIFTED_ALU_RR: u8 = |machine_forms|::OP_SHIFTED_ALU_RR;
+public const SEL_OP_CMP_RR: u8 = |machine_forms|::OP_CMP_RR;
+public const SEL_OP_CMP_RI: u8 = |machine_forms|::OP_CMP_RI;
+public const SEL_OP_CMP_ZERO: u8 = |machine_forms|::OP_CMP_ZERO;
+public const SEL_OP_MAT_BOOL: u8 = |machine_forms|::OP_MAT_BOOL;
+public const SEL_OP_CALL_DIRECT: u8 = |machine_forms|::OP_CALL_DIRECT;
+public const SEL_OP_CALL_EXTERNAL: u8 = |machine_forms|::OP_CALL_EXTERNAL;
+public const SEL_OP_LOAD_MEM: u8 = |machine_forms|::OP_LOAD_MEM;
+public const SEL_OP_STORE_MEM: u8 = |machine_forms|::OP_STORE_MEM;
+public const SEL_OP_ZEXT_U8: u8 = |machine_forms|::OP_ZEXT_U8;
+public const SEL_OP_ZEXT_U16: u8 = |machine_forms|::OP_ZEXT_U16;
+public const SEL_OP_ZEXT_U32: u8 = |machine_forms|::OP_ZEXT_U32;
+public const SEL_OP_MUL_ADD_SHIFTED: u8 = |machine_forms|::OP_MUL_ADD_SHIFTED;
+public const SEL_OP_SEXT_I8: u8 = |machine_forms|::OP_SEXT_I8;
+public const SEL_OP_SEXT_I16: u8 = |machine_forms|::OP_SEXT_I16;
+public const SEL_OP_SEXT_I32: u8 = |machine_forms|::OP_SEXT_I32;
+public const SEL_OP_NEG: u8 = |machine_forms|::OP_NEG;
+public const SEL_OP_MUL_RI: u8 = |machine_forms|::OP_MUL_RI;
+public const SEL_OP_TEST_RR: u8 = |machine_forms|::OP_TEST_RR;
+public const SEL_OP_TEST_RI: u8 = |machine_forms|::OP_TEST_RI;
+public const SEL_OP_ROR_RI: u8 = |machine_forms|::OP_ROR_RI;
+public const SEL_OP_CSEL: u8 = |machine_forms|::OP_CSEL;
+public const SEL_OP_MNEG: u8 = |machine_forms|::OP_MNEG;
+public const SEL_OP_UBFX: u8 = |machine_forms|::OP_UBFX;
+public const SEL_OP_SBFX: u8 = |machine_forms|::OP_SBFX;
+public const SEL_OP_EXTEND_INTEGER_WORD: u8 = |machine_forms|::OP_EXTEND_INTEGER_WORD;
+public const SEL_OP_RESULT_POINTER: u8 = |machine_forms|::OP_RESULT_POINTER;
+public const SEL_OP_FRAME_ADDRESS: u8 = |machine_forms|::OP_FRAME_ADDRESS;
+public const SEL_OP_BIT_OP: u8 = |machine_forms|::OP_BIT_OP;
+public const SEL_OP_SATURATING_INTEGER: u8 = |machine_forms|::OP_SATURATING_INTEGER;
+public const SEL_OP_TRAPPING_INTEGER: u8 = |machine_forms|::OP_TRAPPING_INTEGER;
+public const SEL_OP_ALPHA_COMPARE_RR: u8 = |machine_forms|::OP_ALPHA_COMPARE_RR;
+public const SEL_OP_ALPHA_COMPARE_RI: u8 = |machine_forms|::OP_ALPHA_COMPARE_RI;
+public const SEL_OP_ALPHA_BOOL_NOT: u8 = |machine_forms|::OP_ALPHA_BOOL_NOT;
+public const SEL_OP_ALPHA_MIN_MAX: u8 = |machine_forms|::OP_ALPHA_MIN_MAX;
+public const SEL_BIT_OP_LEADING_ZEROS: u8 = |machine_forms|::BIT_OP_LEADING_ZEROS;
+public const SEL_BIT_OP_TRAILING_ZEROS: u8 = |machine_forms|::BIT_OP_TRAILING_ZEROS;
+public const SEL_BIT_OP_SWAP_BYTES: u8 = |machine_forms|::BIT_OP_SWAP_BYTES;
+public const SEL_ARITH_WRAPPING: u8 = |machine_forms|::ARITH_WRAPPING;
+public const SEL_DIV_UNSIGNED: u8 = |machine_forms|::DIV_UNSIGNED;
+public const SEL_DIV_SIGNED: u8 = |machine_forms|::DIV_SIGNED;
+public const SEL_DIV_WRAPPING_SIGNED: u8 = |machine_forms|::DIV_WRAPPING_SIGNED;
+public const SEL_CSEL_PLAIN: u8 = |machine_forms|::CSEL_PLAIN;
+public const SEL_CSEL_INC: u8 = |machine_forms|::CSEL_INC;
+public const SEL_CSEL_INV: u8 = |machine_forms|::CSEL_INV;
+public const SEL_CSEL_NEG: u8 = |machine_forms|::CSEL_NEG;
+public const SEL_CSEL_ZERO: u8 = |machine_forms|::CSEL_ZERO;
+public const SEL_CSEL_ONE: u8 = |machine_forms|::CSEL_ONE;
+public const SEL_CSEL_ALL_ONES: u8 = |machine_forms|::CSEL_ALL_ONES;
+public const SEL_CMP_RR_PLAIN: u8 = |machine_forms|::CMP_RR_PLAIN;
+public const SEL_CMP_RR_SHIFTED: u8 = |machine_forms|::CMP_RR_SHIFTED;
+public const SEL_CMP_RR_EXTENDED: u8 = |machine_forms|::CMP_RR_EXTENDED;
+public const SEL_TEST_RR_PLAIN: u8 = |machine_forms|::TEST_RR_PLAIN;
+public const SEL_TEST_RR_SHIFTED: u8 = |machine_forms|::TEST_RR_SHIFTED;
+public const SEL_TEST_RR_BICS: u8 = |machine_forms|::TEST_RR_BICS;
+public const SEL_TERM_RETURN_VALUE: u8 = |machine_forms|::TERM_RETURN_VALUE;
+public const SEL_TERM_RETURN_UNIT: u8 = |machine_forms|::TERM_RETURN_UNIT;
+public const SEL_TERM_JUMP: u8 = |machine_forms|::TERM_JUMP;
+public const SEL_TERM_COND_BRANCH: u8 = |machine_forms|::TERM_COND_BRANCH;
+public const SEL_TERM_FUSED_CMP_BRANCH: u8 = |machine_forms|::TERM_FUSED_CMP_BRANCH;
+public const SEL_TERM_TEST_BIT_BRANCH: u8 = |machine_forms|::TERM_TEST_BIT_BRANCH;
+public const SEL_TERM_CRASH: u8 = |machine_forms|::TERM_CRASH;
 
 // Stage 01 selection refusal codes (0 = admitted).
 public const SELECT_OK: u32 = 0u32;
@@ -262,32 +236,6 @@ public machine set_extension(
     };
 }
 
-public machine is_extension(
-    opcode: u8
-) -> bool {
-    opcode == SEL_OP_EXTEND_INTEGER_WORD || opcode == SEL_OP_ZEXT_U8 || opcode == SEL_OP_ZEXT_U16 || opcode == SEL_OP_ZEXT_U32 || opcode == SEL_OP_SEXT_I8
-        || opcode == SEL_OP_SEXT_I16 || opcode == SEL_OP_SEXT_I32
-}
-
-public machine extension(
-    opcode: u8,
-    form: |arithmetic|::IntegerWordExtension
-) -> |arithmetic|::IntegerWordExtension {
-    match opcode == SEL_OP_EXTEND_INTEGER_WORD {
-        true -> form,
-        false ->
-            |arithmetic|::IntegerWordExtension {
-                signed: opcode == SEL_OP_SEXT_I8 || opcode == SEL_OP_SEXT_I16 || opcode == SEL_OP_SEXT_I32,
-                bits: match {
-                    opcode == SEL_OP_ZEXT_U8 || opcode == SEL_OP_SEXT_I8 -> 8,
-                    opcode == SEL_OP_ZEXT_U16 || opcode == SEL_OP_SEXT_I16 -> 16,
-                    opcode == SEL_OP_ZEXT_U32 || opcode == SEL_OP_SEXT_I32 -> 32,
-                    _ -> 0
-                }
-            }
-    }
-}
-
 public data SelectedTerminatorEntry [copy] {
     terminator_kind: u8;
     condition_vreg: u64;
@@ -385,46 +333,5 @@ public machine selected_program_count_opcode(
             },
             false -> accumulated
         }
-    }
-}
-
-// LoadPacked and StorePacked use the byte-loop forms. In addition
-// to the address and value they need a register for the current byte.
-public machine packed_memory(
-    opcode: u8,
-    width: u8
-) -> bool {
-    (opcode == SEL_OP_LOAD_MEM || opcode == SEL_OP_STORE_MEM) && |forms|::packed_byte_width_from_size(width) != |forms|::PACKED_WIDTH_INVALID
-}
-
-// Fixed-pair forms write RAX:RDX and stage their right operand first.
-// Other binary forms use the assigned destination and an independent
-// scratch. RCX supplies CL for shifts.
-public data IntegerRegisters [copy] {
-    left: u8;
-    right: u8;
-    scratch: u8;
-    fixed_pair: bool;
-}
-
-public machine integer_registers(
-    arch: u8,
-    opcode: u8,
-    trap: |arithmetic|::TrappingForm,
-    sat: |arithmetic|::SaturatingForm
-) -> IntegerRegisters {
-    let fixed: bool = match {
-        word_division(opcode) -> true,
-        opcode == SEL_OP_SATURATING_INTEGER ->
-            sat.operation == |arithmetic|::SAT_OP_DIVIDE || sat.operation == |arithmetic|::SAT_OP_REMAINDER || (sat.operation == |arithmetic|::SAT_OP_MULTIPLY
-                && sat.carrier == |arithmetic|::SAT_U64),
-        _ ->
-            trap.operation == |arithmetic|::TRAP_OP_DIVIDE || trap.operation == |arithmetic|::TRAP_OP_REMAINDER || (trap.operation == |arithmetic|::TRAP_OP_MULTIPLY
-                && trap.carrier == |arithmetic|::SAT_U64)
-    };
-    match {
-        arch == SEL_ARCH_AARCH64 -> IntegerRegisters { left: 14, right: 15, scratch: 16, fixed_pair: false },
-        fixed -> IntegerRegisters { left: 0, right: 11, scratch: 2, fixed_pair: true },
-        _ -> IntegerRegisters { left: 10, right: 1, scratch: 11, fixed_pair: false }
     }
 }

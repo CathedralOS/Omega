@@ -1,8 +1,8 @@
 use emit_pipeline.omg as pipeline;
 use text_buffer.omg as text;
 use arm64_opcodes.omg as opcodes;
-use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
-use {selected_instruction_operations}/instructions/aarch64_logical_immediate.omg as a64_imm;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {native_machine_forms}/aarch64_logical_immediate.omg as a64_imm;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 
 machine aarch64_power_of_two_shift(
@@ -179,14 +179,14 @@ machine encode_aarch64_test_rr_word(
     let sh_kind: u32 = ((test_sh >> 6u8) & 3u8) as u32;
     let sh_imm: u32 = (test_sh & 63u8) as u32;
     match test_aux {
-        |selected_ir|::SEL_TEST_RR_PLAIN ->
+        |machine_forms|::TEST_RR_PLAIN ->
             match test_sh == 0u8 {
                 true -> |opcodes|::ARM64_OPC_ANDS_X | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | 31u32,
                 false -> 0u32
             },
-        |selected_ir|::SEL_TEST_RR_SHIFTED ->
+        |machine_forms|::TEST_RR_SHIFTED ->
             |opcodes|::ARM64_OPC_ANDS_X | (sh_kind << 22u32) | ((rhs as u32) << 16u32) | (sh_imm << 10u32) | ((lhs as u32) << 5u32) | 31u32,
-        |selected_ir|::SEL_TEST_RR_BICS ->
+        |machine_forms|::TEST_RR_BICS ->
             |opcodes|::ARM64_OPC_ANDS_X | 2097152u32 | (sh_kind << 22u32) | ((rhs as u32) << 16u32) | (sh_imm << 10u32) | ((lhs as u32) << 5u32) | 31u32,
         _ -> 0u32
     }
@@ -251,12 +251,12 @@ machine encode_aarch64_cmp_rr_word(
     requires lhs <= 30u8
     requires rhs <= 30u8 {
     match cmp_aux {
-        |selected_ir|::SEL_CMP_RR_PLAIN ->
+        |machine_forms|::CMP_RR_PLAIN ->
             match cmp_sh == 0u8 {
                 true -> |opcodes|::ARM64_OPC_CMP_X_REG | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32),
                 false -> 0u32
             },
-        |selected_ir|::SEL_CMP_RR_SHIFTED -> {
+        |machine_forms|::CMP_RR_SHIFTED -> {
             let sh_kind: u8 = (cmp_sh >> 6u8) & 3u8;
             match sh_kind < 3u8 {
                 true -> {
@@ -266,7 +266,7 @@ machine encode_aarch64_cmp_rr_word(
                 false -> 0u32
             }
         },
-        |selected_ir|::SEL_CMP_RR_EXTENDED -> {
+        |machine_forms|::CMP_RR_EXTENDED -> {
             let ext_opt: u8 = (cmp_sh >> 3u8) & 7u8;
             let ext_imm3: u8 = cmp_sh & 7u8;
             match cmp_sh < 64u8 && ext_opt != 3u8 && ext_opt != 7u8 && ext_imm3 <= 4u8 {

@@ -1,3 +1,4 @@
+use {native_machine_forms}/entry.omg as entry_contract;
 use {backend_native_body_plan}/body_plan.omg as bp;
 use {backend_target}/target_profile.omg as tp;
 use {function_identity}/function_identity.omg as fi;
@@ -7,7 +8,7 @@ use {legalized_operations}/scalar_graph.omg as sg;
 use {legalized_operations}/structural/structural_inputs.omg as si;
 use {legalized_operations}/structural/structural_step_walker.omg as ssw;
 use {legalized_operations}/validation.omg as val;
-use {target_vocabulary}/arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 use {target_vocabulary}/identity/calling_and_foreign_identity.omg as cfid;
 use {target_vocabulary}/identity/identity_codec.omg as idc;
 use {target_vocabulary}/operations.omg as tvops;
@@ -598,8 +599,8 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
         0u8,
         0u8
     ];
-    let entry: |pubf|::AdmittedEntry = |pubf|::AdmittedEntry::Published {
-        entry: |pubf|::PublishedEntry {
+    let entry: |entry_contract|::AdmittedEntry = |entry_contract|::AdmittedEntry::Published {
+        entry: |entry_contract|::PublishedEntry {
             terminal: |fi|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: zero_dig },
             target_profile: |tp|::PROFILE_MACOS_ARM64,
             contract_entry: 0u64,
@@ -658,8 +659,8 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
     let d1: [u8; 32] = |to|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home1, 1u8, |tvops|::ACCESS_SHARED);
     let d2: [u8; 32] = |to|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home1, 1u8, |tvops|::ACCESS_SHARED);
     let d3: [u8; 32] = |to|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home2, 1u8, |tvops|::ACCESS_SHARED);
-    require_true(|pubf|::digest32_eq(@d1, @d2));
-    require_true(!|pubf|::digest32_eq(@d1, @d3));
+    require_true(|entry_contract|::digest32_eq(@d1, @d2));
+    require_true(!|entry_contract|::digest32_eq(@d1, @d3));
 }
 
 public machine test_wired_target_operations_direct_modules_entrypoints()

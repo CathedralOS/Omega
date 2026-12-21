@@ -6,6 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "encoded_body" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../function-identity" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../selected-instructions/physical-recipes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../bound-framed-machine/physical-recipes" }));
     _ = builder.tests.group::<|test|::EncodedBodyTests::run, |test|::run_encoded_body_test>();
 }

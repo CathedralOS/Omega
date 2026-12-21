@@ -33,7 +33,7 @@ use {backend_native_artifact}/providers/hosted_builtins_and_settlement_identity.
 use {backend_native_artifact}/providers/native_artifact_replay.omg as na_replay;
 use {backend_native_artifact}/publication/fragment_and_receipt_publication.omg as na_frp;
 use {backend_native_artifact}/publication/publication_and_identities.omg as na_pi;
-use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use bound_framed_machine_to_image.omg as s04_ep;
 
 public trait Stage04EmitWiringTests {
@@ -160,7 +160,7 @@ machine seed_addition(
         instructions_len: 3u64
     };
     program.instructions[0u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
@@ -168,7 +168,7 @@ machine seed_addition(
         ..
     };
     program.instructions[1u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 1u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
@@ -176,14 +176,14 @@ machine seed_addition(
         ..
     };
     program.instructions[2u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 2u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
         ..
     };
     program.terminators[0u64] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 2u8,
         ..
     };
@@ -988,7 +988,7 @@ machine test_large_verified_function(
         match index < rows.length {
             true -> {
                 rows[index] = |bound_ir|::BoundInstructionEntry {
-                    opcode: |selected|::SEL_OP_MOV_IMM64,
+                    opcode: |machine_forms|::OP_MOV_IMM64,
                     destination_preg: 0,
                     source_left_preg: |bound_ir|::PHYS_REG_NONE,
                     source_right_preg: |bound_ir|::PHYS_REG_NONE,

@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "select_native_pipeline" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/machine-forms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/structural/records_arrays_and_runs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-lowering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
@@ -13,7 +14,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-lowering/selection/preparation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/abstract-operations/optimization-unit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/operation-operands" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/target-operations/target-vocabulary" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/arithmetic_policies_and_shifts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/transport/boolean_branch_fusion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/boolean_value_and_conversion" }));
@@ -23,7 +23,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../slp_vectorize" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions/operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions/program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/edge_transfers/construction" }));
     _ = builder.tests.group::<|test|::SelectPipelineTests::run, |test|::with_select_bufs>();

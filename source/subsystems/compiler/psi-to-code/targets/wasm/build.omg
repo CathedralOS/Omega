@@ -17,6 +17,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "backend_wasm" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-forms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "components/emit_and_component_wrap" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowering/function_and_coroutine" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "components/id_table_and_imports_exports" }));
@@ -25,7 +26,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/function-identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/operation-operands" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/selected-instructions/analyses" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/target-operations/target-vocabulary" }));
     _ = builder.tests.group::<|wtest|::WasmTests::run, |wtest|::with_wasm_bufs>();
     _ = builder.tests.group::<|simd_test|::WasmSimdEmitTests::run, |simd_test|::with_simd_emit_bufs>();
     _ = builder.tests.group::<|cv_test|::WasmComponentValidatorTests::run, |cv_test|::with_component_validator_bufs>();

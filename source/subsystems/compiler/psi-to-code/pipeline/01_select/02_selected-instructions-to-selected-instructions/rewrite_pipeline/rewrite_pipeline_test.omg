@@ -1,6 +1,6 @@
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {target_vocabulary}/arithmetic.omg;
+use {native_machine_forms}/arithmetic.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use rewrite_pipeline.omg as stage02;
 use rewrite_pipeline_entrypoints.omg as rpep;

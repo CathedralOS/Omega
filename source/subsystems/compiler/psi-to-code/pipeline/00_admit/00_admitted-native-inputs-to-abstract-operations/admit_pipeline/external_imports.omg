@@ -1,6 +1,6 @@
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {backend_target}/target_profile.omg as targets;
-use {target_vocabulary}/publication.omg;
+use {native_machine_forms}/entry.omg as publication;
 
 // Process exit is a property of the inspected program. It occupies one slot
 // after the ordinary external boundaries, independent of the number of exits.

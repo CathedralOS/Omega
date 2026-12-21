@@ -1,3 +1,4 @@
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use foreign_argument_registers.omg as args;
 use selected_instruction_program.omg as sip;
 use shifted_alu.omg as shifted;
@@ -113,8 +114,8 @@ machine check_result(
 public machine test_extension_classification()
     satisfies SelectedInstructionsTests::run
     crashes? Trap {
-    require_ok(|sip|::is_extension(|sip|::SEL_OP_ZEXT_U8));
-    require_ok(!|sip|::is_extension(255u8));
+    require_ok(|machine_forms|::is_extension(|sip|::SEL_OP_ZEXT_U8));
+    require_ok(!|machine_forms|::is_extension(255u8));
     require_ok(|shifted|::arithmetic_shr_u64(16u64, 2u64) == 4u64);
     require_ok(|shifted|::arithmetic_shr_u64(18446744073709551615u64, 4u64) == 18446744073709551615u64);
 }

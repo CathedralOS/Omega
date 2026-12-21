@@ -5,12 +5,12 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "bound_framed_machine_to_image" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/machine-forms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/runtime-abi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/bound-framed-machine" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/selected-instructions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "emit_pipeline" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "encoding-and-layout" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "image" }));

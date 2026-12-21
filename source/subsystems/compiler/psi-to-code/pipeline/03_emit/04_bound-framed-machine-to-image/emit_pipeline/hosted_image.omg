@@ -10,7 +10,7 @@ use terminators.omg;
 use container.omg;
 use x86_flags.omg;
 use hosted_stack.omg;
-use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
@@ -457,7 +457,7 @@ machine emit_hosted_image(
                                     true -> {
                                         let low: u8 = term_entry.condition_preg;
                                         term_entry.condition_preg = 0;
-                                        match term_entry.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && prog.scalar_calls.shadow_bytes == 0 {
+                                        match term_entry.terminator_kind == |machine_forms|::TERM_RETURN_VALUE && prog.scalar_calls.shadow_bytes == 0 {
                                             true ->
                                                 |calls|::transfer_result_pair(
                                                     text_store,
@@ -567,7 +567,7 @@ machine emit_hosted_image(
                 let fast_lhs: u8 = prog.instructions[islot].source_left_preg;
                 let fast_rhs: u8 = prog.instructions[islot].source_right_preg;
                 let fast_width_raw: u8 = prog.instructions[islot].memory_width_bytes;
-                let fast_store: bool = is_x64 && fast_op == |selected_ir|::SEL_OP_STORE_MEM && fast_lhs < 16u8 && fast_rhs < 16u8 && !|selected_ir|::packed_memory(
+                let fast_store: bool = is_x64 && fast_op == |machine_forms|::OP_STORE_MEM && fast_lhs < 16u8 && fast_rhs < 16u8 && !|machine_forms|::packed_memory(
                     fast_op,
                     fast_width_raw
                 ) && !prog.instructions[islot].high_result.present && prog.instructions[islot].destination_spill_slot == |bound_ir|::SPILL_SLOT_NONE;
@@ -605,13 +605,13 @@ machine emit_hosted_image(
                         // Packed transfers reserve the right reload register for
                         // the byte loop. The value uses the separate result register
                         // on both a spilled load and a spilled store.
-                        let packed: bool = |selected_ir|::packed_memory(inst.opcode, inst.memory_width_bytes);
+                        let packed: bool = |machine_forms|::packed_memory(inst.opcode, inst.memory_width_bytes);
                         let right_reg: u8 = match packed {
                             true -> scratch.result,
                             false -> scratch.right
                         };
-                        let fixed: bool = packed || inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || inst.opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER
-                            || (is_x64 && |selected_ir|::word_division(inst.opcode));
+                        let fixed: bool = packed || inst.opcode == |machine_forms|::OP_TRAPPING_INTEGER || inst.opcode == |machine_forms|::OP_SATURATING_INTEGER
+                            || (is_x64 && |machine_forms|::word_division(inst.opcode));
                         let result_reg: u8 = match fixed {
                             true -> scratch.result,
                             false -> scratch.left
@@ -651,7 +651,7 @@ machine emit_hosted_image(
                             },
                             false -> {}
                         };
-                        let is_call_with_args: bool = (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
+                        let is_call_with_args: bool = (inst.opcode == |machine_forms|::OP_CALL_DIRECT || inst.opcode == |machine_forms|::OP_CALL_EXTERNAL)
                             && inst.call_arg_count > 0u64;
                         let indirect: bool = inst.result_storage_bytes != 0;
                         let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(prog.scalar_calls, prog.target_arch, indirect);
@@ -713,7 +713,7 @@ machine emit_hosted_image(
                                 };
                                 mutable next_flags: |flags|::FlagsLivenessCursor = flags_cursor;
                                 let encoded_cursor: |text|::EncodeCursor = match {
-                                    inst.opcode == |selected_ir|::SEL_OP_FRAME_ADDRESS -> {
+                                    inst.opcode == |machine_forms|::OP_FRAME_ADDRESS -> {
                                         let offset: u64 = inst.memory_offset as u64;
                                         let end: u64 = match (offset & 7) == 0 && (offset >> 3) < spill_slot_count {
                                             true -> |calls|::frame_address(text_store, prog.target_arch, low, offset, pre_cursor.text_len, ws),
@@ -722,7 +722,7 @@ machine emit_hosted_image(
                                         |text|::finish_instruction(end, pre_cursor, islot)
                                     },
                                     is_x64 -> {
-                                        match !packed && (inst.opcode == |selected_ir|::SEL_OP_STORE_MEM || inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM) {
+                                        match !packed && (inst.opcode == |machine_forms|::OP_STORE_MEM || inst.opcode == |machine_forms|::OP_LOAD_MEM) {
                                             true ->
                                                 |x86|::encode_x86_64_instruction(
                                                     @prog.external_imports,
@@ -776,7 +776,7 @@ machine emit_hosted_image(
                                     false -> {
                                         let after_pair: u64 = match {
                                             !inst.high_result.present -> encoded_cursor.text_len,
-                                            inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || prog.scalar_calls.shadow_bytes != 0 -> |text|::INVALID_OFFSET,
+                                            inst.opcode != |machine_forms|::OP_CALL_DIRECT || prog.scalar_calls.shadow_bytes != 0 -> |text|::INVALID_OFFSET,
                                             _ ->
                                                 |calls|::transfer_result_pair(
                                                     text_store,

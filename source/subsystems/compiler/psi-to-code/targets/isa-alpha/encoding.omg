@@ -2,7 +2,7 @@ use {backend_target}/alpha_abi.omg as abi;
 // The Alpha target accepts only bound register instructions. Symbol lookup
 // distinguishes a machine entry (including its prologue) from local jumps.
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
-use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use lowering/frame.omg;
 use selection/operations.omg;
 use tape.omg;
@@ -772,7 +772,7 @@ machine finish(
     next_block_index: u64
 ) -> bool {
     transition term.terminator_kind {
-        |selected|::SEL_TERM_RETURN_UNIT -> {
+        |machine_forms|::TERM_RETURN_UNIT -> {
             transition term.high_result.present {
                 true -> false,
                 false -> {
@@ -783,7 +783,7 @@ machine finish(
                 }
             }
         },
-        |selected|::SEL_TERM_RETURN_VALUE -> {
+        |machine_forms|::TERM_RETURN_VALUE -> {
             transition func.indirect_result && term.high_result.present {
                 true -> false,
                 false -> {
@@ -798,11 +798,11 @@ machine finish(
                 }
             }
         },
-        |selected|::SEL_TERM_CRASH -> {
+        |machine_forms|::TERM_CRASH -> {
             |tape|::byte(t, out, |tape|::TRAP);
             true
         },
-        |selected|::SEL_TERM_JUMP -> {
+        |machine_forms|::TERM_JUMP -> {
             let target_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
             transition target_idx < t.labels.length {
                 false -> false,
@@ -818,7 +818,7 @@ machine finish(
                 }
             }
         },
-        |selected|::SEL_TERM_COND_BRANCH -> {
+        |machine_forms|::TERM_COND_BRANCH -> {
             let taken_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
             let fall_idx: u64 = block_index(program, func, blocks_sorted, term.fallthrough_target_block);
             let direct_cond: bool = term.condition_spill_slot == 0u16 && term.condition_preg >= 16u8 && term.condition_preg < 32u8;
@@ -851,7 +851,7 @@ machine finish(
                 }
             }
         },
-        |selected|::SEL_TERM_TEST_BIT_BRANCH -> test_bit_branch(t, out, program, func, blocks_sorted, term, next_block_index),
+        |machine_forms|::TERM_TEST_BIT_BRANCH -> test_bit_branch(t, out, program, func, blocks_sorted, term, next_block_index),
         _ -> false
     }
 }
@@ -1072,7 +1072,7 @@ machine instructions(
         _ -> {
             let op: |bound|::BoundInstructionEntry = program.instructions[index];
             transition {
-                op.opcode == |selected|::SEL_OP_CALL_EXTERNAL -> {
+                op.opcode == |machine_forms|::OP_CALL_EXTERNAL -> {
                     let saved_tracking: bool = t.const_tracking;
                     t.const_tracking = false;
                     let ok: bool = emit_external_service(t, out, program, func, @op);
@@ -1101,7 +1101,7 @@ machine instructions(
                         false -> false
                     }
                 },
-                op.opcode != |selected|::SEL_OP_CALL_DIRECT -> {
+                op.opcode != |machine_forms|::OP_CALL_DIRECT -> {
                     transition |operations|::emit(t, out, func, @op) {
                         true ->
                             instructions(
@@ -1143,10 +1143,10 @@ machine instructions(
                                 true -> 0u64,
                                 false -> callee.address
                             };
-                            let forwards_result: bool = term.terminator_kind == |selected|::SEL_TERM_RETURN_VALUE && !term.high_result.present
+                            let forwards_result: bool = term.terminator_kind == |machine_forms|::TERM_RETURN_VALUE && !term.high_result.present
                                 && term.condition_preg == op.destination_preg && term.condition_spill_slot == op.destination_spill_slot;
                             transition op.outgoing_bytes == 0 && remaining == 1 && !op.high_result.present && !indirect && (forwards_result || (unit
-                                    && term.terminator_kind == |selected|::SEL_TERM_RETURN_UNIT && !term.high_result.present)) {
+                                    && term.terminator_kind == |machine_forms|::TERM_RETURN_UNIT && !term.high_result.present)) {
                                 true -> {
                                     |frame|::leave(t, out, func);
                                     |tape|::byte(t, out, |tape|::JMP);

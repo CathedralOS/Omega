@@ -3,8 +3,8 @@ use text_buffer.omg as text;
 use x86_memory_forms.omg as x86_bytes;
 use x86_integer.omg;
 use arm64_integer.omg;
-use {target_vocabulary}/arithmetic.omg;
-use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_machine_forms}/arithmetic.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target_x86_64}/model/form_effects.omg as x86_effects;
 use {backend_isa_x86_64}/memory/memory_and_byte_loops.omg as x86_memory;
@@ -24,24 +24,24 @@ machine encode_integer_form(
 ) -> |text|::EncodeCursor {
     let site_info: |bound_ir|::TrappingInteger = inst.trapping;
     let form: |arithmetic|::TrappingForm = site_info.form;
-    let sat: bool = inst.opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER;
+    let sat: bool = inst.opcode == |machine_forms|::OP_SATURATING_INTEGER;
     let saturation: |arithmetic|::SaturatingForm = inst.saturating;
-    let layout: |selected_ir|::IntegerRegisters = |selected_ir|::integer_registers(arch, inst.opcode, form, saturation);
+    let layout: |machine_forms|::IntegerRegisters = inst.integer_registers;
     let pair: bool = layout.fixed_pair;
-    let division: bool = |selected_ir|::word_division(inst.opcode);
+    let division: bool = |machine_forms|::word_division(inst.opcode);
     let trapping: bool = !sat && !division;
     let unary: bool = trapping && |arithmetic|::trapping_form_source_count(form) == 1;
     let value: u8 = match {
         sat -> saturation.carrier,
         trapping -> form.carrier,
-        inst.auxiliary_kind == |selected_ir|::SEL_DIV_UNSIGNED -> |arithmetic|::SAT_U64,
+        inst.auxiliary_kind == |machine_forms|::DIV_UNSIGNED -> |arithmetic|::SAT_U64,
         _ -> |arithmetic|::SAT_I64
     };
     let operand: u8 = match trapping {
         true -> site_info.operand_carrier,
         false -> value
     };
-    let x86: bool = arch == |selected_ir|::SEL_ARCH_X86_64;
+    let x86: bool = arch == |machine_forms|::ARCH_X86_64;
     let dst: u8 = inst.destination_preg;
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
@@ -52,8 +52,9 @@ machine encode_integer_form(
         encoded_count: cursor.encoded_count
     };
     transition {
-        inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || inst.reads_flags -> bad_form,
-        division && (!x86 || inst.auxiliary_kind > |selected_ir|::SEL_DIV_WRAPPING_SIGNED) -> bad_form,
+        layout.left == layout.right || layout.left == layout.scratch || layout.right == layout.scratch -> bad_form,
+        inst.register_class != |machine_forms|::REG_CLASS_GPR64 || inst.reads_flags -> bad_form,
+        division && (!x86 || inst.auxiliary_kind > |machine_forms|::DIV_WRAPPING_SIGNED) -> bad_form,
         !division && (!inst.writes_flags || inst.auxiliary_kind != 0) -> bad_form,
         value >= |arithmetic|::SAT_CARRIER_COUNT || operand >= |arithmetic|::SAT_CARRIER_COUNT -> bad_form,
         sat && saturation.operation > |arithmetic|::SAT_OP_MULTIPLY -> bad_form,
@@ -77,7 +78,7 @@ machine encode_integer_form(
             let operand_bits: u16 = |arithmetic|::saturating_carrier_bits(operand);
             let operand_signed: bool = |arithmetic|::saturating_carrier_is_signed(operand);
             transition {
-                arch == |selected_ir|::SEL_ARCH_AARCH64 && lhs <= 30 && layout.left <= 30 && layout.right <= 30 -> {
+                arch == |machine_forms|::ARCH_AARCH64 && lhs <= 30 && layout.left <= 30 && layout.right <= 30 -> {
                     let first: u64 = |arm64_integer|::append_aarch64_integer_input(text_store, lhs, layout.left, bits, signed, cursor.text_len);
                     let second: u64 = match {
                         unary -> first,
@@ -144,7 +145,7 @@ machine encode_integer_form(
                     };
                     // DIV consumes RDX:RAX. The unsigned quotient form expects
                     // the high word cleared after staging both sources.
-                    let ready: u64 = match !signed && (inst.opcode == |selected_ir|::SEL_OP_DIV_RR || (sat && saturation.operation == |arithmetic|::SAT_OP_DIVIDE)) {
+                    let ready: u64 = match !signed && (inst.opcode == |machine_forms|::OP_DIV_RR || (sat && saturation.operation == |arithmetic|::SAT_OP_DIVIDE)) {
                         true -> {
                             let zero_high: [u8; 2] = [0x31, 0xd2];
                             |text|::append_text_slice(@zero_high[..], 2, prepared, text_store)
@@ -166,8 +167,8 @@ machine encode_integer_form(
                     };
                     let enc: |x86_selected|::AppendResult = match {
                         division -> {
-                            let quotient: bool = inst.opcode == |selected_ir|::SEL_OP_DIV_RR;
-                            let wrap: bool = inst.auxiliary_kind == |selected_ir|::SEL_DIV_WRAPPING_SIGNED;
+                            let quotient: bool = inst.opcode == |machine_forms|::OP_DIV_RR;
+                            let wrap: bool = inst.auxiliary_kind == |machine_forms|::DIV_WRAPPING_SIGNED;
                             let kind: u8 = match {
                                 quotient && wrap -> |x86_scalar|::DIV_WRAP_I64,
                                 quotient && signed -> |x86_scalar|::DIV_EXACT_I64,
@@ -234,7 +235,7 @@ machine packed_transfer(
     site: u64
 ) -> |text|::EncodeCursor {
     let at: u64 = cursor.text_len;
-    let load: bool = inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM;
+    let load: bool = inst.opcode == |machine_forms|::OP_LOAD_MEM;
     let base: u8 = inst.source_left_preg;
     let value: u8 = match load {
         true -> inst.destination_preg,

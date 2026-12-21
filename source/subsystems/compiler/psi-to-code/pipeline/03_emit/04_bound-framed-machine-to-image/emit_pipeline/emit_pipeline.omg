@@ -4,7 +4,7 @@ use alpha_image.omg;
 use hosted_image.omg;
 use hosted_stack.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {target_vocabulary}/publication.omg;
+use {native_machine_forms}/entry.omg as publication;
 use {omega}/language/core/cryptography/sha256.omg;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
