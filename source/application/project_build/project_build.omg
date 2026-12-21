@@ -1,3 +1,5 @@
+use {compiler_facade}/installed_publication.omg as publication_api;
+use {compiler_facade}/build_publication.omg;
 use {build_entry}/host/local_query_pages.omg as local_pages;
 use project_build/test_schedule.omg as registered_plan;
 use {application_test_groups}/roster.omg;
@@ -2911,8 +2913,7 @@ machine retain_leaf(
         },
         !|leaf|::settled(@child.execution.dependencies, queries) -> |leaf|::Result::Pending,
         queries == 0 && (child_workspace.parsed.roots.count != 1 || child_workspace.parsed.roots.import_count != 0) -> |leaf|::Result::Pending,
-        queries != 0 && !|tracked|::admitted(@child.query.trace, result, @child.execution.dependencies, @child_workspace.parsed.roots) ->
-            |leaf|::Result::Pending,
+        queries != 0 && !|tracked|::admitted(@child.query.trace, result, @child.execution.dependencies, @child_workspace.parsed) -> |leaf|::Result::Pending,
         _ -> {
             let roots: |planner|::EntryDeclarations = read_entries(@child.inputs.pool[..size], @child_workspace.parsed);
             transition {
@@ -4130,7 +4131,7 @@ public machine prepare_application(
                         result,
                         @execution.dependencies,
                         @execution.product_text[..],
-                        |frontend|::build_request_sites(publication),
+                        |build_publication|::sites(publication),
                         target,
                         @mutable product.planning.providers,
                         @mutable product.selected
@@ -4319,7 +4320,7 @@ public machine prepare_application(
                             product.machine_id = 0;
                             fail_child(command, root_display, "Product service calls still require dependency reach admission")
                         },
-                        !admit_reach(command, root_display, @child.query.inputs.packages, registered, product, @mutable child.publication.publication.input) -> {
+                        !admit_reach(command, root_display, @child.query.inputs.packages, registered, product, |publication_api|::target_input_mut(@mutable child.publication.publication)) -> {
                             product.machine_id = 0;
                             false
                         },

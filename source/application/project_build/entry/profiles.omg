@@ -118,7 +118,11 @@ public machine matches_entry(
 ) -> bool {
     let prefix: @[u8] = "build_profile_";
     transition {
-        is_default(requested) -> |text|::bytes_eq(name, "build"),
+        is_default(requested) ->
+            match |text|::bytes_eq(name, "build") {
+                true -> true,
+                false -> false
+            },
         prefix.length >= name.length -> false,
         _ -> |text|::bytes_eq(@name[..prefix.length], prefix) && |text|::bytes_eq(@name[prefix.length..], requested)
     }

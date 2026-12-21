@@ -1,0 +1,24 @@
+// The application passes published requests to the Build host without
+// inspecting the publisher's storage or reconstructing the request list.
+use {compiler_source_to_psi}/driver/source_batch/entry/build_publication.omg as driver;
+
+public data Sites = |driver|::Sites;
+
+public machine sites(
+    publication: @|driver|::Publication
+) -> @Sites {
+    |driver|::sites(publication)
+}
+
+public machine all_roots_returned(
+    publication: @|driver|::Publication,
+    count: u64
+) -> bool {
+    |driver|::all_roots_returned(publication, count)
+}
+
+public machine is_entry_field_description(
+    query: |driver|::Query
+) -> bool {
+    |driver|::is_entry_field_description(query)
+}

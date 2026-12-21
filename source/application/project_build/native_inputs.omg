@@ -1,3 +1,4 @@
+use {compiler_facade}/build_publication.omg;
 // The returned Build can contain many native sites for one imported
 // Product page. Keep all sites, but pin each issuing import only once.
 // These requests still need Product checking and an evaluation receipt.
@@ -94,7 +95,7 @@ public machine capture(
         !library.opened || library.batch.count != 1 || first.slot != slot || first.first != 0 || first.count == 0 -> false,
         first.count != library.batch.used || first.count > library.batch.members.length -> false,
         count == 0 || count > queue.by_formation.length || execution.vm.waiting.call.available -> false,
-        !|frontier|::validate(|frontend|::build_request_sites(publication), entry, @execution.dependencies, result, @build.resolved, @build.typed) -> false,
+        !|frontier|::validate(|build_publication|::sites(publication), entry, @execution.dependencies, result, @build.resolved, @build.typed) -> false,
         _ -> {
             let owner: |tickets|::Owner = execution.dependencies.native.owner;
             let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@execution.dependencies.host.roots, owner);

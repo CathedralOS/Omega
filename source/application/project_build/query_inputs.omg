@@ -1,3 +1,4 @@
+use {compiler_facade}/build_publication.omg;
 // The operand of a suspended declaration query belongs to the Build page
 // that issued the call. In particular, a helper's import ordinal and alias
 // are local to that helper. Selection returns a path request only. Product
@@ -39,7 +40,7 @@ public machine request(
         n == 0 || n > execution.dependencies.calls.length -> Request::Refused,
         _ -> {
             let call: |queries|::Selection = |queries|::select(
-                |frontend|::build_request_sites(publication),
+                |build_publication|::sites(publication),
                 entry,
                 @execution.dependencies.calls[..n],
                 @execution.vm.waiting
@@ -129,7 +130,7 @@ machine from_page(
         _ -> {
             transition |lookup|::project(
                     call,
-                    |frontend|::build_request_sites(publication),
+                    |build_publication|::sites(publication),
                     @pool[start..start + length],
                     file,
                     generation,

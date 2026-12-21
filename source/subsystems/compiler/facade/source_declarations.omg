@@ -77,3 +77,15 @@ public machine page_import(
         }
     }
 }
+
+public machine record_page(
+    page: @Page
+) -> bool {
+    |driver|::record_page(page)
+}
+
+public machine single_machine(
+    page: @Page
+) -> bool {
+    |driver|::single_machine(page)
+}

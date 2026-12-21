@@ -1,3 +1,4 @@
+use {compiler_facade}/build_publication.omg;
 // Answer suspended Build calls from the child's acquired bundle.
 // The caller keeps the publication, interpreter and pinned snapshot
 // alive until the final return. A new pause requires a new selection.
@@ -315,7 +316,7 @@ machine retain_pages(
     let extent: u64 = work.inputs.prepared.byte_count;
     transition {
         work.trace.invalid || !(work.capture in |consumed|::Start::Open) -> {},
-        !|tracked|::checked_pages(@product.parsed.roots, @work.inputs, work_slabs) -> {
+        !|tracked|::checked_pages(@product.parsed, @work.inputs, work_slabs) -> {
             work.trace.invalid = true;
         },
         count == 0 || count > work.inputs.files.length || extent == 0 || extent > work.inputs.pool.length -> {
@@ -566,7 +567,7 @@ machine reply_with_typed_pages(
             );
             |receiver|::after_query(
                 artifact,
-                |frontend|::build_request_sites(publication),
+                |build_publication|::sites(publication),
                 @mutable execution.dependencies,
                 source.activation,
                 serial,

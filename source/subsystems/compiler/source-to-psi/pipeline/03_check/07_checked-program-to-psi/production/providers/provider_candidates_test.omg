@@ -379,9 +379,25 @@ public machine test_application_publication_discharges_provider_and_native_bindi
     |fixtures|::require_ok(!|stage|::all_boundaries_discharged(@bufs.workspace));
     bufs.workspace.published_native_bindings[0].boundary_id = 1;
     |fixtures|::require_ok(bufs.workspace.published_native_bindings[0].boundary_id == 1u64 && bufs.workspace.published_native_bindings[0].binding_kind == |ir|::NATIVE_BINDING_DLL_IMPORT);
+}
 
-    // Two instantiations can share a member. The concrete application, not
-    // the member's nullary declaration, determines the native carriers.
+public trait NativeBindingTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_native_names_and_instantiated_parameter_carriers()
+    satisfies NativeBindingTests::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable program: |ir|::LoweredProgram;
+    |types|::init_typed_side_table(@mutable typed);
+    |ir|::init_lowered_program(@mutable program);
+    |fixtures|::require_ok(|ir|::record_native_binding(@mutable program, 1, |ir|::NATIVE_BINDING_DLL_IMPORT, 1, 1, 0, 0, "kernel32.dll", "WriteFile", ""));
+    // The declared signature differs from the instantiated application.
+    typed.boundary_owner[0] = 2;
+    let declaration_start: u32 = typed.pool.args_count;
+    typed.sym_types[0] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, declaration_start, 0, |types|::TYPE_U64);
     let reference: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, |types|::TYPE_U64, |types|::REF_ACCESS_SHARED, 0);
     let slice: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0, 0);
     let view: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, slice, |types|::REF_ACCESS_SHARED, 0);
@@ -391,8 +407,9 @@ public machine test_application_publication_discharges_provider_and_native_bindi
     |fixtures|::require_ok(|types|::append_type_arg(@mutable typed.pool, slice));
     |fixtures|::require_ok(|types|::append_type_arg(@mutable typed.pool, view));
     let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, start, 4, |types|::TYPE_U64);
-    typed.boundary_applications[0].signature = signature;
-    let applications: [u32; 1] = [app];
+    let application: u32 = |types|::retain_boundary_application(@mutable typed, 1, 0, 0, signature, 0, 0);
+    |fixtures|::require_ok(application == 1);
+    let applications: [u32; 1] = [application];
     mutable imports: [|stage|::PublishedNativeBinding; 1];
     mutable bytes: [u8; 21];
     mutable count: u64 = 0;

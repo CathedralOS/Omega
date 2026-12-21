@@ -808,7 +808,6 @@ edge	omega	build_inputs_source_snapshot	build_inputs_source_snapshot
 edge	omega	build_planning	build_planning
 edge	omega	build_registered_tests_observations	build_registered_tests_observations
 edge	omega	checked_program	checked_program
-edge	omega	checked_program_to_psi	checked_program_to_psi
 edge	omega	cli_analysis_geometry	cli_analysis_geometry
 edge	omega	cli_command_policies	cli_command_policies
 edge	omega	cli_execution	cli_execution
