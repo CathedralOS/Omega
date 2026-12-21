@@ -416,6 +416,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_load_256_indexed: None,
         packed_store_256_indexed: None,
         packed_materialize_zero_256: None,
+        packed_materialize_zero_512: None,
         packed_copy_512_reg: None,
         packed_insert_high_256_of_512_reg: None,
         packed_extract_256_of_512_reg: None,

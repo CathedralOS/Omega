@@ -4,7 +4,8 @@
 // virtual register's definition can be safely re-emitted before each use: pure
 // integer/float/packed-zero constants, local or incoming `FrameAddress`, single-LEA offsets,
 // `ByteLiteral` image addresses, incoming frame loads, or 1-input packed loads
-// off a provably read-only `SharedBorrow` base. `rewrite` then inserts fresh
+// off a provably read-only `SharedBorrow` base, or broadcasts of stable scalar
+// registers. `rewrite` then inserts fresh
 // definitions immediately before each use (deduplicating identical fixed-view
 // uses within one instruction and sharing one unpinned copy across terminator
 // operands and outgoing successor edges) and seals the result with a

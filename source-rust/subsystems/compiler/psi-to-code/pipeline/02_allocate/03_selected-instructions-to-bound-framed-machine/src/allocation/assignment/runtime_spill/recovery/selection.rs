@@ -1720,24 +1720,23 @@ fn rematerializable_kind(
         .blocks
         .instruction_index_in_block(block_index, definition)?;
     let defined = body.blocks[block_index].instructions.get(inst_index)?;
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-    )]
-    match defined.kind {
-        kind if crate::allocation::rewrites::runtime_rematerialization::single_lea_offset(
-            architecture,
-            kind,
-        ) =>
+    use selected_instructions::{RematerializationClass as Class, SelectedInstructionKind as Kind};
+    match defined.kind.rematerialization_class() {
+        Class::None
+            if crate::allocation::rewrites::runtime_rematerialization::single_lea_offset(
+                architecture,
+                defined.kind,
+            ) =>
         {
             Some(RematerializableKind::CheapFrameAddress)
         }
-        // Hosted targets regenerate a zero vector with one MOVI or VPXOR.
-        selected_instructions::SelectedInstructionKind::PackedMaterializeZero
-        | selected_instructions::SelectedInstructionKind::PackedMaterializeZero256 => {
-            Some(RematerializableKind::CheapImmediate)
-        }
-        selected_instructions::SelectedInstructionKind::MaterializeI64 { value } => {
+        Class::PackedMaterializeZero
+        | Class::PackedMaterializeZero256
+        | Class::PackedMaterializeZero512 => Some(RematerializableKind::CheapImmediate),
+        Class::MaterializeI64 => {
+            let Kind::MaterializeI64 { value } = defined.kind else {
+                return None;
+            };
             let bits = match value {
                 semantic_vocabulary::IntegerValue::Signed(v) => v as i64 as u64,
                 semantic_vocabulary::IntegerValue::Unsigned(v) => v as u64,
@@ -1756,14 +1755,14 @@ fn rematerializable_kind(
                 Some(RematerializableKind::Immediate)
             }
         }
-        selected_instructions::SelectedInstructionKind::FrameAddress {
-            slot: selected_instructions::FrameStorageSlotId::Local(slot),
-            ..
-        } if !matches!(
-            slot,
-            selected_instructions::LocalStorageSlotId::Spill { .. }
-        ) =>
-        {
+        Class::LocalFrameAddress => {
+            let Kind::FrameAddress {
+                slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                ..
+            } = defined.kind
+            else {
+                return None;
+            };
             if architecture == target::Architecture::X86_64
                 && body
                     .contracts
@@ -1777,50 +1776,20 @@ fn rematerializable_kind(
                 Some(RematerializableKind::FrameAddress)
             }
         }
-        selected_instructions::SelectedInstructionKind::FrameAddress {
-            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
-            ..
-        }
-        | selected_instructions::SelectedInstructionKind::ImageAddress {
-            reference:
-                selected_instructions::SelectedImageAddressReference::ByteLiteral { .. }
-                | selected_instructions::SelectedImageAddressReference::InlinedByteLiteral { .. },
-        } => {
+        Class::IncomingFrameAddress | Class::ByteLiteralImageAddress => {
             if architecture == target::Architecture::X86_64 {
                 Some(RematerializableKind::CheapFrameAddress)
             } else {
                 Some(RematerializableKind::FrameAddress)
             }
         }
-        selected_instructions::SelectedInstructionKind::PackedLoad256 { .. }
-        | selected_instructions::SelectedInstructionKind::PackedLoad128 { .. }
-            if architecture == target::Architecture::X86_64
-                && defined.operands.len() == 2
-                && defined.operands[0].fixed_view.is_none() =>
-        {
-            Some(RematerializableKind::FrameAddress)
-        }
-        selected_instructions::SelectedInstructionKind::Load8Frame {
-            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
-            ..
-        }
-        | selected_instructions::SelectedInstructionKind::Load16Frame {
-            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
-            ..
-        }
-        | selected_instructions::SelectedInstructionKind::Load32Frame {
-            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
-            ..
-        }
-        | selected_instructions::SelectedInstructionKind::Load64Frame {
-            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
-            ..
-        }
-        | selected_instructions::SelectedInstructionKind::LoadFloat64Frame {
-            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
-            ..
-        } => Some(RematerializableKind::FrameAddress),
-        _ => None,
+        Class::PackedBroadcastGpr | Class::ReadOnlyPackedLoad => (architecture
+            == target::Architecture::X86_64
+            && defined.operands.len() == 2
+            && defined.operands[0].fixed_view.is_none())
+        .then_some(RematerializableKind::FrameAddress),
+        Class::IncomingFrameLoad => Some(RematerializableKind::FrameAddress),
+        Class::None | Class::MaterializeScalarFloatImmediate => None,
     }
 }
 

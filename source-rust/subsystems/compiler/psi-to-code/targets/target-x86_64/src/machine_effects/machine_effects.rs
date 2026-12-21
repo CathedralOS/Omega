@@ -609,7 +609,8 @@ fn encoded_effects(
         Semantic::MaterializeI64
         | Semantic::ImageAddress
         | Semantic::PackedMaterializeZero
-        | Semantic::PackedMaterializeZero256 => plain(vec![], vec![0]),
+        | Semantic::PackedMaterializeZero256
+        | Semantic::PackedMaterializeZero512 => plain(vec![], vec![0]),
         Semantic::Float32ToBits
         | Semantic::Float64ToBits
         | Semantic::BitsToFloat32
@@ -1449,6 +1450,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedWidenU8x32ToI16x32Reg => Size::ExactBytes(6),
         Semantic::PackedIntegerBinary512
         | Semantic::PackedBroadcastGpr512
+        | Semantic::PackedMaterializeZero512
         | Semantic::PackedFmaF32x16
         | Semantic::PackedUsdotAddU8I8x64ToI32x16
         | Semantic::PackedAddF32x16

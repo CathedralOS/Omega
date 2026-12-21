@@ -728,6 +728,7 @@ fn packed_512_forms() {
                 linear_pack: false,
             },
             PackedWidenU8x32ToI16x32Reg,
+            PackedMaterializeZero512,
             PackedBroadcastGpr512 { lane_bytes: 4 },
             PackedAddF32x16,
             PackedMulF32x16,

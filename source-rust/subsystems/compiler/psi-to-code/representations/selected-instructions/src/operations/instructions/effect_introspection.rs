@@ -31,6 +31,10 @@ pub enum RematerializationClass {
     PackedMaterializeZero,
     /// Zero-input 256-bit zero vector (`PackedMaterializeZero256`).
     PackedMaterializeZero256,
+    /// Zero-input 512-bit zero vector (`PackedMaterializeZero512`).
+    PackedMaterializeZero512,
+    /// Broadcast of a single stable general-purpose register.
+    PackedBroadcastGpr,
     /// Constant local frame-slot address (`FrameAddress` of a non-spill local slot).
     LocalFrameAddress,
     /// Constant incoming stack-argument slot address (`FrameAddress` of `Incoming`).
@@ -39,7 +43,7 @@ pub enum RematerializationClass {
     ByteLiteralImageAddress,
     /// Immutable load from an incoming stack-argument slot (`Load*Frame` of `Incoming`).
     IncomingFrameLoad,
-    /// 1-input packed vector load (`PackedLoad128`/`PackedLoad256`) eligible for
+    /// 1-input packed vector load (`PackedLoad128`/`PackedLoad256`/`PackedLoad512`) eligible for
     /// rematerialization when admission proves the base pointer is read-only.
     ReadOnlyPackedLoad,
 }
@@ -481,7 +485,6 @@ impl SelectedInstructionKind {
             | Self::PackedInsertHigh256Of512Reg
             | Self::PackedExtract256Of512Reg { .. }
             | Self::PackedWidenU8x32ToI16x32Reg
-            | Self::PackedBroadcastGpr512 { .. }
             | Self::PackedAddF32x16
             | Self::PackedMulF32x16
             | Self::Vpternlogd128 { .. }
@@ -695,7 +698,9 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::IncomingFrameLoad,
             },
-            Self::PackedLoad128 { .. } | Self::PackedLoad256 { .. } => InstructionEffect {
+            Self::PackedLoad128 { .. }
+            | Self::PackedLoad256 { .. }
+            | Self::PackedLoad512 { .. } => InstructionEffect {
                 memory: MemoryEffect::Read,
                 may_trap: false,
                 touches_flags: false,
@@ -717,7 +722,6 @@ impl SelectedInstructionKind {
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedLoad256Indexed { .. }
             | Self::PackedLoad128Pair { .. }
-            | Self::PackedLoad512 { .. }
             | Self::PackedLoadInteger512 { .. }
             | Self::PackedBroadcastLoad64To256 { .. }
             | Self::PackedBroadcastLoad128To256 { .. }
@@ -782,6 +786,19 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::PackedMaterializeZero256,
             },
+            Self::PackedMaterializeZero512 => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: false,
+                pure_packed_dce: true,
+                licm_hoistable: true,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::PackedMaterializeZero512,
+            },
             Self::MaterializeScalarFloatImmediate { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
@@ -795,9 +812,14 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::MaterializeScalarFloatImmediate,
             },
-            Self::PackedFromGpr64ZeroExtend
-            | Self::PackedBroadcastGpr { .. }
+            Self::PackedBroadcastGpr { .. }
             | Self::PackedBroadcastGpr256 { .. }
+            | Self::PackedBroadcastGpr512 { .. } => InstructionEffect {
+                rematerialization: RematerializationClass::PackedBroadcastGpr,
+                licm_hoistable: !matches!(self, Self::PackedBroadcastGpr512 { .. }),
+                ..Self::PackedFromGpr64ZeroExtend.effect()
+            },
+            Self::PackedFromGpr64ZeroExtend
             | Self::PackedToGpr64
             | Self::PackedHighToGpr64
             | Self::PackedMovemaskU8x16Reg
@@ -1235,6 +1257,7 @@ impl SelectedInstructionKind {
                 | RematerializationClass::MaterializeScalarFloatImmediate
                 | RematerializationClass::PackedMaterializeZero
                 | RematerializationClass::PackedMaterializeZero256
+                | RematerializationClass::PackedMaterializeZero512
         )
     }
 
@@ -1477,6 +1500,7 @@ impl SelectedInstructionKind {
             | Self::PackedStore64Indexed { .. }
             | Self::PackedMaterializeZero
             | Self::PackedMaterializeZero256
+            | Self::PackedMaterializeZero512
             | Self::PackedBroadcastGpr256 { .. }
             | Self::PackedFromGpr64ZeroExtend
             | Self::PackedBroadcastGpr { .. }
@@ -2022,9 +2046,28 @@ mod tests {
         assert!(SelectedInstructionKind::CompareI64.clobbers_flags());
         assert!(SelectedInstructionKind::CompareI64.preserves_external_loads());
 
+        assert!(
+            SelectedInstructionKind::PackedMaterializeZero512.is_pure_constant_rematerialization()
+        );
+        for broadcast in [
+            SelectedInstructionKind::PackedBroadcastGpr {
+                lane_bytes: 4,
+                half_width: false,
+            },
+            SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes: 4 },
+            SelectedInstructionKind::PackedBroadcastGpr512 { lane_bytes: 4 },
+        ] {
+            assert_eq!(
+                broadcast.rematerialization_class(),
+                RematerializationClass::PackedBroadcastGpr
+            );
+            assert!(!broadcast.is_pure_constant_rematerialization());
+            assert_eq!(broadcast.memory_effect(), MemoryEffect::None);
+        }
         for packed_load in [
             SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
             SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            SelectedInstructionKind::PackedLoad512 { byte_offset: 0 },
         ] {
             assert_eq!(packed_load.memory_effect(), MemoryEffect::Read);
             assert!(!packed_load.may_trap());

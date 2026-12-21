@@ -483,6 +483,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedStore512 { .. } | SelectedInstructionKind::PackedStoreInteger512 { .. }
             | SelectedInstructionKind::PackedStore256 { .. }
             | SelectedInstructionKind::PackedMaterializeZero256
+            | SelectedInstructionKind::PackedMaterializeZero512
             | SelectedInstructionKind::PackedBroadcastGpr256 { .. }
             | SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
             | SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }

@@ -595,6 +595,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedCopy512Reg => 1947,
             $enum::PackedCopy256Reg => 409,
             $enum::PackedMaterializeZero256 => 1938,
+            $enum::PackedMaterializeZero512 => 2024,
             $enum::PackedBroadcastGpr256 => 1939,
             $enum::PackedSplatF32x8Reg => 410,
             $enum::PackedAddF32x8Reg => 411,

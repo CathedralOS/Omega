@@ -9257,6 +9257,303 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
     }
 }
 
+fn shared_borrow(selected: &mut SelectedProgram, shared_place: PlaceId) {
+    let struct_ty = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
+    let plan = std::sync::Arc::make_mut(&mut selected.plan);
+    let contracts = std::sync::Arc::make_mut(&mut plan.functions[0].contracts);
+    contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
+        result: None,
+        structural_types: Default::default(),
+        parameters: vec![target_vocabulary::LegalizedCallUnitParameter {
+            semantic: terminal_psi::StructuralParameterDeclaration {
+                place: shared_place,
+                position: 0,
+                structural_type: struct_ty,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                access: terminal_psi::StructuralAccess::SharedBorrow,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            },
+            target: target_vocabulary::TargetStructuralParameter {
+                place: shared_place,
+                structural_type: struct_ty,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                access: terminal_psi::StructuralAccess::SharedBorrow,
+                projected_qualifications: Vec::new(),
+                shape: calling_conventions::ValueShape::integer(8, 8),
+                placement: calling_conventions::ValuePlacement {
+                    shape: calling_conventions::ValueShape::integer(8, 8),
+                    locations: Vec::new(),
+                },
+            },
+        }],
+        structural_places: Vec::new(),
+        entry_claims: Vec::new(),
+        block_entry_claims: Vec::new(),
+        published_service_ceiling: Vec::new(),
+    });
+}
+
+#[test]
+fn packed_broadcast_requires_a_stable_scalar_and_load_requires_a_shared_base() {
+    use SelectedInstructionKind as Kind;
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let scalar_class = environment
+        .constraint(keys.materialize_i64)
+        .unwrap()
+        .operands[0]
+        .class;
+    for (kind, key, store, store_key, bits) in [
+        (
+            Kind::PackedBroadcastGpr {
+                lane_bytes: 4,
+                half_width: false,
+            },
+            keys.packed_broadcast_gpr,
+            Kind::PackedStore128 { byte_offset: 0 },
+            keys.packed_store_128,
+            128,
+        ),
+        (
+            Kind::PackedBroadcastGpr256 { lane_bytes: 4 },
+            keys.packed_load_256,
+            Kind::PackedStore256 { byte_offset: 0 },
+            keys.packed_store_256,
+            256,
+        ),
+        (
+            Kind::PackedBroadcastGpr512 { lane_bytes: 4 },
+            keys.packed_load_512,
+            Kind::PackedStore512 { byte_offset: 0 },
+            keys.packed_store_512,
+            512,
+        ),
+        (
+            Kind::PackedLoad512 { byte_offset: 64 },
+            keys.packed_load_512,
+            Kind::PackedStore512 { byte_offset: 0 },
+            keys.packed_store_512,
+            512,
+        ),
+    ] {
+        let key = key.unwrap();
+        let vector_class = environment.constraint(key).unwrap().operands[1].class;
+        for redefine in [false, true] {
+            let mut body = Body {
+                environment: &environment,
+                instructions: Vec::new(),
+            };
+            body.push(
+                Kind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(7),
+                },
+                keys.materialize_i64,
+                &[0],
+            );
+            body.push(kind, key, &[0, 1]);
+            body.push(
+                Kind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(9),
+                },
+                keys.materialize_i64,
+                &[if redefine { 0 } else { 2 }],
+            );
+            body.push(store, store_key.unwrap(), &[0, 1]);
+            let mut registers = vec![
+                scratch(0, scalar_class, unsigned(64)),
+                VirtualRegister {
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(1),
+                        operand: 1,
+                    },
+                    ..scratch(1, vector_class, unsigned(bits))
+                },
+            ];
+            if !redefine {
+                registers.push(scratch(2, scalar_class, unsigned(64)));
+            }
+            let selected = program(&environment, Vec::new(), registers, body, Vec::new());
+            let result = rematerialize_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(1),
+                &environment,
+                budget(),
+                &dominance(&selected),
+            );
+            if redefine || matches!(kind, Kind::PackedLoad512 { .. }) {
+                assert!(matches!(
+                    result,
+                    Err(RuntimeRematerializationError::UnsupportedValue)
+                ));
+            } else {
+                let remat = result.unwrap();
+                let regenerated = &remat.selected_plan().functions[0].blocks[0].instructions[3];
+                assert_eq!(regenerated.kind, kind);
+                assert_eq!(
+                    regenerated.operands[0].virtual_register,
+                    VirtualRegisterId(0)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn zmm_pressure_rematerializes_without_spill_slots() {
+    use SelectedInstructionKind as Kind;
+    use target::{X86FeatureSet, X86TargetFeature};
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let load = keys.packed_load_512.unwrap();
+    let vector_class = environment.constraint(load).unwrap().operands[1].class;
+    let scalar_class = environment.constraint(load).unwrap().operands[0].class;
+    assert_eq!(homes_in(&environment, vector_class), 32);
+    for (kind, key) in [
+        (
+            Kind::PackedMaterializeZero512,
+            keys.packed_materialize_zero_512.unwrap(),
+        ),
+        (Kind::PackedLoad512 { byte_offset: 64 }, load),
+        (Kind::PackedBroadcastGpr512 { lane_bytes: 4 }, load),
+    ] {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let place = PlaceId::new(1).unwrap();
+        let mut registers = vec![scratch(0, scalar_class, unsigned(64))];
+        if matches!(kind, Kind::PackedLoad512 { .. }) {
+            registers[0].origin = VirtualRegisterOrigin::StructuralParameter {
+                parameter_index: 0,
+                place,
+            };
+        } else {
+            body.push(
+                Kind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(7),
+                },
+                keys.materialize_i64,
+                &[0],
+            );
+        }
+        for vector in 1..=33 {
+            let operands = [0, vector];
+            let first = usize::from(kind == Kind::PackedMaterializeZero512);
+            let instruction = body.push(kind, key, &operands[first..]);
+            registers.push(VirtualRegister {
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction,
+                    operand: (1 - first) as u16,
+                },
+                ..scratch(vector, vector_class, unsigned(512))
+            });
+        }
+        let output = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+        let instruction = body.push(
+            Kind::FrameAddress {
+                slot: slot_of(output),
+                byte_offset: 0,
+            },
+            keys.frame_address.unwrap(),
+            &[34],
+        );
+        registers.push(VirtualRegister {
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand: 0,
+            },
+            ..scratch(34, scalar_class, unsigned(64))
+        });
+        for vector in (1..=33).rev() {
+            body.push(
+                Kind::PackedStore512 {
+                    byte_offset: (vector - 1) * 64,
+                },
+                keys.packed_store_512.unwrap(),
+                &[34, vector],
+            );
+        }
+        let slots = vec![SelectedLocalStorageSlot {
+            id: output,
+            byte_size: 33 * 64,
+            alignment: 16,
+        }];
+        let mut selected = program(&environment, slots, registers, body, Vec::new());
+        if matches!(kind, Kind::PackedLoad512 { .. }) {
+            shared_borrow(&mut selected, place);
+        }
+        let plan = Arc::make_mut(&mut selected.plan);
+        plan.contracts =
+            Arc::new((*plan.contracts).clone().with_x86_deployment_features(
+                X86FeatureSet::from_feature(X86TargetFeature::Avx512f),
+            ));
+        let initial_err = assign(&environment, &selected).unwrap_err();
+        assert!(matches!(
+            initial_err,
+            RegisterHomeError::NoCompatibleHome { .. }
+        ));
+        let alloc_keys = environment.allocation_constraint_keys();
+        let availability = materialize_allocator_availability(
+            environment.identity(),
+            environment.target(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &alloc_keys,
+            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+        )
+        .unwrap();
+        let liveness = analyze_liveness(&selected).unwrap();
+        let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
+        let legality = analyze_allocation_legality(
+            &ranges,
+            &availability,
+            environment.identity(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &alloc_keys,
+        )
+        .unwrap();
+        let initial_facts = selected_instruction_analyses::UnsealedRecoveryFacts::from_validated(
+            &liveness, &ranges, &legality,
+        );
+        let recovered =
+                crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
+                    crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+                        function_index: 0,
+                        initial_program: selected,
+                        initial_facts,
+                        initial_failure: initial_err,
+                        pending_pressure: Vec::new(),
+                        environment: &environment,
+                        availability: &availability,
+                        budget: budget(),
+                    },
+                )
+.unwrap();
+        let function = &recovered.function;
+        assert_eq!(function.local_storage_slots.len(), 1, "{kind:?} spilled");
+        assert_eq!(function.local_storage_slots[0].id, output);
+        assert!(
+            function.blocks[0]
+                .instructions
+                .windows(2)
+                .any(|pair| pair[0].kind == kind
+                    && matches!(pair[1].kind, Kind::PackedStore512 { .. })
+                    && pair[0].operands.last().unwrap().virtual_register
+                        == pair[1].operands[1].virtual_register),
+            "{kind:?} was not regenerated"
+        );
+    }
+}
+
 #[test]
 fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_base_rejects() {
     let env = environment();
@@ -9291,7 +9588,6 @@ fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_b
             &[1, 2, 3],
         );
         let shared_place = PlaceId::new(1).unwrap();
-        let struct_ty = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
         let regs = vec![
             VirtualRegister {
                 id: VirtualRegisterId(0),
@@ -9319,40 +9615,7 @@ fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_b
             scratch(3, vec256_class, vec256_ty),
         ];
         let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
-        let plan = std::sync::Arc::make_mut(&mut selected.plan);
-        let contracts = std::sync::Arc::make_mut(&mut plan.functions[0].contracts);
-        contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
-            result: None,
-            structural_types: Default::default(),
-            parameters: vec![target_vocabulary::LegalizedCallUnitParameter {
-                semantic: terminal_psi::StructuralParameterDeclaration {
-                    place: shared_place,
-                    position: 0,
-                    structural_type: struct_ty,
-                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                    access: terminal_psi::StructuralAccess::SharedBorrow,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                },
-                target: target_vocabulary::TargetStructuralParameter {
-                    place: shared_place,
-                    structural_type: struct_ty,
-                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                    access: terminal_psi::StructuralAccess::SharedBorrow,
-                    projected_qualifications: Vec::new(),
-                    shape: calling_conventions::ValueShape::integer(8, 8),
-                    placement: calling_conventions::ValuePlacement {
-                        shape: calling_conventions::ValueShape::integer(8, 8),
-                        locations: Vec::new(),
-                    },
-                },
-            }],
-            structural_places: Vec::new(),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
-        });
+        shared_borrow(&mut selected, shared_place);
         let remat = rematerialize_selected_runtime_value(
             &selected,
             0,

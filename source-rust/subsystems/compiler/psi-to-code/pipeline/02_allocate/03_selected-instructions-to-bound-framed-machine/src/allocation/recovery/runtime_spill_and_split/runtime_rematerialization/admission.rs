@@ -154,7 +154,7 @@ pub(crate) struct Admission<'source> {
     pub victim: &'source VirtualRegister,
     pub lineage: Lineage,
     pub kind: SelectedInstructionKind, // Definition instruction kind regenerated before each use.
-    pub source_register: Option<VirtualRegisterId>, // Base register for a packed load or pointer offset.
+    pub source_register: Option<VirtualRegisterId>, // Scalar input for a broadcast, packed load or pointer offset.
     pub provenance: SelectedInstructionProvenance,
     pub first_instruction: u32, // Starting fresh `SelectedInstructionId`.
     pub first_register: u32,    // Starting fresh `VirtualRegisterId`.
@@ -355,6 +355,16 @@ fn admit_inner<'source>(
             keys.packed_materialize_zero_256
                 .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
+        RematerializationClass::PackedMaterializeZero512 => {
+            if !valid_pure_lineage()
+                || !function.blocks.has_materialize_definition(register)
+                || has_memory_access()
+            {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            keys.packed_materialize_zero_512
+                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+        }
         RematerializationClass::LocalFrameAddress => {
             let SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(slot),
@@ -529,6 +539,45 @@ fn admit_inner<'source>(
             };
             incoming_key.ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
+        RematerializationClass::PackedBroadcastGpr => {
+            let [scalar, _] = defined_instruction.operands.as_slice() else {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            };
+            if local_batch
+                || !valid_pure_lineage()
+                || has_memory_access()
+                || !stable_broadcast_source(
+                    function,
+                    scalar.virtual_register,
+                    block_index,
+                    definition,
+                    dominance,
+                )
+            {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            source_register = Some(scalar.virtual_register);
+            // Wide GPR broadcasts use the corresponding GPR-to-vector load row.
+            let key = if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::PackedBroadcastGpr512 { .. }
+            ) {
+                keys.packed_load_512
+            } else if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::PackedBroadcastGpr256 { .. }
+            ) {
+                keys.packed_load_256
+            } else if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::PackedBroadcastGpr { .. }
+            ) {
+                keys.packed_broadcast_gpr
+            } else {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            };
+            key.ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+        }
         RematerializationClass::ReadOnlyPackedLoad => {
             if local_batch || !valid_pure_lineage() {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
@@ -557,6 +606,11 @@ fn admit_inner<'source>(
             }
             source_register = Some(base_reg);
             let load_key = if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::PackedLoad512 { .. }
+            ) {
+                keys.packed_load_512
+            } else if matches!(
                 defined_instruction.kind,
                 SelectedInstructionKind::PackedLoad256 { .. }
             ) {
@@ -1167,10 +1221,110 @@ fn is_write_memory_access_role(role: SelectedMemoryAccessRole) -> bool {
     }
 }
 
+/// Reject repeated definitions and edge parameters. An empty inner option
+/// means the caller must prove that the register is a live-in.
+fn single_def_info(
+    function: &SelectedFunction,
+    reg: VirtualRegisterId,
+) -> Option<Option<(usize, &SelectedInstruction)>> {
+    if matches!(
+        function.virtual_register(reg).map(|v| v.origin),
+        Some(VirtualRegisterOrigin::BlockParameter { .. })
+    ) {
+        return None;
+    }
+    let mut found: Option<(usize, &SelectedInstruction)> = None;
+    for (b_idx, block) in function.blocks.iter().enumerate() {
+        if !function.blocks.block_references_register(b_idx, reg) {
+            continue;
+        }
+        if let Some((s, e)) = function.blocks.block_register_instruction_span(b_idx, reg) {
+            for inst in &block.instructions[s..=e] {
+                if inst
+                    .operands
+                    .iter()
+                    .any(|op| op.virtual_register == reg && op.access != RegisterOperandAccess::Use)
+                {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some((b_idx, inst));
+                }
+            }
+        }
+        let (term, succs) = control(&block.terminator);
+        if term
+            .operands
+            .iter()
+            .any(|op| op.virtual_register == reg && op.access != RegisterOperandAccess::Use)
+        {
+            return None;
+        }
+        for succ in succs.into_iter().flatten() {
+            for binding in &succ.bindings {
+                if matches!(
+                    binding.transport,
+                    SelectedValueTransport::Registers { parameter, .. } if parameter == reg
+                ) {
+                    return None;
+                }
+            }
+            if let Some(case) = &succ.structural_case
+                && case.payloads.iter().any(|payload| {
+                    matches!(
+                        payload.transport,
+                        SelectedCasePayloadTransport::Registers { parameter, .. }
+                            | SelectedCasePayloadTransport::Unmaterialized { parameter }
+                            if parameter == reg
+                    )
+                })
+            {
+                return None;
+            }
+        }
+    }
+    Some(found)
+}
+
+fn stable_broadcast_source(
+    function: &SelectedFunction,
+    register: VirtualRegisterId,
+    block: usize,
+    broadcast: SelectedInstructionId,
+    dominance: &BlockDominance,
+) -> bool {
+    let Some(source) = function.virtual_register(register) else {
+        return false;
+    };
+    if source.entry_fixed_view.is_some() {
+        return false;
+    }
+    match single_def_info(function, register) {
+        None => false,
+        Some(None) => matches!(source.origin, VirtualRegisterOrigin::EntryParameter { .. }),
+        Some(Some((definition_block, instruction))) => {
+            if source.origin.origin_instruction() != Some(instruction.id)
+                || !instruction.operands.iter().any(|operand| {
+                    operand.virtual_register == register
+                        && operand.access == RegisterOperandAccess::Def
+                })
+            {
+                return false;
+            }
+            if definition_block != block {
+                return dominance.dominates(definition_block, block);
+            }
+            function
+                .blocks
+                .instruction_index_in_block(block, instruction.id)
+                .zip(function.blocks.instruction_index_in_block(block, broadcast))
+                .is_some_and(|(definition, use_index)| definition < use_index)
+        }
+    }
+}
+
 /// Returns `true` iff `base_reg` is an unpinned SSA single-def pointer register
-/// that dominates `def_block` and points into provably immutable memory (either a
-/// read-only `.rodata` `ByteLiteral` image address or a `StructuralAccess::SharedBorrow`
-/// parameter with no write access in `function.memory_accesses`), and every
+/// that dominates the load and points into a shared borrow with no recorded writes, and every
 /// `memory_accesses` row on `definition` is a `ReadPlace` of an unwritten place.
 fn is_provably_readonly_single_def_base(
     function: &SelectedFunction,
@@ -1216,69 +1370,7 @@ fn is_provably_readonly_single_def_base(
         }
     }
 
-    // Helper: check that `reg` has at most one definition across the entire function
-    // (never redefined as a block/edge parameter or by multiple instructions) and
-    // return its defining `(block_index, &SelectedInstruction)` if instruction-defined.
-    let single_def_info =
-        |reg: VirtualRegisterId| -> Option<Option<(usize, &SelectedInstruction)>> {
-            if matches!(
-                function.virtual_register(reg).map(|v| v.origin),
-                Some(VirtualRegisterOrigin::BlockParameter { .. })
-            ) {
-                return None;
-            }
-            let mut found: Option<(usize, &SelectedInstruction)> = None;
-            for (b_idx, block) in function.blocks.iter().enumerate() {
-                if !function.blocks.block_references_register(b_idx, reg) {
-                    continue;
-                }
-                if let Some((s, e)) = function.blocks.block_register_instruction_span(b_idx, reg) {
-                    for inst in &block.instructions[s..=e] {
-                        if inst.operands.iter().any(|op| {
-                            op.virtual_register == reg && op.access != RegisterOperandAccess::Use
-                        }) {
-                            if found.is_some() {
-                                return None;
-                            }
-                            found = Some((b_idx, inst));
-                        }
-                    }
-                }
-                let (term, succs) = control(&block.terminator);
-                if term
-                    .operands
-                    .iter()
-                    .any(|op| op.virtual_register == reg && op.access != RegisterOperandAccess::Use)
-                {
-                    return None;
-                }
-                for succ in succs.into_iter().flatten() {
-                    for binding in &succ.bindings {
-                        if matches!(
-                            binding.transport,
-                            SelectedValueTransport::Registers { parameter, .. } if parameter == reg
-                        ) {
-                            return None;
-                        }
-                    }
-                    if let Some(case) = &succ.structural_case
-                        && case.payloads.iter().any(|payload| {
-                            matches!(
-                                payload.transport,
-                                SelectedCasePayloadTransport::Registers { parameter, .. }
-                                    | SelectedCasePayloadTransport::Unmaterialized { parameter }
-                                    if parameter == reg
-                            )
-                        })
-                    {
-                        return None;
-                    }
-                }
-            }
-            Some(found)
-        };
-
-    let Some(base_def) = single_def_info(base_reg) else {
+    let Some(base_def) = single_def_info(function, base_reg) else {
         return false;
     };
     if let Some((base_def_block, _)) = base_def
@@ -1351,7 +1443,7 @@ fn is_provably_readonly_single_def_base(
             && src_op.access == RegisterOperandAccess::Use
         {
             cur = src_op.virtual_register;
-            let Some(next_def) = single_def_info(cur) else {
+            let Some(next_def) = single_def_info(function, cur) else {
                 return false;
             };
             cur_def = next_def;

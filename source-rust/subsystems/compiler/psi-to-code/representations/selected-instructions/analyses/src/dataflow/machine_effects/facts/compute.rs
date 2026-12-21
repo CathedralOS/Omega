@@ -1425,6 +1425,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedMaterializeZero256 => {
             MachineSemanticKind::PackedMaterializeZero256
         }
+        SelectedInstructionKind::PackedMaterializeZero512 => {
+            MachineSemanticKind::PackedMaterializeZero512
+        }
         SelectedInstructionKind::PackedBroadcastGpr256 { .. } => {
             MachineSemanticKind::PackedBroadcastGpr256
         }

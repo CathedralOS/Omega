@@ -429,6 +429,7 @@ impl MachineAlternativeFamily {
             | Self::PackedCopy512Reg
             | Self::PackedCopy256Reg
             | Self::PackedMaterializeZero256
+            | Self::PackedMaterializeZero512
             | Self::PackedBroadcastGpr256
             | Self::PackedSplatF32x8Reg
             | Self::PackedAddF32x8Reg

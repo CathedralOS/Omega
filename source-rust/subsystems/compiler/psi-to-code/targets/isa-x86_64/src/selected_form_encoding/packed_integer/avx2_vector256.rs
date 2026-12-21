@@ -114,6 +114,7 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedLoad256 { .. }
             | Kind::PackedStore256 { .. }
             | Kind::PackedMaterializeZero256
+            | Kind::PackedMaterializeZero512
             | Kind::PackedBroadcastGpr256 { .. }
             | Kind::PackedCopy256Reg
             | Kind::PackedSplatF32x8Reg
@@ -722,6 +723,27 @@ fn spec(
                 },
                 trap: Trap::MayArchitecturalFaultV1,
             })
+        }
+        Kind::PackedMaterializeZero512 => {
+            use crate::x86_64_encoding::packed_integer::ZmmBinary;
+            check_alt(physical, alternative, Family::PackedMaterializeZero512)?;
+            let &[destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let destination_zmm = resolve_zmm(physical, destination)?;
+            let instruction = Insn::BinaryZmm {
+                operation: ZmmBinary::Xor,
+                left_zmm: destination_zmm,
+                right_zmm: destination_zmm,
+                destination_zmm,
+            };
+            Ok(pure(
+                vec![instruction],
+                vec![],
+                vec![destination],
+                vec![],
+                vec![0],
+            ))
         }
         Kind::PackedMaterializeZero256 => {
             check_alt(physical, alternative, Family::PackedMaterializeZero256)?;
