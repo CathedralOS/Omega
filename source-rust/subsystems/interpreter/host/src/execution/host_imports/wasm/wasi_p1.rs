@@ -7,8 +7,9 @@ use terminal_interpreter::{
 
 use super::fs::{self, WasiStat};
 use super::{
-    MAXIMUM_WASI_READLINK_BYTES, MAXIMUM_WASI_TRANSFER_BYTES, WasmHostState, i32_result,
-    read_guest_utf8, scalar_i32, scalar_u32, scalar_u64, wasi_clock_now, wasi_sleep_ns,
+    MAXIMUM_WASI_IOVECS, MAXIMUM_WASI_POLL_SUBSCRIPTIONS, MAXIMUM_WASI_READLINK_BYTES,
+    MAXIMUM_WASI_TRANSFER_BYTES, WasmHostState, i32_result, read_guest_utf8, scalar_i32,
+    scalar_u32, scalar_u64, wasi_clock_now, wasi_sleep_ns,
 };
 
 pub(super) const WASI_ESUCCESS: i32 = 0;
@@ -361,7 +362,13 @@ impl WasiP1Op {
                             u64::from(buf_cursor) + (argument_bytes.len() as u64),
                             &[0u8],
                         )?;
-                        buf_cursor = buf_cursor.saturating_add((argument_bytes.len() + 1) as u32);
+                        let advance = u32::try_from(argument_bytes.len().saturating_add(1))
+                            .map_err(|_| {
+                                TerminalEffectRejection::new("WASI argument buffer length overflow")
+                            })?;
+                        buf_cursor = buf_cursor.checked_add(advance).ok_or_else(|| {
+                            TerminalEffectRejection::new("WASI argument buffer cursor overflow")
+                        })?;
                     }
                     Ok(())
                 })();
@@ -386,14 +393,19 @@ impl WasiP1Op {
                 if nsubs == 0 {
                     state.write_u32(guest_memory, u64::from(nevents_ptr), 0)?;
                     WASI_ESUCCESS
+                } else if nsubs > MAXIMUM_WASI_POLL_SUBSCRIPTIONS {
+                    WASI_EINVAL
                 } else {
                     // @Volatile: WASI Preview 1 `subscription` is 48 bytes and `event` is 32 bytes.
                     for i in 0..nsubs {
-                        let sub = state.read_guest(
-                            guest_memory,
-                            u64::from(in_subs) + u64::from(i) * 48,
-                            48,
-                        )?;
+                        let sub_offset = u64::from(in_subs)
+                            .checked_add(u64::from(i) * 48)
+                            .ok_or_else(|| {
+                                TerminalEffectRejection::new(
+                                    "WASI poll subscription address overflow",
+                                )
+                            })?;
+                        let sub = state.read_guest(guest_memory, sub_offset, 48)?;
                         let userdata = &sub[0..8];
                         let tag = sub[8];
                         if tag == 0 {
@@ -412,11 +424,12 @@ impl WasiP1Op {
                         let mut event = [0u8; 32];
                         event[0..8].copy_from_slice(userdata);
                         event[10] = tag;
-                        state.write_guest(
-                            guest_memory,
-                            u64::from(out_events) + u64::from(i) * 32,
-                            &event,
-                        )?;
+                        let event_offset = u64::from(out_events)
+                            .checked_add(u64::from(i) * 32)
+                            .ok_or_else(|| {
+                                TerminalEffectRejection::new("WASI poll event address overflow")
+                            })?;
+                        state.write_guest(guest_memory, event_offset, &event)?;
                     }
                     state.write_u32(guest_memory, u64::from(nevents_ptr), nsubs)?;
                     WASI_ESUCCESS
@@ -442,6 +455,9 @@ fn exec_fd_write(
         None
     };
     let nwritten_ptr = scalar_u32(args, if positional { 4 } else { 3 })?;
+    if iovs_len > MAXIMUM_WASI_IOVECS {
+        return Ok(WASI_EINVAL);
+    }
 
     let mut chunks = Vec::with_capacity((iovs_len as usize).min(64));
     let mut collected_bytes = 0usize;
@@ -506,6 +522,9 @@ fn exec_fd_read(
         None
     };
     let nread_ptr = scalar_u32(args, if positional { 4 } else { 3 })?;
+    if iovs_len > MAXIMUM_WASI_IOVECS {
+        return Ok(WASI_EINVAL);
+    }
 
     let mut total = 0usize;
     let mut cur_off = offset;
@@ -569,10 +588,17 @@ fn exec_path_open(
     let dirflags = scalar_i32(args, 1)?;
     let path_ptr = scalar_u32(args, 2)?;
     let path_len = scalar_u32(args, 3)?;
-    let oflags = scalar_i32(args, 4)? as u16;
+    let Ok(oflags) = u16::try_from(scalar_i32(args, 4)?) else {
+        return Ok(WASI_EINVAL);
+    };
+    if oflags & !0x0F != 0 {
+        return Ok(WASI_EINVAL);
+    }
     let rights_base = scalar_u64(args, 5)?;
     let _rights_inheriting = scalar_u64(args, 6)?;
-    let fdflags = scalar_i32(args, 7)? as u16;
+    let Ok(fdflags) = u16::try_from(scalar_i32(args, 7)?) else {
+        return Ok(WASI_EINVAL);
+    };
     let opened_fd_ptr = scalar_u32(args, 8)?;
 
     let Ok(dfd) = u32::try_from(dir_fd) else {

@@ -9,7 +9,7 @@ use native_provider_runtime::{KernelOperand, LINUX_AT_FDCWD};
 use target::LinuxFilesystemOperation;
 
 use super::wasi_p1::{
-    WASI_EACCES, WASI_EBADF, WASI_EINVAL, WASI_ENOENT, WASI_ENOTDIR, WASI_ENOTSUP,
+    WASI_EACCES, WASI_EBADF, WASI_EINVAL, WASI_ELOOP, WASI_ENOENT, WASI_ENOTDIR, WASI_ENOTSUP,
     WASI_FILETYPE_DIRECTORY, WASI_FILETYPE_REGULAR_FILE, WASI_FILETYPE_SYMBOLIC_LINK,
 };
 use super::{
@@ -171,6 +171,12 @@ pub(super) fn path_open(
             host_path,
             rel_path,
         } => {
+            if !follow_symlinks
+                && let Ok(meta) = std::fs::symlink_metadata(&host_path)
+                && meta.file_type().is_symlink()
+            {
+                return Err(WASI_ELOOP);
+            }
             if wants_dir || (host_path.is_dir() && !needs_write) {
                 if !host_path.exists() {
                     return Err(WASI_ENOENT);
