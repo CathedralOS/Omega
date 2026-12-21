@@ -2090,6 +2090,23 @@ public machine test_wasm_intrinsic_admission_containment_and_buffers()
     require_true(grow_res.ok && grow_res.kind == |topo|::WASM_INTRINSIC_MEMORY_GROW && grow_res.is_32bit && !grow_res.needs_storage_arg0);
     require_true(|topo|::wasm_intrinsic_completes_locally(grow_res.kind, false, false, false));
 
+    let bad_grow_param: |topo|::WasmIntrinsicAdmitResult = |topo|::admit_wasm_intrinsic(
+        "WasmMemory::grow_pages",
+        true,
+        1u64,
+        @grow_scalars[..],
+        |topo|::TOPO_RESULT_I64
+    );
+    require_true(!bad_grow_param.ok);
+    let bad_grow_result: |topo|::WasmIntrinsicAdmitResult = |topo|::admit_wasm_intrinsic(
+        "WasmMemory::grow_pages",
+        true,
+        0u64,
+        @grow_scalars[..],
+        |topo|::TOPO_RESULT_I32
+    );
+    require_true(!bad_grow_result.ok);
+
     let wait32_scalars: [u8; 2] = [|topo|::TOPO_SCALAR_U32, |topo|::TOPO_SCALAR_I64];
     let w32_res: |topo|::WasmIntrinsicAdmitResult = |topo|::admit_wasm_intrinsic(
         "WasmThreads::wait32",

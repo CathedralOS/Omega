@@ -13,7 +13,7 @@ use terminal_interpreter::{
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryMachineResult};
 
 use super::super::TerminalRuntimeError;
-use super::{WasmHostState, i32_result, scalar_u32, scalar_u64, wasi_sleep_ns};
+use super::{WasmHostState, i32_result, wasi_sleep_ns};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WasmIntrinsicKind {
@@ -26,6 +26,7 @@ pub(super) enum WasmIntrinsicKind {
 }
 
 pub(in crate::execution::host_imports) struct WasmIntrinsicImport<'host> {
+    boundary: semantic_vocabulary::BoundaryMachineId,
     signature: TerminalImportSignature,
     kind: WasmIntrinsicKind,
     state: Rc<RefCell<WasmHostState<'host>>>, // Shared with WASI adapters for allocation and clock state.
@@ -64,6 +65,15 @@ impl<'host> WasmIntrinsicImport<'host> {
             .identities
             .text(declaration.identity)
             .unwrap_or("");
+        Self::admit_with_identity(identity, declaration, is_32bit, state)
+    }
+
+    fn admit_with_identity(
+        identity: &str,
+        declaration: &BoundaryMachineDeclaration,
+        is_32bit: bool,
+        state: Rc<RefCell<WasmHostState<'host>>>,
+    ) -> Result<Self, TerminalRuntimeError> {
         let u64_t = ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64)
                 .map_err(|_| TerminalRuntimeError::InvalidProvision("invalid u64 type"))?,
@@ -81,10 +91,9 @@ impl<'host> WasmIntrinsicImport<'host> {
                 .map_err(|_| TerminalRuntimeError::InvalidProvision("invalid i32 type"))?,
         );
 
-        let kind = if identity.contains("grow_pages")
-            || (declaration.structural_parameters.is_empty()
-                && declaration.scalar_parameters == [u64_t]
-                && declaration.result == BoundaryMachineResult::Scalar(i64_t.into()))
+        let kind = if declaration.structural_parameters.is_empty()
+            && declaration.scalar_parameters == [u64_t]
+            && declaration.result == BoundaryMachineResult::Scalar(i64_t.into())
         {
             WasmIntrinsicKind::MemoryGrow { is_32bit }
         } else if declaration.structural_parameters.len() == 1
@@ -117,6 +126,7 @@ impl<'host> WasmIntrinsicImport<'host> {
         };
 
         Ok(Self {
+            boundary: declaration.id,
             signature: TerminalImportSignature::from(declaration),
             kind,
             state,
@@ -143,16 +153,20 @@ impl TerminalImportAdapter for WasmIntrinsicImport<'_> {
 impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
     fn storage_requirements(
         &self,
-        _boundary: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         _scalar_arguments: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
-        let args: &[usize] = match self.kind {
-            WasmIntrinsicKind::MemoryGrow { .. } => &[],
-            WasmIntrinsicKind::Wait32
-            | WasmIntrinsicKind::Wait64
-            | WasmIntrinsicKind::AtomicWait64
-            | WasmIntrinsicKind::Notify
-            | WasmIntrinsicKind::AtomicNotify => &[0],
+        let args: &[usize] = if boundary != self.boundary {
+            &[]
+        } else {
+            match self.kind {
+                WasmIntrinsicKind::MemoryGrow { .. } => &[],
+                WasmIntrinsicKind::Wait32
+                | WasmIntrinsicKind::Wait64
+                | WasmIntrinsicKind::AtomicWait64
+                | WasmIntrinsicKind::Notify
+                | WasmIntrinsicKind::AtomicNotify => &[0],
+            }
         };
         terminal_interpreter::TerminalCallStorageRequirements {
             arguments: args,
@@ -178,13 +192,43 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
             ));
         }
         let TerminalEffect::BoundaryCall {
-            site, arguments, ..
+            site,
+            arguments,
+            structural_arguments,
+            byte_sequence_arguments,
+            result,
+            ..
         } = effect
         else {
             return Err(TerminalEffectRejection::new(
                 "expected boundary call effect",
             ));
         };
+        if site.boundary != self.boundary {
+            return Err(TerminalEffectRejection::new(
+                "wasm intrinsic boundary id does not match admitted declaration",
+            ));
+        }
+        if *result != self.signature.result {
+            return Err(TerminalEffectRejection::new(
+                "wasm intrinsic result type does not match admitted declaration",
+            ));
+        }
+        if !byte_sequence_arguments.is_empty() {
+            return Err(TerminalEffectRejection::new(
+                "wasm intrinsic expects no byte sequence arguments",
+            ));
+        }
+        if arguments.len() != self.signature.scalar_parameters.len() {
+            return Err(TerminalEffectRejection::new(
+                "wasm intrinsic scalar argument count does not match admitted declaration",
+            ));
+        }
+        if structural_arguments.len() != self.signature.structural_parameters.len() {
+            return Err(TerminalEffectRejection::new(
+                "wasm intrinsic structural argument count does not match admitted declaration",
+            ));
+        }
         match self.kind {
             WasmIntrinsicKind::MemoryGrow { is_32bit } => {
                 if !storage.is_empty() {
@@ -192,7 +236,7 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
                         "WasmMemory::grow_pages expects no structural buffers",
                     ));
                 }
-                let delta = scalar_u64(arguments, 0)?;
+                let delta = exact_u64(arguments, 0)?;
                 let state = self.state.borrow();
                 let mut allocs = state.allocations.lock().map_err(|_| {
                     TerminalEffectRejection::new("wasm allocation ledger lock poisoned")
@@ -206,20 +250,20 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
                 }))
             }
             WasmIntrinsicKind::Wait32 => {
-                let current = read_storage_word(storage)?;
-                let expected = u64::from(scalar_u32(arguments, 0)?);
-                let timeout_ns = scalar_i64(arguments, 1)?;
+                let current = read_storage_word(storage, 32)?;
+                let expected = u64::from(exact_u32(arguments, 0)?);
+                let timeout_ns = exact_i64(arguments, 1)?;
                 self.wait_word(current, expected, timeout_ns)
             }
             WasmIntrinsicKind::Wait64 | WasmIntrinsicKind::AtomicWait64 => {
-                let current = read_storage_word(storage)?;
-                let expected = scalar_u64(arguments, 0)?;
-                let timeout_ns = scalar_i64(arguments, 1)?;
+                let current = read_storage_word(storage, 64)?;
+                let expected = exact_u64(arguments, 0)?;
+                let timeout_ns = exact_i64(arguments, 1)?;
                 self.wait_word(current, expected, timeout_ns)
             }
             WasmIntrinsicKind::Notify | WasmIntrinsicKind::AtomicNotify => {
-                let _ = read_storage_word(storage)?;
-                let _count = scalar_u32(arguments, 0)?;
+                let _ = read_storage_word(storage, 64)?;
+                let _count = exact_u32(arguments, 0)?;
                 i32_result(0)
             }
         }
@@ -253,48 +297,124 @@ impl WasmIntrinsicImport<'_> {
     }
 }
 
-fn scalar_i64(args: &[TerminalScalarValue], idx: usize) -> Result<i64, TerminalEffectRejection> {
+fn exact_u32(args: &[TerminalScalarValue], idx: usize) -> Result<u32, TerminalEffectRejection> {
     match args.get(idx) {
-        Some(TerminalScalarValue::Integer { value, .. }) => match value {
-            IntegerValue::Signed(v) => i64::try_from(*v),
-            IntegerValue::Unsigned(v) => i64::try_from(*v),
+        Some(TerminalScalarValue::Integer {
+            scalar_type,
+            value: value @ IntegerValue::Unsigned(v),
+        }) if scalar_type.sign() == IntegerSign::Unsigned
+            && scalar_type.bits() == Some(32)
+            && scalar_type.admits(*value) =>
+        {
+            u32::try_from(*v)
+                .map_err(|_| TerminalEffectRejection::new("wasm scalar u32 out of range"))
         }
-        .map_err(|_| TerminalEffectRejection::new("wasm scalar i64 out of range")),
-        _ => Err(TerminalEffectRejection::new("expected i64 argument")),
+        _ => Err(TerminalEffectRejection::new(
+            "expected admitted u32 argument",
+        )),
+    }
+}
+
+fn exact_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalEffectRejection> {
+    match args.get(idx) {
+        Some(TerminalScalarValue::Integer {
+            scalar_type,
+            value: value @ IntegerValue::Unsigned(v),
+        }) if scalar_type.sign() == IntegerSign::Unsigned
+            && scalar_type.bits() == Some(64)
+            && scalar_type.admits(*value) =>
+        {
+            u64::try_from(*v)
+                .map_err(|_| TerminalEffectRejection::new("wasm scalar u64 out of range"))
+        }
+        _ => Err(TerminalEffectRejection::new(
+            "expected admitted u64 argument",
+        )),
+    }
+}
+
+fn exact_i64(args: &[TerminalScalarValue], idx: usize) -> Result<i64, TerminalEffectRejection> {
+    match args.get(idx) {
+        Some(TerminalScalarValue::Integer {
+            scalar_type,
+            value: value @ IntegerValue::Signed(v),
+        }) if scalar_type.sign() == IntegerSign::Signed
+            && scalar_type.bits() == Some(64)
+            && scalar_type.admits(*value) =>
+        {
+            i64::try_from(*v)
+                .map_err(|_| TerminalEffectRejection::new("wasm scalar i64 out of range"))
+        }
+        _ => Err(TerminalEffectRejection::new(
+            "expected admitted i64 argument",
+        )),
+    }
+}
+
+fn decode_storage_word_scalar(
+    scalar: &TerminalScalarValue,
+    expected_bit_width: u16,
+) -> Result<u64, TerminalEffectRejection> {
+    match scalar {
+        TerminalScalarValue::Integer { scalar_type, value } => {
+            if scalar_type.bits() != Some(expected_bit_width) || !scalar_type.admits(*value) {
+                return Err(TerminalEffectRejection::new(
+                    "WasmThreads word scalar type does not match expected bit width or bounds",
+                ));
+            }
+            match (expected_bit_width, value) {
+                (32, IntegerValue::Unsigned(v)) => u32::try_from(*v)
+                    .map(u64::from)
+                    .map_err(|_| TerminalEffectRejection::new("word out of range")),
+                (32, IntegerValue::Signed(v)) => i32::try_from(*v)
+                    .map(|word| u64::from(word as u32))
+                    .map_err(|_| TerminalEffectRejection::new("word out of range")),
+                (64, IntegerValue::Unsigned(v)) => {
+                    u64::try_from(*v).map_err(|_| TerminalEffectRejection::new("word out of range"))
+                }
+                (64, IntegerValue::Signed(v)) => i64::try_from(*v)
+                    .map(|word| word as u64)
+                    .map_err(|_| TerminalEffectRejection::new("word out of range")),
+                _ => Err(TerminalEffectRejection::new(
+                    "unsupported WasmThreads word bit width",
+                )),
+            }
+        }
+        TerminalScalarValue::Boolean(_)
+        | TerminalScalarValue::WideInteger { .. }
+        | TerminalScalarValue::IeeeFloat(_)
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::HostAddress { .. }
+        | TerminalScalarValue::UndeterminedNaN(_) => Err(TerminalEffectRejection::new(
+            "WasmThreads word is not an integer scalar",
+        )),
     }
 }
 
 fn read_storage_word(
     storage: &[TerminalBoundaryStorageBuffer],
+    expected_bit_width: u16,
 ) -> Result<u64, TerminalEffectRejection> {
     let [buf] = storage else {
         return Err(TerminalEffectRejection::new(
             "WasmThreads wait/notify requires one structural word argument",
         ));
     };
-    let scalar_to_u64 = |scalar: &TerminalScalarValue| -> Result<u64, TerminalEffectRejection> {
-        match scalar {
-            TerminalScalarValue::Integer {
-                value: IntegerValue::Unsigned(v),
-                ..
-            } => u64::try_from(*v).map_err(|_| TerminalEffectRejection::new("word out of range")),
-            TerminalScalarValue::Integer {
-                value: IntegerValue::Signed(v),
-                ..
-            } => Ok(*v as u64),
-            TerminalScalarValue::Boolean(_)
-            | TerminalScalarValue::WideInteger { .. }
-            | TerminalScalarValue::IeeeFloat(_)
-            | TerminalScalarValue::Callable { .. }
-            | TerminalScalarValue::HostAddress { .. }
-            | TerminalScalarValue::UndeterminedNaN(_) => Err(TerminalEffectRejection::new(
-                "WasmThreads word is not an integer scalar",
-            )),
-        }
-    };
     match buf {
-        TerminalBoundaryStorageBuffer::Scalar(s) => scalar_to_u64(&s.value()),
+        TerminalBoundaryStorageBuffer::Scalar(s) => {
+            if s.argument_index() != 0 {
+                return Err(TerminalEffectRejection::new(
+                    "WasmThreads wait/notify word must be structural argument 0",
+                ));
+            }
+            decode_storage_word_scalar(&s.value(), expected_bit_width)
+        }
         TerminalBoundaryStorageBuffer::Structural(s) => {
+            if s.argument_index() != 0 {
+                return Err(TerminalEffectRejection::new(
+                    "WasmThreads wait/notify word must be structural argument 0",
+                ));
+            }
             let [entry] = s.values() else {
                 return Err(TerminalEffectRejection::new(
                     "WasmThreads structural word must hold exactly one scalar cell",
@@ -305,10 +425,323 @@ fn read_storage_word(
                     "WasmThreads structural word must be a scalar cell",
                 ));
             };
-            scalar_to_u64(value)
+            decode_storage_word_scalar(value, expected_bit_width)
         }
         TerminalBoundaryStorageBuffer::ByteView(_) => Err(TerminalEffectRejection::new(
             "WasmThreads wait/notify cannot read a byte view",
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use semantic_vocabulary::{
+        BlockId, BoundaryMachineId, BoundaryRequirementKind, MachineId, OperationId, PlaceId,
+        StructuralTypeId,
+    };
+    use terminal_interpreter::{TerminalEffectWait, TerminalStructuralValue};
+    use terminal_psi::{
+        BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+        BoundaryParameterKind, NominalDeclarationIdentity, SemanticFingerprint, StructuralAccess,
+        StructuralMultiplicity, StructuralParameterDeclaration, TerminalModule,
+        TerminalPsiIdentity,
+    };
+
+    use super::*;
+    use crate::execution::host_imports::filesystem::FilesystemContext;
+    use crate::execution::host_imports::io::buffered_output::BufferedStreams;
+    use crate::execution::host_imports::storage::allocation::AllocationValues;
+
+    fn test_state() -> Rc<RefCell<WasmHostState<'static>>> {
+        let filesystem =
+            FilesystemContext::new(crate::execution::TerminalFilesystemDelegation::Unprovided)
+                .unwrap();
+        Rc::new(RefCell::new(WasmHostState::new(
+            BufferedStreams::new(None),
+            None,
+            None,
+            &filesystem,
+            None,
+            None,
+            Vec::new(),
+            Arc::new(Mutex::new(AllocationValues::default())),
+        )))
+    }
+
+    fn declaration(
+        id: u64,
+        name: &str,
+        structural_parameters: Vec<StructuralParameterDeclaration>,
+        scalar_parameters: Vec<ScalarType>,
+        result: BoundaryMachineResult,
+    ) -> BoundaryMachineDeclaration {
+        let identity = TerminalModule::declarations()
+            .identities
+            .into_builder()
+            .intern(name);
+        let mut parameter_order =
+            vec![BoundaryParameterKind::Structural; structural_parameters.len()];
+        parameter_order.extend(vec![BoundaryParameterKind::Scalar; scalar_parameters.len()]);
+        BoundaryMachineDeclaration {
+            id: BoundaryMachineId::new(id).unwrap(),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Machine,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: true,
+            identity,
+            owner: NominalDeclarationIdentity::new(identity),
+            attachment: None,
+            parameter_order,
+            scalar_parameters,
+            crash_routes: Vec::new(),
+            structural_parameters,
+            result,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        }
+    }
+
+    fn test_site(boundary: BoundaryMachineId) -> TerminalEffectWait {
+        TerminalEffectWait {
+            program: terminal_codec::TerminalExecutionIdentity::portable(TerminalPsiIdentity {
+                vocabulary_marker: TerminalModule::for_entry(MachineId::new(1).unwrap())
+                    .vocabulary_marker,
+                program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
+            }),
+            machine: MachineId::new(1).unwrap(),
+            block: BlockId::new(1).unwrap(),
+            operation: OperationId::new(1).unwrap(),
+            boundary,
+        }
+    }
+
+    #[test]
+    fn admit_rejects_grow_pages_with_malformed_signature() {
+        let i32_t = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+        let u64_t = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let i64_t = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+
+        let wrong_param = declaration(
+            1,
+            "WasmMemory::grow_pages",
+            Vec::new(),
+            vec![i32_t],
+            BoundaryMachineResult::Scalar(i64_t.into()),
+        );
+        assert!(
+            WasmIntrinsicImport::admit_with_identity(
+                "WasmMemory::grow_pages",
+                &wrong_param,
+                true,
+                test_state()
+            )
+            .is_err()
+        );
+
+        let wrong_result = declaration(
+            1,
+            "WasmMemory::grow_pages",
+            Vec::new(),
+            vec![u64_t],
+            BoundaryMachineResult::Scalar(i32_t.into()),
+        );
+        assert!(
+            WasmIntrinsicImport::admit_with_identity(
+                "WasmMemory::grow_pages",
+                &wrong_result,
+                true,
+                test_state()
+            )
+            .is_err()
+        );
+
+        let valid = declaration(
+            1,
+            "WasmMemory::grow_pages",
+            Vec::new(),
+            vec![u64_t],
+            BoundaryMachineResult::Scalar(i64_t.into()),
+        );
+        assert!(
+            WasmIntrinsicImport::admit_with_identity(
+                "WasmMemory::grow_pages",
+                &valid,
+                true,
+                test_state()
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn wait32_word_decoding_handles_signed_negative_one_and_rejects_bad_width_and_boundary() {
+        let u32_t = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let i32_t = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let i64_t = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+        let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let word_type = StructuralTypeId::new(1).unwrap();
+
+        // Signed 32-bit `-1` must decode to `0xFFFF_FFFF` (`u64::from(u32::MAX)`), not
+        // sign-extended `u64::MAX`, so Wait32 matches `expected = u32::MAX`.
+        let decoded_neg_one = decode_storage_word_scalar(
+            &TerminalScalarValue::Integer {
+                scalar_type: i32_t,
+                value: IntegerValue::Signed(-1),
+            },
+            32,
+        )
+        .unwrap();
+        assert_eq!(decoded_neg_one, u64::from(u32::MAX));
+
+        // Wrong width (64-bit word on Wait32, 32-bit word on Wait64) and unadmitted values must fail.
+        assert!(
+            decode_storage_word_scalar(
+                &TerminalScalarValue::Integer {
+                    scalar_type: u64_t,
+                    value: IntegerValue::Unsigned(1),
+                },
+                32,
+            )
+            .is_err()
+        );
+        assert!(
+            decode_storage_word_scalar(
+                &TerminalScalarValue::Integer {
+                    scalar_type: u32_t,
+                    value: IntegerValue::Unsigned(1),
+                },
+                64,
+            )
+            .is_err()
+        );
+        assert!(
+            decode_storage_word_scalar(
+                &TerminalScalarValue::Integer {
+                    scalar_type: i32_t,
+                    value: IntegerValue::Signed(i128::from(i64::MAX)),
+                },
+                32,
+            )
+            .is_err()
+        );
+
+        let decl = declaration(
+            7,
+            "WasmThreads::wait32",
+            vec![StructuralParameterDeclaration {
+                place: PlaceId::new(1).unwrap(),
+                position: 0,
+                structural_type: word_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            }],
+            vec![ScalarType::Integer(u32_t), ScalarType::Integer(i64_t)],
+            BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into()),
+        );
+        let mut import = WasmIntrinsicImport::admit_with_identity(
+            "WasmThreads::wait32",
+            &decl,
+            true,
+            test_state(),
+        )
+        .unwrap();
+        assert_eq!(
+            import
+                .storage_requirements(BoundaryMachineId::new(7).unwrap(), &[])
+                .arguments,
+            &[0]
+        );
+        assert!(
+            import
+                .storage_requirements(BoundaryMachineId::new(8).unwrap(), &[])
+                .arguments
+                .is_empty()
+        );
+        assert_eq!(
+            import
+                .wait_word(decoded_neg_one, u64::from(u32::MAX), 0)
+                .unwrap(),
+            i32_result(2).unwrap()
+        );
+
+        // Wrong boundary ID must be rejected.
+        let wrong_boundary_effect = TerminalEffect::BoundaryCall {
+            float_evaluation: terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+            site: test_site(BoundaryMachineId::new(9).unwrap()),
+            arguments: vec![
+                TerminalScalarValue::Integer {
+                    scalar_type: u32_t,
+                    value: IntegerValue::Unsigned(0),
+                },
+                TerminalScalarValue::Integer {
+                    scalar_type: i64_t,
+                    value: IntegerValue::Signed(0),
+                },
+            ],
+            structural_arguments: vec![TerminalStructuralValue::minted(1, word_type, Vec::new())],
+            byte_sequence_arguments: Vec::new(),
+            completion_receipts: Vec::new(),
+            result: BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into()),
+        };
+        assert!(
+            import
+                .handle_effect_with_buffers(&wrong_boundary_effect, &mut [], &mut [])
+                .is_err()
+        );
+
+        // Grow pages rejects wrong scalar carrier (`i64` instead of `u64`).
+        let grow_decl = declaration(
+            10,
+            "WasmMemory::grow_pages",
+            Vec::new(),
+            vec![ScalarType::Integer(u64_t)],
+            BoundaryMachineResult::Scalar(ScalarType::Integer(i64_t).into()),
+        );
+        let mut grow_import = WasmIntrinsicImport::admit_with_identity(
+            "WasmMemory::grow_pages",
+            &grow_decl,
+            true,
+            test_state(),
+        )
+        .unwrap();
+        let wrong_carrier_effect = TerminalEffect::BoundaryCall {
+            float_evaluation: terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+            site: test_site(BoundaryMachineId::new(10).unwrap()),
+            arguments: vec![TerminalScalarValue::Integer {
+                scalar_type: i64_t,
+                value: IntegerValue::Signed(1),
+            }],
+            structural_arguments: Vec::new(),
+            byte_sequence_arguments: Vec::new(),
+            completion_receipts: Vec::new(),
+            result: BoundaryMachineResult::Scalar(ScalarType::Integer(i64_t).into()),
+        };
+        assert!(
+            grow_import
+                .handle_effect_with_buffers(&wrong_carrier_effect, &mut [], &mut [])
+                .is_err()
+        );
     }
 }
