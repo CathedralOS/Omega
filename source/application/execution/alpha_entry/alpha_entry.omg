@@ -48,13 +48,27 @@ const EXTRACT_NEEDS_ACTIVATION: u8 = 5u8;
 
 // Activation order contains package ordinals. Each local Build sees only
 // members[first..end] of its own snapshot. Default owners have empty ranges.
+// Canonical edge order makes each requester contiguous in each scope.
+// These ranges refer to the same catalogs consumed by the Product compiler.
+public data EdgeRange [copy] {
+    first: u64;
+    end: u64;
+}
+
 public data BuildRange [copy] {
+    product: EdgeRange;
+    build: EdgeRange;
+    origin: |standalone|::PackageOrigin;
     first: u64;
     end: u64;
     entry: |member|::EntryPath;
 }
 
+// A validated edge has the same coordinates in either scope. Only the
+// Product table is available to ordinary source imports.
 public data BuildSources {
+    product_edges: [|multi_file|::MultiFileProductEdge; ALPHA_MAX_PRODUCT_EDGES];
+    build_edges: [|multi_file|::MultiFileProductEdge; ALPHA_MAX_PRODUCT_EDGES];
     owners: [BuildRange; ALPHA_MAX_OWNERS];
     members: [|member|::Entry; ALPHA_MAX_BUILD_MEMBERS];
 }
@@ -62,8 +76,6 @@ public data BuildSources {
 public data AlphaCompileWorkspace {
     catalog_files: [|multi_file|::MultiFileEntry; ALPHA_MAX_CATALOG_FILES];
     builds: BuildSources;
-    product_edges: [|multi_file|::MultiFileProductEdge; ALPHA_MAX_PRODUCT_EDGES];
-    build_edges: [|standalone|::DependencyEdge; ALPHA_MAX_PRODUCT_EDGES];
     activation_order: [u32; ALPHA_MAX_OWNERS];
     frontend: |multi_file|::ScaledMultiFileCompileWorkspace;
     psiart_bytes: [u8; ALPHA_PSIART_CAPACITY];
@@ -118,6 +130,14 @@ data PreviousDependency [copy] {
     case After(edge: |standalone|::DependencyEdge);
 }
 
+public machine equal_bytes(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none {
+    byte_order(left, right) in ByteOrder::Equal
+}
+
 data ByteOrder [copy] {
     case Earlier;
     case Equal;
@@ -148,6 +168,21 @@ machine byte_order(
             left[index] > right[index] -> ByteOrder::Later,
             _ -> compare(left, right, index + 1u64)
         }
+    }
+}
+
+// Only the Package product returned by this owner can settle a supplier.
+// A requester may use an unrelated alias for it in either scope.
+public machine matches_supplier(
+    bytes: @[u8],
+    owner: BuildRange,
+    declared: @[u8]
+) -> bool
+    reaches none {
+    transition owner.origin {
+        |standalone|::PackageOrigin::Named { name, name_end,.. } ->
+            name < name_end && name_end <= bytes.length && byte_order(@bytes[name..name_end], declared) in ByteOrder::Equal,
+        _ -> false
     }
 }
 
@@ -359,6 +394,7 @@ machine collect_all_packages(
     expected_root_role: u32,
     limit: u64,
     catalog_files: @mutable [|multi_file|::MultiFileEntry],
+    graph: @[OwnerDependencies],
     owners: @mutable [BuildRange],
     members: @mutable [|member|::Entry],
     current: SnapshotCollectResult
@@ -405,9 +441,13 @@ machine collect_all_packages(
                         collected.status != EXTRACT_OK -> collected,
                         (collected.entry in |member|::EntryPath::Build) != (header.build_kind == |standalone|::BUILD_LOCAL) ->
                             snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, header.build_offset),
-                        (package_index as u64) >= owners.length -> snapshot_failure(collected, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
+                        (package_index as u64) >= owners.length || (package_index as u64) >= graph.length ->
+                            snapshot_failure(collected, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
                         _ -> {
                             owners[package_index as u64] = BuildRange {
+                                product: graph[package_index as u64].product,
+                                build: graph[package_index as u64].build,
+                                origin: header.origin,
                                 first: current.member_count,
                                 end: collected.member_count,
                                 entry: collected.entry
@@ -420,6 +460,7 @@ machine collect_all_packages(
                                 expected_root_role,
                                 limit,
                                 catalog_files,
+                                graph,
                                 owners,
                                 members,
                                 collected
@@ -471,13 +512,25 @@ machine follows_dependency(
     }
 }
 
-// Rows for each requester are contiguous. Keep their byte range in the
-// request so the two scoped catalogs need no third copy of the edges.
+// Append a validated row to its requester's range within this scope.
+machine extend_edges(
+    range: EdgeRange,
+    slot: u64
+) -> EdgeRange
+    requires slot < 18446744073709551615u64
+    reaches none {
+    let first: u64 = match range.end == 0 {
+        true -> slot,
+        false -> range.first
+    };
+    EdgeRange { first: first, end: slot + 1 }
+}
+
 data OwnerDependencies [copy] {
+    product: EdgeRange;
+    build: EdgeRange;
     incoming: u64;
     outgoing: u64;
-    start: u64;
-    end: u64;
 }
 
 machine clear_dependencies(
@@ -489,7 +542,7 @@ machine clear_dependencies(
     terminates by owners.length - index {
     transition index < owners.length {
         true -> {
-            owners[index] = OwnerDependencies { incoming: 0u64, outgoing: 0u64, start: 0u64, end: 0u64 };
+            owners[index] = OwnerDependencies { .. };
             clear_dependencies(owners, index + 1u64)
         },
         false -> {}
@@ -500,7 +553,7 @@ machine clear_dependencies(
 // when the last reference in either scope is accounted for. Filling the queue
 // backwards puts suppliers before requesters in activation order.
 machine order_dependencies(
-    bytes: @[u8],
+    sources: @BuildSources,
     owners: @mutable [OwnerDependencies],
     order: @mutable [u32],
     head: u64,
@@ -518,15 +571,10 @@ machine order_dependencies(
                 false -> false,
                 true -> {
                     let row: OwnerDependencies = owners[owner];
-                    transition row.start <= row.end && row.end <= bytes.length {
-                        false -> false,
-                        true -> {
-                            let next: u64 = release_suppliers(bytes, owners, order, row.start, row.end, row.outgoing, ready);
-                            transition next == 0u64 {
-                                true -> false,
-                                false -> order_dependencies(bytes, owners, order, head + 1u64, next)
-                            }
-                        }
+                    let next: u64 = release_suppliers(sources, row, owners, order, row.outgoing, ready);
+                    transition next == 0 {
+                        true -> false,
+                        false -> order_dependencies(sources, owners, order, head + 1, next)
                     }
                 }
             }
@@ -534,36 +582,60 @@ machine order_dependencies(
     }
 }
 
+// Each head's alias offset gives its original position in the request.
+// This preserves the order even when one alias occurs in both scopes.
+machine take_supplier(
+    sources: @BuildSources,
+    row: @mutable OwnerDependencies
+) -> |multi_file|::MultiFileProductEdge
+    reaches none {
+    let p: u64 = row.product.first;
+    let b: u64 = row.build.first;
+    transition {
+        p < row.product.end && p < sources.product_edges.length && (b == row.build.end || (b < sources.build_edges.length && sources.product_edges[p].alias_start < sources.build_edges[b].alias_start)) -> {
+            row.product.first = p + 1;
+            sources.product_edges[p]
+        },
+        b < row.build.end && b < sources.build_edges.length -> {
+            row.build.first = b + 1;
+            sources.build_edges[b]
+        },
+        _ -> |multi_file|::MultiFileProductEdge { .. }
+    }
+}
+
 machine release_suppliers(
-    bytes: @[u8],
+    sources: @BuildSources,
+    row: OwnerDependencies,
     owners: @mutable [OwnerDependencies],
     order: @mutable [u32],
-    cursor: u64,
-    end: u64,
-    remaining_edges: u64,
+    remaining: u64,
     ready: u64
 ) -> u64
-    requires cursor <= end && end <= bytes.length
     reaches none
-    terminates by remaining_edges {
-    transition {
-        remaining_edges == 0u64 && cursor == end -> ready,
-        remaining_edges == 0u64 -> 0u64,
-        _ -> {
-            let edge: |standalone|::DependencyEdge = |standalone|::read_dependency_edge(bytes, cursor, end);
-            let target: u64 = edge.target as u64;
+    terminates by remaining {
+    transition remaining == 0 {
+        true ->
+            match row.product.first == row.product.end && row.build.first == row.build.end {
+                true -> ready,
+                false -> 0
+            },
+        false -> {
+            mutable next: OwnerDependencies = row;
+            let edge: |multi_file|::MultiFileProductEdge = take_supplier(sources, @mutable next);
+            let target: u64 = edge.target_package as u64;
             transition {
-                !edge.complete || edge.next <= cursor || target >= owners.length -> 0u64,
-                owners[target].incoming == 0u64 -> 0u64,
+                edge.alias_len == 0 || target >= owners.length -> 0,
+                owners[target].incoming == 0 -> 0,
                 _ -> {
-                    let remaining: u64 = owners[target].incoming - 1u64;
-                    owners[target].incoming = remaining;
+                    let incoming: u64 = owners[target].incoming - 1;
+                    owners[target].incoming = incoming;
                     transition {
-                        remaining > 0u64 -> release_suppliers(bytes, owners, order, edge.next, end, remaining_edges - 1u64, ready),
-                        ready >= order.length -> 0u64,
+                        incoming > 0 -> release_suppliers(sources, next, owners, order, remaining - 1, ready),
+                        ready >= order.length -> 0,
                         _ -> {
-                            order[order.length - ready - 1u64] = edge.target;
-                            release_suppliers(bytes, owners, order, edge.next, end, remaining_edges - 1u64, ready + 1u64)
+                            order[order.length - ready - 1] = edge.target_package;
+                            release_suppliers(sources, next, owners, order, remaining - 1, ready + 1)
                         }
                     }
                 }
@@ -579,7 +651,7 @@ machine collect_dependency_edges(
     limit: u64,
     remaining_edges: u64,
     product_edges: @mutable [|multi_file|::MultiFileProductEdge],
-    build_edges: @mutable [|standalone|::DependencyEdge],
+    build_edges: @mutable [|multi_file|::MultiFileProductEdge],
     previous: PreviousDependency,
     current: EdgeCollectResult
 ) -> EdgeCollectResult
@@ -602,20 +674,23 @@ machine collect_dependency_edges(
                 _ -> {
                     let incoming: u64 = owners[target].incoming;
                     let outgoing: u64 = owners[requester].outgoing;
+                    let row: |multi_file|::MultiFileProductEdge = |multi_file|::MultiFileProductEdge {
+                        requester_package: edge.requester,
+                        alias_start: edge.alias_start,
+                        alias_len: edge.alias_end - edge.alias_start,
+                        target_package: edge.target
+                    };
                     let collected: EdgeCollectResult = match {
                         edge.scope == |standalone|::EDGE_SCOPE_BUILD && current.build_edge_count < build_edges.length -> {
-                            build_edges[current.build_edge_count] = edge;
+                            owners[requester].build = extend_edges(owners[requester].build, current.build_edge_count);
+                            build_edges[current.build_edge_count] = row;
                             mutable advanced: EdgeCollectResult = current;
                             advanced.build_edge_count = current.build_edge_count + 1u64;
                             advanced
                         },
                         edge.scope == |standalone|::EDGE_SCOPE_PRODUCT && current.edge_count < product_edges.length -> {
-                            product_edges[current.edge_count] = |multi_file|::MultiFileProductEdge {
-                                requester_package: edge.requester,
-                                alias_start: edge.alias_start,
-                                alias_len: edge.alias_end - edge.alias_start,
-                                target_package: edge.target
-                            };
+                            owners[requester].product = extend_edges(owners[requester].product, current.edge_count);
+                            product_edges[current.edge_count] = row;
                             mutable advanced: EdgeCollectResult = current;
                             advanced.edge_count = current.edge_count + 1u64;
                             advanced
@@ -626,12 +701,6 @@ machine collect_dependency_edges(
                         collected.status != EXTRACT_OK -> collected,
                         incoming >= bytes.length || outgoing >= bytes.length -> edge_failure(EXTRACT_REJECT_SUBJECT, cursor),
                         _ -> {
-                            let first: u64 = match outgoing == 0u64 {
-                                true -> cursor,
-                                false -> owners[requester].start
-                            };
-                            owners[requester].start = first;
-                            owners[requester].end = edge.next;
                             owners[requester].outgoing = outgoing + 1u64;
                             owners[target].incoming = incoming + 1u64;
                             collect_dependency_edges(
@@ -672,14 +741,12 @@ machine extract_ocreq_subject(
     structure: |standalone|::RequestStructureResult,
     catalog_files: @mutable [|multi_file|::MultiFileEntry],
     builds: @mutable BuildSources,
-    product_edges: @mutable [|multi_file|::MultiFileProductEdge],
-    build_edges: @mutable [|standalone|::DependencyEdge],
     activation_order: @mutable [u32]
 ) -> SubjectExtraction
     ensures result.file_count <= catalog_files.length
         && result.member_count <= builds.members.length
-        && result.edge_count <= product_edges.length
-        && result.build_edge_count <= build_edges.length
+        && result.edge_count <= builds.product_edges.length
+        && result.build_edge_count <= builds.build_edges.length
     reaches none {
     let count: u64 = structure.package_count as u64;
     let root: u64 = structure.root_package as u64;
@@ -699,8 +766,8 @@ machine extract_ocreq_subject(
                 structure.edges_start,
                 structure.edges_end,
                 structure.edge_count as u64,
-                product_edges,
-                build_edges,
+                @mutable builds.product_edges[..],
+                @mutable builds.build_edges[..],
                 PreviousDependency::First,
                 EdgeCollectResult {
                     status: EXTRACT_OK,
@@ -712,7 +779,7 @@ machine extract_ocreq_subject(
             activation_order[count - 1u64] = structure.root_package;
             transition {
                 edges.status != EXTRACT_OK -> extraction_failure(edges.status, edges.error_offset),
-                owners[root].incoming != 0u64 || !order_dependencies(request_bytes, @mutable owners[..count], @mutable activation_order[..count], 0u64, 1u64) ->
+                owners[root].incoming != 0u64 || !order_dependencies(builds, @mutable owners[..count], @mutable activation_order[..count], 0u64, 1u64) ->
                     extraction_failure(EXTRACT_REJECT_SUBJECT, structure.edges_end),
                 _ -> {
                     let snapshots: SnapshotCollectResult = collect_all_packages(
@@ -723,6 +790,7 @@ machine extract_ocreq_subject(
                         structure.root_role,
                         structure.packages_end,
                         catalog_files,
+                        @owners[..count],
                         @mutable builds.owners[..],
                         @mutable builds.members[..],
                         SnapshotCollectResult {
@@ -805,7 +873,7 @@ machine compile_extracted_subject_to_alpha(
     workspace: @mutable AlphaCompileWorkspace,
     response_output: @mutable [u8]
 ) -> StandaloneDispatchOutcome
-    requires file_count <= workspace.catalog_files.length && edge_count <= workspace.product_edges.length
+    requires file_count <= workspace.catalog_files.length && edge_count <= workspace.builds.product_edges.length
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
     reaches none
@@ -813,7 +881,7 @@ machine compile_extracted_subject_to_alpha(
     let psiart_result: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file_scaled_to_canonical_psiart_v4(
         request_bytes,
         @workspace.catalog_files[..file_count],
-        @workspace.product_edges[..edge_count],
+        @workspace.builds.product_edges[..edge_count],
         entry_file_index,
         "main",
         @mutable workspace.frontend,
@@ -866,50 +934,57 @@ machine compile_extracted_subject_to_alpha(
                 }
             }
         },
+        false -> emit_published(@workspace.psiart_bytes[..psiart_result.written], @mutable workspace.backend_workspace, response_output)
+    }
+}
+
+// Default and authored Programs enter the same admission and emission path
+// with exactly the canonical bytes written by Stage 07.
+public machine emit_published(
+    artifact: @[u8],
+    backend: @mutable |native_driver|::AlphaNativeWorkspace,
+    response_output: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+    ensures result.response_length <= response_output.length
+    reaches none
+    crashes? Trap {
+    let native_result: |native_driver|::AlphaNativeResult = |native_driver|::compile_psiart_v4_to_alpha(artifact, backend, response_output);
+    transition native_result.admitted && native_result.failed_stage == |native_driver|::STAGE_NONE && native_result.image_byte_length > 0u64 && native_result.image_byte_length <= response_output.length {
+        true -> StandaloneDispatchOutcome {
+                encoded: true,
+                response_length: native_result.image_byte_length,
+                exit_code: ALPHA_EXIT_COMPLETE
+            },
         false -> {
-            let native_result: |native_driver|::AlphaNativeResult = |native_driver|::compile_psiart_v4_to_alpha(
-                @workspace.psiart_bytes[..psiart_result.written],
-                @mutable workspace.backend_workspace,
-                response_output
-            );
-            transition native_result.admitted && native_result.failed_stage == |native_driver|::STAGE_NONE && native_result.image_byte_length > 0u64
-                    && native_result.image_byte_length <= response_output.length {
-                true -> StandaloneDispatchOutcome {
-                        encoded: true,
-                        response_length: native_result.image_byte_length,
-                        exit_code: ALPHA_EXIT_COMPLETE
-                    },
+            transition native_result.failed_stage == |native_driver|::STAGE_EMIT && native_result.status_code == |native_driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL {
+                true -> {
+                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                        response_output,
+                        |standalone|::HALT_INCOMPLETE,
+                        |standalone|::SPACE_ARTIFACT,
+                        CODE_TAPE_PAYLOAD_BYTES,
+                        native_result.refusal_site,
+                        0u32,
+                        0u32,
+                        ALPHA_RESPONSE_CAPACITY,
+                        |standalone|::clamp_public_u64(native_result.required_tape_bytes)
+                    );
+                    dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                },
                 false -> {
-                    transition native_result.failed_stage == |native_driver|::STAGE_EMIT && native_result.status_code == |native_driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL {
-                        true -> {
-                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                                response_output,
-                                |standalone|::HALT_INCOMPLETE,
-                                |standalone|::SPACE_ARTIFACT,
-                                CODE_TAPE_PAYLOAD_BYTES,
-                                native_result.refusal_site,
-                                0u32,
-                                0u32,
-                                ALPHA_RESPONSE_CAPACITY,
-                                |standalone|::clamp_public_u64(native_result.required_tape_bytes)
-                            );
-                            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-                        },
-                        false -> {
-                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                                response_output,
-                                |standalone|::HALT_INCOMPLETE,
-                                |standalone|::SPACE_CANONICAL_SOURCE,
-                                CODE_COVERAGE_SOURCE_FORMS,
-                                0u64,
-                                0u32,
-                                0u32,
-                                0u64,
-                                1u64
-                            );
-                            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-                        }
-                    }
+                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                        response_output,
+                        |standalone|::HALT_INCOMPLETE,
+                        |standalone|::SPACE_CANONICAL_SOURCE,
+                        CODE_COVERAGE_SOURCE_FORMS,
+                        0u64,
+                        0u32,
+                        0u32,
+                        0u64,
+                        1u64
+                    );
+                    dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
                 }
             }
         }
@@ -1069,8 +1144,6 @@ public machine dispatch(
                                 structure,
                                 @mutable workspace.catalog_files[..],
                                 @mutable workspace.builds,
-                                @mutable workspace.product_edges[..],
-                                @mutable workspace.build_edges[..],
                                 @mutable workspace.activation_order[..]
                             );
                             transition {

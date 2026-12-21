@@ -1,0 +1,245 @@
+// Join one executed registration to a supplier in the requester's scope.
+// The host resolves a Path against the issuing workspace first. This lookup
+// grants no services and never follows a path on the host filesystem.
+use alpha_entry.omg as entry;
+use {omega}/language/core/cryptography/blake3.omg;
+use {pm_dependency_declarations_edit}/identity.omg;
+use {standalone_request}/standalone_request.omg as request;
+use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
+
+public data Scope [copy] {
+    case Build;
+    case Product;
+}
+
+public data Source [copy] {
+    case Workspace;
+    case Bundled;
+}
+
+public data Selection [copy] {
+    case Missing;
+    case Selected(edge: u64, supplier: u32, name: u64, name_end: u64);
+}
+
+public data Directory [copy] {
+    case Unavailable;
+    case Workspace(digest: u64, path: u64, end: u64);
+}
+
+public machine directory(
+    bytes: @[u8],
+    owner: |entry|::BuildRange
+) -> Directory
+    reaches none {
+    transition owner.origin {
+        |request|::PackageOrigin::Named { location,.. } ->
+            match location {
+                |request|::PackageLocation::Directory { family, digest, path, end } ->
+                    match family == |request|::LINEAGE_WORKSPACE && path < end && end <= bytes.length && digest <= path && path - digest >= 32 {
+                        true -> Directory::Workspace { digest: digest, path: path, end: end },
+                        false -> Directory::Unavailable
+                    },
+                _ -> Directory::Unavailable
+            },
+        _ -> Directory::Unavailable
+    }
+}
+
+public data Acquired [copy] {
+    case Unavailable;
+    case Directory(root: u64, limit: u64, key: [u8; 32], bundled: bool);
+}
+
+// Keep the verified directory and key once per completed package. An
+// alias never enters its digest, even for multi-issuer dependencies.
+public machine acquire(
+    bytes: @[u8],
+    owner: |entry|::BuildRange
+) -> Acquired {
+    transition owner.origin {
+        |request|::PackageOrigin::Named { name, name_end, lineage_end, location } -> {
+            let start: u64 = name_end +| 4;
+            transition {
+                name >= name_end || name_end > bytes.length || name_end > start || start >= lineage_end || lineage_end > bytes.length -> Acquired::Unavailable,
+                _ ->
+                    match location {
+                        |request|::PackageLocation::Directory { family, path, end,.. } -> {
+                            mutable hasher: |blake3|::Hasher;
+                            mutable key: [u8; 32];
+                            match path < end && end <= lineage_end && (family == |request|::LINEAGE_BUNDLED || family == |request|::LINEAGE_WORKSPACE)
+                                    && |identity|::package_key_identity_from_ocreq_lineage(
+                                    @mutable hasher,
+                                    @bytes[name..name_end],
+                                    @bytes[start..lineage_end],
+                                    @mutable key
+                                ) {
+                                true -> Acquired::Directory {
+                                        root: path,
+                                        limit: end,
+                                        key: key,
+                                        bundled: family == |request|::LINEAGE_BUNDLED
+                                    },
+                                false -> Acquired::Unavailable
+                            }
+                        },
+                        _ -> Acquired::Unavailable
+                    }
+            }
+        },
+        _ -> Acquired::Unavailable
+    }
+}
+
+machine same_source(
+    bytes: @[u8],
+    issuer: |entry|::BuildRange,
+    supplier: |entry|::BuildRange,
+    source: Source,
+    locator: @[u8]
+) -> bool
+    reaches none {
+    transition source {
+        Source::Bundled ->
+            match supplier.origin {
+                |request|::PackageOrigin::Named { location,.. } ->
+                    match location {
+                        |request|::PackageLocation::Directory { family,.. } ->
+                            family == |request|::LINEAGE_BUNDLED && |entry|::matches_supplier(bytes, supplier, locator),
+                        _ -> false
+                    },
+                _ -> false
+            },
+        Source::Workspace ->
+            match directory(bytes, issuer) {
+                Directory::Workspace { digest as base,.. } ->
+                    match directory(bytes, supplier) {
+                        Directory::Workspace { digest, path, end } ->
+                            base <= bytes.length && bytes.length - base >= 32 && digest <= bytes.length && bytes.length - digest >= 32 && path <= end
+                                && end <= bytes.length && |entry|::equal_bytes(@bytes[base..base + 32], @bytes[digest..digest + 32]) && |entry|::equal_bytes(
+                                @bytes[path..end],
+                                locator
+                            ),
+                        _ -> false
+                    },
+                _ -> false
+            }
+    }
+}
+
+public machine select(
+    bytes: @[u8],
+    sources: @|entry|::BuildSources,
+    requester: u32,
+    scope: Scope,
+    source: Source,
+    locator: @[u8],
+    alias: @[u8]
+) -> Selection
+    reaches none {
+    let index: u64 = requester as u64;
+    transition {
+        index >= sources.owners.length || locator.length == 0 -> Selection::Missing,
+        _ -> {
+            let issuer: |entry|::BuildRange = sources.owners[index];
+            let range: |entry|::EdgeRange = match scope {
+                Scope::Build -> issuer.build,
+                Scope::Product -> issuer.product
+            };
+            let edges: @[|multi_file|::MultiFileProductEdge] = match scope {
+                Scope::Build -> @sources.build_edges[..],
+                Scope::Product -> @sources.product_edges[..]
+            };
+            transition range.first < range.end && range.end <= edges.length {
+                true -> find(bytes, sources, requester, issuer, @edges[..range.end], source, locator, alias, range.first),
+                false -> Selection::Missing
+            }
+        }
+    }
+}
+
+machine find(
+    bytes: @[u8],
+    sources: @|entry|::BuildSources,
+    requester: u32,
+    issuer: |entry|::BuildRange,
+    edges: @[|multi_file|::MultiFileProductEdge],
+    source: Source,
+    locator: @[u8],
+    alias: @[u8],
+    index: u64
+) -> Selection
+    requires index <= edges.length
+    reaches none
+    terminates by edges.length - index {
+    transition index == edges.length {
+        true -> Selection::Missing,
+        false -> {
+            let row: |multi_file|::MultiFileProductEdge = edges[index];
+            transition {
+                row.requester_package != requester -> Selection::Missing,
+                _ -> {
+                    let selected: Selection = candidate(
+                        bytes,
+                        sources,
+                        issuer,
+                        source,
+                        locator,
+                        alias,
+                        index,
+                        row.target_package,
+                        row.alias_start,
+                        row.alias_start +| row.alias_len
+                    );
+                    match selected {
+                        Selection::Missing -> find(bytes, sources, requester, issuer, edges, source, locator, alias, index + 1),
+                        _ -> selected
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine candidate(
+    bytes: @[u8],
+    sources: @|entry|::BuildSources,
+    issuer: |entry|::BuildRange,
+    source: Source,
+    locator: @[u8],
+    alias: @[u8],
+    index: u64,
+    target: u32,
+    first: u64,
+    end: u64
+) -> Selection
+    reaches none {
+    transition {
+        (target as u64) >= sources.owners.length || first >= end || end > bytes.length -> Selection::Missing,
+        _ -> {
+            let supplier: |entry|::BuildRange = sources.owners[target as u64];
+            let authored: @[u8] = @bytes[first..end];
+            let matches: bool = match alias.length == 0 {
+                true -> |entry|::matches_supplier(bytes, supplier, authored),
+                false -> |entry|::equal_bytes(authored, alias)
+            };
+            transition supplier.origin {
+                |request|::PackageOrigin::Named { name, name_end, location,.. } ->
+                    match location {
+                        |request|::PackageLocation::Directory { path, end as limit,.. } ->
+                            match matches && path < limit && limit <= bytes.length && same_source(bytes, issuer, supplier, source, locator) {
+                                true -> Selection::Selected {
+                                        edge: index,
+                                        supplier: target,
+                                        name: name,
+                                        name_end: name_end
+                                    },
+                                false -> Selection::Missing
+                            },
+                        _ -> Selection::Missing
+                    },
+                _ -> Selection::Missing
+            }
+        }
+    }
+}
