@@ -1,3 +1,6 @@
+use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
+use {source_admission}/custody.omg;
+use bindings/unused_generic_import.omg as unused;
 use bindings/crash_routes_and_bindings.omg as provider_review;
 use calling/inventory_and_calling.omg;
 use bindings/native_bindings_and_projection.omg;
@@ -1666,36 +1669,75 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
     require_true(!unsorted_out.ok);
 }
 
-// #24028: Canonical package-qualified native requirement identity matching.
-public machine test_canonical_package_qualified_native_requirement_key_matching()
+public machine test_unused_generic_import_needs_one_exact_service_method()
     satisfies BuildPlanningProviderReviewTests::run
     crashes? Trap {
-    let short_req: @[u8] = "Console::write";
-    let exact_path: @[u8] = "main.omg::Console::write";
-
-    // Positive twins: short, hash-disambiguated short, exact path, and package-qualified forms.
-    require_true(|native_bindings_and_projection|::native_requirement_identity_matches_canonical("Console::write", short_req, exact_path));
-    require_true(|native_bindings_and_projection|::native_requirement_identity_matches_canonical("Console::write#2", short_req, exact_path));
-    require_true(|native_bindings_and_projection|::native_requirement_identity_matches_canonical("main.omg::Console::write", short_req, exact_path));
-    require_true(|native_bindings_and_projection|::native_requirement_identity_matches_canonical(
-        "package:deadbeef::main.omg::Console::write",
-        short_req,
-        exact_path
-    ));
-    require_true(|native_bindings_and_projection|::native_requirement_identity_matches_canonical("package:deadbeef::Console::write", short_req, exact_path));
-
-    // Negative twins: already-structured `named-callable(...)` keys and unrelated methods do not match.
-    require_true(!|native_bindings_and_projection|::native_requirement_identity_matches_canonical(
-        "named-callable(path(main.omg::Console::write))",
-        short_req,
-        exact_path
-    ));
-    require_true(!|native_bindings_and_projection|::native_requirement_identity_matches_canonical(
-        "package:deadbeef::main.omg::Console::flush",
-        short_req,
-        exact_path
-    ));
-    require_true(!|native_bindings_and_projection|::native_requirement_identity_matches_canonical("OtherConsole::write", short_req, exact_path));
+    let names: @[u8] = "Console::writepackage:aa::Console::writepackage:bb::Console::writeConsole::write#2";
+    mutable binding: |choices|::NativeBindingMaterializationView = zero_value::<|choices|::NativeBindingMaterializationView>();
+    binding.target = 7;
+    binding.service_declaration[31] = 9;
+    binding.source_occurrence_digest[0] = 8;
+    binding.requirement_identity = |custody|::TextSpan { start: 0, len: 26 };
+    let identity: @[u8] = "package:aa::Console::write";
+    mutable methods: [|custody|::TextSpan; 4] = [
+        |custody|::TextSpan { start: 0, len: 14 },
+        |custody|::TextSpan { start: 14, len: 26 },
+        |custody|::TextSpan { start: 40, len: 26 },
+        |custody|::TextSpan { start: 66, len: 16 }
+    ];
+    mutable surfaces: [|unused|::Surface; 2];
+    surfaces[0] = |unused|::Surface {
+        declaration: binding.service_declaration,
+        first_method: 0,
+        method_end: 4
+    };
+    surfaces[1] = surfaces[0];
+    surfaces[1].declaration[30] = 1;
+    mutable schemas: [|unused|::Schema; 3] = [
+        |unused|::Schema { application: 2, surface: 1 },
+        |unused|::Schema { application: 3, surface: 0 },
+        |unused|::Schema { application: 3, surface: 0 }
+    ];
+    let hit: |unused|::Lookup = |unused|::lookup_method(@binding, identity, 7, @schemas[..], @surfaces[..], @methods[..], names);
+    require_true(
+        match hit {
+            |unused|::Lookup::Found { schema as s, method as m } -> s == 1 && m == 1,
+            _ -> false
+        }
+    );
+    require_true(|unused|::lookup_method(@binding, identity, 7, @schemas[..1], @surfaces[..], @methods[..], names) in |unused|::Lookup::Missing);
+    require_true(|unused|::lookup_method(@binding, identity, 6, @schemas[..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Invalid);
+    binding.requirement_identity.len = 28;
+    let applied: @[u8] = "Console::writepackage:aa::Console::write#2";
+    require_true(|unused|::lookup_method(@binding, "package:aa::Console::write#2", 7, @schemas[..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Missing);
+    surfaces[0].method_end = 2;
+    methods[1].len = 28;
+    require_true(|unused|::lookup_method(@binding, "package:aa::Console::write#2", 7, @schemas[..], @surfaces[..], @methods[..], applied) in |unused|::Lookup::Found);
+    surfaces[0].method_end = 4;
+    methods[1].len = 26;
+    binding.requirement_identity.len = 26;
+    binding.service_declaration[31] = 0;
+    require_true(|unused|::lookup_method(@binding, identity, 7, @schemas[..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Invalid);
+    binding.service_declaration[31] = 9;
+    binding.source_occurrence_digest[0] = 0;
+    require_true(|unused|::lookup_method(@binding, identity, 7, @schemas[..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Invalid);
+    binding.source_occurrence_digest[0] = 8;
+    schemas[2].application = 4;
+    require_true(|unused|::lookup_method(@binding, identity, 7, @schemas[..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Ambiguous);
+    schemas[2].application = 3;
+    surfaces[1] = surfaces[0];
+    schemas[0].application = 3;
+    require_true(|unused|::lookup_method(@binding, identity, 7, @schemas[..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Ambiguous);
+    methods[1] = methods[2];
+    require_true(|unused|::lookup_method(@binding, identity, 7, @schemas[..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Missing);
+    binding.requirement_identity.len = 14;
+    surfaces[0].first_method = 1;
+    require_true(|unused|::lookup_method(@binding, "Console::write", 7, @schemas[1..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Missing);
+    methods[1] = methods[0];
+    methods[2] = methods[0];
+    require_true(|unused|::lookup_method(@binding, "Console::write", 7, @schemas[1..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Ambiguous);
+    surfaces[0].method_end = 18446744073709551615u64;
+    require_true(|unused|::lookup_method(@binding, "Console::write", 7, @schemas[1..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Invalid);
 }
 
 // #24143 & #24033: Applied provider const integer suffixes, symbolic const-tag

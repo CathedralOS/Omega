@@ -1,0 +1,118 @@
+// Resolve a materialized unused import against an admitted service catalog.
+// A surface index is shared by repeated references to the same declaration.
+// Method identities are spans in catalog_text, in declaration order.
+use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
+use {source_admission}/custody.omg;
+use {compiler_build_model}/accounting/receipts.omg;
+
+public data Schema [copy] {
+    application: u64;
+    surface: u64;
+}
+
+public data Surface [copy] {
+    declaration: [u8; 32];
+    first_method: u64;
+    method_end: u64;
+}
+
+public data Lookup [copy] {
+    case Invalid;
+    case Missing;
+    case Ambiguous;
+    case Found(schema: u64, method: u64);
+}
+
+machine valid_text(
+    span: |custody|::TextSpan,
+    text: @[u8]
+) -> bool {
+    span.len > 0 && span.start <= text.length && span.len <= text.length - span.start
+}
+
+// Exact identity includes the package path and any applied operands.
+// Sharing is legal only for the same application and the same surface.
+public machine lookup_method(
+    binding: @|choices|::NativeBindingMaterializationView,
+    binding_text: @[u8],
+    target: u8,
+    schemas: @[Schema],
+    surfaces: @[Surface],
+    methods: @[|custody|::TextSpan],
+    catalog_text: @[u8]
+) -> Lookup {
+    let zero: [u8; 32] = zero_value::<[u8; 32]>();
+    transition {
+        binding.target != target || !valid_text(binding.requirement_identity, binding_text) || |receipts|::digest_eq(@binding.service_declaration[..], @zero[..]) || |receipts|::digest_eq(@binding.source_occurrence_digest[..], @zero[..]) ->
+            Lookup::Invalid,
+        _ -> scan(binding, binding_text, schemas, surfaces, methods, catalog_text, 0, Lookup::Missing)
+    }
+
+    machine scan(
+        binding: @|choices|::NativeBindingMaterializationView,
+        binding_text: @[u8],
+        schemas: @[Schema],
+        surfaces: @[Surface],
+        methods: @[|custody|::TextSpan],
+        catalog_text: @[u8],
+        i: u64,
+        prior: Lookup
+    ) -> Lookup
+        requires i <= schemas.length
+        terminates by schemas.length - i {
+        transition {
+            i == schemas.length -> prior,
+            schemas[i].surface >= surfaces.length -> Lookup::Invalid,
+            _ -> {
+                let surface: Surface = surfaces[schemas[i].surface];
+                transition {
+                    !|receipts|::digest_eq(@surface.declaration[..], @binding.service_declaration[..]) ->
+                        scan(binding, binding_text, schemas, surfaces, methods, catalog_text, i + 1, prior),
+                    surface.first_method > surface.method_end || surface.method_end > methods.length -> Lookup::Invalid,
+                    _ -> {
+                        let next: Lookup = find(binding, binding_text, schemas, i, methods, catalog_text, surface.first_method, surface.method_end, prior);
+                        transition {
+                            next in Lookup::Invalid || next in Lookup::Ambiguous -> next,
+                            _ -> scan(binding, binding_text, schemas, surfaces, methods, catalog_text, i + 1, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find(
+    binding: @|choices|::NativeBindingMaterializationView,
+    binding_text: @[u8],
+    schemas: @[Schema],
+    schema: u64,
+    methods: @[|custody|::TextSpan],
+    catalog_text: @[u8],
+    i: u64,
+    end: u64,
+    prior: Lookup
+) -> Lookup
+    requires schema < schemas.length, i <= end, end <= methods.length
+    terminates by end - i {
+    transition {
+        i == end -> prior,
+        !valid_text(methods[i], catalog_text) -> Lookup::Invalid,
+        !|custody|::text_span_eq(methods[i], catalog_text, binding.requirement_identity, binding_text) ->
+            find(binding, binding_text, schemas, schema, methods, catalog_text, i + 1, end, prior),
+        _ -> {
+            transition prior {
+                Lookup::Missing -> find(binding, binding_text, schemas, schema, methods, catalog_text, i + 1, end, Lookup::Found { schema: schema, method: i }),
+                Lookup::Found { schema as index, method as method_index } -> {
+                    // A repeated reference must identify the very same method row.
+                    transition index < schema && method_index == i && schemas[index].application == schemas[schema].application && schemas[index].surface == schemas[schema].surface {
+                        true -> find(binding, binding_text, schemas, schema, methods, catalog_text, i + 1, end, prior),
+                        false -> Lookup::Ambiguous
+                    }
+                },
+                Lookup::Invalid -> Lookup::Invalid,
+                Lookup::Ambiguous -> Lookup::Ambiguous
+            }
+        }
+    }
+}

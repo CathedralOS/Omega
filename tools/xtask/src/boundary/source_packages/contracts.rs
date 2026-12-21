@@ -117,6 +117,17 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
                 "aarch64_logical_immediate.omg",
             )
         }
+        ("build/planning/package-review/provider-review", provider) => {
+            let module = match provider {
+                "source-to-psi/representations/provider-choice-inputs" => {
+                    "provider_choice_inputs.omg"
+                }
+                "source-to-psi/representations/source-files/custody" => "custody.omg",
+                _ => return false,
+            };
+            reads_from("/bindings/unused_generic_import.omg", module)
+                || reads_from("/provider_review_test.omg", module)
+        }
         // Build retains the admitted source and its two side tables. It does
         // not resolve names or run type checking.
         (
@@ -447,6 +458,27 @@ mod tests {
                 &wire,
                 &file,
                 Some("codecs/values/semantic_prefix.omg")
+            ));
+        }
+    }
+
+    #[test]
+    fn unused_generic_import_takes_the_materialization_and_its_text_only() {
+        let owner = format!("{COMPILER}build/planning/package-review/provider-review");
+        let production = format!("{owner}/bindings/unused_generic_import.omg");
+        for (package, module) in [
+            ("provider-choice-inputs", "provider_choice_inputs.omg"),
+            ("source-files/custody", "custody.omg"),
+        ] {
+            let provider = format!("{COMPILER}source-to-psi/representations/{package}");
+            assert!(permits(&owner, &provider, "build.omg", None));
+            assert!(permits(&owner, &provider, &production, Some(module)));
+            assert!(!permits(&owner, &provider, &production, Some("other.omg")));
+            assert!(!permits(
+                &owner,
+                &provider,
+                &format!("{owner}/provider_review.omg"),
+                Some(module)
             ));
         }
     }
