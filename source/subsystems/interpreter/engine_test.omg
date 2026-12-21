@@ -17,6 +17,7 @@ use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -5277,6 +5278,139 @@ public machine test_literal_call_uses_the_current_machine_declaration(
                     }
                 }
             }
+        }
+    }
+}
+
+machine write_value_return(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    structural: bool
+) {
+    let tag: u8 = match structural {
+        true -> 18,
+        false -> 2
+    };
+    _ = |wire|::write_u8(writer, bytes, tag);
+    _ = |wire|::write_id(writer, bytes, 901);
+    _ = |wire|::write_id(writer, bytes, 7);
+    match structural {
+        true -> {
+            _ = |wire|::write_u32(writer, bytes, 0);
+        },
+        false -> {}
+    };
+    _ = |wire|::write_u32(writer, bytes, 0);
+    _ = |wire|::write_bool(writer, bytes, false);
+}
+
+public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 1);
+    write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 101, 7, true);
+    write_value_return(@mutable writer, @mutable bufs.semantic[..], false);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    bufs.tables.machines[0].contract.result_tag = |callable|::MACHINE_RESULT_SCALAR;
+    let summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
+    let length: u64 = writer.offset;
+    transition length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 1, @mutable bufs.vm) == |eng|::INIT_OK);
+            let step: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(step.kind == 0);
+            let paused: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            check_exhaustion(paused.event, |schedule|::site_edge(901), 1);
+            require_ok(bufs.vm.entry_result in |st|::EntryResult::Absent && bufs.vm.frame_depth == 1);
+            require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1) == |meter|::WORK_OK);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(done.event in |eng|::RunEvent::CompleteNonUnit && bufs.vm.scalar_top == 0 && bufs.vm.frame_depth == 0);
+            require_ok(
+                match bufs.vm.entry_result {
+                    |st|::EntryResult::Scalar { value } -> value.tag == |vals|::VAL_BOOL && value.lo == 1 && value.width_bits == 1,
+                    _ -> false
+                }
+            );
+            // Rejection before initialization must also invalidate the old result.
+            mutable metadata: |mi|::EntryMetadataBuffer;
+            mutable digest: [u8; 32];
+            mutable scratch: [u8; 1];
+            let refused: |eng|::RunEvent = |eng|::execute_compilation(
+                "",
+                digest,
+                1,
+                "",
+                1,
+                @mutable bufs.identities[..],
+                @mutable scratch[..],
+                @mutable metadata,
+                @mutable bufs.tables,
+                @mutable bufs.vm
+            );
+            require_ok(refused in |eng|::RunEvent::InvalidArtifact && bufs.vm.entry_result in |st|::EntryResult::Absent);
+        }
+    }
+}
+
+public machine test_entry_retains_the_returned_structural_projection(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 0);
+    write_value_return(@mutable writer, @mutable bufs.semantic[..], true);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    bufs.tables.machines[0].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
+    let summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
+    let length: u64 = writer.offset;
+    transition length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 2, @mutable bufs.vm) == |eng|::INIT_OK);
+            let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
+            let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 17);
+            let place: |st|::PlaceBinding = |st|::PlaceBinding {
+                kind: |st|::PLACE_HOME,
+                root_id: root,
+                type_id: 31,
+                path: path,
+                ..
+            };
+            require_ok(|st|::frame_set_place(@mutable bufs.vm, 7, place));
+            require_ok(|st|::cell_set(@mutable bufs.vm, root, path, |vals|::bool_val(true)));
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(done.event in |eng|::RunEvent::CompleteNonUnit && bufs.vm.place_top == 0 && bufs.vm.frame_depth == 0);
+            match bufs.vm.entry_result {
+                |st|::EntryResult::Structural { binding } -> {
+                    require_ok(binding.root_id == root && binding.type_id == 31 && |st|::path_equal(binding.path, path));
+                    let cell: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, binding.root_id, binding.path);
+                    require_ok(cell.found && cell.val.lo == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 2, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(bufs.vm.entry_result in |st|::EntryResult::Absent);
+            let missing: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(missing.event in |eng|::RunEvent::Malformed && bufs.vm.entry_result in |st|::EntryResult::Absent);
         }
     }
 }

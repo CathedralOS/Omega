@@ -1726,6 +1726,15 @@ machine init_with_contents(
     init_with_requests(semantic, summary, tables, work_budget, input, spans, bytes, @empty[..], vm)
 }
 
+// Public launchers can reject a target or artifact before frame
+// initialization. Retire the previous outcome even on those paths.
+machine begin_launch(
+    vm: @mutable |st|::InterpreterState
+) {
+    vm.waiting.call.available = false;
+    vm.entry_result = |st|::EntryResult::Absent;
+}
+
 machine init_with_requests(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
@@ -1739,7 +1748,7 @@ machine init_with_requests(
 ) -> u8 {
     vm.provider_count = 0;
     input.pending = |requests|::Pending { .. };
-    vm.waiting.call.available = false;
+    begin_launch(vm);
     input.root_id = 0;
     vm.block_total = 0u64;
     vm.field_map_count = 0u64;
@@ -6839,7 +6848,10 @@ machine exec_terminator(
                                                 true -> yield_op(RunEvent::Malformed { code: 124u8 }),
                                                 false ->
                                                     match fidx == 0u64 {
-                                                        true -> yield_op(RunEvent::CompleteNonUnit),
+                                                        true -> {
+                                                            vm.entry_result = |st|::EntryResult::Scalar { value: got.val };
+                                                            yield_op(RunEvent::CompleteNonUnit)
+                                                        },
                                                         false -> {
                                                             let caller: |st|::CallFrame = vm.frames[fidx - 1u64];
                                                             match caller.has_scalar_result {
@@ -6871,7 +6883,10 @@ machine exec_terminator(
                                                 true -> yield_op(RunEvent::Malformed { code: 127u8 }),
                                                 false ->
                                                     match fidx == 0u64 {
-                                                        true -> yield_op(RunEvent::CompleteNonUnit),
+                                                        true -> {
+                                                            vm.entry_result = |st|::EntryResult::Structural { binding: pl.binding };
+                                                            yield_op(RunEvent::CompleteNonUnit)
+                                                        },
                                                         false -> {
                                                             let caller: |st|::CallFrame = vm.frames[fidx - 1u64];
                                                             match caller.has_struct_result {
@@ -7259,7 +7274,7 @@ public machine execute_linux_cli_compilation(
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
-    vm.waiting.call.available = false;
+    begin_launch(vm);
     let name: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: target.length };
     transition |views|::view_bytes_equal(target, name, "linux_arm64") || |views|::view_bytes_equal(target, name, "linux_x86_64") {
         false -> RunEvent::NoTargetEntry,
@@ -7389,7 +7404,7 @@ public machine start_record_with_requests(
 ) -> RecordStart
     terminates? {
     mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
-    vm.waiting.call.available = false;
+    begin_launch(vm);
     let event: RunEvent = match receiver_type_id == 0 {
         true -> RunEvent::NoTargetEntry,
         false ->
@@ -7680,7 +7695,7 @@ machine execute_bound(
     vm: @mutable |st|::InterpreterState
 ) -> BoundStart
     terminates? {
-    vm.waiting.call.available = false;
+    begin_launch(vm);
     match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
@@ -7809,7 +7824,7 @@ public machine execute_artifact(
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
-    vm.waiting.call.available = false;
+    begin_launch(vm);
     match |mi|::read_for_execution(artifact, limits, identities, declaration_scratch, metadata, tables) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
