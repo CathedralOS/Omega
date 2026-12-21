@@ -1,0 +1,31 @@
+machine write_four_loose(
+    out: @mutable [u8],
+    pos: u64,
+    value: u8
+) -> u64
+    requires out.length >= 4u64 && pos <= out.length - 4u64
+    ensures result <= pos + 4u64 {
+    out[pos] = value;
+    pos + 4u64
+}
+
+machine write_eight_loose_bad(
+    out: @mutable [u8],
+    pos: u64,
+    a: u8,
+    b: u8
+) -> u64
+    requires out.length >= 8u64 && pos <= out.length - 8u64
+    ensures result == pos + 8u64 {
+    let p1: u64 = write_four_loose(out, pos, a);
+    write_four_loose(out, p1, b)
+}
+
+public machine main(
+) -> u8 {
+    mutable buf: [u8; 16];
+    match write_eight_loose_bad(@mutable buf[..], 4u64, 1u8, 2u8) == 12u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
