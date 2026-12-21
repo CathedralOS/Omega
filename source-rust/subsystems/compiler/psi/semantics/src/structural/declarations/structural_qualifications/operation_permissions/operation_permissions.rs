@@ -402,6 +402,87 @@ impl CallerShard {
     }
 }
 
+// Only declared, unqualified inputs with no producing instruction can
+// share a path judgment across call sites. Keep the same uniqueness and
+// carrier checks as terminal_payload_contract, query and requirements.
+#[derive(Default)]
+struct BareParameters {
+    machines: Vec<BareInputs>,
+}
+
+struct BareInputs {
+    machine: MachineId,
+    entry: BlockId,
+    inputs: Vec<(PlaceId, StructuralTypeId)>,
+}
+
+impl BareParameters {
+    fn new(context: &PermissionsContext<'_>) -> Self {
+        let machines = context
+            .by_id
+            .iter()
+            .filter_map(|descriptor| {
+                let body = context.machine(descriptor.id).ok()?;
+                let mut inputs = Vec::new();
+                for formal in &body.structural_parameters {
+                    let root = formal.place;
+                    if formal.qualifications.is_empty()
+                        && formal.projected_qualifications.is_empty()
+                        && descriptor.place_types.get(&root) == Some(&formal.structural_type)
+                        && descriptor.unique_place(root).is_some_and(|row| {
+                            row.producer.is_none()
+                                && matches!(row.definition, DescriptorDefinition::Parameter { .. })
+                        })
+                        && crate::arrival_parameter(body, root)
+                            .is_some_and(|declared| std::ptr::eq(declared, formal))
+                    {
+                        inputs.push((root, formal.structural_type));
+                    }
+                }
+                Some(BareInputs {
+                    machine: body.id,
+                    entry: body.entry,
+                    inputs,
+                })
+            })
+            .collect();
+        Self { machines }
+    }
+
+    fn get(&self, subject: &Subject) -> Option<(BlockId, StructuralTypeId)> {
+        if subject.public_input.is_some() {
+            return None;
+        }
+        let root = match &subject.source {
+            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument { source, .. }) => {
+                *source
+            }
+            DescriptorSourceOrigin::IncomingContents { query, .. } => query.root,
+            DescriptorSourceOrigin::IncomingSlot(location) => location.root,
+            DescriptorSourceOrigin::Backing(_)
+            | DescriptorSourceOrigin::OwnerBacking(_)
+            | DescriptorSourceOrigin::Provider(_) => return None,
+        };
+        let index = sorted_index_by_u64_id(&self.machines, subject.machine.get(), |row| {
+            row.machine.get()
+        })?;
+        let BareInputs { entry, inputs, .. } = &self.machines[index];
+        let (_, carrier) = inputs.iter().find(|(place, _)| *place == root)?;
+        Some((*entry, *carrier))
+    }
+}
+
+// A successful, position-independent projection of a bare parameter has
+// the same type and scalar policies in every machine in this validation.
+// Retain only paths which produced no requirements. Caller substitution,
+// principal checks and the DFS still use the original source and position.
+struct UnrestrictedBinding {
+    carrier: StructuralTypeId,
+    contents: Option<Vec<DescriptorContentsStep>>,
+    projection: Projection,
+    include_contents: bool,
+}
+
 struct PermissionsContext<'a> {
     shared_callers: Box<[std::sync::Mutex<CallerShard>]>,
     unrestricted: UnrestrictedBranches,
@@ -438,6 +519,7 @@ struct PermissionsContext<'a> {
 struct Permissions<'ctx, 'a> {
     ctx: &'ctx PermissionsContext<'a>,
     analysis: DescriptorAnalysis<'a>,
+    unrestricted_bindings: Vec<UnrestrictedBinding>,
     subject_callers: FlatMap<Subject, std::sync::Arc<SubjectCallers>>,
 }
 
@@ -454,6 +536,7 @@ impl<'ctx, 'a> Permissions<'ctx, 'a> {
         Self {
             ctx,
             analysis,
+            unrestricted_bindings: Vec::new(),
             subject_callers: FlatMap::default(),
         }
     }
@@ -809,10 +892,81 @@ impl<'a> Permissions<'_, 'a> {
         })
     }
 
+    fn backing_requirements(
+        &mut self,
+        subject: &Subject,
+        include_contents: bool,
+        requirements: &mut Vec<PolicyRequirement>,
+    ) -> Judged<PlaceId> {
+        let candidate = self
+            .unrestricted
+            .parameters
+            .get(subject)
+            .and_then(|(_, carrier)| {
+                let (root, contents, projection) = match &subject.source {
+                    DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                        source,
+                        projection,
+                    }) => (*source, None, projection),
+                    DescriptorSourceOrigin::IncomingContents { query, projection } => {
+                        (query.root, Some(query.steps.as_slice()), projection)
+                    }
+                    DescriptorSourceOrigin::IncomingSlot(_)
+                    | DescriptorSourceOrigin::Backing(_)
+                    | DescriptorSourceOrigin::OwnerBacking(_)
+                    | DescriptorSourceOrigin::Provider(_) => return None,
+                };
+                Some((carrier, root, contents, projection))
+            });
+        if let Some((carrier, root, contents, projection)) = candidate
+            && self.unrestricted_bindings.iter().rev().any(|known| {
+                known.carrier == carrier
+                    && known.include_contents == include_contents
+                    && known.contents.as_deref() == contents
+                    && known.projection == *projection
+            })
+        {
+            return Ok(root);
+        }
+        let mut used_position = false;
+        let query = self.bind_query(subject.machine, &subject.source, &mut used_position)?;
+        self.requirements(
+            subject.machine,
+            subject.position,
+            &query,
+            include_contents,
+            requirements,
+        )?;
+        if !used_position
+            && requirements.is_empty()
+            && let Some((carrier, _, contents, projection)) = candidate
+        {
+            if self.unrestricted_bindings.len() == FLAT_MAP_INLINE_LIMIT {
+                self.unrestricted_bindings.clear();
+            }
+            self.unrestricted_bindings.push(UnrestrictedBinding {
+                carrier,
+                contents: contents.map(<[_]>::to_vec),
+                projection: projection.clone(),
+                include_contents,
+            });
+        }
+        Ok(query.root)
+    }
+
     fn query(
         &self,
         machine: MachineId,
         origin: &DescriptorSourceOrigin,
+    ) -> Judged<DescriptorContentsQuery> {
+        self.bind_query(machine, origin, &mut false)
+    }
+
+    fn bind_query(
+        &self,
+        machine: MachineId,
+        origin: &DescriptorSourceOrigin,
+        used_position: &mut bool,
     ) -> Judged<DescriptorContentsQuery> {
         let storage;
         let (query, projection) = match origin {
@@ -859,7 +1013,10 @@ impl<'a> Permissions<'_, 'a> {
                 root,
                 projection,
                 matches!(origin, DescriptorSourceOrigin::IncomingContents { .. }),
-                |at| record.flow.contains_key(&at),
+                |at| {
+                    *used_position = true;
+                    record.flow.contains_key(&at)
+                },
             )
             .ok_or_else(|| failure(machine, "memory access backing path is unresolved"))
     }
@@ -906,14 +1063,35 @@ impl<'a> Permissions<'_, 'a> {
     }
 
     fn callers(&mut self, subject: &Subject) -> Judged<SubjectCallers> {
-        self.callers_with_query(subject, None)
+        self.callers_with_root(subject, None)
     }
 
-    fn callers_with_query(
+    fn callers_with_root(
         &mut self,
         subject: &Subject,
-        checked_query: Option<&DescriptorContentsQuery>,
+        checked_root: Option<PlaceId>,
     ) -> Judged<SubjectCallers> {
+        // Completed proofs already cover repeated ungoverned paths. Hand
+        // projected inputs directly to the walk instead of duplicating
+        // their fan-out in two more tables. Rule routes still memoize.
+        if checked_root.is_some()
+            && self.unrestricted.parameters.get(subject).is_some()
+            && match &subject.source {
+                DescriptorSourceOrigin::IncomingContents { .. } => true,
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                    projection,
+                    ..
+                }) => !projection.path.is_empty(),
+                DescriptorSourceOrigin::IncomingSlot(_)
+                | DescriptorSourceOrigin::Backing(_)
+                | DescriptorSourceOrigin::OwnerBacking(_)
+                | DescriptorSourceOrigin::Provider(_) => false,
+            }
+        {
+            #[cfg(feature = "publication-profile")]
+            let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
+            return self.resolve_callers(subject, checked_root);
+        }
         if let Some(known) = self.subject_callers.get(subject) {
             #[cfg(feature = "publication-profile")]
             let _copy = crate::publication_profile::CALLER_HIT.start(known.subjects.len());
@@ -934,7 +1112,7 @@ impl<'a> Permissions<'_, 'a> {
         } else {
             #[cfg(feature = "publication-profile")]
             let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
-            let resolved = std::sync::Arc::new(self.resolve_callers(subject, checked_query)?);
+            let resolved = std::sync::Arc::new(self.resolve_callers(subject, checked_root)?);
             if !resolved.subjects.is_empty() {
                 shard().remember(subject, &resolved);
             }
@@ -982,7 +1160,7 @@ impl<'a> Permissions<'_, 'a> {
     fn resolve_callers(
         &mut self,
         subject: &Subject,
-        checked_query: Option<&DescriptorContentsQuery>,
+        checked_root: Option<PlaceId>,
     ) -> Judged<SubjectCallers> {
         // Literal storage has no lending activation. Its declaration can be in
         // another machine, so its place cannot be looked up in this frame.
@@ -1022,8 +1200,8 @@ impl<'a> Permissions<'_, 'a> {
                     .root
             }
             // Rule routes can arrive without a preceding access check.
-            source => match checked_query {
-                Some(query) => query.root,
+            source => match checked_root {
+                Some(root) => root,
                 None => self.query(subject.machine, source)?.root,
             },
         };
@@ -1783,7 +1961,7 @@ impl<'a> Permissions<'_, 'a> {
                 continue;
             }
             let mut requirements = Vec::new();
-            let mut checked_query = None;
+            let mut checked_root = None;
             if let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
                 machine,
                 place,
@@ -1877,15 +2055,11 @@ impl<'a> Permissions<'_, 'a> {
                     );
                 }
             } else if !retained {
-                let query = self.query(subject.machine, &subject.source)?;
-                self.requirements(
-                    subject.machine,
-                    subject.position,
-                    &query,
+                checked_root = Some(self.backing_requirements(
+                    &subject,
                     include_contents,
                     &mut requirements,
-                )?;
-                checked_query = Some(query);
+                )?);
             }
             if let Some(input) = &subject.public_input {
                 let formal = input
@@ -1909,7 +2083,7 @@ impl<'a> Permissions<'_, 'a> {
             }
             let has_requirements = !requirements.is_empty();
             self.rules(&original, &subject, operation, requirements)?;
-            let callers = self.callers_with_query(&subject, checked_query.as_ref())?;
+            let callers = self.callers_with_root(&subject, checked_root)?;
             // Every possible owner must reach the preparation that supplied
             // the bytes. Its own address cannot settle the backing policy.
             if retained && callers.subjects.is_empty() && !callers.has_empty_actuals {
@@ -2869,7 +3043,7 @@ impl<'a> Permissions<'_, 'a> {
                 continue;
             }
             let mut requirements = Vec::new();
-            let mut checked_query = None;
+            let mut checked_root = None;
             if let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
                 machine,
                 place,
@@ -2929,7 +3103,7 @@ impl<'a> Permissions<'_, 'a> {
                     true,
                     &mut requirements,
                 )?;
-                checked_query = Some(query);
+                checked_root = Some(query.root);
             }
             if let Some(input) = &subject.public_input {
                 let Some(formal) = input
@@ -2954,7 +3128,7 @@ impl<'a> Permissions<'_, 'a> {
             if self.has_any_operation_rule_outside(&requirements, allowed_domains) {
                 return Ok(false);
             }
-            let Ok(callers) = self.callers_with_query(&subject, checked_query.as_ref()) else {
+            let Ok(callers) = self.callers_with_root(&subject, checked_root) else {
                 return Ok(false);
             };
             if retained && callers.subjects.is_empty() && !callers.has_empty_actuals {
@@ -3786,25 +3960,35 @@ fn validate_collecting(
     }
     let (routed_providers, review_members) =
         boundary_accesses::routed_provider_bodies(module, review_members);
-    if !routed_providers.is_empty() || !review_members.is_empty() {
-        let mut bodies: Vec<_> = routed_providers
-            .iter()
-            .chain(&review_members)
-            .map(|(_, body)| *body)
-            .collect();
-        bodies.sort_unstable();
-        bodies.dedup();
-        roots.extend(bodies.iter().copied());
-        // Include public dispatches and direct callers even when the caller's
-        // own places have no qualification. Only the former carry authority.
-        roots.extend(module.machines.iter().filter_map(|machine| {
-            (machine.operations().any(|operation| matches!(&operation.kind,
-                OperationKind::BoundaryCall { boundary, .. } if boundary_accesses::routed_bodies(&routed_providers, *boundary).is_some()))
-                || machine.module_invocations().any(|call| sorted_index_by_u64_id(&bodies, call.inputs.callee.get(), |id| id.get()).is_some()))
-                .then_some(machine.id)
-        }));
-    }
-    let live = closed_callers(rows, !routed_providers.is_empty(), source_witnesses);
+    let (live, ()) = worker_budget::join(
+        || closed_callers(rows, !routed_providers.is_empty(), source_witnesses),
+        || {
+            if !routed_providers.is_empty() || !review_members.is_empty() {
+                let mut bodies: Vec<_> = routed_providers
+                    .iter()
+                    .chain(&review_members)
+                    .map(|(_, body)| *body)
+                    .collect();
+                bodies.sort_unstable();
+                bodies.dedup();
+                roots.extend(bodies.iter().copied());
+                // Include public dispatches and direct callers even when the caller's
+                // own places have no qualification. Only the former carry authority.
+                use worker_budget::prelude::*;
+                let callers: Vec<_> = module.machines.par_iter().filter_map(|machine| {
+                    let routed = machine.operations().any(|operation| {
+                        matches!(&operation.kind, OperationKind::BoundaryCall { boundary, .. }
+                            if boundary_accesses::routed_bodies(&routed_providers, *boundary).is_some())
+                    });
+                    let calls_body = || machine.module_invocations().any(|call| {
+                        sorted_index_by_u64_id(&bodies, call.inputs.callee.get(), |id| id.get()).is_some()
+                    });
+                    (routed || calls_body()).then_some(machine.id)
+                }).collect();
+                roots.extend(callers);
+            }
+        },
+    );
     if let Some(live) = &live {
         roots.retain(|id| sorted_index_by_u64_id(live, id.get(), |row| row.get()).is_some());
     }
@@ -4155,6 +4339,7 @@ fn validate_collecting(
             }
         }
     }
+    ctx.unrestricted.parameters = BareParameters::new(&ctx);
     let ctx = &ctx;
     #[cfg(feature = "publication-profile")]
     drop(setup);
