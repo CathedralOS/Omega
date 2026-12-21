@@ -757,3 +757,89 @@ public machine test_target_sum_scalar_read_endpoints()
     let ep_bad_field: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @missing_field_path[..]);
     assert_true(!ep_bad_field.found);
 }
+
+public machine test_predicate_byte_sequence_and_atomic_bounded_integer_field_reads()
+    satisfies PsiSemanticsScalarObservationsTests::run
+    crashes? Trap {
+    let record_decl: |so|::TypeDecl = |so|::TypeDecl {
+        type_id: 1u64,
+        shape: |so|::SHAPE_RECORD,
+        scalar: |so|::u64_scalar(),
+        element_type_id: 0u64,
+        has_literal_length: false,
+        array_length: 0u64,
+        access: |so|::ACCESS_OWNED,
+        byte_carrier: |so|::CARRIER_OWNED,
+        byte_capacity: 0u64,
+        inline_alignment: 8u64,
+        has_alignment_cap: false,
+        alignment_cap: 0u64
+    };
+    let types: [|so|::TypeDecl; 1] = [record_decl];
+    let fields: [|so|::FieldDecl; 2] = [
+        // Field 10: predicate byte sequence (bounded owned, capacity 4) -> readable byte element and extent.
+        |so|::FieldDecl {
+            owner_type_id: 1u64,
+            case_id: 0u64,
+            field_id: 10u64,
+            is_erased: false,
+            kind: |so|::FIELD_PREDICATE_BYTE_SEQUENCE,
+            scalar: |so|::u8_scalar(),
+            child_type_id: 0u64,
+            byte_carrier: |so|::CARRIER_BOUNDED_OWNED,
+            byte_access: |so|::ACCESS_OWNED,
+            byte_capacity: 4u64
+        },
+        // Field 20: atomic bounded integer -> rejected by plain scalar read walk.
+        |so|::FieldDecl {
+            owner_type_id: 1u64,
+            case_id: 0u64,
+            field_id: 20u64,
+            is_erased: false,
+            kind: |so|::FIELD_ATOMIC_BOUNDED_INTEGER,
+            scalar: |so|::u64_scalar(),
+            child_type_id: 0u64,
+            byte_carrier: |so|::CARRIER_OWNED,
+            byte_access: |so|::ACCESS_OWNED,
+            byte_capacity: 0u64
+        }
+    ];
+    let predicate_bytes_index_path: [|so|::ReadProjection; 2] = [
+        |so|::ReadProjection {
+            kind: |so|::PROJ_STATIC_FIELD,
+            target_id: 10u64,
+            index_is_valid_integer: false,
+            index_is_address: false
+        },
+        |so|::ReadProjection {
+            kind: |so|::PROJ_STATIC_FIXED_INDEX,
+            target_id: 2u64,
+            index_is_valid_integer: false,
+            index_is_address: false
+        }
+    ];
+    let predicate_bytes_oob_path: [|so|::ReadProjection; 2] = [
+        |so|::ReadProjection {
+            kind: |so|::PROJ_STATIC_FIELD,
+            target_id: 10u64,
+            index_is_valid_integer: false,
+            index_is_address: false
+        },
+        |so|::ReadProjection {
+            kind: |so|::PROJ_STATIC_FIXED_INDEX,
+            target_id: 4u64,
+            index_is_valid_integer: false,
+            index_is_address: false
+        }
+    ];
+    let atomic_bounded_path: [|so|::ReadProjection; 1] = [|so|::ReadProjection { kind: |so|::PROJ_STATIC_FIELD, target_id: 20u64, index_is_valid_integer: false, index_is_address: false }];
+
+    let endpoint_ok: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @predicate_bytes_index_path[..]);
+    assert_true(endpoint_ok.found && |so|::scalar_type_eq(endpoint_ok.scalar, |so|::u8_scalar()));
+
+    let endpoint_oob: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @predicate_bytes_oob_path[..]);
+    assert_true(!endpoint_oob.found);
+
+    let endpoint_atomic_bounded: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @atomic_bounded_path[..]);
+    assert_true(!endpoint_atomic_bounded.found);
+}
