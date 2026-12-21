@@ -1,0 +1,5 @@
+data BS { pe: [u8; 4]; }
+data ECR [copy] { edge_count: u64; }
+machine collect(pe: @mutable [u8], cur: ECR) -> ECR requires cur.edge_count < pe.length reaches none { cur }
+machine f(builds: @mutable BS) -> ECR reaches none { collect(@mutable builds.pe[..], ECR { edge_count: 4u64 }) }
+machine main() -> u8 { 42 }
