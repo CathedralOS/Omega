@@ -100,7 +100,8 @@ fn find_layout(
 
 impl WindowsGuiImport {
     pub(super) fn admit(
-        _program: &TerminalProgram,
+        program: &TerminalProgram,
+        delegation: crate::execution::TerminalNativeServiceDelegation,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
@@ -117,15 +118,12 @@ impl WindowsGuiImport {
                 "Windows GUI boundary import requires a matching Windows host",
             ));
         }
-        if declaration.completion != terminal_psi::BoundaryCompletion::NormalReturn
-            || !declaration.program_local_root_introductions.is_empty()
-            || !binding.has_valid_entry_mechanism()
-        {
-            return Err(TerminalRuntimeError::missing(
-                "runtime-windows-gui",
-                "Windows GUI import requires normal return without introduced roots",
-            ));
-        }
+        super::host_services::admit_platform_services(
+            program.module(),
+            declaration,
+            delegation,
+            super::host_services::PlatformService::Gui,
+        )?;
 
         let u32_t = int_type(IntegerSign::Unsigned, 32)?;
         let i32_t = int_type(IntegerSign::Signed, 32)?;
@@ -309,7 +307,7 @@ impl WindowsGuiImport {
             }
         }
 
-        let signature = TerminalImportSignature::from(declaration);
+        let signature = super::host_services::admit_platform_call(program, declaration, binding)?;
         let aggregate_arguments = &GUI_STORAGE_ARGUMENT_INDICES[..layouts.len()];
         Ok(Some(Self {
             signature,

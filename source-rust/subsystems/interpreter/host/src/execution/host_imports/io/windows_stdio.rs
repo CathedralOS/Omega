@@ -2,9 +2,13 @@
 // `WriteFile`, `GetLastError`) over finite replay input and private buffered
 // output (`BufferedStreams`).
 
+use language_core::bundled_files::BundledFile;
+use language_core::core_vocabulary::CoreVocabulary::{
+    self, StandardErrorService, StandardInputService, StandardOutputService,
+};
 use std::io::Read;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
@@ -82,58 +86,23 @@ impl WindowsStdIoOperation {
     }
 }
 
-fn canonical_stdio_service_identities() -> &'static [(&'static str, String); 3] {
-    static STDIO_SERVICE_IDENTITIES: OnceLock<[(&'static str, String); 3]> = OnceLock::new();
-    STDIO_SERVICE_IDENTITIES.get_or_init(|| {
-        [
-            (
-                "StandardInput",
-                terminal_psi::core_marker_service_application("StandardInput"),
-            ),
-            (
-                "StandardOutput",
-                terminal_psi::core_marker_service_application("StandardOutput"),
-            ),
-            (
-                "StandardError",
-                terminal_psi::core_marker_service_application("StandardError"),
-            ),
-        ]
-    })
-}
-
 fn service_is_allowed_stdio(
     module: &terminal_psi::TerminalModule,
     service: semantic_vocabulary::ServiceId,
-    allowed_paths: &[&str],
+    allowed: &[CoreVocabulary],
 ) -> bool {
-    if module.core_filesystem_service(service).is_ok() {
-        return false;
-    }
-    let Some(identity) = module
-        .service(service)
-        .and_then(|row| module.identities.text(row.identity))
-    else {
-        return false;
-    };
-    let canonical_table = canonical_stdio_service_identities();
-    allowed_paths.iter().any(|name| {
-        canonical_table
-            .iter()
-            .find(|(known_name, _)| known_name == name)
-            .map(|(_, canonical_identity)| identity == canonical_identity.as_str())
-            .unwrap_or_else(|| identity == terminal_psi::core_marker_service_application(name))
-    })
+    super::super::host_services::core_role(module, service, BundledFile::CoreProcessAuthority)
+        .is_some_and(|role| allowed.contains(&role))
 }
 
 fn reaches_only_stdio(
     program: &TerminalProgram,
     declaration: &BoundaryMachineDeclaration,
-    allowed_paths: &[&str],
+    allowed: &[CoreVocabulary],
 ) -> bool {
     let mut saw_any = false;
     for service in declaration.reach_beyond_owning_supply() {
-        if !service_is_allowed_stdio(program.module(), service, allowed_paths) {
+        if !service_is_allowed_stdio(program.module(), service, allowed) {
             return false;
         }
         saw_any = true;
@@ -205,18 +174,26 @@ impl<'input> WindowsStdIoImport<'input> {
                 if !reaches_only_stdio(
                     program,
                     declaration,
-                    &["StandardInput", "StandardOutput", "StandardError"],
+                    &[
+                        StandardInputService,
+                        StandardOutputService,
+                        StandardErrorService,
+                    ],
                 ) {
                     return Ok(None);
                 }
             }
             WindowsStdIoOperation::ReadFile => {
-                if !reaches_only_stdio(program, declaration, &["StandardInput"]) {
+                if !reaches_only_stdio(program, declaration, &[StandardInputService]) {
                     return Ok(None);
                 }
             }
             WindowsStdIoOperation::WriteFile => {
-                if !reaches_only_stdio(program, declaration, &["StandardOutput", "StandardError"]) {
+                if !reaches_only_stdio(
+                    program,
+                    declaration,
+                    &[StandardOutputService, StandardErrorService],
+                ) {
                     return Ok(None);
                 }
             }
@@ -224,7 +201,9 @@ impl<'input> WindowsStdIoImport<'input> {
             // Filesystem*) are admitted here; GetLastError is a fallback when
             // WindowsFilesystemImport did not claim it.
             WindowsStdIoOperation::GetLastError => {
-                if !allow_get_last_error || !declaration.fixed_service_reach.is_empty() {
+                if !allow_get_last_error
+                    || declaration.reach_beyond_owning_supply().next().is_some()
+                {
                     return Ok(None);
                 }
             }
@@ -587,7 +566,10 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BufferedStreams, WindowsStdIoOperation, service_is_allowed_stdio};
+    use super::{
+        BufferedStreams, StandardErrorService, StandardInputService, StandardOutputService,
+        WindowsStdIoOperation, service_is_allowed_stdio,
+    };
     use semantic_vocabulary::ServiceId;
     use terminal_psi::{
         ServiceDeclaration, TerminalIdentityTableBuilder, TerminalModule,
@@ -624,21 +606,82 @@ mod tests {
     }
 
     #[test]
-    fn admits_canonical_core_stdio_services_and_refuses_spoofed_or_non_stdio() {
-        let allowed = ["StandardInput", "StandardOutput", "StandardError"];
-        for canonical in allowed {
-            let module = module_with_service(&core_marker_service_application(canonical));
-            assert!(
-                service_is_allowed_stdio(&module, service_id(1), &allowed),
-                "expected canonical Core {canonical} service to be admitted"
+    fn stdio_requires_the_authenticated_process_role_in_the_requested_direction() {
+        use application_identity::type_identity::encoding::{
+            CoordinateTag, atom, byte_atom, compound,
+        };
+        use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
+        use language_core::bundled_files::core_revision;
+        use language_core::core_vocabulary::CoreVocabularyCatalog;
+        use service_surface::{ServiceReceiverApplication, ServiceSurface};
+
+        for role in [
+            StandardInputService,
+            StandardOutputService,
+            StandardErrorService,
+        ] {
+            let name = CoreVocabularyCatalog::declaration(role)
+                .unwrap()
+                .declaration;
+            let application = core_marker_service_application(name);
+            let mut module = module_with_service(&application);
+            let mut identities = module.identities.into_builder();
+            let declaration = identities.intern(&compound(
+                NameForm::Nominal,
+                [
+                    byte_atom(
+                        OwnerForm::ToolchainSource,
+                        &core_revision::PROCESS_AUTHORITY,
+                    ),
+                    atom(CoordinateTag::Path, name),
+                ],
+            ));
+            module.identities = identities.build();
+            let mut surface = ServiceSurface::default();
+            surface.trait_name = surface.identities.intern(name);
+            surface
+                .receiver_applications
+                .push(ServiceReceiverApplication {
+                    application: surface.identities.intern(&application),
+                    trait_name: surface.trait_name,
+                    trait_package_identity: None,
+                    argument_identities: Vec::new(),
+                    lifetime_argument_identities: Vec::new(),
+                    requirement_identities: Vec::new(),
+                });
+            module
+                .interfaces
+                .service_schemas
+                .push(terminal_psi::TerminalServiceSchema {
+                    declaration,
+                    application: module.interfaces.services[0].identity,
+                    surface: surface.into(),
+                });
+            assert!(service_is_allowed_stdio(&module, service_id(1), &[role]));
+            assert_eq!(
+                service_is_allowed_stdio(&module, service_id(1), &[StandardInputService]),
+                role == StandardInputService
             );
+        }
+    }
+
+    #[test]
+    fn stdio_refuses_missing_schemas_spoofed_owners_and_non_stdio() {
+        let allowed = [
+            StandardInputService,
+            StandardOutputService,
+            StandardErrorService,
+        ];
+        for canonical in ["StandardInput", "StandardOutput", "StandardError"] {
+            let module = module_with_service(&core_marker_service_application(canonical));
+            assert!(!service_is_allowed_stdio(&module, service_id(1), &allowed));
         }
 
         let spoofed = module_with_service(
             "trait-application(declaration(nominal\\(package-owner\\(32:00\\)\\,path\\(StandardOutput\\)\\)),arguments(),lifetimes())",
         );
         assert!(
-            !service_is_allowed_stdio(&spoofed, service_id(1), &["StandardOutput"]),
+            !service_is_allowed_stdio(&spoofed, service_id(1), &[StandardOutputService]),
             "package-owned StandardOutput must be refused"
         );
 
