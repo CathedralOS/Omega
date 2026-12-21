@@ -222,7 +222,7 @@ public data InsertSortedResult [copy] {
     count: u64;
 }
 
-machine u64_slice_strictly_sorted(
+public machine u64_slice_strictly_sorted(
     arr: @[u64],
     count: u64
 ) -> bool8
