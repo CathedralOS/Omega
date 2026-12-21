@@ -5,8 +5,10 @@
 #[path = "../../../support/project.rs"]
 mod project;
 
-const SOURCE: &str = r#"public data Cell { word: u32; }
-public data View<'a> dropped by end { cell: @'a Cell; }
+const SOURCE: &str = r#"use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+public data Cell { word: u32; }
+public data View<'a> access |layout|::DroppedBy<|reflect|::callable(end)> { cell: @'a Cell; }
 machine end<'a>(view: View<'a>) { let { cell } = move view; }
 
 public boundary trait Loan {

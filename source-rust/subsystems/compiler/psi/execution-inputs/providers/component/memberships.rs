@@ -682,6 +682,8 @@ mod tests {
                 issuance: None,
                 readers: vec![(region, Vec::new())],
                 writers: Vec::new(),
+                consumers: Vec::new(),
+                auto_cleanup: None,
                 observations: Vec::new(),
                 reach: Default::default(),
             });

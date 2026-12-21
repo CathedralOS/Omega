@@ -59,4 +59,4 @@ tag, and the selected probe checks the same tag before calling the shared
 `probe`. Selecting either mismatched implementation traps, independently of
 the two sum checks. No source machine has a target prefix.
 
-Historical follow-up note: reference-row retirement in the Omega-written producer, `dropped by`, and source-visible `Binding<R>`.
+Historical follow-up note: reference-row retirement in the Omega-written producer, `access |layout|::DroppedBy<...>` cleanup policies, and source-visible `Binding<R>`.

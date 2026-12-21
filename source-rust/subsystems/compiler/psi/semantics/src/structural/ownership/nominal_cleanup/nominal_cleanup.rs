@@ -114,8 +114,6 @@ pub fn validate_selections(module: &terminal_psi::TerminalModule) -> Result<(), 
             continue;
         };
         if selection.declaration.identity() != declaration.identity
-            || declaration.is_copyable()
-            || declaration.no_code_affine_cleanup
             || module
                 .identities
                 .text(selection.declaration.identity())
@@ -127,10 +125,23 @@ pub fn validate_selections(module: &terminal_psi::TerminalModule) -> Result<(), 
             &module.identities,
             selection.declaration.identity(),
         )?;
-        let target_slot = machines
-            .slot(selection.cleanup_machine)
-            .ok_or("selected owned cleanup target is absent")?;
-        validate_owned_target(declaration, &module.machines[target_slot])?;
+        for &consumer in &selection.authorized_consumers {
+            if machines.slot(consumer).is_none() {
+                return Err("authorized consumer machine is absent");
+            }
+        }
+        if let Some(cleanup_machine) = selection.cleanup_machine {
+            if declaration.is_copyable() || declaration.no_code_affine_cleanup {
+                return Err("nominal cleanup lost its exact carrier declaration or disposition");
+            }
+            if !selection.authorized_consumers.contains(&cleanup_machine) {
+                return Err("selected automatic cleanup is not in authorized_consumers");
+            }
+            let target_slot = machines
+                .slot(cleanup_machine)
+                .ok_or("selected owned cleanup target is absent")?;
+            validate_owned_target(declaration, &module.machines[target_slot])?;
+        }
     }
     Ok(())
 }
@@ -148,7 +159,7 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
         .types
         .structural_types
         .iter()
-        .filter_map(|ty| ty.nominal_cleanup.as_ref())
+        .filter_map(|ty| ty.nominal_cleanup.as_ref().and_then(|s| s.cleanup_machine))
         .peekable();
     if selections.peek().is_none() {
         return Ok(());
@@ -156,9 +167,9 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
     let mut visited = vec![0u8; module.machines.len()];
     let mut pending = Vec::new();
     let mut callees = Vec::new();
-    for selection in selections {
+    for cleanup_machine in selections {
         let first = positions
-            .slot(selection.cleanup_machine)
+            .slot(cleanup_machine)
             .ok_or("cleanup completion target is absent")?;
         pending.clear();
         pending.push((first, false));
@@ -294,7 +305,7 @@ pub fn validate_owned_cleanup_target(
         .nominal_cleanup
         .as_ref()
         .ok_or("owned cleanup subject has no selected consumer")?;
-    if selection.cleanup_machine != cleanup.cleanup_machine
+    if selection.cleanup_machine != Some(cleanup.cleanup_machine)
         || selection.declaration.identity() != declaration.identity
         || cleanup.subject.access != StructuralAccess::Owned
     {
@@ -341,37 +352,17 @@ fn validate_owned_target(
     Ok(())
 }
 
-/// Only the actual selected consumer or the original declaration's package
-/// may end the wrapper. Missing package identities never compare equal.
+/// Only an exact consumer authorized by the carrier's `AccessPlan`
+/// (`allow_consumers`) may end the nominal wrapper. Neither owning-package
+/// membership nor generic instantiation confers ambient dismantling privilege.
 pub(crate) fn decomposition_authorized(
-    identities: &terminal_psi::TerminalIdentityTable,
     selection: &terminal_psi::NominalCleanupSelection,
     current: semantic_vocabulary::MachineId,
-    declaration: Option<&terminal_psi::CheckedMachineDeclaration>,
 ) -> Result<(), &'static str> {
-    if current == selection.cleanup_machine {
-        return Ok(());
-    }
-    let declaration = declaration.ok_or("decomposition lost its original machine declaration")?;
-    let carrier_owner =
-        crate::closed_conformances::identity_package(identities, selection.declaration.identity())?;
-    // The machine's nominal identity names its owning package in the same
-    // grammar as the carrier's. Its semantic declaration is the hermetic
-    // `package:<digest>::declaration(...)` form, which that grammar refuses.
-    // Authority follows where a generic helper was declared, never where it
-    // was instantiated.
-    let declaring_machine = declaration
-        .specialization
-        .as_ref()
-        .map_or(declaration.machine.identity(), |specialization| {
-            specialization.template.identity()
-        });
-    let machine_owner =
-        crate::closed_conformances::identity_package(identities, declaring_machine)?;
-    if carrier_owner.is_some() && carrier_owner == machine_owner {
+    if selection.authorized_consumers.contains(&current) {
         Ok(())
     } else {
-        Err("only the carrier's declaring package or selected cleanup may decompose it")
+        Err("only an authorized consumer in the carrier's access plan may decompose it")
     }
 }
 
@@ -426,12 +417,7 @@ pub fn decomposition(
         if selection.declaration.identity() != declaration.identity {
             return Err("decomposition carrier declaration relation is not served");
         }
-        decomposition_authorized(
-            &module.identities,
-            selection,
-            current,
-            machine.declaration.as_ref(),
-        )?;
+        decomposition_authorized(selection, current)?;
     }
     Ok(declaration.id)
 }

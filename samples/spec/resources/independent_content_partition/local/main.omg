@@ -7,7 +7,19 @@ use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
-data Region [linear] dropped by drop_region {
+use {omega}/language/core/memory/access.omg;
+RegionAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [|reflect|::callable(drop_region), |reflect|::callable(partition)]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(drop_region));
+        plan
+    }
+}
+data Region [linear] access RegionAccess {
     base: u64;
     length: u64;
 }

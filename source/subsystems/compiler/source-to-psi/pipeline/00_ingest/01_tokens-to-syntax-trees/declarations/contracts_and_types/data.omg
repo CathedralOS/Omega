@@ -71,15 +71,28 @@ public machine parse_data_definition(
         Header::Parsed { owner, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
             transition {
-                boundary && code == |input|::PUNCT_SEMICOLON -> DataResult::Parsed {
-                        item: DataItem::Definition { definition: owner },
-                        rest: after
-                    },
                 boundary && |facts|::starts_requirement(source, stream, rest) -> refused(stream, rest, |expected|::DataError::OpaquePredicate),
-                boundary -> DataResult::Refused {
-                        error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
-                    },
+                boundary -> {
+                    transition |domains|::parse_data_access_policy(source, stream, rest, generation, storage, stack) {
+                        |domains|::Selection::Incomplete -> DataResult::Incomplete,
+                        |domains|::Selection::Refused { error } -> DataResult::Refused { error: error },
+                        |domains|::Selection::Parsed { handle, rest as tail } -> {
+                            mutable complete: |decl|::DataDefinition = owner;
+                            complete.access_policy = handle;
+                            transition |input|::cursor_code(stream, tail) == |input|::PUNCT_SEMICOLON {
+                                true -> DataResult::Parsed {
+                                        item: DataItem::Definition { definition: complete },
+                                        rest: |input|::cursor_advance(stream, tail)
+                                    },
+                                false -> DataResult::Refused {
+                                        error: |expected|::token(stream, tail, |input|::PUNCT_SEMICOLON)
+                                    }
+                            }
+                        }
+                    }
+                },
                 code == EQUAL -> {
                     let target: |aliases|::Result = |aliases|::parse_carrier(
                         source,
@@ -97,7 +110,7 @@ public machine parse_data_definition(
                     );
                     finish_carrier(source, stream, owner, target, storage, stack)
                 },
-                code == |input|::PUNCT_LEFT_BRACE || |facts|::starts_requirement(source, stream, rest) ->
+                code == |input|::PUNCT_LEFT_BRACE || |facts|::starts_requirement(source, stream, rest) || (code == |tokens|::KIND_IDENTIFIER && (|keywords|::lexeme_equals(word, "access") || |keywords|::lexeme_equals(word, "dropped"))) ->
                     parse_default_domain(source, stream, rest, generation, owner, clauses.fact_count, clauses, storage, stack, |tokens|::COMPACT_MAX_TOKENS),
                 _ -> DataResult::Refused {
                         error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
@@ -191,12 +204,12 @@ machine parse_properties(
                     transition boundary {
                         true -> Header::Parsed { owner: owner, rest: rest },
                         false -> {
-                            transition |domains|::parse_cleanup_selection(source, stream, rest, generation, storage, stack) {
+                            transition |domains|::parse_data_access_policy(source, stream, rest, generation, storage, stack) {
                                 |domains|::Selection::Incomplete -> Header::Incomplete,
                                 |domains|::Selection::Refused { error } -> Header::Refused { error: error },
                                 |domains|::Selection::Parsed { handle, rest as tail } -> {
                                     mutable complete: |decl|::DataDefinition = owner;
-                                    complete.cleanup_selection = handle;
+                                    complete.access_policy = handle;
                                     Header::Parsed { owner: complete, rest: tail }
                                 }
                             }
@@ -226,6 +239,54 @@ machine parse_default_domain(
     crashes? Trap {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
+        |facts|::starts_requirement(source, stream, cursor) -> {
+            transition remaining == 0 {
+                true -> DataResult::Incomplete,
+                false -> {
+                    let result: |facts|::Result = |facts|::parse_default_domain_facts(source, stream, start, generation, clauses, storage, stack);
+                    transition |expected|::fact_result(stream, start, result) {
+                        |expected|::FactResult::Parsed { rest } ->
+                            parse_default_domain(source, stream, rest, generation, owner, first, clauses, storage, stack, remaining - 1),
+                        |expected|::FactResult::Refused { error } -> DataResult::Refused { error: error },
+                        |expected|::FactResult::Incomplete -> DataResult::Incomplete
+                    }
+                }
+            }
+        },
+        owner.access_policy.arena_index == 0 -> {
+            transition |domains|::parse_data_access_policy(source, stream, cursor, generation, storage, stack) {
+                |domains|::Selection::Incomplete -> DataResult::Incomplete,
+                |domains|::Selection::Refused { error } -> DataResult::Refused { error: error },
+                |domains|::Selection::Parsed { handle, rest } -> {
+                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE {
+                        false -> DataResult::Refused {
+                                error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
+                            },
+                        true -> {
+                            mutable definition: |decl|::DataDefinition = owner;
+                            definition.access_policy = handle;
+                            definition.requires_facts = |facts|::row_span(first, clauses.fact_count, generation);
+                            parse_data_members(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, rest),
+                                generation,
+                                definition,
+                                |members|::Scope {
+                                    first: storage.data_member_count,
+                                    retired: storage.retired_members.count,
+                                    ..
+                                },
+                                clauses,
+                                storage,
+                                stack,
+                                |tokens|::COMPACT_MAX_TOKENS
+                            )
+                        }
+                    }
+                }
+            }
+        },
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE -> {
             mutable definition: |decl|::DataDefinition = owner;
             definition.requires_facts = |facts|::row_span(first, clauses.fact_count, generation);
@@ -246,19 +307,15 @@ machine parse_default_domain(
                 |tokens|::COMPACT_MAX_TOKENS
             )
         },
-        !|facts|::starts_requirement(source, stream, cursor) -> DataResult::Refused {
-                error: |expected|::token(stream, cursor, |input|::PUNCT_LEFT_BRACE)
+        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "access") ->
+            refused(stream, cursor, |expected|::DataError::DuplicateAccess),
+        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "dropped") ->
+            DataResult::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredDroppedBy)
             },
-        remaining == 0 -> DataResult::Incomplete,
-        _ -> {
-            let result: |facts|::Result = |facts|::parse_default_domain_facts(source, stream, start, generation, clauses, storage, stack);
-            transition |expected|::fact_result(stream, start, result) {
-                |expected|::FactResult::Parsed { rest } ->
-                    parse_default_domain(source, stream, rest, generation, owner, first, clauses, storage, stack, remaining - 1),
-                |expected|::FactResult::Refused { error } -> DataResult::Refused { error: error },
-                |expected|::FactResult::Incomplete -> DataResult::Incomplete
+        _ -> DataResult::Refused {
+                error: |expected|::token(stream, cursor, |input|::PUNCT_LEFT_BRACE)
             }
-        }
     }
 }
 
@@ -300,7 +357,7 @@ machine finish_carrier(
             transition {
                 code == |input|::PUNCT_SEMICOLON && has_some(@storage.generics, owner.generics.type_parameters, 0u32) ->
                     refused(stream, rest, |expected|::DataError::AliasSome),
-                code == |input|::PUNCT_SEMICOLON && owner.cleanup_selection.arena_index != 0 -> refused(stream, rest, |expected|::DataError::AliasCleanup),
+                code == |input|::PUNCT_SEMICOLON && owner.access_policy.arena_index != 0 -> refused(stream, rest, |expected|::DataError::AliasAccessPolicy),
                 code == |input|::PUNCT_SEMICOLON -> {
                     let alias: |decl|::TypeAliasDefinition = |decl|::TypeAliasDefinition {
                         generics: owner.generics,

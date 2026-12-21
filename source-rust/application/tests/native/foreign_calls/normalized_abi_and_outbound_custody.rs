@@ -213,9 +213,12 @@ machine main() reaches AddressParts crashes? Trap {
     assert_native_and_psi_exit_zero(copy_positive.path());
 
     // 3. Negative twin: opaque carrier with nominal cleanup must reject.
-    let cleanup_main = affine_main.replace(
-        "public data AddressWord { address: u32; }",
-        "public data AddressWord dropped by drop_word { address: u32; }\nmachine drop_word(word: AddressWord) { let AddressWord { address as _ } = move word; }",
+    let cleanup_main = format!(
+        "use {{omega}}/language/core/memory/layout.omg;\nuse {{omega}}/language/core/types/reflect.omg;\n{}",
+        affine_main.replace(
+            "public data AddressWord { address: u32; }",
+            "public data AddressWord access |layout|::DroppedBy<|reflect|::callable(drop_word)> { address: u32; }\nmachine drop_word(word: AddressWord) { let AddressWord { address as _ } = move word; }",
+        )
     );
     let cleanup_negative = project::stage(
         "opaque-by-value-cleanup-reject",
@@ -328,7 +331,9 @@ machine build(builder: @mutable BuildPlan) {{
 }}
 "#
     );
-    let shared_main = r#"public data Buffer [linear] dropped by drop_buffer { value: u64; }
+    let shared_main = r#"use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+public data Buffer [linear] access |layout|::DroppedBy<|reflect|::callable(drop_buffer)> { value: u64; }
 machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
 public data Pending<'source> [linear] { slot: u64; }
 public data Capacity [linear] { token: u64; }
@@ -394,7 +399,9 @@ machine build(builder: @mutable BuildPlan) {{
 }}
 "#
     );
-    let mut_main = r#"public data Buffer [linear] dropped by drop_buffer { value: u64; }
+    let mut_main = r#"use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+public data Buffer [linear] access |layout|::DroppedBy<|reflect|::callable(drop_buffer)> { value: u64; }
 machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
 public data Pending<'source> [linear] { slot: u64; }
 public data Capacity [linear] { token: u64; }
@@ -503,7 +510,7 @@ use {omega}/language/core/math/nat.omg as nat;
 use {omega}/language/core/types/reflect.omg as reflect;
 
 public data ByteUnit {}
-public data Buffer [linear] dropped by drop_buffer { value: u64; }
+public data Buffer [linear] access |layout|::DroppedBy<|reflect|::callable(drop_buffer)> { value: u64; }
 machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
 public domain Buffer::Owned access |layout|::IssuedByAny<2, [|reflect|::callable(CustodyIo::acquire_buffer), |reflect|::callable(CustodyIo::complete_owned)]>;
 machine Owned::measure(subject: @Buffer) -> |algebra|::Quantity<ByteUnit>

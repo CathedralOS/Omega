@@ -171,7 +171,7 @@ pub(super) fn declare(
     let invalid = || unsupported(id, "unsupported indexed family declaration");
     if data.supply_mode != language_core::DataSupplyMode::CheckedShape
         || data.quotient.is_some()
-        || data.cleanup_selection.is_some()
+        || data.access_policy.is_some()
         || !data.lifetime_parameters.is_empty()
     {
         return Err(invalid());

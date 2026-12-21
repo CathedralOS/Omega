@@ -33,7 +33,9 @@ machine main() { let item: Wrapper = Wrapper { token: Token { id: 1u32 } }; }
 
 #[test]
 fn a_reachable_drop_hook_and_its_helper_are_used() {
-    let source = r#"data Ticket dropped by destroy { id: u32; }
+    let source = r#"use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Ticket access |layout|::DroppedBy<|reflect|::callable(destroy)> { id: u32; }
 machine destroy(value: Ticket) { let Ticket { id as _ } = move value; helper(); }
 machine helper() {}
 machine unused() {}

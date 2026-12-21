@@ -18,6 +18,8 @@ pub(crate) struct IssuedDomain {
     pub restricted: bool, // False when policy is `Unrestricted` (e.g. content-projection-only domain).
     pub readers: Vec<AccessRule>,
     pub writers: Vec<AccessRule>,
+    pub consumers: Vec<Vec<Issuer>>,
+    pub auto_cleanup: Option<Issuer>,
     pub observations: Vec<AccessObservation>,
     pub predicate: Proposition, // Carrier invariant; `Truth` alone never authorizes a restricted issuance.
     pub content: Option<super::contracts::content::Definition>,
@@ -93,7 +95,7 @@ fn argument_value(
     }
 }
 
-fn policy_plan(
+pub(super) fn policy_plan(
     context: &SideTableContext<'_>,
     policy: &StaticMachineArgument,
 ) -> Option<AccessPolicyPlan> {
@@ -104,29 +106,117 @@ fn policy_plan(
         return None;
     }
     let layout = &["language", "core", "memory", "layout"];
-    let issuance = match application.arguments.as_ref() {
+    let parse_array = |count: &StaticMachineArgument,
+                       list: &StaticMachineArgument|
+     -> Option<Vec<ExpressionHandle>> {
+        let count = count.const_literal.as_ref()?.value_u64()?;
+        let expressions = &context.syntax.expressions;
+        let ExpressionNode::ArrayLiteral(elements) =
+            expressions.expression(argument_value(context, list)?)
+        else {
+            return None;
+        };
+        let values = expressions.expression_handles(*elements);
+        (count == values.len() as u64).then(|| values.to_vec())
+    };
+    match application.arguments.as_ref() {
         [route] if library_member(context, &policy.path, layout, "IssuedBy") => {
-            Issuance::Only(vec![argument_value(context, route)?])
+            Some(AccessPolicyPlan {
+                issuance: Issuance::Only(vec![argument_value(context, route)?]),
+                readers: Vec::new(),
+                writers: Vec::new(),
+                consumers: Vec::new(),
+                auto_cleanup: None,
+                observations: Vec::new(),
+            })
         }
         [count, list] if library_member(context, &policy.path, layout, "IssuedByAny") => {
-            let count = count.const_literal.as_ref()?.value_u64()?;
-            let expressions = &context.syntax.expressions;
-            let ExpressionNode::ArrayLiteral(elements) =
-                expressions.expression(argument_value(context, list)?)
-            else {
-                return None;
-            };
-            let values = expressions.expression_handles(*elements);
-            (count == values.len() as u64).then(|| Issuance::Only(values.to_vec()))?
+            Some(AccessPolicyPlan {
+                issuance: Issuance::Only(parse_array(count, list)?),
+                readers: Vec::new(),
+                writers: Vec::new(),
+                consumers: Vec::new(),
+                auto_cleanup: None,
+                observations: Vec::new(),
+            })
         }
-        _ => return None,
+        [route] if library_member(context, &policy.path, layout, "ConsumedBy") => {
+            Some(AccessPolicyPlan {
+                issuance: Issuance::Unrestricted,
+                readers: Vec::new(),
+                writers: Vec::new(),
+                consumers: vec![vec![argument_value(context, route)?]],
+                auto_cleanup: None,
+                observations: Vec::new(),
+            })
+        }
+        [count, list] if library_member(context, &policy.path, layout, "ConsumedByAny") => {
+            Some(AccessPolicyPlan {
+                issuance: Issuance::Unrestricted,
+                readers: Vec::new(),
+                writers: Vec::new(),
+                consumers: vec![parse_array(count, list)?],
+                auto_cleanup: None,
+                observations: Vec::new(),
+            })
+        }
+        [cleanup] if library_member(context, &policy.path, layout, "DroppedBy") => {
+            let cleanup = argument_value(context, cleanup)?;
+            Some(AccessPolicyPlan {
+                issuance: Issuance::Unrestricted,
+                readers: Vec::new(),
+                writers: Vec::new(),
+                consumers: vec![vec![cleanup]],
+                auto_cleanup: Some(cleanup),
+                observations: Vec::new(),
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn callable_symbol(
+    context: &SideTableContext<'_>,
+    route: ExpressionHandle,
+) -> Option<(symbol_resolved_trees::SymbolId, source_text::SourceSpan)> {
+    let syntax = context.syntax;
+    let expressions = &syntax.expressions;
+    let ExpressionNode::Call(call) = expressions.expression(route) else {
+        return None;
     };
-    Some(AccessPolicyPlan {
-        issuance,
-        readers: Vec::new(),
-        writers: Vec::new(),
-        observations: Vec::new(),
-    })
+    if !call.callee.is_valid()
+        || !call.machine_arguments.is_empty()
+        || !call.lifetime_arguments.is_empty()
+    {
+        return None;
+    }
+    let ExpressionNode::Name { members, .. } = expressions.expression(call.callee) else {
+        return None;
+    };
+    if !library_member(
+        context,
+        expressions.identifier_path_members(*members),
+        &["language", "core", "types", "reflect"],
+        "callable",
+    ) {
+        return None;
+    }
+    let [target] = expressions.expression_handles(call.arguments) else {
+        return None;
+    };
+    let ExpressionNode::Name {
+        members,
+        application: None,
+    } = expressions.expression(*target)
+    else {
+        return None;
+    };
+    let path = expressions.identifier_path_members(*members);
+    let span = path.last()?.source_span();
+    let symbol = context
+        .resolved
+        .expression_symbol(context.dense_index, *target)?;
+    Some((symbol, span))
 }
 
 pub(super) fn scalar_application(
@@ -684,7 +774,6 @@ fn float_marker(context: &SideTableContext<'_>, definition: &DomainDefinition) -
         && definition.access_policy.is_none()
         && definition.classification.is_none()
         && definition.predicate_presence == language_core::DomainPredicatePresence::Absent
-        && definition.cleanup_selection.is_none()
         && definition.alias.is_none()
         && context
             .type_reference_type(definition.target_type)
@@ -715,7 +804,6 @@ fn predicated_data_domain(context: &SideTableContext<'_>, definition: &DomainDef
     definition.alias.is_none()
         && (generic_type_or_value_only
             || (definition.type_parameters.is_empty() && definition.index_arguments.is_empty()))
-        && definition.cleanup_selection.is_none()
         && definition.classification.is_none()
         && !definition.facts.is_empty()
         && context
@@ -744,8 +832,124 @@ pub(super) fn domain_policy_plan(
             issuance: Issuance::Unrestricted,
             readers: Vec::new(),
             writers: Vec::new(),
+            consumers: Vec::new(),
+            auto_cleanup: None,
             observations: Vec::new(),
         })
+    }
+}
+
+pub(super) fn machine_and_nested_sources(
+    context: &SideTableContext<'_>,
+    root: super::context::MachineSource,
+) -> Vec<super::context::MachineSource> {
+    let mut sources = vec![root];
+    let mut cursor = 0;
+    while cursor < sources.len() {
+        let current = sources[cursor];
+        cursor += 1;
+        if let Some(machine) = context.machine_decl(current) {
+            for nested in machine.nested_machines.handles() {
+                let child = super::context::MachineSource::Item(nested);
+                if !sources.contains(&child) {
+                    sources.push(child);
+                }
+            }
+        }
+    }
+    sources
+}
+
+pub(super) fn machine_matches_symbol(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    symbol: symbol_resolved_trees::SymbolId,
+) -> bool {
+    let Some(expected_source) = context.machine_source_for_symbol(symbol.raw()) else {
+        return false;
+    };
+    let sources = machine_and_nested_sources(context, expected_source);
+    context
+        .machine_plans
+        .iter()
+        .find(|plan| plan.machine_id == machine_id)
+        .is_some_and(|plan| sources.contains(&plan.source))
+}
+
+pub(super) fn authorize_data_construction(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    owner: Option<symbol_resolved_trees::SymbolId>,
+    source: crate::SourceOrigin,
+) -> Checked<()> {
+    let Some(owner) = owner else {
+        return Ok(());
+    };
+    let Some(Item::Data(definition)) = context
+        .item_for_symbol(owner.raw())
+        .map(|handle| context.syntax.items.item(handle))
+    else {
+        return Ok(());
+    };
+    let Some(policy) = definition.access_policy.as_deref() else {
+        return Ok(());
+    };
+    let Some(plan) = policy_plan(context, policy) else {
+        return Ok(());
+    };
+    let Issuance::Only(routes) = plan.issuance else {
+        return Ok(());
+    };
+    let allowed = routes.into_iter().any(|expr| {
+        callable_symbol(context, expr)
+            .is_some_and(|(sym, _)| machine_matches_symbol(context, machine_id, sym))
+    });
+    if allowed {
+        Ok(())
+    } else {
+        Err(crate::reject(
+            machine_id,
+            source,
+            "only an authorized issuer in the data declaration's access plan may construct it",
+        ))
+    }
+}
+
+pub(super) fn authorize_domain_removal(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    definition: &DomainDefinition,
+    is_borrow: bool,
+    source: crate::SourceOrigin,
+) -> Checked<()> {
+    let Some(plan) = domain_policy_plan(context, definition) else {
+        return Ok(());
+    };
+    if plan.consumers.is_empty() && plan.auto_cleanup.is_none() {
+        return Ok(());
+    }
+    if is_borrow {
+        return Err(crate::reject(
+            machine_id,
+            source,
+            "cannot remove a consumer-restricted or cleanup domain through a reference",
+        ));
+    }
+    let allowed = !plan.consumers.is_empty()
+        && plan.consumers.iter().all(|row| {
+            row.iter().any(|&expr| {
+                callable_symbol(context, expr)
+                    .is_some_and(|(sym, _)| machine_matches_symbol(context, machine_id, sym))
+            })
+        });
+    if allowed {
+        Ok(())
+    } else {
+        Err(crate::reject(
+            machine_id,
+            source,
+            "only an authorized consumer in the domain's access plan may remove this domain",
+        ))
     }
 }
 
@@ -800,7 +1004,6 @@ pub(super) fn instance(
     let generic_type_or_value_only = is_generic_type_or_value_domain(context, definition);
     if (!generic_type_or_value_only
         && (!definition.type_parameters.is_empty() || !definition.index_arguments.is_empty()))
-        || definition.cleanup_selection.is_some()
         || domain_policy_plan(context, definition).is_none()
     {
         return Err(unsupported(machine));
@@ -849,7 +1052,6 @@ pub(super) fn instance_with_argument_refs(
     let generic_type_or_value_only = is_generic_type_or_value_domain(context, definition);
     if (!generic_type_or_value_only
         && (!definition.type_parameters.is_empty() || !definition.index_arguments.is_empty()))
-        || definition.cleanup_selection.is_some()
         || domain_policy_plan(context, definition).is_none()
     {
         return Err(unsupported(machine));
@@ -1572,6 +1774,35 @@ pub(super) fn declarations(
         }
         let readers = lower_rules(plan.readers)?;
         let writers = lower_rules(plan.writers)?;
+        let consumers = plan
+            .consumers
+            .into_iter()
+            .map(issuers)
+            .collect::<Checked<Vec<_>>>()?;
+        let auto_cleanup = if let Some(cleanup_expr) = plan.auto_cleanup {
+            let mut entries =
+                issuer(context, cleanup_expr, application).ok_or_else(|| unsupported(machine))?;
+            if entries.len() != 1 {
+                return Err(unsupported(machine));
+            }
+            let cleanup = entries.remove(0);
+            if consumers.is_empty()
+                || !consumers.iter().all(|row| {
+                    row.iter().any(|entry| {
+                        entry.name == cleanup.name && entry.declaration == cleanup.declaration
+                    })
+                })
+            {
+                return Err(crate::reject(
+                    machine,
+                    crate::SourceOrigin::of(definition.name.source_span()),
+                    "auto_cleanup requires an explicit allow_consumers rule authorizing the cleanup machine",
+                ));
+            }
+            Some(cleanup)
+        } else {
+            None
+        };
         let observations = plan
             .observations
             .into_iter()
@@ -1602,6 +1833,8 @@ pub(super) fn declarations(
             restricted,
             readers,
             writers,
+            consumers,
+            auto_cleanup,
             observations,
             content,
         });

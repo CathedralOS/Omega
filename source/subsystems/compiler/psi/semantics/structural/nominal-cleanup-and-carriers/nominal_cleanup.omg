@@ -97,7 +97,10 @@ public data CleanupDeclarationSpec [copy] {
     has_nominal_cleanup: bool8;
     selection_identity: u64;
     selection_package: u64;
+    has_cleanup_machine: bool8;
     cleanup_machine: u64;
+    authorized_consumer_count: u64;
+    authorized_consumers: [u64; 4];
 }
 
 public machine machine_at(
@@ -235,6 +238,48 @@ public machine validate_owned_target(
     }
 }
 
+machine consumer_in_slice_loop(
+    authorized_consumers: @[u64],
+    limit: u64,
+    target_machine: u64,
+    consumer_index: u64
+) -> bool8
+    requires limit <= authorized_consumers.length
+    requires consumer_index <= limit
+    terminates by limit - consumer_index {
+    transition (consumer_index >= limit) {
+        true -> false,
+        false -> {
+            transition (authorized_consumers[consumer_index] == target_machine) {
+                true -> true,
+                false -> consumer_in_slice_loop(authorized_consumers, limit, target_machine, consumer_index + 1u64)
+            }
+        }
+    }
+}
+
+machine consumers_all_exist_loop(
+    table: CleanupMachineTable,
+    authorized_consumers: @[u64],
+    limit: u64,
+    consumer_index: u64
+) -> bool8
+    requires table.len <= 4u64
+    requires limit <= authorized_consumers.length
+    requires consumer_index <= limit
+    terminates by limit - consumer_index {
+    transition (consumer_index >= limit) {
+        true -> true,
+        false -> {
+            let slot: u64 = find_machine_slot(table, authorized_consumers[consumer_index]);
+            transition (slot < table.len) {
+                true -> consumers_all_exist_loop(table, authorized_consumers, limit, consumer_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine validate_selection(
     table: CleanupMachineTable,
     decl: CleanupDeclarationSpec
@@ -246,14 +291,39 @@ public machine validate_selection(
             transition (!decl.has_nominal_cleanup) {
                 true -> status_ok(),
                 false -> {
-                    let bad_decl: bool8 = decl.selection_identity != decl.identity || decl.is_copyable || decl.no_code_affine_cleanup || decl.selection_package == 0u64;
+                    let bad_decl: bool8 = decl.selection_identity != decl.identity || decl.selection_package == 0u64 || decl.authorized_consumer_count > 4u64;
                     transition (bad_decl) {
                         true -> status_bad_selection(),
                         false -> {
-                            let slot: u64 = find_machine_slot(table, decl.cleanup_machine);
-                            transition (slot >= table.len) {
+                            transition (!consumers_all_exist_loop(table, @decl.authorized_consumers[..], decl.authorized_consumer_count, 0u64)) {
                                 true -> status_missing_target(),
-                                false -> validate_owned_target(decl, machine_at(table, slot))
+                                false -> {
+                                    transition (!decl.has_cleanup_machine) {
+                                        true -> status_ok(),
+                                        false -> {
+                                            transition (decl.is_copyable || decl.no_code_affine_cleanup) {
+                                                true -> status_bad_selection(),
+                                                false -> {
+                                                    transition (!consumer_in_slice_loop(
+                                                            @decl.authorized_consumers[..],
+                                                            decl.authorized_consumer_count,
+                                                            decl.cleanup_machine,
+                                                            0u64
+                                                        )) {
+                                                        true -> status_bad_selection(),
+                                                        false -> {
+                                                            let slot: u64 = find_machine_slot(table, decl.cleanup_machine);
+                                                            transition (slot >= table.len) {
+                                                                true -> status_missing_target(),
+                                                                false -> validate_owned_target(decl, machine_at(table, slot))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -263,42 +333,16 @@ public machine validate_selection(
     }
 }
 
-// Only the selected cleanup machine or the carrier's declaring package may
-// decompose it. Generic helper authority follows the template's package.
+// Only an exact consumer authorized by the carrier's `AccessPlan`
+// (`allow_consumers`) may end the nominal wrapper. Neither owning-package
+// membership nor generic instantiation confers ambient dismantling privilege.
 public machine decomposition_authorized(
-    cleanup_machine: u64,
-    carrier_owner_package: u64,
-    current_machine: u64,
-    has_machine_decl: bool8,
-    machine_package: u64,
-    has_specialization: bool8,
-    template_package: u64
+    authorized_consumers: @[u64],
+    current_machine: u64
 ) -> CleanupStatus {
-    transition (current_machine == cleanup_machine) {
+    transition (consumer_in_slice_loop(authorized_consumers, authorized_consumers.length, current_machine, 0u64)) {
         true -> status_ok(),
-        false -> {
-            transition (!has_machine_decl) {
-                true -> status_unauthorized_decomposition(),
-                false -> {
-                    let owner: u64 = transition_owner_package(has_specialization, machine_package, template_package);
-                    transition (carrier_owner_package != 0u64 && carrier_owner_package == owner) {
-                        true -> status_ok(),
-                        false -> status_unauthorized_decomposition()
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine transition_owner_package(
-    has_specialization: bool8,
-    machine_package: u64,
-    template_package: u64
-) -> u64 {
-    transition (has_specialization) {
-        true -> template_package,
-        false -> machine_package
+        false -> status_unauthorized_decomposition()
     }
 }
 

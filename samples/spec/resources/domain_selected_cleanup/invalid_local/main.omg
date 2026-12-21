@@ -2,6 +2,8 @@
 // Place: local.
 // Expected exit: 0.
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Seed [copy] {
     code: u64;
 }
@@ -9,7 +11,7 @@ data Counter {
     value: u64;
     invocations: u64 in |numeric_policy|::Wrapping;
 }
-data Keeper < 'storage > dropped by release_keeper<'storage> {
+data Keeper < 'storage > access |layout|::DroppedBy<|reflect|::callable(release_keeper)> {
     output: @'storage mutable Counter;
     code: u64;
 }

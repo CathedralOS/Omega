@@ -19,9 +19,9 @@ pub struct DomainDefinition {
     pub index_arguments: HandleSpan<crate::types::TypeReferenceHandle>,
     pub is_public: bool,
     pub alias: Option<Box<DomainAliasDefinition>>, // `Some` for a union/alias domain combining constituent domains; `None` for a direct domain.
-    pub cleanup_selection: Option<Box<crate::expression::StaticMachineArgument>>,
-    /// The policy named after `access`: its plan states who may
-    /// introduce the domain and who may read or write what it governs.
+    /// The policy named after `access`: its plan states who may introduce the
+    /// domain, who may read, write, or consume what it governs, and any
+    /// automatic scope-exit cleanup machine.
     pub access_policy: Option<Box<crate::expression::StaticMachineArgument>>,
     pub classification: Option<language_core::DomainClassification>,
     pub predicate_presence: language_core::DomainPredicatePresence,
@@ -52,7 +52,6 @@ impl Default for DomainDefinition {
             index_arguments: HandleSpan::empty(),
             is_public: false,
             alias: None,
-            cleanup_selection: None,
             access_policy: None,
             classification: None,
             predicate_presence: language_core::DomainPredicatePresence::Absent,

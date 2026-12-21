@@ -1,6 +1,8 @@
 // Expected exit: 0
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Room dropped by drop_room {
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Room access |layout|::DroppedBy<|reflect|::callable(drop_room)> {
     count: u32 in |numeric_policy|::Wrapping;
 }
 

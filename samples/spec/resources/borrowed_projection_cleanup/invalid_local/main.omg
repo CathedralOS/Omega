@@ -1,6 +1,8 @@
 // Seed.code == 7 survives each place into borrowed anonymous storage and its exact normal cleanup, including scalar copies through returned descriptors.
 use {omega}/language/core/numeric/numeric_policy.omg;
-data CapturedReceipt < 'view > dropped by drop_captured_receipt {
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data CapturedReceipt < 'view > access |layout|::DroppedBy<|reflect|::callable(drop_captured_receipt)> {
     code: u64;
     counter: @'view mutable [u64; 1];
 }
@@ -54,7 +56,7 @@ machine verify_captured(
 data Seed [copy] {
     code: u64;
 }
-data CapturedToken [linear] dropped by drop_captured_token {
+data CapturedToken [linear] access |layout|::DroppedBy<|reflect|::callable(drop_captured_token)> {
     code: u64;
 }
 
@@ -65,7 +67,7 @@ machine drop_captured_token(
     let CapturedToken { code as _ } = move token;
 }
 
-data CapturedPair < 'view > dropped by drop_captured_pair {
+data CapturedPair < 'view > access |layout|::DroppedBy<|reflect|::callable(drop_captured_pair)> {
     first: CapturedToken;
     second: CapturedToken;
     counter: @'view mutable [u64; 1];
@@ -89,7 +91,7 @@ machine capture_pair<'borrow, 'view>(
     CapturedPairView { pair: pair }
 }
 
-data Receipt [linear] dropped by drop_receipt {
+data Receipt [linear] access |layout|::DroppedBy<|reflect|::callable(drop_receipt)> {
     code: u64;
 }
 
@@ -100,7 +102,7 @@ machine drop_receipt(
     let Receipt { code as _ } = move receipt;
 }
 
-data Pair dropped by drop_pair {
+data Pair access |layout|::DroppedBy<|reflect|::callable(drop_pair)> {
     first: Receipt;
     second: Receipt;
 }

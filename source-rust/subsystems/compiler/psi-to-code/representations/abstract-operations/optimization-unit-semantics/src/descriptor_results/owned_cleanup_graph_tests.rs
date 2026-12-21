@@ -119,7 +119,8 @@ fn types() -> Vec<StructuralTypeDeclaration> {
     );
     resource.nominal_cleanup = Some(NominalCleanupSelection {
         declaration: NominalDeclarationIdentity::new(resource.identity),
-        cleanup_machine: machine(2),
+        cleanup_machine: Some(machine(2)),
+        authorized_consumers: vec![machine(2)],
     });
     vec![
         declaration(

@@ -652,7 +652,7 @@ fn cleanup_author(
         question.occurrence.node,
         SelectionNode::AuthoredSelection { .. }
     ) || module.identities.text(carrier.declaration_identity) != Some(owner.identity.as_str())
-        || selected.cleanup_machine != cleanup.cleanup_machine
+        || selected.cleanup_machine != Some(cleanup.cleanup_machine)
         || selected.declaration.identity() != carrier.identity
     {
         return Err(

@@ -487,7 +487,7 @@ fn stage05_scale_stored_references() {
                     erased: false,
                 },
                 quotient: None,
-                cleanup_selection: None,
+                access_policy: None,
                 requires_facts: Default::default(),
                 members: fields,
             }));
@@ -1403,7 +1403,7 @@ fn lowers_locals_records_and_field_projection() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members,
     }));
@@ -1659,7 +1659,7 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: flag_members,
     }));
@@ -2241,7 +2241,7 @@ fn push_amount_sum(
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: sum_members,
     }));
@@ -2984,7 +2984,7 @@ fn lowers_generic_data_instance_and_tuple() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: box_members,
     }));
@@ -4112,7 +4112,7 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: sum_members,
     }));
@@ -4720,7 +4720,7 @@ fn lowers_sum_case_membership_and_payload_field_requires() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts,
         members,
     }));
@@ -5853,7 +5853,7 @@ fn lowers_policy_qualified_nested_fixed_array_field_in_data_record() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members,
     }));
@@ -6307,7 +6307,7 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: cell_field,
     }));
@@ -6746,7 +6746,7 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: stepper_members,
     }));
@@ -6856,7 +6856,7 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: box_members,
     }));
@@ -7689,7 +7689,7 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         conformance_bounds: Vec::new(),
         properties: DataProperties::default(),
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: HandleSpan::empty(),
         members: gate_members,
     }));
@@ -8381,7 +8381,7 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
             conformance_bounds: Vec::new(),
             properties: DataProperties::default(),
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts: Default::default(),
             members: HandleSpan::empty(),
         }));
@@ -8403,7 +8403,7 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
             conformance_bounds: Vec::new(),
             properties: DataProperties::default(),
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts: Default::default(),
             members: carrier_members,
         }));
@@ -8662,7 +8662,7 @@ fn module_qualified_contract_membership_domain_twins() {
                 erased: false,
             },
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts,
             members,
         }));
@@ -8771,7 +8771,7 @@ fn enclosing_spec_type_args_resolve_compound_generic_data_argument_twins() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: HandleSpan::from_parts(member_start, 1),
     }));
@@ -8936,7 +8936,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: Default::default(),
     }));
@@ -8965,7 +8965,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: HandleSpan::from_parts(field_start, 1),
     }));
@@ -8984,7 +8984,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: Default::default(),
     }));
@@ -9493,7 +9493,7 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: inner_members,
     }));
@@ -9533,7 +9533,7 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: outer_members,
     }));

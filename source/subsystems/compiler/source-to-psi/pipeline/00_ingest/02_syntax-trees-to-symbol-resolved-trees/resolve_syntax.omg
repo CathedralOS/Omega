@@ -444,9 +444,12 @@ public machine init_side_table(
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_FUNCTION, |rside|::NS_BUILTIN_FUNCTION, "size_of", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_FUNCTION, |rside|::NS_BUILTIN_FUNCTION, "align_of", false);
 
-        // Built-in core domain access policies from core/memory/layout.omg.
+        // Built-in core domain and data access policies from core/memory/layout.omg.
         seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "IssuedBy", false);
         seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "IssuedByAny", false);
+        seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "ConsumedBy", false);
+        seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "ConsumedByAny", false);
+        seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "DroppedBy", false);
     }
 
     // source_symbols/builtin.rs installs the function roster before fixed
@@ -5496,16 +5499,16 @@ public machine resolve_data_types(
         false -> {}
     };
     let binders: |rel|::PageHandleSpan = definition.generics.type_parameters;
-    match (binders.count > 0 || definition.cleanup_selection.arena_index != 0) && is_ok(resolved) {
+    match binders.count > 0 && is_ok(resolved) {
         true -> {
             mutable stack: WorkStack;
             stack.len = 0;
             enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, data_sym, @mutable stack, resolved);
-            push_work(@mutable stack, WORK_STATIC_ARGUMENT, definition.cleanup_selection, data_sym, resolved);
             drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
         },
         false -> {}
     };
+    resolve_access_policy(source, @tables.expressions, definition.access_policy, data_sym, resolved);
     let members_span: |rel|::PageHandleSpan = definition.members;
     match members_span.count > 0u32 && members_span.start.arena_index > 0u32 && is_ok(resolved) {
         true -> {
@@ -6188,7 +6191,6 @@ public machine resolve_domain_declaration(
             // Push in reverse so const annotations resolve before the carrier and indices.
             mutable stack: WorkStack;
             stack.len = 0u64;
-            push_work(@mutable stack, WORK_STATIC_ARGUMENT, declaration.cleanup_selection, sym, resolved);
             enqueue_handle_slice(@tables.type_references.arguments[..used], arguments, WORK_TYPE, sym, @mutable stack, resolved);
             push_work(@mutable stack, WORK_TYPE, declaration.target_type, sym, resolved);
             let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;

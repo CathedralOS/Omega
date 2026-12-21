@@ -2,10 +2,12 @@
 // Place: local.
 // Expected rejection: the arm moved `slot`, so reading it after the match is a use after transfer.
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Counter {
     count: u64 in |numeric_policy|::Wrapping;
 }
-data Token < 'c > dropped by drop_token<'c> {
+data Token < 'c > access |layout|::DroppedBy<|reflect|::callable(drop_token)> {
     counter: @'c mutable Counter;
     mark: u64;
 }

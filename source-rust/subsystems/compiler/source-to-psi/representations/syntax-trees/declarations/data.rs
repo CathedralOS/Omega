@@ -20,7 +20,8 @@ pub struct DataDefinition {
     pub conformance_bounds: Vec<crate::item::GenericConformanceBound>,
     pub properties: DataProperties,
     pub quotient: Option<Box<QuotientDefinition>>,
-    pub cleanup_selection: Option<Box<crate::expression::StaticMachineArgument>>,
+    /// The policy named after `access` on the data declaration's default domain.
+    pub access_policy: Option<Box<crate::expression::StaticMachineArgument>>,
     pub requires_facts: HandleSpan<ProofFact>,
     pub members: HandleSpan<DataMember>,
 }

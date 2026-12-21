@@ -133,7 +133,7 @@ impl<'syntax> CarrierGraph<'syntax> {
         remaining: usize,
     ) -> Option<()> {
         if data.supply_mode != DataSupplyMode::CheckedShape
-            || data.cleanup_selection.is_some()
+            || data.access_policy.is_some()
             || data.properties.multiplicity == Multiplicity::Linear
         {
             return None;

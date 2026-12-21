@@ -230,7 +230,16 @@ pub(super) fn encode_structural_type(
         declaration.nominal_cleanup.as_ref(),
         |bytes, selection| {
             bytes.u32(selection.declaration.identity().0);
-            bytes.id(selection.cleanup_machine);
+            encode_optional(
+                bytes,
+                selection.cleanup_machine.as_ref(),
+                |bytes, machine| {
+                    bytes.id(*machine);
+                },
+            );
+            bytes.slice(&selection.authorized_consumers, |bytes, consumer| {
+                bytes.id(*consumer);
+            });
         },
     );
     bytes.slice(&declaration.requires, encode_proposition);

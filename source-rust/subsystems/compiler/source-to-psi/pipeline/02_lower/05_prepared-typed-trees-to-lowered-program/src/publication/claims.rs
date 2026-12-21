@@ -142,8 +142,12 @@ fn collect_type_cleanup_machines(
     while let Some(index) = pending.checked_sub(1) {
         let declaration = slots[index].declaration;
         pending = slots[index].previous;
-        if let Some(selection) = &declaration.nominal_cleanup {
-            let Some(target) = ordinals.get(selection.cleanup_machine) else {
+        if let Some(cleanup_machine) = declaration
+            .nominal_cleanup
+            .as_ref()
+            .and_then(|selection| selection.cleanup_machine)
+        {
+            let Some(target) = ordinals.get(cleanup_machine) else {
                 return false;
             };
             record(target);
@@ -1314,7 +1318,8 @@ mod tests {
         );
         leaf.nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
             declaration: terminal_psi::NominalDeclarationIdentity::new(leaf.identity),
-            cleanup_machine: id(9),
+            cleanup_machine: Some(id(9)),
+            authorized_consumers: vec![id(9)],
         });
         assert!(
             cleanup_slots(std::slice::from_ref(&array))

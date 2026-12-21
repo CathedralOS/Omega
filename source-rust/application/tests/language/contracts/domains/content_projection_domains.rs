@@ -155,11 +155,22 @@ fn interval_projection_orders_proof_naturals_before_qualifying_the_resource() {
     );
 }
 
-const REBUILT_RESULT: &str = r#"use {omega}/language/core/memory/measure.omg as algebra;
+const REBUILT_RESULT: &str = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/measure.omg as algebra;
 use {omega}/language/core/math/nat.omg as nat;
 use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/types/reflect.omg;
 data Bytes {}
-data Region [linear] dropped by drop_region { length: u64; }
+data Region [linear] access RegionAccess { length: u64; }
+RegionAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [|reflect|::callable(drop_region), |reflect|::callable(rebuild)]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(drop_region));
+        plan
+    }
+}
 domain Region::Owned;
 machine Owned::measure(subject: @Region) -> |algebra|::Quantity<Bytes>
 satisfies |algebra|::Measure<Region, |algebra|::Quantity<Bytes>>::project {
@@ -497,11 +508,27 @@ machine main() {}"#;
 
 // Machines that author their own interval laws over a package-local carrier;
 // nothing calls them from `main`, so each law is checked from its body alone.
-const AUTHORED_INTERVAL_LAWS: &str = r#"use {omega}/language/core/memory/measure.omg;
+const AUTHORED_INTERVAL_LAWS: &str = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/types/drop.omg;
-data Region [linear] dropped by drop_region { base: u64; length: u64; }
+use {omega}/language/core/types/reflect.omg;
+data Region [linear] access RegionAccess { base: u64; length: u64; }
+RegionAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [
+            |reflect|::callable(drop_region),
+            |reflect|::callable(rebuild),
+            |reflect|::callable(merge),
+            |reflect|::callable(reunite)
+        ]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(drop_region));
+        plan
+    }
+}
 machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
 domain Region::Owned;
 machine Owned::content(region: @Region) -> |measure|::IntervalSet<|nat|::Nat>
@@ -757,14 +784,9 @@ fn a_nested_state_conserves_the_content_its_body_returns() {
 
 #[test]
 fn an_issuer_must_conserve_content_when_it_splits_a_claim() {
-    let imports = "use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;";
-    let source = format!(
-        "{imports}\n{}",
-        AUTHORED_INTERVAL_LAWS.replace(
-            "domain Region::Owned;",
-            "domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(split)>;",
-        )
+    let source = AUTHORED_INTERVAL_LAWS.replace(
+        "domain Region::Owned;",
+        "domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(split)>;",
     );
     let (accepted, report) = check_authored_law(&source, "split");
     assert!(accepted, "{report}");
@@ -808,10 +830,21 @@ fn a_cast_cannot_mint_the_root_of_a_content_domain() {
     );
 }
 
-const INDEPENDENT_PARTITION: &str = r#"use {omega}/language/core/memory/measure.omg;
+const INDEPENDENT_PARTITION: &str = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
-data Region [linear] dropped by drop_region { base: u64; length: u64; }
+use {omega}/language/core/types/reflect.omg;
+data Region [linear] access RegionAccess { base: u64; length: u64; }
+RegionAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [|reflect|::callable(drop_region), |reflect|::callable(partition)]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(drop_region));
+        plan
+    }
+}
 domain Region::First;
 domain Region::Second;
 machine First::content(region: @Region) -> |measure|::IntervalSet<|nat|::Nat>
@@ -864,11 +897,13 @@ fn opening_an_input_needs_a_law_for_each_independent_qualification() {
     );
 }
 
-const GENERIC_TRANSFER: &str = r#"use {omega}/language/core/memory/measure.omg;
+const GENERIC_TRANSFER: &str = r#"use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/types/reflect.omg;
 data Units {}
 data Payload {}
-data Region [linear] dropped by cleanup_region { amount: u64; }
+data Region [linear] access |layout|::DroppedBy<|reflect|::callable(cleanup_region)> { amount: u64; }
 machine cleanup_region(region: Region) { let Region { amount as _ } = move region; }
 domain Region::Owned;
 machine Owned::content(region: @Region) -> |measure|::Quantity<Units>

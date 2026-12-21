@@ -1218,7 +1218,7 @@ fn lowers_inline_call_struct_member_projection_soundly() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: HandleSpan::empty(),
         members: HandleSpan::from_parts(field, 1),
     }));
@@ -2845,7 +2845,7 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: HandleSpan::from_parts(plain_field, 1),
     };
@@ -2870,7 +2870,7 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
             erased: false,
         },
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: HandleSpan::from_parts(qualified_field, 1),
     };

@@ -87,7 +87,9 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         ));
     }
     let (classification, input) = parse_domain_classification(input)?;
-    let (cleanup_selection, input) = parse_cleanup_selection(syntax_trees, input)?;
+    if input.at_contextual("dropped") {
+        return Err(input.error_here(RETIRED_DROPPED_BY));
+    }
     let parent_members = syntax_trees.items.identifier_path_members(parent_path);
     let parameters = syntax_trees
         .items
@@ -216,7 +218,6 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
             is_public: false,
             alias,
             access_policy,
-            cleanup_selection,
             classification,
             predicate_presence,
             facts,
@@ -487,25 +488,33 @@ fn parse_authored_route<'tokens, 'source>(
     Ok((route.into_boxed_slice(), input))
 }
 
-pub(crate) fn parse_cleanup_selection<'tokens, 'source>(
+pub(crate) const RETIRED_DROPPED_BY: &str = "`dropped by` is retired; use `access |layout|::DroppedBy<|reflect|::callable(...)>` \
+     or an `AccessPolicy` with `allow_consumers` and `auto_cleanup`";
+
+pub(crate) fn parse_data_access_policy<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Option<Box<syntax_trees::expression::StaticMachineArgument>>> {
-    if !input.at_contextual("dropped") {
+    if input.at_contextual("dropped") {
+        return Err(input.error_here(RETIRED_DROPPED_BY));
+    }
+    if !input.at_contextual("access") {
         return Ok((None, input));
     }
-    let input = input.take_contextual("dropped")?.take_contextual("by")?;
-    let (selection, input) = parse_static_selection(
+    let input = input.take_contextual("access")?;
+    let (policy, input) = parse_static_selection(
         syntax_trees,
         input,
-        "dropped by requires a complete static machine application",
+        "access requires a complete policy application",
     )?;
-    Ok((Some(Box::new(selection)), input))
+    if input.at_contextual("dropped") {
+        return Err(input.error_here(RETIRED_DROPPED_BY));
+    }
+    Ok((Some(Box::new(policy)), input))
 }
 
-/// One declaration a domain clause selects, with the static arguments it
-/// is applied at: the machine after `dropped by`, the policy after
-/// `access`.
+/// One declaration an `access` clause selects, with the static arguments it
+/// is applied at.
 fn parse_static_selection<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,

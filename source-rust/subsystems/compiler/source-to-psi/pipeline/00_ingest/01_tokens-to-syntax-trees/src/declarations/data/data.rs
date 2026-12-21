@@ -152,8 +152,8 @@ fn parse_data_definition<'tokens, 'source>(
             None,
         )
     };
-    let (cleanup_selection, next) =
-        crate::declarations::domains::parse_cleanup_selection(syntax_trees, input)?;
+    let (mut access_policy, next) =
+        crate::declarations::domains::parse_data_access_policy(syntax_trees, input)?;
     input = next;
     if input.at_punctuation(PunctuationKind::Equal) {
         input = input.take_punctuation(PunctuationKind::Equal, "=")?;
@@ -199,10 +199,10 @@ fn parse_data_definition<'tokens, 'source>(
                     next.error_here("a transparent type alias cannot introduce a `some` binder")
                 );
             }
-            // Typing checks an alias's asserted multiplicity. Cleanup belongs to its expansion.
-            if cleanup_selection.is_some() {
+            // Typing checks an alias's asserted multiplicity. Access policies belong to its expansion.
+            if access_policy.is_some() {
                 return Err(next.error_here(
-                    "a transparent type alias inherits its expansion's cleanup; it may assert only `copy` or `linear`",
+                    "a transparent type alias inherits its expansion's access policy; it may assert only `copy` or `linear`",
                 ));
             }
             family.finish_scope(syntax_trees, &scope_start, hidden);
@@ -274,7 +274,7 @@ fn parse_data_definition<'tokens, 'source>(
                 conformance_bounds,
                 generic_instance: None,
                 properties,
-                cleanup_selection,
+                access_policy,
                 quotient: Some(Box::new(QuotientDefinition {
                     carrier,
                     relation,
@@ -293,6 +293,8 @@ fn parse_data_definition<'tokens, 'source>(
         let (facts, rest) =
             parse_required_logical_proof_facts_until(syntax_trees, input, |input, _| {
                 input.at_contextual("requires")
+                    || input.at_contextual("access")
+                    || input.at_contextual("dropped")
                     || input.at_punctuation(PunctuationKind::LeftBrace)
                     || input.is_empty()
             })?;
@@ -300,6 +302,16 @@ fn parse_data_definition<'tokens, 'source>(
         input = rest;
     }
     let requires_facts = default_domain_facts;
+    if access_policy.is_none() {
+        let (trailing_policy, next) =
+            crate::declarations::domains::parse_data_access_policy(syntax_trees, input)?;
+        access_policy = trailing_policy;
+        input = next;
+    } else if input.at_contextual("access") {
+        return Err(input.error_here("duplicate `access` clause on data declaration"));
+    } else if input.at_contextual("dropped") {
+        return Err(input.error_here(crate::declarations::domains::RETIRED_DROPPED_BY));
+    }
     input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
 
     let mut nested_names = Vec::new();
@@ -330,7 +342,7 @@ fn parse_data_definition<'tokens, 'source>(
             conformance_bounds,
             generic_instance: None,
             properties,
-            cleanup_selection,
+            access_policy,
             quotient: None,
             requires_facts,
             members,
@@ -361,12 +373,14 @@ pub(crate) fn parse_boundary_data_definition<'tokens, 'source>(
             "opaque `boundary data` has no visible fields for default-domain predicates",
         ));
     }
+    let (access_policy, input) =
+        crate::declarations::domains::parse_data_access_policy(syntax_trees, input)?;
     let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
     Ok((
         DataDefinition {
             name,
             is_public: false,
-            cleanup_selection: None,
+            access_policy,
             supply_mode: language_core::DataSupplyMode::BoundaryOpaque,
             lifetime_parameters,
             type_parameters,

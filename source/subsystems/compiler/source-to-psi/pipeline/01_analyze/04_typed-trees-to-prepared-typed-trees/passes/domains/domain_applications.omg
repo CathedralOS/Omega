@@ -15,11 +15,11 @@ public const DOMAIN_ERR_LOST_DECL: u8 = 1u8;
 public const DOMAIN_ERR_NOT_DIRECT_TELESCOPE: u8 = 2u8;
 public const DOMAIN_ERR_INCOMPLETE_TELESCOPE: u8 = 3u8;
 
-public const DOMAIN_ERR_CLEANUP_STORAGE: u8 = 4u8;
+public const DOMAIN_ERR_ACCESS_POLICY_STORAGE: u8 = 4u8;
 
-// A zero source application denotes no cleanup. The two spans belong to
+// A zero source application denotes no access policy. The two spans belong to
 // the shared type argument and lifetime binding arenas, respectively.
-public data CleanupSelection [copy] {
+public data AccessPolicySelection [copy] {
     source_application: u32;
     lexical_owner: u32;
     binding_declaration: u32;
@@ -30,7 +30,7 @@ public data CleanupSelection [copy] {
 }
 
 public data DomainDecl [copy] {
-    cleanup_selection: CleanupSelection;
+    access_policy: AccessPolicySelection;
     symbol: u32;
     target_type: u32;
     subject_symbol: u32;
@@ -45,7 +45,7 @@ public data DomainDecl [copy] {
 }
 
 public data AppliedDomainRow [copy] {
-    cleanup_selection: CleanupSelection;
+    access_policy: AccessPolicySelection;
     declaration: u32;
     identity: u32;
     arg_start: u32;
@@ -61,7 +61,7 @@ public data AppliedDomainRow [copy] {
 }
 
 public data DomainPrepResult [copy] {
-    cleanup_argument_count: u64;
+    access_policy_argument_count: u64;
     lifetime_binding_count: u64;
     prepared_count: u32;
     refused_count: u32;
@@ -233,30 +233,30 @@ machine find_domain_decl(
 
 // The declaration keeps its original spans on identity substitutions.
 // Specializations append their own operands before publishing either span.
-machine apply_cleanup_selection(
+machine apply_access_policy(
     declaration: DomainDecl,
     row: AppliedDomainRow,
     type_references: @[|ifam|::TypeRefNode],
     parameters: @[u32],
     arguments: @[u32],
-    cleanup_arguments: @mutable [u32],
+    policy_arguments: @mutable [u32],
     lifetime_bindings: @mutable [u64],
     result: @mutable DomainPrepResult,
-    applied: @mutable CleanupSelection
+    applied: @mutable AccessPolicySelection
 ) -> bool8 {
-    let original: CleanupSelection = declaration.cleanup_selection;
+    let original: AccessPolicySelection = declaration.access_policy;
     let operands: |spans|::SpanSlice = original.arguments;
     let bindings: |spans|::SpanSlice = original.lifetime_bindings;
-    let argument_end: u64 = result.cleanup_argument_count;
+    let argument_end: u64 = result.access_policy_argument_count;
     let binding_end: u64 = result.lifetime_binding_count;
     transition {
-        argument_end > cleanup_arguments.length || operands.start > argument_end || operands.len > argument_end - operands.start || operands.len > cleanup_arguments.length - argument_end ->
+        argument_end > policy_arguments.length || operands.start > argument_end || operands.len > argument_end - operands.start || operands.len > policy_arguments.length - argument_end ->
             false,
         binding_end > lifetime_bindings.length || bindings.start > binding_end || bindings.len > binding_end - bindings.start || bindings.len > lifetime_bindings.length - bindings.start || bindings.len > lifetime_bindings.length - binding_end ->
             false,
         _ -> {
             let snapshot: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(lifetime_bindings, binding_end, bindings);
-            substitute_arguments(cleanup_arguments, operands.start, argument_end, operands.len, type_references, parameters, arguments, declaration, row);
+            substitute_arguments(policy_arguments, operands.start, argument_end, operands.len, type_references, parameters, arguments, declaration, row);
             applied.lexical_owner = declaration.symbol;
             applied.subject = substitute_target_type(
                 type_references,
@@ -274,7 +274,7 @@ machine apply_cleanup_selection(
                 },
                 false -> {}
             };
-            result.cleanup_argument_count = argument_end + operands.len;
+            result.access_policy_argument_count = argument_end + operands.len;
             result.lifetime_binding_count = snapshot.arena_len;
             true
         }
@@ -401,11 +401,11 @@ public machine prepare_pending_domains(
                     row.arg_start,
                     declaration.param_len
                 );
-                mutable cleanup: CleanupSelection = declaration.cleanup_selection;
-                let retained: bool8 = match own_binders || cleanup.source_application == 0 {
+                mutable policy: AccessPolicySelection = declaration.access_policy;
+                let retained: bool8 = match own_binders || policy.source_application == 0 {
                     true -> true,
                     false ->
-                        apply_cleanup_selection(
+                        apply_access_policy(
                             declaration,
                             row,
                             type_references,
@@ -414,11 +414,11 @@ public machine prepare_pending_domains(
                             cleanup_arguments,
                             lifetime_bindings,
                             result,
-                            @mutable cleanup
+                            @mutable policy
                         )
                 };
                 transition retained {
-                    false -> refused(row, DOMAIN_ERR_CLEANUP_STORAGE),
+                    false -> refused(row, DOMAIN_ERR_ACCESS_POLICY_STORAGE),
                     true -> {
                         let target: u32 = match own_binders {
                             true -> declaration.target_type,
@@ -454,7 +454,7 @@ public machine prepare_pending_domains(
                                 true -> row.identity,
                                 false -> 0
                             },
-                            cleanup_selection: cleanup,
+                            access_policy: policy,
                             preserved_own_binders: own_binders,
                             ..
                         }
@@ -492,24 +492,24 @@ public machine prepare_pending_domains(
 public data DomainApplyWorkPlan [copy] {
     needs_subject_generation: bool8;
     needs_facts_substitution: bool8;
-    needs_cleanup_arg_substitution: bool8;
-    needs_cleanup_lifetime_copy: bool8;
+    needs_access_policy_arg_substitution: bool8;
+    needs_access_policy_lifetime_copy: bool8;
 }
 
-// 1:1 port of Stage 04 `domain_applications.rs` (`apply` + `apply_cleanup_selection`)
-// empty-facts, own-binders, and empty-cleanup-arguments fast-path gating.
+// 1:1 port of Stage 04 `domain_applications.rs` (`apply` + `apply_access_policy`)
+// empty-facts, own-binders, and empty-policy-arguments fast-path gating.
 public machine classify_domain_apply_work(
     own_binders: bool8,
     has_valid_subject: bool8,
     facts_len: u32,
-    has_cleanup_selection: bool8,
-    cleanup_arg_len: u32,
-    cleanup_lifetime_len: u32
+    has_access_policy: bool8,
+    access_policy_arg_len: u32,
+    access_policy_lifetime_len: u32
 ) -> DomainApplyWorkPlan {
     DomainApplyWorkPlan {
         needs_subject_generation: !own_binders && has_valid_subject,
         needs_facts_substitution: !own_binders && facts_len > 0u32,
-        needs_cleanup_arg_substitution: !own_binders && has_cleanup_selection && cleanup_arg_len > 0u32,
-        needs_cleanup_lifetime_copy: !own_binders && has_cleanup_selection && cleanup_lifetime_len > 0u32
+        needs_access_policy_arg_substitution: !own_binders && has_access_policy && access_policy_arg_len > 0u32,
+        needs_access_policy_lifetime_copy: !own_binders && has_access_policy && access_policy_lifetime_len > 0u32
     }
 }

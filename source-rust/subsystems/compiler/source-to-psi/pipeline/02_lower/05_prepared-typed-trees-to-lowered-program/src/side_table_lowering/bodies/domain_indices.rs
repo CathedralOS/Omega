@@ -46,7 +46,7 @@ impl BodyLowerer<'_, '_> {
             matches!(syntax.items.item(handle), Item::Domain(domain)
                 if domain.name.as_str(syntax) == name && domain.facts.is_empty()
                     && syntax.type_references.type_reference_handles(domain.index_arguments).len() == 1 && domain.alias.is_none()
-                    && domain.access_policy.is_none() && domain.cleanup_selection.is_none())
+                    && domain.access_policy.is_none())
         });
         let domain = matches.next()?;
         matches.next().is_none().then_some(Marker {

@@ -325,6 +325,8 @@ impl<'ctx> Plan<'ctx> {
         let (parameter, statements) = self.body("AccessPolicy")?;
         let mut readers = Vec::new();
         let mut writers = Vec::new();
+        let mut consumers = Vec::new();
+        let mut auto_cleanup: Option<ExpressionHandle> = None;
         // observe appends at field_count. Indexed writes can arrive out of
         // order or replace a slot before the plan returns.
         let mut entries = [None; 32];
@@ -355,6 +357,36 @@ impl<'ctx> Plan<'ctx> {
                                 continue;
                             }
                             placed = false;
+                            if let Some(args) =
+                                self.arguments(call.expression, ACCESS, "allow_consumers")
+                            {
+                                let [target, callers_expr] = args else {
+                                    return None;
+                                };
+                                self.borrow(*target, ReferenceAccess::Mutable, plan_name)?;
+                                let ExpressionNode::ArrayLiteral(elements) =
+                                    self.node(*callers_expr)?
+                                else {
+                                    return None;
+                                };
+                                consumers.push(
+                                    syntax.expressions.expression_handles(*elements).to_vec(),
+                                );
+                                continue;
+                            }
+                            if let Some(args) =
+                                self.arguments(call.expression, ACCESS, "auto_cleanup")
+                            {
+                                let [target, cleanup_expr] = args else {
+                                    return None;
+                                };
+                                self.borrow(*target, ReferenceAccess::Mutable, plan_name)?;
+                                if auto_cleanup.is_some() {
+                                    return None;
+                                }
+                                auto_cleanup = Some(*cleanup_expr);
+                                continue;
+                            }
                             let (is_writer, args) = if let Some(args) =
                                 self.arguments(call.expression, ACCESS, "allow_writers")
                             {
@@ -494,6 +526,8 @@ impl<'ctx> Plan<'ctx> {
                 issuance,
                 readers,
                 writers,
+                consumers,
+                auto_cleanup,
                 observations,
             },
             placed,
@@ -840,7 +874,7 @@ fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
         conformance_bounds: Vec::new(),
         properties: Default::default(),
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
     };
     let bind = |owner: u32, fields: &[&str]| {
@@ -855,6 +889,8 @@ fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
                     issuance: Issuance::Unrestricted,
                     readers: Vec::new(),
                     writers: Vec::new(),
+                    consumers: Vec::new(),
+                    auto_cleanup: None,
                     observations: fields
                         .iter()
                         .map(|field| {

@@ -1230,7 +1230,6 @@ impl<'a> SideTableContext<'a> {
                             !definition.facts.is_empty()
                                 && definition.access_policy.is_none()
                                 && definition.alias.is_none()
-                                && definition.cleanup_selection.is_none()
                                 && self
                                     .syntax
                                     .type_references
@@ -1288,7 +1287,6 @@ impl<'a> SideTableContext<'a> {
                         !definition.facts.is_empty()
                             && definition.access_policy.is_none()
                             && definition.alias.is_none()
-                            && definition.cleanup_selection.is_none()
                             && self
                                 .syntax
                                 .type_references
@@ -1375,7 +1373,6 @@ impl<'a> SideTableContext<'a> {
                         }
                         definition.access_policy.is_none()
                             && definition.alias.is_none()
-                            && definition.cleanup_selection.is_none()
                             && self.domain_target_matches_scalar(definition, symbol, scalar)
                             && self
                                 .syntax
@@ -1440,7 +1437,6 @@ impl<'a> SideTableContext<'a> {
                 super::super::access::domain_symbol(self, definition).ok_or_else(unsupported)?;
             if definition.access_policy.is_some()
                 || definition.alias.is_some()
-                || definition.cleanup_selection.is_some()
                 || !self.domain_target_matches_scalar(definition, symbol, scalar)
             {
                 return Err(unsupported());

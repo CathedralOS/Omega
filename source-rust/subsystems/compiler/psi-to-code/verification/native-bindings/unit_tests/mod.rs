@@ -990,6 +990,8 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         issuance: Some(Vec::new()),
         readers: Vec::new(),
         writers: Vec::new(),
+        consumers: Vec::new(),
+        auto_cleanup: None,
         observations: Vec::new(),
         reach: Default::default(),
     };

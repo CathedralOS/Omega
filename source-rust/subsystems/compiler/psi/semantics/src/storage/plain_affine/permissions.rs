@@ -148,25 +148,37 @@ pub(super) fn prepare_disposition(
         prepare_disposition(types, module, element, rows, state)?;
         contains_nominal_cleanup |= state[index(element.get())?].contains_nominal_cleanup;
     }
-    let supported = if declaration.is_copyable() && declaration.nominal_cleanup.is_some() {
-        false
-    } else if let Some(selection) = &declaration.nominal_cleanup {
-        let module = module.ok_or(Error::malformed(
-            "nominal disposition requires its exact module",
-        ))?;
-        let cleanup = terminal_psi::OwnedCleanupInvocation {
-            subject: StructuralArgument::whole(
-                PlaceId::new(1).ok_or(Error::malformed("zero disposition subject"))?,
-                StructuralAccess::Owned,
-            ),
-            structural_type: ty,
-            cleanup_machine: selection.cleanup_machine,
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-        };
-        crate::nominal_cleanup::owned_target(types.iter(), module.machines.iter(), &cleanup)
-            .map_err(Error::malformed)?;
-        true
+    let supported = if let Some(selection) = &declaration.nominal_cleanup {
+        if let Some(cleanup_machine) = selection.cleanup_machine {
+            if declaration.is_copyable() {
+                false
+            } else {
+                let module = module.ok_or(Error::malformed(
+                    "nominal disposition requires its exact module",
+                ))?;
+                let cleanup = terminal_psi::OwnedCleanupInvocation {
+                    subject: StructuralArgument::whole(
+                        PlaceId::new(1).ok_or(Error::malformed("zero disposition subject"))?,
+                        StructuralAccess::Owned,
+                    ),
+                    structural_type: ty,
+                    cleanup_machine,
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                };
+                crate::nominal_cleanup::owned_target(
+                    types.iter(),
+                    module.machines.iter(),
+                    &cleanup,
+                )
+                .map_err(Error::malformed)?;
+                true
+            }
+        } else {
+            // Consumer-restricted carrier without `auto_cleanup` cannot be implicitly
+            // discarded at scope exit.
+            false
+        }
     } else if !declaration.owns_linear_claim
         && let StructuralTypeShape::FixedArray { element, length } = declaration.shape
         && length.literal().is_some()

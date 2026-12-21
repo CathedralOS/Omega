@@ -2,7 +2,9 @@
 // A consuming recoverable result restores its exact borrowed place and preserves disjoint storage.
 use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Token [linear] dropped by drop_token {
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Token [linear] access |layout|::DroppedBy<|reflect|::callable(drop_token)> {
     value: u64;
 }
 

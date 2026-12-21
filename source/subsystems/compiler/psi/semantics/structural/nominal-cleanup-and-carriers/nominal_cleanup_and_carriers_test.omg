@@ -73,7 +73,10 @@ public machine test_selection_and_decomposition()
         has_nominal_cleanup: true,
         selection_identity: 500u64,
         selection_package: 77u64,
-        cleanup_machine: 10u64
+        has_cleanup_machine: true,
+        cleanup_machine: 10u64,
+        authorized_consumer_count: 1u64,
+        authorized_consumers: [10u64, 0u64, 0u64, 0u64]
     };
     let copyable_decl: |nc|::CleanupDeclarationSpec = |nc|::CleanupDeclarationSpec {
         type_id: 100u64,
@@ -84,28 +87,81 @@ public machine test_selection_and_decomposition()
         has_nominal_cleanup: true,
         selection_identity: 500u64,
         selection_package: 77u64,
-        cleanup_machine: 10u64
+        has_cleanup_machine: true,
+        cleanup_machine: 10u64,
+        authorized_consumer_count: 1u64,
+        authorized_consumers: [10u64, 0u64, 0u64, 0u64]
+    };
+    let unauthorized_auto_decl: |nc|::CleanupDeclarationSpec = |nc|::CleanupDeclarationSpec {
+        type_id: 100u64,
+        identity: 500u64,
+        multiplicity: 1u64,
+        is_copyable: false,
+        no_code_affine_cleanup: false,
+        has_nominal_cleanup: true,
+        selection_identity: 500u64,
+        selection_package: 77u64,
+        has_cleanup_machine: true,
+        cleanup_machine: 10u64,
+        authorized_consumer_count: 1u64,
+        authorized_consumers: [20u64, 0u64, 0u64, 0u64]
+    };
+    let consumer_only_decl: |nc|::CleanupDeclarationSpec = |nc|::CleanupDeclarationSpec {
+        type_id: 100u64,
+        identity: 500u64,
+        multiplicity: 1u64,
+        is_copyable: true,
+        no_code_affine_cleanup: true,
+        has_nominal_cleanup: true,
+        selection_identity: 500u64,
+        selection_package: 77u64,
+        has_cleanup_machine: false,
+        cleanup_machine: 0u64,
+        authorized_consumer_count: 1u64,
+        authorized_consumers: [20u64, 0u64, 0u64, 0u64]
+    };
+    let missing_consumer_decl: |nc|::CleanupDeclarationSpec = |nc|::CleanupDeclarationSpec {
+        type_id: 100u64,
+        identity: 500u64,
+        multiplicity: 1u64,
+        is_copyable: false,
+        no_code_affine_cleanup: false,
+        has_nominal_cleanup: true,
+        selection_identity: 500u64,
+        selection_package: 77u64,
+        has_cleanup_machine: false,
+        cleanup_machine: 0u64,
+        authorized_consumer_count: 1u64,
+        authorized_consumers: [99u64, 0u64, 0u64, 0u64]
     };
     let ok_sel: |nc|::CleanupStatus = |nc|::validate_selection(sorted_table, valid_decl);
     let dup_sel: |nc|::CleanupStatus = |nc|::validate_selection(dup_table, valid_decl);
     let copy_sel: |nc|::CleanupStatus = |nc|::validate_selection(sorted_table, copyable_decl);
+    let unauth_auto_sel: |nc|::CleanupStatus = |nc|::validate_selection(sorted_table, unauthorized_auto_decl);
+    let consumer_only_sel: |nc|::CleanupStatus = |nc|::validate_selection(sorted_table, consumer_only_decl);
+    let missing_consumer_sel: |nc|::CleanupStatus = |nc|::validate_selection(sorted_table, missing_consumer_decl);
 
-    // Decomposition authority: selected consumer allowed; template package allowed;
-    // missing package (0) never compares equal.
-    let auth_consumer: |nc|::CleanupStatus = |nc|::decomposition_authorized(10u64, 77u64, 10u64, false, 0u64, false, 0u64);
-    let auth_template: |nc|::CleanupStatus = |nc|::decomposition_authorized(10u64, 77u64, 99u64, true, 88u64, true, 77u64);
-    let deny_instantiation_pkg: |nc|::CleanupStatus = |nc|::decomposition_authorized(10u64, 77u64, 99u64, true, 77u64, true, 88u64);
-    let deny_missing_pkg: |nc|::CleanupStatus = |nc|::decomposition_authorized(10u64, 0u64, 99u64, true, 0u64, false, 0u64);
+    // Decomposition authority: only explicitly authorized consumers in the
+    // carrier's AccessPlan may decompose it (no ambient owning-package privilege).
+    let consumers: [u64; 2] = [10u64, 20u64];
+    let empty_consumers: [u64; 0] = [];
+    let auth_consumer_first: |nc|::CleanupStatus = |nc|::decomposition_authorized(@consumers[..], 10u64);
+    let auth_consumer_second: |nc|::CleanupStatus = |nc|::decomposition_authorized(@consumers[..], 20u64);
+    let deny_unlisted: |nc|::CleanupStatus = |nc|::decomposition_authorized(@consumers[..], 99u64);
+    let deny_empty: |nc|::CleanupStatus = |nc|::decomposition_authorized(@empty_consumers[..], 10u64);
 
     assert_true(|nc|::machines_strictly_sorted(sorted_table));
     assert_true(!|nc|::machines_have_unique_ids(dup_table));
     assert_true(ok_sel.code == 0u64);
     assert_true(dup_sel.code == 1u64);
     assert_true(copy_sel.code == 2u64);
-    assert_true(auth_consumer.code == 0u64);
-    assert_true(auth_template.code == 0u64);
-    assert_true(deny_instantiation_pkg.code == 5u64);
-    assert_true(deny_missing_pkg.code == 5u64);
+    assert_true(unauth_auto_sel.code == 2u64);
+    assert_true(consumer_only_sel.code == 0u64);
+    assert_true(missing_consumer_sel.code == 3u64);
+    assert_true(auth_consumer_first.code == 0u64);
+    assert_true(auth_consumer_second.code == 0u64);
+    assert_true(deny_unlisted.code == 5u64);
+    assert_true(deny_empty.code == 5u64);
 }
 
 public machine test_normal_returns_dfs()

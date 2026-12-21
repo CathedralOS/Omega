@@ -71,6 +71,13 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 328 extends `NominalCleanup` on `StructuralTypeDeclaration` with an
+optional `cleanup_machine` and a counted list of `authorized_consumers`
+(`MachineId`s), and adds `consumers` (`List<List<DomainCaller>>`) and
+`auto_cleanup` (`Optional<DomainCaller>`) to `DomainAccess` for unified
+`AccessPlan` consumer and automatic-cleanup authorization. Earlier markers
+reject before reading the payload.
+
 Marker 327 gives each domain observation family its own payload. Stable
 has four independent flags. External uses a single read mode and a write
 flag. Only Atomic carries the twelve atomic operations.
@@ -3938,7 +3945,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 327 | yes |
+| semantic module | `PSITERM\0` | 328 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
 | operation evidence | `PSIOEVD\0` | 1 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

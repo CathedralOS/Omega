@@ -103,6 +103,8 @@ public const PLAN_ERR_MISSING_OBS_FIELD: u8 = 47u8;
 public const PLAN_ERR_ERASED_OBSERVATION: u8 = 48u8;
 public const PLAN_ERR_COLLECTION_IMAGE_INVALID: u8 = 49u8;
 public const PLAN_ERR_BUFFER_CAPACITY: u8 = 50u8;
+public const PLAN_ERR_CLEANUP_CHOICE: u8 = 51u8;
+public const PLAN_ERR_UNAUTHORIZED_AUTO_CLEANUP: u8 = 52u8;
 
 public data SchemaFieldRecord [copy] {
     handle: u32;
@@ -178,6 +180,9 @@ public data NormalizedAccessPlan [copy] {
     issuance_length: u64;
     reader_row_count: u64;
     writer_row_count: u64;
+    consumer_row_count: u64;
+    has_auto_cleanup: bool8;
+    auto_cleanup_index: u64;
     observation_count: u64;
     reach_service_count: u64;
     total_caller_pool_count: u64;
@@ -226,6 +231,13 @@ data DecodeReachOutcome [copy] {
     service_count: u64;
 }
 
+data DecodeCleanupOutcome [copy] {
+    status: u8;
+    has_auto_cleanup: bool8;
+    auto_cleanup_index: u64;
+    next_caller_pool_count: u64;
+}
+
 data ActiveSliceOutcome [copy] {
     status: u8;
     array_start: u64;
@@ -246,6 +258,9 @@ const NAME_READERS: [u8; 7] = "readers";
 const NAME_READER_COUNT: [u8; 12] = "reader_count";
 const NAME_WRITERS: [u8; 7] = "writers";
 const NAME_WRITER_COUNT: [u8; 12] = "writer_count";
+const NAME_CONSUMERS: [u8; 9] = "consumers";
+const NAME_CONSUMER_COUNT: [u8; 14] = "consumer_count";
+const NAME_CLEANUP: [u8; 7] = "cleanup";
 const NAME_REACH: [u8; 5] = "reach";
 
 const NAME_ONLY: [u8; 4] = "Only";
@@ -323,6 +338,9 @@ public machine empty_normalized_access_plan(
         issuance_length: 0u64,
         reader_row_count: 0u64,
         writer_row_count: 0u64,
+        consumer_row_count: 0u64,
+        has_auto_cleanup: false,
+        auto_cleanup_index: 0u64,
         observation_count: 0u64,
         reach_service_count: 0u64,
         total_caller_pool_count: 0u64
@@ -3978,6 +3996,329 @@ machine find_unique_type_schema_arg_loop(
     }
 }
 
+machine caller_in_slice_loop(
+    caller_pool: @[|reflection|::CallableDescription],
+    byte_pool: @[u8],
+    slice_start: u64,
+    slice_length: u64,
+    target: |reflection|::CallableDescription,
+    offset: u64
+) -> bool8
+    reaches none
+    requires slice_start <= caller_pool.length && slice_length <= caller_pool.length - slice_start
+    requires offset <= slice_length
+    terminates by slice_length - offset {
+    transition offset < slice_length {
+        false -> false,
+        true ->
+            match |reflection|::callable_descriptions_equal(byte_pool, caller_pool[slice_start + offset], byte_pool, target) {
+                true -> true,
+                false -> caller_in_slice_loop(caller_pool, byte_pool, slice_start, slice_length, target, offset + 1u64)
+            }
+    }
+}
+
+machine auto_cleanup_allowed_by_all_consumers_loop(
+    consumers: @[CallerRuleRow],
+    consumer_row_count: u64,
+    caller_pool: @[|reflection|::CallableDescription],
+    byte_pool: @[u8],
+    cleanup: |reflection|::CallableDescription,
+    row_index: u64
+) -> bool8
+    reaches none
+    requires consumer_row_count <= consumers.length
+    requires row_index <= consumer_row_count
+    terminates by consumer_row_count - row_index {
+    transition row_index < consumer_row_count {
+        false -> true,
+        true -> {
+            let row: CallerRuleRow = consumers[row_index];
+            match row.callers_start <= caller_pool.length && row.callers_length <= caller_pool.length - row.callers_start {
+                false -> false,
+                true ->
+                    match caller_in_slice_loop(caller_pool, byte_pool, row.callers_start, row.callers_length, cleanup, 0u64) {
+                        false -> false,
+                        true -> auto_cleanup_allowed_by_all_consumers_loop(consumers, consumer_row_count, caller_pool, byte_pool, cleanup, row_index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine decode_consumer_rules_loop(
+    root_handle: u32,
+    nodes: @[|reflection|::ValueNode],
+    fields: @[|reflection|::NamedFieldSlot],
+    array_elements: @[u32],
+    byte_pool: @[u8],
+    array_start: u64,
+    active_count: u64,
+    entry_offset: u64,
+    caller_pool: @mutable [|reflection|::CallableDescription],
+    pool_count: u64,
+    consumers: @mutable [CallerRuleRow],
+    row_count: u64
+) -> DecodeRuleSetOutcome
+    reaches none
+    requires array_start <= array_elements.length && active_count <= array_elements.length - array_start
+    requires entry_offset <= active_count
+    requires pool_count <= caller_pool.length
+    requires row_count <= consumers.length
+    ensures result.row_count <= consumers.length
+    ensures result.next_caller_pool_count <= caller_pool.length
+    terminates by active_count - entry_offset {
+    transition entry_offset < active_count {
+        false -> DecodeRuleSetOutcome {
+                status: PLAN_STATUS_OK,
+                row_count: row_count,
+                next_caller_pool_count: pool_count
+            },
+        true -> {
+            let entry_pos: u64 = array_elements[array_start + entry_offset] as u64;
+            match !(entry_pos < nodes.length && nodes[entry_pos].kind == |reflection|::VALUE_KIND_STRUCT) {
+                true -> DecodeRuleSetOutcome {
+                        status: PLAN_ERR_NOT_RECORD,
+                        row_count: row_count,
+                        next_caller_pool_count: pool_count
+                    },
+                false -> {
+                    let rule_node: |reflection|::ValueNode = nodes[entry_pos];
+                    match rule_node.payload_start <= fields.length && rule_node.payload_length <= fields.length - rule_node.payload_start {
+                        false -> DecodeRuleSetOutcome {
+                                status: PLAN_ERR_ROSTER_MISMATCH,
+                                row_count: row_count,
+                                next_caller_pool_count: pool_count
+                            },
+                        true -> {
+                            let roster_ok: bool8 = rule_node.payload_length == 1u64 && field_present_once(
+                                fields,
+                                byte_pool,
+                                rule_node.payload_start,
+                                rule_node.payload_length,
+                                @NAME_CALLERS[..]
+                            );
+                            match !roster_ok {
+                                true -> DecodeRuleSetOutcome {
+                                        status: PLAN_ERR_ROSTER_MISMATCH,
+                                        row_count: row_count,
+                                        next_caller_pool_count: pool_count
+                                    },
+                                false -> {
+                                    let callers_lookup: FieldLookupOutcome = lookup_named_field(
+                                        fields,
+                                        byte_pool,
+                                        rule_node.payload_start,
+                                        rule_node.payload_length,
+                                        @NAME_CALLERS[..]
+                                    );
+                                    match callers_lookup.status != PLAN_STATUS_OK {
+                                        true -> DecodeRuleSetOutcome {
+                                                status: callers_lookup.status,
+                                                row_count: row_count,
+                                                next_caller_pool_count: pool_count
+                                            },
+                                        false ->
+                                            match row_count < consumers.length {
+                                                false ->
+                                                    DecodeRuleSetOutcome {
+                                                        status: PLAN_ERR_BUFFER_CAPACITY,
+                                                        row_count: row_count,
+                                                        next_caller_pool_count: pool_count
+                                                    },
+                                                true -> {
+                                                    let decoded_callers: DecodeCallersOutcome = decode_callers_array(
+                                                        nodes,
+                                                        fields,
+                                                        array_elements,
+                                                        byte_pool,
+                                                        callers_lookup.value_node,
+                                                        caller_pool,
+                                                        pool_count
+                                                    );
+                                                    match decoded_callers.status != PLAN_STATUS_OK {
+                                                        true ->
+                                                            DecodeRuleSetOutcome {
+                                                                status: decoded_callers.status,
+                                                                row_count: row_count,
+                                                                next_caller_pool_count: decoded_callers.next_pool_count
+                                                            },
+                                                        false -> {
+                                                            consumers[row_count] = CallerRuleRow {
+                                                                region_handle: root_handle,
+                                                                callers_start: decoded_callers.callers_start,
+                                                                callers_length: decoded_callers.callers_length
+                                                            };
+                                                            decode_consumer_rules_loop(
+                                                                root_handle,
+                                                                nodes,
+                                                                fields,
+                                                                array_elements,
+                                                                byte_pool,
+                                                                array_start,
+                                                                active_count,
+                                                                entry_offset + 1u64,
+                                                                caller_pool,
+                                                                decoded_callers.next_pool_count,
+                                                                consumers,
+                                                                row_count + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_auto_cleanup(
+    nodes: @[|reflection|::ValueNode],
+    fields: @[|reflection|::NamedFieldSlot],
+    byte_pool: @[u8],
+    cleanup_node_index: u32,
+    caller_pool: @mutable [|reflection|::CallableDescription],
+    pool_count: u64
+) -> DecodeCleanupOutcome
+    reaches none
+    requires pool_count <= caller_pool.length
+    ensures result.next_caller_pool_count <= caller_pool.length {
+    let cleanup_pos: u64 = cleanup_node_index as u64;
+    match !(cleanup_pos < nodes.length && nodes[cleanup_pos].kind == |reflection|::VALUE_KIND_CASE) {
+        true -> DecodeCleanupOutcome {
+                status: PLAN_ERR_NOT_CASE,
+                has_auto_cleanup: false,
+                auto_cleanup_index: 0u64,
+                next_caller_pool_count: pool_count
+            },
+        false -> {
+            let cleanup_node: |reflection|::ValueNode = nodes[cleanup_pos];
+            match cleanup_node.payload_start <= fields.length && cleanup_node.payload_length <= fields.length - cleanup_node.payload_start {
+                false ->
+                    DecodeCleanupOutcome {
+                        status: PLAN_ERR_ROSTER_MISMATCH,
+                        has_auto_cleanup: false,
+                        auto_cleanup_index: 0u64,
+                        next_caller_pool_count: pool_count
+                    },
+                true -> {
+                    let is_none: bool8 = |reflection|::byte_span_equals_slice(byte_pool, cleanup_node.tag, @NAME_NONE_VARIANT[..]);
+                    let is_machine: bool8 = |reflection|::byte_span_equals_slice(byte_pool, cleanup_node.tag, @NAME_MACHINE[..]);
+                    match !is_none && !is_machine {
+                        true ->
+                            DecodeCleanupOutcome {
+                                status: PLAN_ERR_CLEANUP_CHOICE,
+                                has_auto_cleanup: false,
+                                auto_cleanup_index: 0u64,
+                                next_caller_pool_count: pool_count
+                            },
+                        false ->
+                            match is_none {
+                                true ->
+                                    match cleanup_node.payload_length != 0u64 {
+                                        true ->
+                                            DecodeCleanupOutcome {
+                                                status: PLAN_ERR_ROSTER_MISMATCH,
+                                                has_auto_cleanup: false,
+                                                auto_cleanup_index: 0u64,
+                                                next_caller_pool_count: pool_count
+                                            },
+                                        false ->
+                                            DecodeCleanupOutcome {
+                                                status: PLAN_STATUS_OK,
+                                                has_auto_cleanup: false,
+                                                auto_cleanup_index: 0u64,
+                                                next_caller_pool_count: pool_count
+                                            }
+                                    },
+                                false -> {
+                                    let roster_ok: bool8 = cleanup_node.payload_length == 1u64 && field_present_once(
+                                        fields,
+                                        byte_pool,
+                                        cleanup_node.payload_start,
+                                        cleanup_node.payload_length,
+                                        @NAME_CLEANUP[..]
+                                    );
+                                    match !roster_ok {
+                                        true ->
+                                            DecodeCleanupOutcome {
+                                                status: PLAN_ERR_ROSTER_MISMATCH,
+                                                has_auto_cleanup: false,
+                                                auto_cleanup_index: 0u64,
+                                                next_caller_pool_count: pool_count
+                                            },
+                                        false -> {
+                                            let target_lookup: FieldLookupOutcome = lookup_named_field(
+                                                fields,
+                                                byte_pool,
+                                                cleanup_node.payload_start,
+                                                cleanup_node.payload_length,
+                                                @NAME_CLEANUP[..]
+                                            );
+                                            match target_lookup.status != PLAN_STATUS_OK {
+                                                true ->
+                                                    DecodeCleanupOutcome {
+                                                        status: target_lookup.status,
+                                                        has_auto_cleanup: false,
+                                                        auto_cleanup_index: 0u64,
+                                                        next_caller_pool_count: pool_count
+                                                    },
+                                                false ->
+                                                    match pool_count < caller_pool.length {
+                                                        false ->
+                                                            DecodeCleanupOutcome {
+                                                                status: PLAN_ERR_BUFFER_CAPACITY,
+                                                                has_auto_cleanup: false,
+                                                                auto_cleanup_index: 0u64,
+                                                                next_caller_pool_count: pool_count
+                                                            },
+                                                        true -> {
+                                                            mutable decoded_cleanup: |reflection|::CallableDescription = |reflection|::empty_callable_description();
+                                                            let decode_status: u8 = decode_callable_node(
+                                                                nodes,
+                                                                fields,
+                                                                byte_pool,
+                                                                target_lookup.value_node,
+                                                                @mutable decoded_cleanup
+                                                            );
+                                                            match decode_status != PLAN_STATUS_OK {
+                                                                true ->
+                                                                    DecodeCleanupOutcome {
+                                                                        status: decode_status,
+                                                                        has_auto_cleanup: false,
+                                                                        auto_cleanup_index: 0u64,
+                                                                        next_caller_pool_count: pool_count
+                                                                    },
+                                                                false -> {
+                                                                    caller_pool[pool_count] = decoded_cleanup;
+                                                                    DecodeCleanupOutcome {
+                                                                        status: PLAN_STATUS_OK,
+                                                                        has_auto_cleanup: true,
+                                                                        auto_cleanup_index: pool_count,
+                                                                        next_caller_pool_count: pool_count + 1u64
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `access_admission::normalize_access_plan`.
 public machine normalize_access_plan(
     root_handle: u32,
@@ -3993,6 +4334,10 @@ public machine normalize_access_plan(
     reader_row_count: u64,
     writers: @mutable [CallerRuleRow],
     writer_row_count: u64,
+    consumers: @mutable [CallerRuleRow],
+    consumer_row_count: u64,
+    has_auto_cleanup: bool8,
+    auto_cleanup_index: u64,
     observations: @mutable [ObservationRow],
     observation_count: u64,
     reach_services: @mutable [u64],
@@ -4003,6 +4348,7 @@ public machine normalize_access_plan(
     requires total_caller_pool_count <= caller_pool.length
     requires reader_row_count <= readers.length
     requires writer_row_count <= writers.length
+    requires consumer_row_count <= consumers.length
     requires observation_count <= observations.length
     requires reach_service_count <= reach_services.length {
     let issuance_bounds_ok: bool8 = match !has_issuance {
@@ -4056,31 +4402,95 @@ public machine normalize_access_plan(
                                 false -> {
                                     sort_rule_rows_heapsort(writers, writer_row_count, caller_pool, byte_pool);
                                     let unique_writer_count: u64 = dedup_sorted_rule_rows_loop(writers, writer_row_count, caller_pool, byte_pool, 0u64, 0u64);
-                                    let obs_status: u8 = validate_observations_against_members_loop(
-                                        observations,
-                                        observation_count,
+                                    let consumers_status: u8 = normalize_rule_rows_callers_loop(
+                                        consumers,
+                                        consumer_row_count,
+                                        root_handle,
                                         sorted_members,
                                         member_count,
+                                        caller_pool,
+                                        byte_pool,
                                         0u64
                                     );
-                                    match obs_status != PLAN_STATUS_OK {
-                                        true -> empty_normalized_access_plan(obs_status),
+                                    match consumers_status != PLAN_STATUS_OK {
+                                        true -> empty_normalized_access_plan(consumers_status),
                                         false -> {
-                                            sort_observations_heapsort(observations, observation_count);
-                                            let unique_obs_count: u64 = dedup_sorted_observations_loop(observations, observation_count, 0u64, 0u64);
-                                            sort_services_heapsort(reach_services, reach_service_count);
-                                            let unique_service_count: u64 = dedup_sorted_services_loop(reach_services, reach_service_count, 0u64, 0u64);
-                                            NormalizedAccessPlan {
-                                                status: PLAN_STATUS_OK,
-                                                root_handle: root_handle,
-                                                has_issuance: has_issuance,
-                                                issuance_start: issuance_start,
-                                                issuance_length: normalized_issuance_length,
-                                                reader_row_count: unique_reader_count,
-                                                writer_row_count: unique_writer_count,
-                                                observation_count: unique_obs_count,
-                                                reach_service_count: unique_service_count,
-                                                total_caller_pool_count: total_caller_pool_count
+                                            sort_rule_rows_heapsort(consumers, consumer_row_count, caller_pool, byte_pool);
+                                            let unique_consumer_count: u64 = dedup_sorted_rule_rows_loop(
+                                                consumers,
+                                                consumer_row_count,
+                                                caller_pool,
+                                                byte_pool,
+                                                0u64,
+                                                0u64
+                                            );
+                                            let cleanup_status: u8 = match !has_auto_cleanup {
+                                                true -> PLAN_STATUS_OK,
+                                                false ->
+                                                    match auto_cleanup_index < caller_pool.length && |reflection|::callable_description_is_well_formed(
+                                                            byte_pool,
+                                                            caller_pool[auto_cleanup_index]
+                                                        ) {
+                                                        false -> PLAN_ERR_BAD_CALLER_IDENTITY,
+                                                        true ->
+                                                            match unique_consumer_count > 0u64 && auto_cleanup_allowed_by_all_consumers_loop(
+                                                                    consumers,
+                                                                    unique_consumer_count,
+                                                                    caller_pool,
+                                                                    byte_pool,
+                                                                    caller_pool[auto_cleanup_index],
+                                                                    0u64
+                                                                ) {
+                                                                true -> PLAN_STATUS_OK,
+                                                                false -> PLAN_ERR_UNAUTHORIZED_AUTO_CLEANUP
+                                                            }
+                                                    }
+                                            };
+                                            match cleanup_status != PLAN_STATUS_OK {
+                                                true -> empty_normalized_access_plan(cleanup_status),
+                                                false -> {
+                                                    let obs_status: u8 = validate_observations_against_members_loop(
+                                                        observations,
+                                                        observation_count,
+                                                        sorted_members,
+                                                        member_count,
+                                                        0u64
+                                                    );
+                                                    match obs_status != PLAN_STATUS_OK {
+                                                        true -> empty_normalized_access_plan(obs_status),
+                                                        false -> {
+                                                            sort_observations_heapsort(observations, observation_count);
+                                                            let unique_obs_count: u64 = dedup_sorted_observations_loop(
+                                                                observations,
+                                                                observation_count,
+                                                                0u64,
+                                                                0u64
+                                                            );
+                                                            sort_services_heapsort(reach_services, reach_service_count);
+                                                            let unique_service_count: u64 = dedup_sorted_services_loop(
+                                                                reach_services,
+                                                                reach_service_count,
+                                                                0u64,
+                                                                0u64
+                                                            );
+                                                            NormalizedAccessPlan {
+                                                                status: PLAN_STATUS_OK,
+                                                                root_handle: root_handle,
+                                                                has_issuance: has_issuance,
+                                                                issuance_start: issuance_start,
+                                                                issuance_length: normalized_issuance_length,
+                                                                reader_row_count: unique_reader_count,
+                                                                writer_row_count: unique_writer_count,
+                                                                consumer_row_count: unique_consumer_count,
+                                                                has_auto_cleanup: has_auto_cleanup,
+                                                                auto_cleanup_index: auto_cleanup_index,
+                                                                observation_count: unique_obs_count,
+                                                                reach_service_count: unique_service_count,
+                                                                total_caller_pool_count: total_caller_pool_count
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -4115,6 +4525,7 @@ public machine normalize_for_schema(
     caller_pool: @mutable [|reflection|::CallableDescription],
     readers: @mutable [CallerRuleRow],
     writers: @mutable [CallerRuleRow],
+    consumers: @mutable [CallerRuleRow],
     observations: @mutable [ObservationRow],
     reach_services: @mutable [u64],
     scratch_regions: @mutable [u32]
@@ -4206,7 +4617,7 @@ public machine normalize_for_schema(
                                                                                                                         false ->
                                                                                                                             empty_normalized_access_plan(PLAN_ERR_ROSTER_MISMATCH),
                                                                                                                         true -> {
-                                                                                                                            let plan_roster_ok: bool8 = plan_node.payload_length == 9u64
+                                                                                                                            let plan_roster_ok: bool8 = plan_node.payload_length == 12u64
                                                                                                                                 && field_present_once(
                                                                                                                                 fields,
                                                                                                                                 byte_pool,
@@ -4255,6 +4666,24 @@ public machine normalize_for_schema(
                                                                                                                                 plan_node.payload_start,
                                                                                                                                 plan_node.payload_length,
                                                                                                                                 @NAME_WRITER_COUNT[..]
+                                                                                                                            ) && field_present_once(
+                                                                                                                                fields,
+                                                                                                                                byte_pool,
+                                                                                                                                plan_node.payload_start,
+                                                                                                                                plan_node.payload_length,
+                                                                                                                                @NAME_CONSUMERS[..]
+                                                                                                                            ) && field_present_once(
+                                                                                                                                fields,
+                                                                                                                                byte_pool,
+                                                                                                                                plan_node.payload_start,
+                                                                                                                                plan_node.payload_length,
+                                                                                                                                @NAME_CONSUMER_COUNT[..]
+                                                                                                                            ) && field_present_once(
+                                                                                                                                fields,
+                                                                                                                                byte_pool,
+                                                                                                                                plan_node.payload_start,
+                                                                                                                                plan_node.payload_length,
+                                                                                                                                @NAME_CLEANUP[..]
                                                                                                                             ) && field_present_once(
                                                                                                                                 fields,
                                                                                                                                 byte_pool,
@@ -4309,6 +4738,7 @@ public machine normalize_for_schema(
                                                                                                                                                         caller_pool,
                                                                                                                                                         readers,
                                                                                                                                                         writers,
+                                                                                                                                                        consumers,
                                                                                                                                                         observations,
                                                                                                                                                         reach_services,
                                                                                                                                                         scratch_regions
@@ -4359,6 +4789,7 @@ machine decode_plan_body(
     caller_pool: @mutable [|reflection|::CallableDescription],
     readers: @mutable [CallerRuleRow],
     writers: @mutable [CallerRuleRow],
+    consumers: @mutable [CallerRuleRow],
     observations: @mutable [ObservationRow],
     reach_services: @mutable [u64],
     scratch_regions: @mutable [u32]
@@ -4470,6 +4901,7 @@ machine decode_plan_body(
                                                 caller_pool_count,
                                                 readers,
                                                 writers,
+                                                consumers,
                                                 observations,
                                                 reach_services,
                                                 scratch_regions
@@ -4509,6 +4941,7 @@ machine decode_plan_rules_and_finalize(
     initial_caller_pool_count: u64,
     readers: @mutable [CallerRuleRow],
     writers: @mutable [CallerRuleRow],
+    consumers: @mutable [CallerRuleRow],
     observations: @mutable [ObservationRow],
     reach_services: @mutable [u64],
     scratch_regions: @mutable [u32]
@@ -4705,37 +5138,110 @@ machine decode_plan_rules_and_finalize(
                                                                                                                                 true ->
                                                                                                                                     empty_normalized_access_plan(decoded_reach.status),
                                                                                                                                 false -> {
-                                                                                                                                    let auth_status: u8 = authenticate_described_callables_loop(
-                                                                                                                                        caller_pool,
-                                                                                                                                        decoded_writers.next_caller_pool_count,
+                                                                                                                                    let active_consumers: ActiveSliceOutcome = decode_active_slice(
+                                                                                                                                        nodes,
+                                                                                                                                        fields,
+                                                                                                                                        array_elements,
                                                                                                                                         byte_pool,
-                                                                                                                                        known_source_callables,
-                                                                                                                                        known_source_bytes,
-                                                                                                                                        0u64
+                                                                                                                                        plan_node.payload_start,
+                                                                                                                                        plan_node.payload_length,
+                                                                                                                                        @NAME_CONSUMERS[..],
+                                                                                                                                        @NAME_CONSUMER_COUNT[..]
                                                                                                                                     );
-                                                                                                                                    match auth_status != PLAN_STATUS_OK {
+                                                                                                                                    match active_consumers.status != PLAN_STATUS_OK {
                                                                                                                                         true ->
-                                                                                                                                            empty_normalized_access_plan(auth_status),
+                                                                                                                                            empty_normalized_access_plan(active_consumers.status),
                                                                                                                                         false ->
-                                                                                                                                            normalize_access_plan(
-                                                                                                                                                schema_header.root_handle,
-                                                                                                                                                sorted_members,
-                                                                                                                                                member_count,
-                                                                                                                                                has_issuance,
-                                                                                                                                                issuance_start,
-                                                                                                                                                issuance_length,
-                                                                                                                                                caller_pool,
-                                                                                                                                                decoded_writers.next_caller_pool_count,
-                                                                                                                                                byte_pool,
-                                                                                                                                                readers,
-                                                                                                                                                decoded_readers.row_count,
-                                                                                                                                                writers,
-                                                                                                                                                decoded_writers.row_count,
-                                                                                                                                                observations,
-                                                                                                                                                decoded_obs.observation_count,
-                                                                                                                                                reach_services,
-                                                                                                                                                decoded_reach.service_count
-                                                                                                                                            )
+                                                                                                                                            match !(active_consumers.array_start <= array_elements.length
+                                                                                                                                                    && active_consumers.active_count <= array_elements.length - active_consumers.array_start) {
+                                                                                                                                                true ->
+                                                                                                                                                    empty_normalized_access_plan(PLAN_ERR_STORAGE_NOT_32),
+                                                                                                                                                false -> {
+                                                                                                                                                    let decoded_consumers: DecodeRuleSetOutcome = decode_consumer_rules_loop(
+                                                                                                                                                        schema_header.root_handle,
+                                                                                                                                                        nodes,
+                                                                                                                                                        fields,
+                                                                                                                                                        array_elements,
+                                                                                                                                                        byte_pool,
+                                                                                                                                                        active_consumers.array_start,
+                                                                                                                                                        active_consumers.active_count,
+                                                                                                                                                        0u64,
+                                                                                                                                                        caller_pool,
+                                                                                                                                                        decoded_writers.next_caller_pool_count,
+                                                                                                                                                        consumers,
+                                                                                                                                                        0u64
+                                                                                                                                                    );
+                                                                                                                                                    match decoded_consumers.status != PLAN_STATUS_OK {
+                                                                                                                                                        true ->
+                                                                                                                                                            empty_normalized_access_plan(decoded_consumers.status),
+                                                                                                                                                        false -> {
+                                                                                                                                                            let cleanup_lookup: FieldLookupOutcome = lookup_named_field(
+                                                                                                                                                                fields,
+                                                                                                                                                                byte_pool,
+                                                                                                                                                                plan_node.payload_start,
+                                                                                                                                                                plan_node.payload_length,
+                                                                                                                                                                @NAME_CLEANUP[..]
+                                                                                                                                                            );
+                                                                                                                                                            match cleanup_lookup.status != PLAN_STATUS_OK {
+                                                                                                                                                                true ->
+                                                                                                                                                                    empty_normalized_access_plan(cleanup_lookup.status),
+                                                                                                                                                                false -> {
+                                                                                                                                                                    let decoded_cleanup: DecodeCleanupOutcome = decode_auto_cleanup(
+                                                                                                                                                                        nodes,
+                                                                                                                                                                        fields,
+                                                                                                                                                                        byte_pool,
+                                                                                                                                                                        cleanup_lookup.value_node,
+                                                                                                                                                                        caller_pool,
+                                                                                                                                                                        decoded_consumers.next_caller_pool_count
+                                                                                                                                                                    );
+                                                                                                                                                                    match decoded_cleanup.status != PLAN_STATUS_OK {
+                                                                                                                                                                        true ->
+                                                                                                                                                                            empty_normalized_access_plan(decoded_cleanup.status),
+                                                                                                                                                                        false -> {
+                                                                                                                                                                            let auth_status: u8 = authenticate_described_callables_loop(
+                                                                                                                                                                                caller_pool,
+                                                                                                                                                                                decoded_cleanup.next_caller_pool_count,
+                                                                                                                                                                                byte_pool,
+                                                                                                                                                                                known_source_callables,
+                                                                                                                                                                                known_source_bytes,
+                                                                                                                                                                                0u64
+                                                                                                                                                                            );
+                                                                                                                                                                            match auth_status != PLAN_STATUS_OK {
+                                                                                                                                                                                true ->
+                                                                                                                                                                                    empty_normalized_access_plan(auth_status),
+                                                                                                                                                                                false ->
+                                                                                                                                                                                    normalize_access_plan(
+                                                                                                                                                                                        schema_header.root_handle,
+                                                                                                                                                                                        sorted_members,
+                                                                                                                                                                                        member_count,
+                                                                                                                                                                                        has_issuance,
+                                                                                                                                                                                        issuance_start,
+                                                                                                                                                                                        issuance_length,
+                                                                                                                                                                                        caller_pool,
+                                                                                                                                                                                        decoded_cleanup.next_caller_pool_count,
+                                                                                                                                                                                        byte_pool,
+                                                                                                                                                                                        readers,
+                                                                                                                                                                                        decoded_readers.row_count,
+                                                                                                                                                                                        writers,
+                                                                                                                                                                                        decoded_writers.row_count,
+                                                                                                                                                                                        consumers,
+                                                                                                                                                                                        decoded_consumers.row_count,
+                                                                                                                                                                                        decoded_cleanup.has_auto_cleanup,
+                                                                                                                                                                                        decoded_cleanup.auto_cleanup_index,
+                                                                                                                                                                                        observations,
+                                                                                                                                                                                        decoded_obs.observation_count,
+                                                                                                                                                                                        reach_services,
+                                                                                                                                                                                        decoded_reach.service_count
+                                                                                                                                                                                    )
+                                                                                                                                                                            }
+                                                                                                                                                                        }
+                                                                                                                                                                    }
+                                                                                                                                                                }
+                                                                                                                                                            }
+                                                                                                                                                        }
+                                                                                                                                                    }
+                                                                                                                                                }
+                                                                                                                                            }
                                                                                                                                     }
                                                                                                                                 }
                                                                                                                             }

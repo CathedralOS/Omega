@@ -311,10 +311,36 @@ fn resolve_item_body_inner(
         }
         Item::Data(data) => {
             let source_id = data.name.source_span().source_id;
-            if let Some(cleanup) = data.cleanup_selection.as_deref() {
-                resolve_static_machine_argument(
-                    ast, sink, symbols, item_scope, source_id, cleanup, NS_VALUE,
-                );
+            if let Some(policy) = data.access_policy.as_deref() {
+                if policy.application.is_none() {
+                    resolve_static_machine_argument(
+                        ast,
+                        sink,
+                        symbols,
+                        item_scope,
+                        source_id,
+                        policy,
+                        NS_CONFORMANCE,
+                    );
+                }
+                if let Some(application) = policy.application.as_ref() {
+                    for argument in &application.arguments {
+                        if argument.type_reference.is_valid()
+                            && let TypeReferenceNode::ConstExpression(expression) =
+                                ast.type_references.type_reference(argument.type_reference)
+                        {
+                            resolve_expression(
+                                ast,
+                                sink,
+                                symbols,
+                                item_scope,
+                                source_id,
+                                *expression,
+                                false,
+                            );
+                        }
+                    }
+                }
             }
             resolve_type_parameter_types(
                 ast,
@@ -431,17 +457,6 @@ fn resolve_item_body_inner(
                         );
                     }
                 }
-            }
-            if let Some(cleanup_selection) = &data.cleanup_selection {
-                resolve_static_machine_argument(
-                    ast,
-                    sink,
-                    symbols,
-                    item_scope,
-                    source_id,
-                    cleanup_selection,
-                    NS_VALUE | NS_TYPE,
-                );
             }
             let mut direct_field_names: Vec<u32> = Vec::new();
             let data_field_scope = symbols.insert_symbol(

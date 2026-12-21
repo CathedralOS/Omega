@@ -133,7 +133,7 @@ machine records_on_page(
                     let accepted: bool8 = match item {
                         |records|::DataItem::Definition { definition } ->
                             definition.is_public && definition.supply_mode == |semantics|::SUPPLY_CHECKED_SHAPE && definition.members.count != 0
-                                && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0
+                                && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.access_policy.arena_index == 0
                                 && definition.requires_facts.count == 0 && definition.quotient.carrier.arena_index == 0,
                         _ -> false
                     };

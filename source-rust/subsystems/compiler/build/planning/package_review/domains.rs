@@ -86,6 +86,58 @@ pub(super) fn issuance_and_access(
                 }
                 resolved
             }
+            [route]
+                if library_member(
+                    declarations,
+                    files,
+                    &policy.path,
+                    LAYOUT_MODULE,
+                    "ConsumedBy",
+                ) || library_member(
+                    declarations,
+                    files,
+                    &policy.path,
+                    LAYOUT_MODULE,
+                    "DroppedBy",
+                ) =>
+            {
+                let expr = argument_value(declarations, route).ok_or_else(domain_err)?;
+                let _ = resolve_callable_route(declarations, files, expr)?;
+                return Ok((None, None));
+            }
+            [count, list]
+                if library_member(
+                    declarations,
+                    files,
+                    &policy.path,
+                    LAYOUT_MODULE,
+                    "ConsumedByAny",
+                ) =>
+            {
+                let expected = count
+                    .const_literal
+                    .as_ref()
+                    .and_then(|literal| literal.value_u64())
+                    .ok_or_else(domain_err)?;
+                let list_expr = argument_value(declarations, list).ok_or_else(domain_err)?;
+                let ExpressionNode::ArrayLiteral(elements) =
+                    declarations.syntax.ast.expressions.expression(list_expr)
+                else {
+                    return Err(domain_err());
+                };
+                let handles = declarations
+                    .syntax
+                    .ast
+                    .expressions
+                    .expression_handles(*elements);
+                if expected != handles.len() as u64 {
+                    return Err(domain_err());
+                }
+                for &handle in handles {
+                    let _ = resolve_callable_route(declarations, files, handle)?;
+                }
+                return Ok((None, None));
+            }
             _ => return Err(domain_err()),
         };
         let mut routes = routes;
@@ -98,6 +150,154 @@ pub(super) fn issuance_and_access(
         return Err(domain_err());
     };
     review_named_access_policy(declarations, files, domain_path, alias)
+}
+
+pub(super) fn data_auto_cleanup_symbol(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    policy: &StaticMachineArgument,
+) -> Result<Option<u32>, Vec<Diagnostic>> {
+    let ast = &declarations.syntax.ast;
+    let err = || unavailable("the resolved cleanup machine");
+    let extract_callable = |expr: ExpressionHandle| -> Result<u32, Vec<Diagnostic>> {
+        let Some([target]) = call_arguments(declarations, files, expr, REFLECT_MODULE, "callable")
+        else {
+            return Err(err());
+        };
+        declarations
+            .syntax
+            .resolved
+            .expression_symbol(&declarations.syntax.dense_index, *target)
+            .map(|sym| sym.raw())
+            .ok_or_else(err)
+    };
+    if let Some(application) = policy.application.as_ref() {
+        if application.member.is_valid() || !application.lifetime_arguments.is_empty() {
+            return Err(err());
+        }
+        return match application.arguments.as_ref() {
+            [cleanup]
+                if library_member(
+                    declarations,
+                    files,
+                    &policy.path,
+                    LAYOUT_MODULE,
+                    "DroppedBy",
+                ) =>
+            {
+                let expr = argument_value(declarations, cleanup).ok_or_else(err)?;
+                Ok(Some(extract_callable(expr)?))
+            }
+            [_] if library_member(declarations, files, &policy.path, LAYOUT_MODULE, "IssuedBy")
+                || library_member(
+                    declarations,
+                    files,
+                    &policy.path,
+                    LAYOUT_MODULE,
+                    "ConsumedBy",
+                ) =>
+            {
+                Ok(None)
+            }
+            [_, _]
+                if library_member(
+                    declarations,
+                    files,
+                    &policy.path,
+                    LAYOUT_MODULE,
+                    "IssuedByAny",
+                ) || library_member(
+                    declarations,
+                    files,
+                    &policy.path,
+                    LAYOUT_MODULE,
+                    "ConsumedByAny",
+                ) =>
+            {
+                Ok(None)
+            }
+            _ => Err(err()),
+        };
+    }
+    let [alias] = policy.path.as_ref() else {
+        return Err(err());
+    };
+    let alias_name = alias.as_str(ast);
+    let caller_source = alias.source_span().source_id;
+    let caller_file = files.get(caller_source).ok_or_else(err)?;
+    let mut matches = ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let Item::Conformance(witness) = ast.root_item(handle) else {
+                return None;
+            };
+            let witness_alias = witness.alias.as_ref()?;
+            if witness_alias.as_str(ast) != alias_name {
+                return None;
+            }
+            let witness_file = files.get(witness_alias.source_span().source_id)?;
+            if !files.source_is_selected(witness_file.source_id)
+                || witness_file.package_identity != caller_file.package_identity
+                || witness_file.origin != caller_file.origin
+            {
+                return None;
+            }
+            if !library_member(
+                declarations,
+                files,
+                std::slice::from_ref(&witness.trait_name),
+                LAYOUT_MODULE,
+                "AccessPolicy",
+            ) {
+                return None;
+            }
+            Some(witness)
+        });
+    let (Some(witness), None) = (matches.next(), matches.next()) else {
+        return Err(err());
+    };
+    let mut plan_machines = ast
+        .items
+        .conformance_members(witness.members)
+        .iter()
+        .filter_map(|member| match member {
+            ConformanceMember::Machine(machine) if machine.name.as_str(ast) == "plan" => {
+                Some(machine)
+            }
+            ConformanceMember::Machine(_)
+            | ConformanceMember::TraitDefault { .. }
+            | ConformanceMember::Synthesized(_)
+            | ConformanceMember::Selection { .. } => None,
+        });
+    let (Some(plan_machine), None) = (plan_machines.next(), plan_machines.next()) else {
+        return Err(err());
+    };
+    let [state_handle] = ast.items.state_handles(plan_machine.states) else {
+        return Err(err());
+    };
+    let statements = ast
+        .items
+        .statements(ast.items.state(*state_handle).statements);
+    let mut found: Option<u32> = None;
+    for &statement in statements {
+        if let StatementNode::Call(call_stmt) = ast.statements.statement(statement)
+            && let Some([_target, cleanup_expr]) = call_arguments(
+                declarations,
+                files,
+                call_stmt.expression,
+                ACCESS_MODULE,
+                "auto_cleanup",
+            )
+        {
+            if found.is_some() {
+                return Err(err());
+            }
+            found = Some(extract_callable(*cleanup_expr)?);
+        }
+    }
+    Ok(found)
 }
 
 fn argument_value(
@@ -600,6 +800,34 @@ fn review_named_access_policy(
                         .ok_or_else(domain_err)?;
                     let callers = parse_callers(declarations, files, *callers_expr)?;
                     writers.push(PackageReviewDomainAccessCallerRule { region, callers });
+                } else if let Some(args) = call_arguments(
+                    declarations,
+                    files,
+                    call_stmt.expression,
+                    ACCESS_MODULE,
+                    "allow_consumers",
+                ) {
+                    let [target, callers_expr] = args else {
+                        return Err(domain_err());
+                    };
+                    if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
+                        return Err(domain_err());
+                    }
+                    let _ = parse_callers(declarations, files, *callers_expr)?;
+                } else if let Some(args) = call_arguments(
+                    declarations,
+                    files,
+                    call_stmt.expression,
+                    ACCESS_MODULE,
+                    "auto_cleanup",
+                ) {
+                    let [target, cleanup_expr] = args else {
+                        return Err(domain_err());
+                    };
+                    if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
+                        return Err(domain_err());
+                    }
+                    let _ = resolve_callable_route(declarations, files, *cleanup_expr)?;
                 } else {
                     return Err(domain_err());
                 }

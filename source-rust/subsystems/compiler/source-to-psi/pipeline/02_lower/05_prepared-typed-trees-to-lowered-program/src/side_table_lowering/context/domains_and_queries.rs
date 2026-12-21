@@ -275,7 +275,6 @@ impl<'a> SideTableContext<'a> {
             || definition.classification.is_some()
             || (!has_predicate
                 && definition.predicate_presence != language_core::DomainPredicatePresence::Absent)
-            || definition.cleanup_selection.is_some()
         {
             return Err(invalid());
         }
@@ -538,7 +537,6 @@ impl<'a> SideTableContext<'a> {
             if super::super::access::needs_membership(self, current)
                 || current.access_policy.is_some()
                 || current.classification.is_some()
-                || current.cleanup_selection.is_some()
                 || current.alias.is_some()
             {
                 return Ok(false);

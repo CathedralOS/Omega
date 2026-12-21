@@ -1,9 +1,11 @@
 // The shared Seed.ready == true observation survives each place into make_token(@seed), whose completed result is ready for normal shared-call cleanup.
 // Expected exit: 0
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Seed [copy] {
     ready: bool8;
 }
-data Token dropped by drop_token {
+data Token access |layout|::DroppedBy<|reflect|::callable(drop_token)> {
     ready: bool8;
     value: u64;
 }

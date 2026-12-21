@@ -530,10 +530,6 @@ impl SyntaxCopy<'_> {
                             .collect(),
                     })
                 }),
-                cleanup_selection: domain
-                    .cleanup_selection
-                    .as_ref()
-                    .map(|selection| Box::new(self.copy_static_machine_argument(other, selection))),
                 access_policy: domain
                     .access_policy
                     .as_ref()
@@ -585,10 +581,10 @@ impl SyntaxCopy<'_> {
         DataDefinition {
             name: data.name.clone(),
             is_public: data.is_public,
-            cleanup_selection: data
-                .cleanup_selection
+            access_policy: data
+                .access_policy
                 .as_ref()
-                .map(|selection| Box::new(self.copy_static_machine_argument(other, selection))),
+                .map(|policy| Box::new(self.copy_static_machine_argument(other, policy))),
             supply_mode: data.supply_mode,
             lifetime_parameters: data.lifetime_parameters.clone(),
             type_parameters: self.copy_type_parameter_span(other, data.type_parameters),

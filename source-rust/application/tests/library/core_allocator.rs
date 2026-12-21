@@ -161,10 +161,12 @@ machine main() {}
 #[test]
 fn implicit_reclamation_must_finish_infallibly_without_blocking_or_suspending() {
     let base = r#"use {omega}/language/core/memory/allocator.omg as alloc;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data PoolCounter { released: u64; }
 
-data ScopedSlot<'p> [linear] dropped by reclaim_slot {
+data ScopedSlot<'p> [linear] access |layout|::DroppedBy<|reflect|::callable(reclaim_slot)> {
     pool: @'p mutable PoolCounter;
     size: u64;
 }

@@ -723,6 +723,8 @@ impl Qualifications {
             }
             let has_operation_rules = !domain.readers.is_empty()
                 || !domain.writers.is_empty()
+                || !domain.consumers.is_empty()
+                || domain.auto_cleanup.is_some()
                 || !domain.observations.is_empty();
             let bind_callers = |identities: &mut TerminalIdentityTableBuilder,
                                 callers: &[Issuer]|
@@ -935,7 +937,12 @@ impl Qualifications {
                     // issuance decision. Retain the evaluated empty list so
                     // consumers can distinguish it from a missing policy.
                     let sealed_without_routes = domain.restricted && domain.routes.is_empty();
-                    let access_policy = if has_operation_rules || sealed_without_routes {
+                    let has_consumer_rules =
+                        !domain.consumers.is_empty() || domain.auto_cleanup.is_some();
+                    let access_policy = if has_operation_rules
+                        || sealed_without_routes
+                        || has_consumer_rules
+                    {
                         use schema_reflection::{
                             DeclarationDescription, FieldDescription, SchemaNode, SchemaNodeHandle,
                             SchemaQueryAuthority, SchemaShape, SemanticSchemaGraph,
@@ -1236,6 +1243,30 @@ impl Qualifications {
                         .transpose()?;
                         let readers = bind_rules(&mut self.identities, &domain.readers)?;
                         let writers = bind_rules(&mut self.identities, &domain.writers)?;
+                        let mut consumers = Vec::with_capacity(domain.consumers.len());
+                        for row in &domain.consumers {
+                            consumers.push(bind_callers(&mut self.identities, row)?);
+                        }
+                        consumers.sort_unstable_by(|left, right| {
+                            left.iter()
+                                .map(|caller| &caller.0)
+                                .cmp(right.iter().map(|caller| &caller.0))
+                        });
+                        consumers.dedup_by(|left, right| {
+                            left.len() == right.len()
+                                && left.iter().zip(right.iter()).all(|(a, b)| a.0 == b.0)
+                        });
+                        let auto_cleanup = domain
+                            .auto_cleanup
+                            .as_ref()
+                            .map(|cleanup| {
+                                let mut bound = bind_callers(
+                                    &mut self.identities,
+                                    std::slice::from_ref(cleanup),
+                                )?;
+                                bound.pop().ok_or_else(unsupported)
+                            })
+                            .transpose()?;
                         let mut observations = Vec::with_capacity(domain.observations.len());
                         for obs in &domain.observations {
                             let region = match &obs.region {
@@ -1259,6 +1290,8 @@ impl Qualifications {
                             issuance,
                             readers,
                             writers,
+                            consumers,
+                            auto_cleanup,
                             observations,
                             reach: access_vocabulary::BoundaryReach::from_services([]),
                         })

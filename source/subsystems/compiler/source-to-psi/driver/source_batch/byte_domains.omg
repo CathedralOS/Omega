@@ -23,8 +23,7 @@ public machine predicate(
     let facts: |rel|::PageHandleSpan = declaration.requires_facts;
     let start: u64 = facts.start.arena_index as u64;
     transition {
-        !(declaration.classification in |decl|::DomainClassification::Absent) || declaration.access_policy.arena_index != 0 || declaration.cleanup_selection.arena_index != 0 ->
-            0,
+        !(declaration.classification in |decl|::DomainClassification::Absent) || declaration.access_policy.arena_index != 0 -> 0,
         declaration.index_arguments.count != 0 || declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 -> 0,
         generation == 0 || facts.count != 1 || facts.start.generation != generation || start == 0 || start > roots.clauses.fact_count as u64 || start > roots.clauses.facts.length ->
             0,

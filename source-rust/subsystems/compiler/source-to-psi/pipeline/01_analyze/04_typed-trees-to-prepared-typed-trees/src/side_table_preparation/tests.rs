@@ -1143,7 +1143,7 @@ fn check_forwarded_type(argument: &str) {
             conformance_bounds: Vec::new(),
             properties: Default::default(),
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts: Default::default(),
             members: Default::default(),
         })
@@ -1936,7 +1936,7 @@ fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
                 conformance_bounds: Vec::new(),
                 properties: Default::default(),
                 quotient: None,
-                cleanup_selection: None,
+                access_policy: None,
                 requires_facts: Default::default(),
                 members: Default::default(),
             }));
@@ -2701,7 +2701,7 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
             conformance_bounds: Vec::new(),
             properties: Default::default(),
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts: Default::default(),
             members: Default::default(),
         }));
@@ -2715,7 +2715,7 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
             conformance_bounds: Vec::new(),
             properties: Default::default(),
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts: Default::default(),
             members: Default::default(),
         }));
@@ -2960,7 +2960,7 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
             conformance_bounds: Vec::new(),
             properties: Default::default(),
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts: Default::default(),
             members: HandleSpan::from_parts(f0, 2),
         }));

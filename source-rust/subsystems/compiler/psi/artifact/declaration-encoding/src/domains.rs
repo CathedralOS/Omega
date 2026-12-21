@@ -123,6 +123,8 @@ impl Field<Policy> for DomainAccess {
                 <List<DomainCaller> as Field<_>>::write(writer, callers)?;
             }
         }
+        <List<List<DomainCaller>> as Field<_>>::write(writer, &value.consumers)?;
+        <Optional<DomainCaller> as Field<_>>::write(writer, &value.auto_cleanup)?;
         writer.len("domain observations", value.observations.len())?;
         for (region, observation) in &value.observations {
             DomainRegion::write(writer, region)?;
@@ -151,6 +153,8 @@ impl Field<Policy> for DomainAccess {
         };
         let readers = rules()?;
         let writers = rules()?;
+        let consumers = <List<List<DomainCaller>> as Field<_>>::read(reader)?;
+        let auto_cleanup = <Optional<DomainCaller> as Field<_>>::read(reader)?;
         let observations = crate::wire::decode_counted(reader, |reader| {
             Ok((
                 DomainRegion::read(reader)?,
@@ -179,6 +183,8 @@ impl Field<Policy> for DomainAccess {
             issuance,
             readers,
             writers,
+            consumers,
+            auto_cleanup,
             observations,
             reach: access_vocabulary::BoundaryReach::from_services(services),
         })

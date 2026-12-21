@@ -1480,9 +1480,10 @@ fn excludes_zero_exit_status(module: &terminal_psi::Psi) -> bool {
                         .any(|call| call.inputs.callee == machine.id)
                 })
                 || module.types.structural_types.iter().any(|ty| {
-                    ty.nominal_cleanup
-                        .as_ref()
-                        .is_some_and(|cleanup| cleanup.cleanup_machine == machine.id)
+                    ty.nominal_cleanup.as_ref().is_some_and(|cleanup| {
+                        cleanup.cleanup_machine == Some(machine.id)
+                            || cleanup.authorized_consumers.contains(&machine.id)
+                    })
                 })
             {
                 return false;

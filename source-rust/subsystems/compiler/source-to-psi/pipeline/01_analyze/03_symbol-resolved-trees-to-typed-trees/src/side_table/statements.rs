@@ -447,7 +447,6 @@ impl<'input> SideTableTyper<'input> {
                 .all(|param| matches!(param.kind, TypeParameterKind::Type))
                 && domain.index_arguments.is_empty()
                 && domain.access_policy.is_none()
-                && domain.cleanup_selection.is_none()
         }) && !self.is_policy_domain(sym)
     }
 

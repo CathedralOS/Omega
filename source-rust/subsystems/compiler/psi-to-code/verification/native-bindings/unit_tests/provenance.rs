@@ -304,6 +304,8 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             issuance: Some(Vec::new()),
             readers: Vec::new(),
             writers: Vec::new(),
+            consumers: Vec::new(),
+            auto_cleanup: None,
             observations: Vec::new(),
             reach: Default::default(),
         }
@@ -1105,6 +1107,8 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             issuance: Some(issuance),
             readers: Vec::new(),
             writers: Vec::new(),
+            consumers: Vec::new(),
+            auto_cleanup: None,
             observations: Vec::new(),
             reach: Default::default(),
         }

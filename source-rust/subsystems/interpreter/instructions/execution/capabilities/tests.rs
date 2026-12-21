@@ -1736,7 +1736,8 @@ fn import_cleanup_program() -> (
             has_erased_lifetimes: false,
             nominal_cleanup: Some(terminal_psi::NominalCleanupSelection {
                 declaration: NominalDeclarationIdentity::new(identity),
-                cleanup_machine,
+                cleanup_machine: Some(cleanup_machine),
+                authorized_consumers: vec![cleanup_machine],
             }),
             shape: terminal_psi::StructuralTypeShape::Record {
                 fields: Vec::new(),

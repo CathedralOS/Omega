@@ -74,7 +74,7 @@ public machine select_call_target_for_carrier(
 }
 
 // A machine's binders and fields precede its states. Only the first state
-// denotes its owner in a `dropped by` selection.
+// denotes its owner in an `access` policy callable selection.
 public machine lookup_cleanup_machine(
     table: @|symbols|::SymbolRowsTable,
     selected: |symbols|::SymbolHandle

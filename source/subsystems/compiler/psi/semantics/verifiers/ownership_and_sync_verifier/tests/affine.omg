@@ -248,7 +248,10 @@ public machine reset(
         has_nominal_cleanup: true,
         selection_identity: 500u64,
         selection_package: 77u64,
-        cleanup_machine: 10u64
+        has_cleanup_machine: true,
+        cleanup_machine: 10u64,
+        authorized_consumer_count: 1u64,
+        authorized_consumers: [10u64, 0u64, 0u64, 0u64]
     };
     affine.cleanup.cleanup_target_machine_id = 10u64;
 

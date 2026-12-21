@@ -471,12 +471,19 @@ fn validate_access_callers(
         machine: None,
         detail,
     };
-    for (description, route) in plan.issuance.iter().flatten().chain(
-        plan.readers
-            .iter()
-            .chain(&plan.writers)
-            .flat_map(|(_, callers)| callers),
-    ) {
+    for (description, route) in plan
+        .issuance
+        .iter()
+        .flatten()
+        .chain(
+            plan.readers
+                .iter()
+                .chain(&plan.writers)
+                .flat_map(|(_, callers)| callers),
+        )
+        .chain(plan.consumers.iter().flatten())
+        .chain(plan.auto_cleanup.iter())
+    {
         if let StructuralEstablishmentRoute::ExactMachine {
             declaration,
             machine_identity,

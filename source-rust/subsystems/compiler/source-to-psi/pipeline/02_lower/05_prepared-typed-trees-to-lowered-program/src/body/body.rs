@@ -400,12 +400,14 @@ pub struct ErasedField {
     pub position: usize,
 }
 
-/// The source declaration's selected ordinary consumer. Discovery closes its
-/// body with the other callees before this record is lowered to Terminal Psi.
+/// The source declaration's consumer authorization and optional automatic
+/// scope-exit cleanup machine. Discovery closes any automatic cleanup body
+/// with the other callees before this record is lowered to Terminal Psi.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordCleanup {
     pub declaration_identity: String,
-    pub machine: MachineId,
+    pub machine: Option<MachineId>,
+    pub authorized_consumers: Vec<MachineId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

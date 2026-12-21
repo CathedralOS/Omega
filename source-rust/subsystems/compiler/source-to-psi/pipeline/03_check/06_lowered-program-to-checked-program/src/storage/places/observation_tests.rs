@@ -1728,7 +1728,9 @@ fn owned_cleanup_judges_shared_and_mutable_view_payloads() {
     // A `dropped by` value carrying a shared element view cannot mutate the
     // caller's backing array, so pre-drop element facts survive cleanup.
     let shared_view = r#"
-        data SharedHolder<'a> dropped by release_shared {
+        use {omega}/language/core/memory/layout.omg;
+        use {omega}/language/core/types/reflect.omg;
+        data SharedHolder<'a> access |layout|::DroppedBy<|reflect|::callable(release_shared)> {
             items: @'a [u64];
             flag: u32;
         }
@@ -1758,7 +1760,9 @@ fn owned_cleanup_judges_shared_and_mutable_view_payloads() {
     // caller's backing array on cleanup: a fresh post-drop read compiles,
     // while relying on the stale pre-drop element value is rejected.
     let mutable_view_valid = r#"
-        data MutableHolder<'a> dropped by release_mutable {
+        use {omega}/language/core/memory/layout.omg;
+        use {omega}/language/core/types/reflect.omg;
+        data MutableHolder<'a> access |layout|::DroppedBy<|reflect|::callable(release_mutable)> {
             bytes: @'a mutable [u8];
         }
         machine release_mutable<'a>(holder: MutableHolder<'a>) {

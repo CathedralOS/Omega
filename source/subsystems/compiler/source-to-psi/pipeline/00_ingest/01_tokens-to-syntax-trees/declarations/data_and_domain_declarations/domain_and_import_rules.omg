@@ -12,6 +12,7 @@ public data DomainAccess [copy] {
     case NextDeclaration;
     case LateSatisfies;
     case RetiredEstablished;
+    case RetiredDroppedBy;
     case BodyBlock;
     case ExpectedSemicolon;
 }
@@ -70,6 +71,7 @@ machine is_domain_clause(
     word: @[u8]
 ) -> bool8 {
     |keywords|::lexeme_equals(word, "access") || |keywords|::lexeme_equals(word, "satisfies") || |keywords|::lexeme_equals(word, "established")
+        || |keywords|::lexeme_equals(word, "dropped")
 }
 
 public machine classify_domain_access_policy(
@@ -87,6 +89,7 @@ public machine classify_domain_access_policy(
         identifier && |keywords|::lexeme_equals(word, "access") -> DomainAccess::Policy,
         identifier && |keywords|::lexeme_equals(word, "satisfies") -> DomainAccess::LateSatisfies,
         identifier && |keywords|::lexeme_equals(word, "established") -> DomainAccess::RetiredEstablished,
+        identifier && |keywords|::lexeme_equals(word, "dropped") -> DomainAccess::RetiredDroppedBy,
         requires_consumed && (head == kinds.length || starts_domain_successor(code, word, named_implementation)) -> DomainAccess::NextDeclaration,
         _ -> DomainAccess::ExpectedSemicolon
     }

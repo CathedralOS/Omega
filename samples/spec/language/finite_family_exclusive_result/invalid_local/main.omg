@@ -2,7 +2,9 @@
 // Expected exit: 0
 // Place: local.
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Token<'counter> [linear] dropped by drop_token {
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Token<'counter> [linear] access |layout|::DroppedBy<|reflect|::callable(drop_token)> {
     drops: @'counter mutable [u64; 1];
 }
 

@@ -1537,11 +1537,13 @@ mod tests {
         // must compile cleanly and preserve caller backing facts, while the
         // active case must invalidate them.
         let view_sum = r#"
+            use {omega}/language/core/memory/layout.omg;
+            use {omega}/language/core/types/reflect.omg;
             data MaybeBuf<'a> {
                 case Holding(bytes: @'a mutable [u8]);
                 case Empty;
             }
-            data BufGuard<'a> dropped by release_buf {
+            data BufGuard<'a> access |layout|::DroppedBy<|reflect|::callable(release_buf)> {
                 inner: MaybeBuf<'a>;
             }
             machine release_buf<'a>(guard: BufGuard<'a>) {
@@ -1610,12 +1612,14 @@ mod tests {
         // Same positive and negative twins for a `dropped by` value carrying a
         // mutable reference in one sum case and no reference in another.
         let ref_sum = r#"
+            use {omega}/language/core/memory/layout.omg;
+            use {omega}/language/core/types/reflect.omg;
             data Counter { value: u64; }
             data MaybeRef<'a> {
                 case Holding(target: @'a mutable Counter);
                 case Inert;
             }
-            data RefGuard<'a> dropped by release_ref {
+            data RefGuard<'a> access |layout|::DroppedBy<|reflect|::callable(release_ref)> {
                 inner: MaybeRef<'a>;
             }
             machine release_ref<'a>(guard: RefGuard<'a>) {

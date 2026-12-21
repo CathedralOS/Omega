@@ -18,6 +18,12 @@ pub struct AccessPlan<
     /// row adds no restriction; an empty caller list denies that region.
     pub readers: Vec<(Region, Vec<Caller>)>,
     pub writers: Vec<(Region, Vec<Caller>)>,
+    /// Whole-subject consumer allowlists (intersecting). Absent adds no
+    /// restriction; an empty inner list denies all dismantling/retirement.
+    pub consumers: Vec<Vec<Caller>>,
+    /// Optional single automatic scope-exit cleanup callable. Must be
+    /// permitted by every `consumers` row (and requires at least one row).
+    pub auto_cleanup: Option<Caller>,
     /// Only authored demands appear here. Missing rows do not manufacture
     /// Inaccessible, Stable, External or Atomic supply.
     pub observations: Vec<(
@@ -29,12 +35,19 @@ pub struct AccessPlan<
 
 impl<Region, Caller> AccessPlan<Region, Caller> {
     /// Rules for using an issued value remain attached to it. Issuer choice
-    /// alone places no restriction on later reads, writes or observations.
+    /// and consumer allowlists alone place no restriction on ordinary reads,
+    /// writes, observations, or boundary reach.
     pub fn has_operation_rules(&self) -> bool {
         !self.readers.is_empty()
             || !self.writers.is_empty()
             || !self.observations.is_empty()
             || self.reach.services().len() != 0
+    }
+
+    /// True when the access plan restricts whole-subject consumption or
+    /// selects automatic cleanup.
+    pub fn has_consumer_rules(&self) -> bool {
+        !self.consumers.is_empty() || self.auto_cleanup.is_some()
     }
 
     /// Inaccessible fields demand no transfer. Every other observation must
@@ -45,7 +58,8 @@ impl<Region, Caller> AccessPlan<Region, Caller> {
 
     /// Replace descriptions with the exact fields and functions they name.
     /// Keep every rule: later rules must not override earlier restrictions or
-    /// discard the independent issuer, caller, observation and reach choices.
+    /// discard the independent issuer, caller, consumer, cleanup, observation
+    /// and reach choices.
     pub fn try_bind<BoundRegion, BoundCaller, Error>(
         self,
         mut region: impl FnMut(Region) -> Result<BoundRegion, Error>,
@@ -65,6 +79,12 @@ impl<Region, Caller> AccessPlan<Region, Caller> {
         };
         let readers = rules(self.readers)?;
         let writers = rules(self.writers)?;
+        let consumers = self
+            .consumers
+            .into_iter()
+            .map(&mut callers)
+            .collect::<Result<Vec<_>, Error>>()?;
+        let auto_cleanup = self.auto_cleanup.map(&mut caller).transpose()?;
         let observations = self
             .observations
             .into_iter()
@@ -75,6 +95,8 @@ impl<Region, Caller> AccessPlan<Region, Caller> {
             issuance,
             readers,
             writers,
+            consumers,
+            auto_cleanup,
             observations,
             reach: self.reach,
         })
@@ -93,6 +115,8 @@ impl record_storage::Record for AccessPlan {
         record_storage::Record::write(&self.issuance, output)?;
         record_storage::Record::write(&self.readers, output)?;
         record_storage::Record::write(&self.writers, output)?;
+        record_storage::Record::write(&self.consumers, output)?;
+        record_storage::Record::write(&self.auto_cleanup, output)?;
         record_storage::Record::write(&self.observations, output)?;
         record_storage::Record::write(&self.reach, output)
     }
@@ -105,6 +129,8 @@ impl record_storage::Record for AccessPlan {
             issuance: record_storage::Record::read(input)?,
             readers: record_storage::Record::read(input)?,
             writers: record_storage::Record::read(input)?,
+            consumers: record_storage::Record::read(input)?,
+            auto_cleanup: record_storage::Record::read(input)?,
             observations: record_storage::Record::read(input)?,
             reach: record_storage::Record::read(input)?,
         };
@@ -190,6 +216,28 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
         if rows.windows(2).any(|pair| pair[0] >= pair[1]) {
             rows.sort_unstable();
             rows.dedup();
+        }
+    }
+    for allowed in &mut plan.consumers {
+        callers(allowed)?;
+    }
+    if plan.consumers.windows(2).any(|pair| pair[0] >= pair[1]) {
+        plan.consumers.sort_unstable();
+        plan.consumers.dedup();
+    }
+    if let Some(cleanup) = &plan.auto_cleanup {
+        let mut single = vec![cleanup.clone()];
+        callers(&mut single)?;
+        if plan.consumers.is_empty()
+            || !plan
+                .consumers
+                .iter()
+                .all(|allowed| allowed.binary_search(cleanup).is_ok())
+        {
+            return Err(AccessPlanDiagnostic(
+                "auto_cleanup requires an explicit allow_consumers rule authorizing the cleanup machine"
+                    .into(),
+            ));
         }
     }
     for (region, demand) in &plan.observations {

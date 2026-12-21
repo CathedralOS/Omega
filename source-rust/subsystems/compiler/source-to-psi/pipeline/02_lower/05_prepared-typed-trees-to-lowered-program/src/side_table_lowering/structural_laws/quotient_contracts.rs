@@ -246,7 +246,7 @@ pub(in crate::side_table_lowering) fn formation(
         return Ok(());
     }
     if carrier.properties.multiplicity != language_core::Multiplicity::Unrestricted
-        || carrier.cleanup_selection.is_some()
+        || carrier.access_policy.is_some()
     {
         return Err(invalid(
             "executable quotient carrier must be copyable without cleanup",

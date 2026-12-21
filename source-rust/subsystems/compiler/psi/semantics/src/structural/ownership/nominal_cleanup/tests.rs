@@ -1,120 +1,57 @@
-// Unit tests for `nominal_cleanup`: verifies that only the selected cleanup
-// machine or a machine declared in the carrier's package may decompose it.
+// Unit tests for `nominal_cleanup`: verifies that only machines explicitly
+// listed in `authorized_consumers` by the carrier's `AccessPlan` may decompose
+// it, with no ambient owning-package privilege.
 
 use super::nominal_cleanup::decomposition_authorized;
 use semantic_vocabulary::MachineId;
 use terminal_psi::{
-    CheckedMachineDeclaration, CheckedMachineSpecialization, NominalCleanupSelection,
-    NominalDeclarationIdentity, TerminalIdentityTableBuilder,
+    NominalCleanupSelection, NominalDeclarationIdentity, TerminalIdentityTableBuilder,
 };
 
 const OWNER: &str = "4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d";
-const FOREIGN: &str = "4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e";
 
 fn machine(id: u64) -> MachineId {
     MachineId::new(id).unwrap()
 }
 
-/// Ask whether the machine named `release`, declared in `package`, may
-/// take apart a `Lease` of package `OWNER` whose cleanup is machine 1.
-fn release_may_decompose(package: &str) -> Result<(), &'static str> {
+fn lease_selection(
+    cleanup_machine: Option<MachineId>,
+    authorized_consumers: Vec<MachineId>,
+) -> NominalCleanupSelection {
     let mut identities = TerminalIdentityTableBuilder::default();
     let carrier = identities.intern(&format!(
         "named(name(nominal\\(package-owner\\(32:{OWNER}\\)\\,path\\(Lease\\)\\)))"
     ));
-    let release = identities.intern(&format!(
-        "nominal(package-owner(32:{package}),path(release))"
-    ));
-    // The hermetic semantic identity every lowered machine carries. It is
-    // not in the type identity grammar, so it cannot name the owner.
-    let semantic = identities.intern(&format!(
-        "package:{package}::declaration(path(release),named-callable())"
-    ));
-    let state = identities.intern(&format!(
-        "nominal(package-owner(32:{package}),path(release::entry))"
-    ));
-    let declaration = CheckedMachineDeclaration {
-        crypto_round: None,
-        machine: NominalDeclarationIdentity::new(release),
-        state: NominalDeclarationIdentity::new(state),
-        semantic_declaration: semantic,
-        parameter_types: vec![carrier],
-        callable: semantic,
-        result_type: carrier,
-        contract: [1; 32],
-        published_may_suspend: false,
-        published_may_block: false,
-        specialization: None,
-    };
-    let selection = NominalCleanupSelection {
+    NominalCleanupSelection {
         declaration: NominalDeclarationIdentity::new(carrier),
-        cleanup_machine: machine(1),
-    };
-    let identities = identities.build();
-    decomposition_authorized(&identities, &selection, machine(2), Some(&declaration))
+        cleanup_machine,
+        authorized_consumers,
+    }
 }
 
 #[test]
-fn a_machine_of_the_carriers_own_package_may_take_it_apart() {
-    assert_eq!(release_may_decompose(OWNER), Ok(()));
+fn explicitly_authorized_consumer_may_take_carrier_apart() {
+    let selection = lease_selection(Some(machine(1)), vec![machine(1), machine(2)]);
+    assert_eq!(decomposition_authorized(&selection, machine(1)), Ok(()));
+    assert_eq!(decomposition_authorized(&selection, machine(2)), Ok(()));
 }
 
 #[test]
-fn a_machine_of_another_package_may_not_take_it_apart() {
+fn consumer_only_policy_without_auto_cleanup_authorizes_listed_consumers() {
+    let selection = lease_selection(None, vec![machine(2), machine(3)]);
+    assert_eq!(decomposition_authorized(&selection, machine(2)), Ok(()));
+    assert_eq!(decomposition_authorized(&selection, machine(3)), Ok(()));
     assert_eq!(
-        release_may_decompose(FOREIGN),
-        Err("only the carrier's declaring package or selected cleanup may decompose it")
+        decomposition_authorized(&selection, machine(4)),
+        Err("only an authorized consumer in the carrier's access plan may decompose it")
     );
 }
 
 #[test]
-fn a_foreign_generic_helper_instantiated_in_the_owner_package_may_not_take_it_apart() {
-    let mut identities = TerminalIdentityTableBuilder::default();
-    let carrier = identities.intern(&format!(
-        "named(name(nominal\\(package-owner\\(32:{OWNER}\\)\\,path\\(Lease\\)\\)))"
-    ));
-    let instantiated = identities.intern(&format!(
-        "nominal(package-owner(32:{OWNER}),path(helper_inst))"
-    ));
-    let template = identities.intern(&format!(
-        "nominal(package-owner(32:{FOREIGN}),path(helper))"
-    ));
-    let template_entry = identities.intern(&format!(
-        "nominal(package-owner(32:{FOREIGN}),path(helper::entry))"
-    ));
-    let semantic = identities.intern(&format!(
-        "package:{FOREIGN}::declaration(path(helper),named-callable())"
-    ));
-    let state = identities.intern(&format!(
-        "nominal(package-owner(32:{OWNER}),path(helper_inst::entry))"
-    ));
-    let declaration = CheckedMachineDeclaration {
-        crypto_round: None,
-        machine: NominalDeclarationIdentity::new(instantiated),
-        state: NominalDeclarationIdentity::new(state),
-        semantic_declaration: semantic,
-        parameter_types: vec![carrier],
-        callable: semantic,
-        result_type: carrier,
-        contract: [1; 32],
-        published_may_suspend: false,
-        published_may_block: false,
-        specialization: Some(CheckedMachineSpecialization {
-            capture: None,
-            template: NominalDeclarationIdentity::new(template),
-            template_entry: NominalDeclarationIdentity::new(template_entry),
-            template_callable: semantic,
-            template_semantic_declaration: semantic,
-            commitment: [2; 32],
-        }),
-    };
-    let selection = NominalCleanupSelection {
-        declaration: NominalDeclarationIdentity::new(carrier),
-        cleanup_machine: machine(1),
-    };
-    let identities = identities.build();
+fn unlisted_machine_even_in_same_package_may_not_take_carrier_apart() {
+    let selection = lease_selection(Some(machine(1)), vec![machine(1)]);
     assert_eq!(
-        decomposition_authorized(&identities, &selection, machine(2), Some(&declaration)),
-        Err("only the carrier's declaring package or selected cleanup may decompose it")
+        decomposition_authorized(&selection, machine(2)),
+        Err("only an authorized consumer in the carrier's access plan may decompose it")
     );
 }

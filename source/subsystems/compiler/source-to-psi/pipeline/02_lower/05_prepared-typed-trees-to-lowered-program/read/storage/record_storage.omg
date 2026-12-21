@@ -547,7 +547,7 @@ public machine plain_storage(
     let count: u64 = definition.members.count as u64;
     let plain: bool8 = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && (definition.generics.type_parameters.count == 0
         || (defaulting && application != 0)) && (definition.generics.lifetime_parameters.count == 0 || (defaulting && application != 0 && definition.generics.type_parameters.count == 0
-        && definition.requires_facts.count == 0)) && definition.cleanup_selection.arena_index == 0 && definition.quotient.carrier.arena_index == 0
+        && definition.requires_facts.count == 0)) && definition.access_policy.arena_index == 0 && definition.quotient.carrier.arena_index == 0
         && definition.retired.count == 0;
     transition {
         !plain -> false,
@@ -848,7 +848,7 @@ public machine lower(
                     |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                 definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && count != 0 ->
                     |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
-                definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.requires_facts.count == 0 && definition.quotient.carrier.arena_index == 0 && definition.cleanup_selection.arena_index == 0 && definition.retired.count == 0 -> {
+                definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.requires_facts.count == 0 && definition.quotient.carrier.arena_index == 0 && definition.access_policy.arena_index == 0 && definition.retired.count == 0 -> {
                     program.records[id - 1] = |ir|::SourceRecord::Opaque;
                 },
                 count > 0 && base < tables.data_members.length && tables.data_members[base] in |decl|::DataMember::Variant -> {
@@ -866,7 +866,7 @@ public machine lower(
                         }
                     }
                 },
-                definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE || definition.quotient.carrier.arena_index != 0 || definition.cleanup_selection.arena_index != 0 || definition.retired.count != 0 -> {},
+                definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE || definition.quotient.carrier.arena_index != 0 || definition.access_policy.arena_index != 0 || definition.retired.count != 0 -> {},
                 _ -> append_fields(tables, resolved, typed, prepared, owner, false, base, count, program)
             }
         }

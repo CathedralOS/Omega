@@ -1,4 +1,6 @@
-data Ticket [linear] dropped by finish { number: u64; }
-machine finish_ticket(ticket: Ticket) { let Ticket { number as _ } = move ticket; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Ticket [linear] access |layout|::DroppedBy<|reflect|::callable(finish)> { number: u64; }
+machine finish_ticket(ticket: Ticket) { finish(move ticket); }
 machine finish(ticket: Ticket) { let Ticket { number as _ } = move ticket; }
 machine entry() { let ticket: Ticket = Ticket { number: 7u64 }; }

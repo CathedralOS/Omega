@@ -213,10 +213,13 @@ impl Psi {
                             crate::find_by_identity(&self.types.structural_types, ty, |decl| {
                                 decl.id
                             })
-                        && let Some(cleanup) = &structural.nominal_cleanup
-                        && !visited.contains(cleanup.cleanup_machine)
+                        && let Some(cleanup_machine) = structural
+                            .nominal_cleanup
+                            .as_ref()
+                            .and_then(|cleanup| cleanup.cleanup_machine)
+                        && !visited.contains(cleanup_machine)
                     {
-                        pending.push(cleanup.cleanup_machine);
+                        pending.push(cleanup_machine);
                     }
                 }
             }

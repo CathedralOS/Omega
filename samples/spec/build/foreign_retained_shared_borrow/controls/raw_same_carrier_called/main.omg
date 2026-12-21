@@ -5,7 +5,7 @@ use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
 public data ByteUnit {}
-public data Buffer [linear] dropped by drop_buffer {
+public data Buffer [linear] access |layout|::DroppedBy<|reflect|::callable(drop_buffer)> {
     value: u64;
 }
 
@@ -40,7 +40,7 @@ machine Owned::content(
     |measure|::Quantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
 
-public data Pending<'source> [linear] dropped by drop_pending<'source> {
+public data Pending<'source> [linear] access |layout|::DroppedBy<|reflect|::callable(drop_pending)> {
     slot: u64;
 }
 public domain Pending::Retained access |layout|::IssuedBy<|reflect|::callable(Reader::register)>;
