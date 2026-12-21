@@ -593,6 +593,68 @@ fn configure_library() {
 }
 
 #[test]
+#[ignore = "measures cold dependency Build planning without compiling a Product"]
+fn cold_dependency_open() {
+    use package_manager::project::{ProjectInput, open_products};
+    configure_library();
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "cold-dependency-open",
+        false,
+    )
+    .unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let mut script = String::from(
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"root\" };\n",
+    );
+    for index in 0..100 {
+        let name = format!("child_{index}");
+        let child = root.join(&name);
+        std::fs::create_dir(&child).unwrap();
+        std::fs::write(child.join("build.omg"), format!("machine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: \"{name}\" }}; }}\n")).unwrap();
+        std::fs::write(
+            child.join("public.omg"),
+            "public machine value() -> u32 { 7 }\n",
+        )
+        .unwrap();
+        script.push_str(&format!("    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: \"{name}\" }}));\n"));
+    }
+    script.push_str("}\n");
+    let entry = root.join("build.omg");
+    std::fs::write(&entry, script).unwrap();
+    std::fs::write(root.join("root.omg"), "machine root() {}\n").unwrap();
+    let profile = TargetProfile::WindowsX64;
+    let started = std::time::Instant::now();
+    let products = open_products(
+        ProjectInput::File(&entry),
+        &[profile],
+        true,
+        true,
+        &root.join("out"),
+        Default::default(),
+    )
+    .unwrap();
+    let elapsed = started.elapsed();
+    let product = std::hint::black_box(products.select(profile).unwrap());
+    let inputs = product.package_inputs().unwrap();
+    let names = inputs
+        .packages()
+        .filter_map(|(id, _)| inputs.package_name(id))
+        .collect::<Vec<_>>();
+    for index in 0..100 {
+        assert!(names.contains(&format!("child_{index}").as_str()));
+    }
+    eprintln!("Open {elapsed:?}");
+    for phase in products
+        .open_timings()
+        .phases()
+        .iter()
+        .chain(product.dependency_timings().phases())
+    {
+        eprintln!("{phase:?}");
+    }
+}
+
+#[test]
 fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
     use package_compilation::source_assembly::{
         CapturedBuildEntry, ImmutableSourceParseCheckpoint,
