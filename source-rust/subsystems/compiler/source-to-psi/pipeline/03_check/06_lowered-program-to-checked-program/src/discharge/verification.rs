@@ -15,7 +15,6 @@ use proof_admission::{
 use semantic_vocabulary::{
     EvidenceIdentity, MachineId, ObligationId, Proposition, PropositionContext, ScalarType, ValueId,
 };
-use terminal_check_tables::values::Justification;
 use terminal_check_tables::{
     Checked, Construct, KnowledgeId, MachineTables, ProgramPoint, Refusal, RefusalReason,
     UnprovedCause,
@@ -64,30 +63,12 @@ pub(crate) fn hypotheses(
             )
         })?;
         concrete(tables, id, Construct::Obligation(obligation), &proposition)?;
-        if super::knowledge_index::is_definition(tables, knowledge_row) {
+        if super::knowledge_index::definition(tables, knowledge_row, Some(&proposition), &[]).0 {
             axiom_rows.push(row);
             axioms.push(proposition);
-            continue;
-        }
-        match knowledge_row.justification {
-            Justification::OperationSemantics(_) => {
-                axiom_rows.push(row);
-                axioms.push(proposition);
-            }
-            Justification::EntryRequirement { .. }
-            | Justification::FormalType
-            | Justification::TheoremGuarantee { .. }
-            | Justification::CalleeGuarantee { .. }
-            | Justification::CallCongruence { .. }
-            | Justification::RealizationGuarantee { .. }
-            | Justification::BranchCondition { .. }
-            | Justification::ExcludedDispatchCase { .. }
-            | Justification::DispatchBinding { .. }
-            | Justification::BlockInvariant { .. }
-            | Justification::Derived { .. } => {
-                assumption_rows.push(row);
-                assumptions.push(proposition);
-            }
+        } else {
+            assumption_rows.push(row);
+            assumptions.push(proposition);
         }
     }
     Ok(Hypotheses {
@@ -750,12 +731,52 @@ pub(crate) fn verify(
     id: MachineId,
     obligation: ObligationId,
     goal: Proposition,
-    mut hypotheses: Hypotheses,
+    hypotheses: Hypotheses,
     proof_evidence: ProofEvidenceEnvelope,
+) -> Checked<Evidence> {
+    verify_with(
+        context,
+        id,
+        obligation,
+        goal,
+        hypotheses,
+        proof_evidence,
+        std::convert::identity,
+    )
+}
+
+pub(super) fn verify_indexed(
+    context: &PropositionContext,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: Proposition,
+    hypotheses: Hypotheses<&Proposition>,
+    proof_evidence: ProofEvidenceEnvelope,
+) -> Checked<Evidence> {
+    verify_with(
+        context,
+        id,
+        obligation,
+        goal,
+        hypotheses,
+        proof_evidence,
+        |kept| kept.into_iter().cloned().collect(),
+    )
+}
+
+// Materialize borrowed assumptions only after the proof selects its premises.
+fn verify_with<Assumption>(
+    context: &PropositionContext,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: Proposition,
+    mut hypotheses: Hypotheses<Assumption>,
+    proof_evidence: ProofEvidenceEnvelope,
+    materialize: impl FnOnce(Vec<Assumption>) -> Vec<Proposition>,
 ) -> Checked<Evidence> {
     let old_ambient = hypotheses.assumptions.len();
     let old_graph_axioms = hypotheses.axioms.len();
-    let fact = if let Some((kept_assumptions, kept_axioms)) =
+    let compacted = if let Some((kept_assumptions, kept_axioms)) =
         referenced_compaction(old_ambient, old_graph_axioms, &proof_evidence.proof)
     {
         let mut compacted_proof_evidence = proof_evidence.clone();
@@ -768,30 +789,21 @@ pub(crate) fn verify(
             &kept_axioms,
             &mut remapped,
         );
-        // Only row identities survive in Evidence. Compact the owned propositions
-        // in place while leaving the original row order and proof intact.
         retain_sorted_indices(&mut hypotheses.assumptions, &kept_assumptions);
         retain_sorted_indices(&mut hypotheses.axioms, &kept_axioms);
-        verify_proof_evidence(
-            context,
-            id,
-            obligation,
-            &goal,
-            &hypotheses.assumptions,
-            &hypotheses.axioms_for(&goal),
-            &compacted_proof_evidence,
-        )?
+        Some(compacted_proof_evidence)
     } else {
-        verify_proof_evidence(
-            context,
-            id,
-            obligation,
-            &goal,
-            &hypotheses.assumptions,
-            &hypotheses.axioms_for(&goal),
-            &proof_evidence,
-        )?
+        None
     };
+    let fact = verify_proof_evidence(
+        context,
+        id,
+        obligation,
+        &goal,
+        &materialize(hypotheses.assumptions),
+        &formed_observation_axioms(&goal, hypotheses.axioms.as_slice()),
+        compacted.as_ref().unwrap_or(&proof_evidence),
+    )?;
     Ok(Evidence {
         goal,
         assumptions: hypotheses.assumption_rows,

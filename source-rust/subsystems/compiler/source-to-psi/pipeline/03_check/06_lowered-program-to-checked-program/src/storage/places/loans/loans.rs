@@ -792,11 +792,18 @@ pub(crate) fn reference_graph_with_generic_calls<'r>(
                 .copied()
                 .map(semantic_vocabulary::CanonicalStructuralPathSegment::Field)
                 .collect();
-            terminal_semantics::canonical_structural_path_tip(
-                module.types.structural_types.iter(),
-                formal.structural_type,
-                &path,
-            )
+            match analyses.filter(|analyses| std::ptr::eq(analyses.module(), module)) {
+                Some(analyses) => terminal_semantics::canonical_structural_path_tip(
+                    analyses.types(),
+                    formal.structural_type,
+                    &path,
+                ),
+                None => terminal_semantics::canonical_structural_path_tip(
+                    module.types.structural_types.iter(),
+                    formal.structural_type,
+                    &path,
+                ),
+            }
             .is_some_and(|decl| decl.shape.sum_cases().is_some())
         })
     };

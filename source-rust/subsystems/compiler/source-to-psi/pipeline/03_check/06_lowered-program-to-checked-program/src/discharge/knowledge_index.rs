@@ -41,41 +41,14 @@ fn proposition_has_symbolic_application(proposition: &Proposition) -> bool {
 /// arguments return equal values, and a bound on one expression is a bound
 /// on every value it defines. The expression must not name the result, and a
 /// guarantee that the result is another value stays an ordinary equality.
-pub(crate) fn is_definition(
+/// The optional result is the unique defined value used for cone narrowing.
+/// An operation remains an axiom even if it has no unique result.
+pub(super) fn definition(
     tables: &MachineTables,
     row: &terminal_check_tables::values::KnowledgeRow,
-) -> bool {
-    match row.justification {
-        Justification::OperationSemantics(_) => true,
-        Justification::CalleeGuarantee { .. } => matches!(
-            &tables.propositions.get(row.proposition),
-            Some(Proposition::Equal(ScalarTerm::Value { id, .. }, definition))
-                if matches!(
-                    tables.values.get(*id).map(|value| value.origin),
-                    Some(terminal_check_tables::values::ValueOrigin::Operation(_))
-                ) && !matches!(definition, ScalarTerm::Value { .. })
-                    && !definition.any_value_id(|value| value == *id)
-        ),
-        Justification::EntryRequirement { .. }
-        | Justification::FormalType
-        | Justification::TheoremGuarantee { .. }
-        | Justification::CallCongruence { .. }
-        | Justification::RealizationGuarantee { .. }
-        | Justification::BranchCondition { .. }
-        | Justification::DispatchBinding { .. }
-        | Justification::ExcludedDispatchCase { .. }
-        | Justification::BlockInvariant { .. }
-        | Justification::Derived { .. } => false,
-    }
-}
-
-/// Returns the single result value defined by a pure definition row
-/// (`OperationSemantics` or defining `CalleeGuarantee`), when one exists.
-fn defined_value(
-    tables: &MachineTables,
-    row: &terminal_check_tables::values::KnowledgeRow,
+    proposition: Option<&Proposition>,
     values: &[ValueId],
-) -> Option<ValueId> {
+) -> (bool, Option<ValueId>) {
     match row.justification {
         Justification::OperationSemantics(op) => {
             let mut defined = None;
@@ -88,13 +61,13 @@ fn defined_value(
                     match defined {
                         None => defined = Some(value),
                         Some(prev) if prev == value => {}
-                        Some(_) => return None,
+                        Some(_) => return (true, None),
                     }
                 }
             }
-            defined
+            (true, defined)
         }
-        Justification::CalleeGuarantee { .. } => match &tables.propositions.get(row.proposition) {
+        Justification::CalleeGuarantee { .. } => match proposition {
             Some(Proposition::Equal(ScalarTerm::Value { id, .. }, definition))
                 if matches!(
                     tables.values.get(*id).map(|value| value.origin),
@@ -102,9 +75,9 @@ fn defined_value(
                 ) && !matches!(definition, ScalarTerm::Value { .. })
                     && !definition.any_value_id(|value| value == *id) =>
             {
-                Some(*id)
+                (true, Some(*id))
             }
-            _ => None,
+            _ => (false, None),
         },
         Justification::EntryRequirement { .. }
         | Justification::FormalType
@@ -115,7 +88,7 @@ fn defined_value(
         | Justification::DispatchBinding { .. }
         | Justification::ExcludedDispatchCase { .. }
         | Justification::BlockInvariant { .. }
-        | Justification::Derived { .. } => None,
+        | Justification::Derived { .. } => (false, None),
     }
 }
 
@@ -159,11 +132,9 @@ pub(crate) struct SharedKnowledgeIndex {
     row_ids: Vec<KnowledgeId>,
     row_points: Vec<ProgramPoint>,
     row_is_axiom: Vec<bool>,
-    row_props: Vec<Option<terminal_check_tables::FactId>>,
-    // Lazily decoded propositions shared across every worker thread in
-    // `KnowledgeIndexPool`, avoiding repeated O(N^2) tree reconstruction
-    // and cloning across sibling branch queries.
-    cached_propositions: Vec<std::sync::OnceLock<Proposition>>,
+    // Decoding is required for symbolic-application detection. Keep that
+    // same tree for every obligation in this immutable wave.
+    propositions: Vec<Option<Proposition>>,
     row_locations: Vec<RowLocation>,
     bad_rows: Vec<(KnowledgeId, ProgramPoint)>,
     block_row_offsets: Vec<u32>,
@@ -288,7 +259,7 @@ impl SharedKnowledgeIndex {
         let mut row_ids = Vec::with_capacity(row_count);
         let mut row_points = Vec::with_capacity(row_count);
         let mut row_is_axiom = Vec::with_capacity(row_count);
-        let mut row_props = Vec::with_capacity(row_count);
+        let mut propositions = Vec::with_capacity(row_count);
         let mut row_locations = Vec::with_capacity(row_count);
         let mut bad_rows = Vec::new();
         let mut block_row_offsets = vec![0u32; block_count + 1];
@@ -310,7 +281,6 @@ impl SharedKnowledgeIndex {
             let row_idx = u32::try_from(row_pos).unwrap_or(u32::MAX);
             row_ids.push(row);
             row_points.push(knowledge_row.available_from);
-            row_is_axiom.push(is_definition(tables, knowledge_row));
             let inputs = tables
                 .propositions
                 .value_inputs(knowledge_row.proposition)
@@ -325,7 +295,14 @@ impl SharedKnowledgeIndex {
             if inputs.is_none() {
                 bad_rows.push((row, knowledge_row.available_from));
             }
-            row_props.push(inputs.map(|_| knowledge_row.proposition));
+            let proposition = tables.propositions.get(knowledge_row.proposition);
+            let (is_axiom, defined) = definition(
+                tables,
+                knowledge_row,
+                proposition.as_ref(),
+                inputs.map_or(&[][..], |(values, _)| values),
+            );
+            row_is_axiom.push(is_axiom);
             let (location, sort_start, sort_pos) = match knowledge_row.available_from {
                 ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
                     let (block, pos, dom) =
@@ -358,9 +335,7 @@ impl SharedKnowledgeIndex {
             row_locations.push(location);
             let start = flat_raw_vals.len() as u32;
             if let Some((values, raw_complete)) = inputs {
-                let has_symbolic_app = tables
-                    .propositions
-                    .get(knowledge_row.proposition)
+                let has_symbolic_app = proposition
                     .as_ref()
                     .is_some_and(proposition_has_symbolic_application);
                 let complete = raw_complete && !has_symbolic_app;
@@ -381,16 +356,16 @@ impl SharedKnowledgeIndex {
                         flat_raw_vals.push(val);
                         raw_row_vals.push((val, sort_start, sort_pos, row_idx));
                     }
-                    let def = defined_value(tables, knowledge_row, values);
-                    let seeds = def.is_none()
+                    let seeds = defined.is_none()
                         && !matches!(knowledge_row.justification, Justification::FormalType);
-                    row_def_raw.push(def);
+                    row_def_raw.push(defined);
                     row_seeds_constraint.push(seeds);
                 }
             } else {
                 row_def_raw.push(None);
                 row_seeds_constraint.push(false);
             }
+            propositions.push(proposition);
             row_val_slices.push((start, flat_raw_vals.len() as u32));
         }
 
@@ -646,10 +621,7 @@ impl SharedKnowledgeIndex {
             row_ids,
             row_points,
             row_is_axiom,
-            cached_propositions: (0..row_props.len())
-                .map(|_| std::sync::OnceLock::new())
-                .collect(),
-            row_props,
+            propositions,
             row_locations,
             bad_rows,
             block_row_offsets,
@@ -744,9 +716,20 @@ impl SharedKnowledgeIndex {
                     Ok(graph.dominance_of(block)?.dominates(used_dom))
                 }
             }
-            RowLocation::EdgeDominated { .. } | RowLocation::ExactEdge | RowLocation::Cleanup => {
-                graph.dominates(self.row_points[row_idx], point)
-            }
+            // Edge rows are available at their own edge and everywhere
+            // dominated by their unique entrance. Cleanup has additional
+            // ordering rules on the source block.
+            RowLocation::EdgeDominated { target } => match point {
+                ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. } => {
+                    graph.dominates(self.row_points[row_idx], point)
+                }
+                ProgramPoint::Edge(_)
+                | ProgramPoint::BlockEntry(_)
+                | ProgramPoint::AfterOperation(_) => Ok(self.row_points[row_idx] == point
+                    || graph.dominance_of(target)?.dominates(used_dom)),
+            },
+            RowLocation::ExactEdge => Ok(self.row_points[row_idx] == point),
+            RowLocation::Cleanup => graph.dominates(self.row_points[row_idx], point),
         }
     }
 
@@ -766,26 +749,25 @@ impl SharedKnowledgeIndex {
         if !self.has_edge_or_cleanup_rows {
             return Ok(total);
         }
-        let is_cleanup_or_edge = matches!(
+        if matches!(
             point,
-            ProgramPoint::BeforeCleanup { .. }
-                | ProgramPoint::AfterCleanup { .. }
-                | ProgramPoint::Edge(_)
-        );
-        if !is_cleanup_or_edge {
-            total +=
-                self.strict_dom_edge_count[used_slot] + self.edge_target_rows_of(used_slot).len();
-        } else {
-            let mut cur = Some(used_block);
-            while let Some(block) = cur {
+            ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. }
+        ) {
+            let mut cursor = Some(used_block);
+            while let Some(block) = cursor {
                 let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
                 for &row_idx in self.edge_target_rows_of(slot) {
                     if graph.dominates(self.row_points[row_idx as usize], point)? {
                         total += 1;
                     }
                 }
-                cur = graph.immediate_dominator(block)?;
+                cursor = graph.immediate_dominator(block)?;
             }
+        } else {
+            // The edge's use point is the end of its source block. Count
+            // inherited facts once, then add only facts local to this edge.
+            total +=
+                self.strict_dom_edge_count[used_slot] + self.edge_target_rows_of(used_slot).len();
             if let ProgramPoint::Edge(used_edge) = point {
                 let start = self
                     .exact_edge_rows
@@ -816,21 +798,8 @@ impl SharedKnowledgeIndex {
         Ok(total)
     }
 
-    fn proposition_ref(
-        &self,
-        propositions: &terminal_check_tables::MachinePropositions,
-        row_idx: usize,
-    ) -> &Proposition {
-        self.cached_propositions[row_idx].get_or_init(|| {
-            propositions
-                .get(self.row_props[row_idx].expect("validated row"))
-                .expect("validated proposition")
-        })
-    }
-
     fn materialize<'a, Assumption>(
         &'a self,
-        propositions: &terminal_check_tables::MachinePropositions,
         rows: &[u32],
         assumption: impl Fn(&'a Proposition) -> Assumption,
     ) -> Hypotheses<Assumption> {
@@ -848,7 +817,9 @@ impl SharedKnowledgeIndex {
         for &row_idx in rows {
             let idx = row_idx as usize;
             let row = self.row_ids[idx];
-            let proposition = self.proposition_ref(propositions, idx);
+            let proposition = self.propositions[idx]
+                .as_ref()
+                .expect("validated proposition");
             if self.row_is_axiom[idx] {
                 axiom_rows.push(row);
                 axioms.push(proposition.clone());
@@ -865,12 +836,8 @@ impl SharedKnowledgeIndex {
         }
     }
 
-    fn materialize_borrowed(
-        &self,
-        propositions: &terminal_check_tables::MachinePropositions,
-        rows: &[u32],
-    ) -> BorrowedHypotheses<'_> {
-        self.materialize(propositions, rows, std::convert::identity)
+    fn materialize_borrowed(&self, rows: &[u32]) -> BorrowedHypotheses<'_> {
+        self.materialize(rows, std::convert::identity)
     }
 }
 
@@ -928,9 +895,7 @@ impl KnowledgeIndex {
         point: ProgramPoint,
     ) -> Checked<BorrowedHypotheses<'_>> {
         self.collect_full_rows(graph, tables, id, concerns, point)?;
-        Ok(self
-            .shared
-            .materialize_borrowed(&tables.propositions, &self.kept_rows))
+        Ok(self.shared.materialize_borrowed(&self.kept_rows))
     }
 
     fn collect_full_rows(
@@ -1003,9 +968,7 @@ impl KnowledgeIndex {
         point: ProgramPoint,
     ) -> Checked<Hypotheses> {
         self.collect_full_rows(graph, tables, id, concerns, point)?;
-        Ok(self
-            .shared
-            .materialize(&tables.propositions, &self.kept_rows, Proposition::clone))
+        Ok(self.shared.materialize(&self.kept_rows, Proposition::clone))
     }
 
     /// Dominating hypotheses at `ProgramPoint::BlockEntry(block)` narrowed to
@@ -1105,10 +1068,7 @@ impl KnowledgeIndex {
         if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
             self.kept_rows.sort_unstable();
         }
-        Ok(Some(shared.materialize_borrowed(
-            &tables.propositions,
-            &self.kept_rows,
-        )))
+        Ok(Some(shared.materialize_borrowed(&self.kept_rows)))
     }
 
     pub(crate) fn narrowed_or_full(
@@ -1158,6 +1118,27 @@ impl KnowledgeIndex {
         )
     }
 
+    pub(super) fn borrowed_cone(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+        goal: &Proposition,
+    ) -> Checked<NarrowedKnowledge<&Proposition>> {
+        self.narrowed_with_adjacency(
+            graph,
+            tables,
+            id,
+            concerns,
+            point,
+            goal,
+            true,
+            std::convert::identity,
+        )
+    }
+
     fn narrowed_with_adjacency<'a, Assumption>(
         &'a mut self,
         graph: &Graph,
@@ -1178,11 +1159,9 @@ impl KnowledgeIndex {
             || proposition_has_symbolic_application(goal)
         {
             self.collect_full_rows(graph, tables, id, concerns, point)?;
-            return Ok(NarrowedKnowledge::All(self.shared.materialize(
-                &tables.propositions,
-                &self.kept_rows,
-                assumption,
-            )));
+            return Ok(NarrowedKnowledge::All(
+                self.shared.materialize(&self.kept_rows, assumption),
+            ));
         }
         let val_stamp = self.next_val_stamp();
         let (visit_stamp, kept_stamp) = self.next_row_stamps();
@@ -1242,7 +1221,7 @@ impl KnowledgeIndex {
             self.kept_rows.sort_unstable();
         }
         let total = shared.count_dominating(graph, point, used_block, used_pos, used_dom)?;
-        let hypotheses = shared.materialize(&tables.propositions, &self.kept_rows, assumption);
+        let hypotheses = shared.materialize(&self.kept_rows, assumption);
         if self.kept_rows.len() < total {
             Ok(NarrowedKnowledge::Narrowed(hypotheses))
         } else {
@@ -1262,7 +1241,6 @@ impl KnowledgeIndex {
     pub(crate) fn disconnected_from_last_narrow(
         &mut self,
         graph: &Graph,
-        tables: &MachineTables,
         point: ProgramPoint,
     ) -> Checked<Option<BorrowedHypotheses<'_>>> {
         let kept_stamp = self.last_kept_stamp;
@@ -1354,10 +1332,7 @@ impl KnowledgeIndex {
         if disconnected.len() > 1 && !disconnected.is_sorted() {
             disconnected.sort_unstable();
         }
-        Ok(Some(
-            self.shared
-                .materialize_borrowed(&tables.propositions, &disconnected),
-        ))
+        Ok(Some(self.shared.materialize_borrowed(&disconnected)))
     }
 
     fn collect_narrowed_for_values(
@@ -1437,9 +1412,7 @@ impl KnowledgeIndex {
         self.shared
             .check_bad_rows(graph, tables, id, concerns, point)?;
         self.collect_narrowed_for_values(graph, point, values)?;
-        Ok(self
-            .shared
-            .materialize_borrowed(&tables.propositions, &self.kept_rows))
+        Ok(self.shared.materialize_borrowed(&self.kept_rows))
     }
 }
 
@@ -2063,4 +2036,59 @@ fn find_symmetric_in_conjunction(
         }
     }
     None
+}
+
+// Short-circuit guards from the constant-folding dispatch create both
+// single-entry blocks and edges whose facts must stop at a merge.
+#[test]
+fn arrival_knowledge_matches_pointwise_dominance() {
+    let mut input = crate::test_pipeline::lower_entry_with_core(
+        r#"
+machine entry(opcode: u8, left: u64, right: u64, known: @[bool8]) -> u64 {
+    let left_known: bool8 = left < known.length && known[left];
+    let right_known: bool8 = right < known.length && known[right];
+    match {
+        left_known && right_known && opcode == 2u8 -> left +% right,
+        left_known && right_known && opcode == 3u8 -> left -% right,
+        left == right && opcode == 4u8 -> 0u64,
+        _ -> right
+    }
+}
+"#,
+    );
+    let results = crate::discharge(&mut input, &mut ProofSearchActivity::default()).unwrap();
+    let machine = input
+        .module
+        .machines
+        .iter()
+        .max_by_key(|body| body.blocks.len())
+        .unwrap();
+    let checked = results.machines.get(machine.id).unwrap();
+    assert!(checked.verdicts.values().all(Result::is_ok));
+    let tables = input.tables.machines.get(machine.id).unwrap();
+    let graph = Graph::new(machine.id, machine, tables).unwrap();
+    let index = SharedKnowledgeIndex::new(&graph, tables).unwrap();
+    assert!(!index.edge_target_rows.is_empty());
+    assert!(index.exact_edge_rows.len() > index.edge_target_rows.len());
+    for edge in tables.edges.keys() {
+        let point = ProgramPoint::Edge(edge);
+        let (block, position, dominance) = graph.locate_with_dominance_info(point).unwrap();
+        let mut expected = 0;
+        for (row, &available) in index.row_points.iter().enumerate() {
+            let visible = graph.dominates(available, point).unwrap();
+            assert_eq!(
+                index
+                    .dominates_row(&graph, row, point, block, position, dominance)
+                    .unwrap(),
+                visible
+            );
+            expected += usize::from(visible);
+        }
+        assert_eq!(
+            index
+                .count_dominating(&graph, point, block, position, dominance)
+                .unwrap(),
+            expected
+        );
+    }
 }
