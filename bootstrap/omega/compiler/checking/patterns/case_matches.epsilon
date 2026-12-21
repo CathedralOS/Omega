@@ -211,7 +211,7 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
     transition (self.inhabited_sum(kind1) == 1) && (self.inhabited_sum(kind2) == 1) &&
         ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
         true -> checked_first(kind1, kind2)
-        _ -> unsupported()
+        _ -> self.check_tuple_scalar_match(source, owner, state, before, expression, expected, row, kind1, kind2)
     }
     machine checked_first(k1: i32, k2: i32) {
         transition self.check_sum_transfer(source, owner, state, before, row.payload2, k1) {
@@ -804,5 +804,188 @@ machine OmegaScalarCompiler::case_arm_result_expected(
             OmegaStatementKind::MatchEnd -> self.arm_value_expected(source, state, statement)
             _ -> -1
         }
+    }
+}
+
+machine tuple_scalar_integer_kind(kind: i32) -> i32 {
+    return (omega_is_wide_int(kind) == 0) &&
+        ((omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0));
+}
+
+machine OmegaScalarCompiler::tuple_scalar_literal_expr(@mutable self, expr: i32) -> i32 {
+    transition (expr >= 0) && (expr < self.parser.expression_count) {
+        true -> kind(self.parser.expressions[expr])
+        _ -> 0
+    }
+    machine kind(erow: OmegaExpressionSyntax) {
+        transition erow.kind {
+            OmegaExpressionKind::Integer -> 1
+            OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[erow.payload0])
+            _ -> 0
+        }
+    }
+    machine unary(urow: OmegaUnaryExpressionSyntax) {
+        transition urow.operator {
+            OmegaUnaryOperatorKind::Negate -> negated(urow.operand)
+            _ -> 0
+        }
+    }
+    machine negated(operand: i32) {
+        transition (operand >= 0) && (operand < self.parser.expression_count) {
+            true -> negated_kind(self.parser.expressions[operand].kind)
+            _ -> 0
+        }
+    }
+    machine negated_kind(ekind: OmegaExpressionKind) {
+        transition ekind {
+            OmegaExpressionKind::Integer -> 1
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_tuple_scalar_match(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax, kind1: i32, kind2: i32) -> i32 {
+    transition (tuple_scalar_integer_kind(kind1) == 1) && (tuple_scalar_integer_kind(kind2) == 1) &&
+        (row.payload1 >= 0) &&
+        ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
+        true -> check_first_subject()
+        _ -> unsupported()
+    }
+    machine unsupported() { self.record_incomplete(4, row.payload3); return 0; }
+    machine check_first_subject() {
+        transition (self.check_value(source, owner, state, before, row.payload2, kind1) == 1) &&
+            (self.require_cell(source, state, 294912 + row.payload2, kind1) == 1) {
+            true -> check_second_subject()
+            _ -> 0
+        }
+    }
+    machine check_second_subject() {
+        transition (self.check_value(source, owner, state, before, row.payload5, kind2) == 1) &&
+            (self.require_cell(source, state, 294912 + row.payload5, kind2) == 1) {
+            true -> arm(row.payload0)
+            _ -> 0
+        }
+    }
+    machine arm(index: i32) {
+        transition index >= 0 {
+            true -> check_first_pat(index, self.parser.match_arms[index])
+            _ -> otherwise()
+        }
+    }
+    machine check_first_pat(index: i32, item: OmegaValueMatchArm) {
+        transition item.pattern.kind {
+            OmegaTransitionGuardKind::Always -> check_second_pat(index, item, -1)
+            OmegaTransitionGuardKind::Integer -> check_first_lit(index, item)
+            _ -> unsupported()
+        }
+    }
+    machine check_first_lit(index: i32, item: OmegaValueMatchArm) {
+        transition (self.tuple_scalar_literal_expr(item.pattern.expression) == 1) &&
+            (self.check_value(source, owner, state, before, item.pattern.expression, kind1) == 1) {
+            true -> check_second_pat(index, item, -2)
+            _ -> 0
+        }
+    }
+    machine check_second_pat(index: i32, item: OmegaValueMatchArm, mark1: i32) {
+        transition item.second_pattern.kind {
+            OmegaTransitionGuardKind::Always -> check_guard(index, item, mark1, -1)
+            OmegaTransitionGuardKind::Integer -> check_second_lit(index, item, mark1)
+            _ -> unsupported()
+        }
+    }
+    machine check_second_lit(index: i32, item: OmegaValueMatchArm, mark1: i32) {
+        transition (self.tuple_scalar_literal_expr(item.second_pattern.expression) == 1) &&
+            (self.check_value(source, owner, state, before, item.second_pattern.expression, kind2) == 1) {
+            true -> check_guard(index, item, mark1, -2)
+            _ -> 0
+        }
+    }
+    machine check_guard(index: i32, item: OmegaValueMatchArm, mark1: i32, mark2: i32) {
+        transition item.guard >= 0 {
+            true -> eval_guard(index, item, mark1, mark2)
+            _ -> result(index, item, mark1, mark2)
+        }
+    }
+    machine eval_guard(index: i32, item: OmegaValueMatchArm, mark1: i32, mark2: i32) {
+        transition self.check_value(source, owner, state, before, item.guard, 1) {
+            1 -> result(index, item, mark1, mark2)
+            _ -> 0
+        }
+    }
+    machine result(index: i32, item: OmegaValueMatchArm, mark1: i32, mark2: i32) {
+        self.match_arm_cases[index] = mark1;
+        self.match_arm_second_cases[index] = mark2;
+        let prev_tail: i32 = self.value_tail_expr;
+        transition item.guard >= 0 {
+            true -> result_guarded(item, prev_tail)
+            _ -> result_unguarded(item, prev_tail)
+        }
+    }
+    machine result_guarded(item: OmegaValueMatchArm, prev_tail: i32) {
+        let outer_guard: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(state, item.guard, 1, 1);
+        transition prev_tail == expression {
+            true -> result_guarded_tail(item, prev_tail, outer_guard, first, count)
+            _ -> result_guarded_plain(item, outer_guard, first, count)
+        }
+    }
+    machine result_guarded_tail(item: OmegaValueMatchArm, prev_tail: i32,
+        outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        self.value_tail_expr = item.value;
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.value_tail_expr = prev_tail;
+        self.restore_branch_scope(outer_guard, first, count);
+        transition ok { 1 -> arm(item.next_arm) _ -> 0 }
+    }
+    machine result_guarded_plain(item: OmegaValueMatchArm,
+        outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.restore_branch_scope(outer_guard, first, count);
+        transition ok { 1 -> arm(item.next_arm) _ -> 0 }
+    }
+    machine result_unguarded(item: OmegaValueMatchArm, prev_tail: i32) {
+        transition prev_tail == expression {
+            true -> result_tail(item, prev_tail)
+            _ -> result_plain(item)
+        }
+    }
+    machine result_tail(item: OmegaValueMatchArm, prev_tail: i32) {
+        self.value_tail_expr = item.value;
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.value_tail_expr = prev_tail;
+        transition ok { 1 -> arm(item.next_arm) _ -> 0 }
+    }
+    machine result_plain(item: OmegaValueMatchArm) {
+        transition self.check_value(source, owner, state, before, item.value, expected) {
+            1 -> arm(item.next_arm)
+            _ -> 0
+        }
+    }
+    machine otherwise() {
+        let prev_tail: i32 = self.value_tail_expr;
+        transition prev_tail == expression {
+            true -> otherwise_tail(prev_tail)
+            _ -> otherwise_plain()
+        }
+    }
+    machine otherwise_tail(prev_tail: i32) {
+        self.value_tail_expr = row.payload1;
+        let ok: i32 = self.check_value(source, owner, state, before, row.payload1, expected);
+        self.value_tail_expr = prev_tail;
+        transition ok { 1 -> done() _ -> 0 }
+    }
+    machine otherwise_plain() {
+        transition self.check_value(source, owner, state, before, row.payload1, expected) {
+            1 -> done()
+            _ -> 0
+        }
+    }
+    machine done() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::CaseMatch;
+        self.value_payloads[expression] = expression;
+        return self.require_cell(source, state, 294912 + expression, expected);
     }
 }

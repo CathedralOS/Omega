@@ -977,6 +977,8 @@ data OmegaLocalDataStatementSyntax {
 data OmegaIntegerPatternSite {
     case Transition;
     case Match;
+    case TupleFirst;
+    case TupleSecond;
 }
 
 data OmegaPatternSign {

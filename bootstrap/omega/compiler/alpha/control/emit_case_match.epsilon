@@ -61,9 +61,24 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         }
     }
     machine compare_first(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition self.match_arm_cases[index] == -2 {
+            true -> emit_first_scalar_check(index, fallback, subject, second, done, item, next)
+            _ -> compare_first_tag(index, fallback, subject, second, done, item, next)
+        }
+    }
+    machine compare_first_tag(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
         transition self.match_arm_cases[index] >= 0 {
             true -> emit_first_check(index, fallback, subject, second, done, item, next)
             _ -> compare_second(index, fallback, subject, second, done, item, next)
+        }
+    }
+    machine emit_first_scalar_check(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition (self.emit_value(item.pattern.expression) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_value_load(294912 + subject) == 1) &&
+            (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
+            true -> compare_second(index, fallback, subject, second, done, item, next)
+            _ -> 0
         }
     }
     machine emit_first_check(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
@@ -76,9 +91,24 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         }
     }
     machine compare_second(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition (second >= 0) && (self.match_arm_second_cases[index] == -2) {
+            true -> emit_second_scalar_check(fallback, subject, second, done, item, next)
+            _ -> compare_second_tag(index, fallback, subject, second, done, item, next)
+        }
+    }
+    machine compare_second_tag(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
         transition (second >= 0) && (self.match_arm_second_cases[index] >= 0) {
             true -> emit_second_check(index, fallback, subject, second, done, item, next)
             _ -> compare_guard(fallback, subject, second, done, item, next)
+        }
+    }
+    machine emit_second_scalar_check(fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition (self.emit_value(item.second_pattern.expression) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_value_load(294912 + second) == 1) &&
+            (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
+            true -> compare_guard(fallback, subject, second, done, item, next)
+            _ -> 0
         }
     }
     machine emit_second_check(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
