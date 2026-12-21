@@ -1,5 +1,7 @@
-// Match executed requests to authored occurrences, then retain the full
-// selection for native_bindings.omg and provider materialization.
+// Resolve one supplier's local native bindings and retain their checked
+// service and sealed Build occurrence for provider materialization.
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {source_declarations}/selections/declaration_selection.omg as ds;
 use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
 use {compiler_foundation}/declaration-identity/symbol.omg as sym;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -8,8 +10,7 @@ use {source_admission}/custody.omg;
 
 public const NATIVE_OK: u8 = 0u8;
 public const NATIVE_OCCURRENCE_MISSING: u8 = 1u8;
-public const NATIVE_ACTIVATION_MISSING: u8 = 2u8;
-public const NATIVE_AUTHOR_INVALID: u8 = 3u8;
+public const NATIVE_FORMATION_INVALID: u8 = 2u8;
 public const NATIVE_BINDING_INVALID: u8 = 4u8;
 public const NATIVE_BINDING_CONFLICT: u8 = 5u8;
 public const NATIVE_CAPTURED_SKIPPED_UNLOADED: u8 = 6u8;
@@ -26,42 +27,223 @@ public const ORIGIN_TOOLCHAIN: u8 = 1u8;
 public const STRATUM_BASE: u8 = 0u8;
 public const STRATUM_GENERATED: u8 = 1u8;
 
-public data BindingSpanKey [copy] {
-    source_id: u64;
-    span_start: u64;
-    span_end: u64;
-}
-
-public data DeclaredNativeBindingRow [copy] {
-    span_key: BindingSpanKey;
-    request_signature_id: u64;
-    author_symbol_id: u64;
-    subject: |sym|::SymbolHandle;
-    requirement: |sym|::SymbolHandle;
+// The operand and request spans are the Build occurrence. Applied operands
+// use the interned application handle including its generation.
+public data NativeRequest [copy] {
+    source: |st|::SourceSpan;
+    operand: |ds|::ProductDeclarationOperandView;
     has_application: bool;
     application: |choices|::ProviderApplicationId;
-    requirement_identity: |custody|::TextSpan;
-    service_declaration: [u8; 32];
-    source_occurrence_digest: [u8; 32];
 }
 
+public data NativeFormation [copy] {
+    source: |st|::SourceSpan;
+    operand_span: |st|::SourceSpan;
+    has_application: bool;
+    application: |choices|::ProviderApplicationId;
+    origin: |ds|::NativeBindingFormation;
+}
+
+// Resolution provides the checked requirement. Target and locator come from
+// the executed bind_native event. Producer identity comes only from sealing.
 public data ExecutedNativeBindingEvent [copy] {
-    span_key: BindingSpanKey;
-    request_signature_id: u64;
-    has_valid_author: bool;
-    author_symbol_id: u64;
-    supplier_package: |provenance|::PackageKeyIdentity;
+    request: NativeRequest;
+    selecting_machine: |st|::SourceSpan;
     target: u8;
     locator_kind: u8;
     locator_ref: u64;
-    producer_callable_identity: |custody|::TextSpan;
-    has_requirement_signature: bool;
-    function_field_valid: bool;
+    subject: |sym|::SymbolHandle;
+    requirement: |sym|::SymbolHandle;
+    requirement_identity: |custody|::TextSpan;
+    service_declaration: [u8; 32];
+    has_default_body: bool;
 }
 
 public data NativeBindingAdmissionOutcome [copy] {
     status: u8;
     count: u64;
+}
+
+machine nonempty(
+    span: |custody|::TextSpan,
+    pool: @[u8]
+) -> bool {
+    span.len != 0 && span.start <= pool.length && span.len <= pool.length - span.start
+}
+
+machine committed(
+    bytes: [u8; 32],
+    i: u64
+) -> bool
+    requires i <= 32
+    terminates by 32 - i {
+    transition {
+        i == 32 -> false,
+        bytes[i] != 0 -> true,
+        _ -> committed(bytes, i + 1)
+    }
+}
+
+machine same_application(
+    request: NativeRequest,
+    present: bool,
+    application: |choices|::ProviderApplicationId
+) -> bool {
+    request.has_application == present && (!present || |choices|::provider_application_id_eq(request.application, application))
+}
+
+machine exact_formation(
+    formations: @[NativeFormation],
+    event: @ExecutedNativeBindingEvent,
+    pool: @[u8],
+    i: u64,
+    found: u64
+) -> u64
+    requires i <= formations.length, found <= formations.length
+    terminates by formations.length - i {
+    transition i < formations.length {
+        false -> found,
+        true -> {
+            let candidate: NativeFormation = formations[i];
+            let matches: bool = |st|::source_span_eq(candidate.origin.author, event.selecting_machine) && |st|::source_span_eq(
+                candidate.source,
+                event.request.source
+            ) && |st|::source_span_eq(candidate.operand_span, event.request.operand.source_span) && same_application(
+                event.request,
+                candidate.has_application,
+                candidate.application
+            ) && |custody|::text_span_eq(candidate.origin.requirement_path, pool, event.request.operand.path, pool);
+            transition {
+                !matches -> exact_formation(formations, event, pool, i + 1, found),
+                found != formations.length -> formations.length,
+                _ -> exact_formation(formations, event, pool, i + 1, i)
+            }
+        }
+    }
+}
+
+// Each collection belongs to one supplier. Distinct targets or applied
+// requirements can coexist. A different locator never resolves a conflict.
+machine conflicts(
+    rows: @[|choices|::NativeBindingSelection],
+    event: @ExecutedNativeBindingEvent,
+    i: u64
+) -> bool
+    requires i <= rows.length
+    terminates by rows.length - i {
+    transition i < rows.length {
+        false -> false,
+        true -> {
+            let row: |choices|::NativeBindingSelection = rows[i];
+            transition row.subject.raw == event.subject.raw && row.requirement.raw == event.requirement.raw && row.target == event.target && same_application(
+                    event.request,
+                    row.has_application,
+                    row.application
+                ) {
+                true -> true,
+                false -> conflicts(rows, event, i + 1)
+            }
+        }
+    }
+}
+
+data Materialized [copy] {
+    status: u8;
+    selection: |choices|::NativeBindingSelection;
+}
+
+machine materialize(
+    supplier: |provenance|::PackageKeyIdentity,
+    event: @ExecutedNativeBindingEvent,
+    formations: @[NativeFormation],
+    pool: @[u8],
+    prior: @[|choices|::NativeBindingSelection]
+) -> Materialized {
+    let request: NativeRequest = event.request;
+    let operand: [|ds|::ProductDeclarationOperandView; 1] = [request.operand];
+    let valid: bool = |ds|::validate_product_declaration_request_shape(|ops|::BUILD_OP_NATIVE_BINDING, request.source, @operand[..], pool) == |ds|::SHAPE_OK
+        && |sym|::symbol_handle_is_valid(event.subject) && |sym|::symbol_handle_is_valid(event.requirement) && (!request.has_application || |choices|::provider_application_id_is_valid(request.application))
+        && nonempty(event.requirement_identity, pool) && committed(event.service_declaration, 0) && event.selecting_machine.span.start < event.selecting_machine.span.end;
+    transition {
+        !valid || event.has_default_body -> Materialized { status: NATIVE_BINDING_INVALID, .. },
+        conflicts(prior, event, 0) -> Materialized { status: NATIVE_BINDING_CONFLICT, .. },
+        _ -> {
+            let index: u64 = exact_formation(formations, event, pool, 0, formations.length);
+            transition index < formations.length {
+                false -> Materialized { status: NATIVE_FORMATION_INVALID, .. },
+                true -> {
+                    let sealed: |ds|::SealNativeBindingResult = |ds|::native_binding_formation_seal(formations[index].origin, supplier);
+                    let source: |ds|::NativeBindingSource = sealed.source;
+                    transition sealed.status == |ds|::SEAL_OK && nonempty(source.declaration_path, pool) && nonempty(source.callable_identity, pool)
+                            && committed(source.source_occurrence_digest, 0) {
+                        false -> Materialized { status: NATIVE_FORMATION_INVALID, .. },
+                        true ->
+                            Materialized {
+                                status: NATIVE_OK,
+                                selection: |choices|::NativeBindingSelection {
+                                    has_application: request.has_application,
+                                    application: request.application,
+                                    subject: event.subject,
+                                    requirement: event.requirement,
+                                    requirement_identity: event.requirement_identity,
+                                    service_declaration: event.service_declaration,
+                                    target: event.target,
+                                    locator_kind: event.locator_kind,
+                                    locator_ref: event.locator_ref,
+                                    producer_callable_identity: source.callable_identity,
+                                    source_occurrence_digest: source.source_occurrence_digest,
+                                    supplier_package: source.producer_package,
+                                    source_span: request.source
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_native_bindings(
+    supplier: |provenance|::PackageKeyIdentity,
+    events: @[ExecutedNativeBindingEvent],
+    formations: @[NativeFormation],
+    pool: @[u8],
+    out: @mutable [|choices|::NativeBindingSelection]
+) -> NativeBindingAdmissionOutcome
+    ensures result.count <= out.length {
+    transition {
+        events.length > out.length -> NativeBindingAdmissionOutcome { status: NATIVE_CAPACITY_EXCEEDED, count: 0 },
+        events.length > 0 && !|provenance|::package_key_is_valid(supplier) -> NativeBindingAdmissionOutcome { status: NATIVE_BINDING_INVALID, count: 0 },
+        _ -> collect(supplier, events, formations, pool, out, 0)
+    }
+
+    machine collect(
+        supplier: |provenance|::PackageKeyIdentity,
+        events: @[ExecutedNativeBindingEvent],
+        formations: @[NativeFormation],
+        pool: @[u8],
+        out: @mutable [|choices|::NativeBindingSelection],
+        i: u64
+    ) -> NativeBindingAdmissionOutcome
+        requires i <= events.length, i <= out.length
+        ensures result.count <= out.length
+        terminates by events.length - i {
+        transition {
+            i == events.length -> NativeBindingAdmissionOutcome { status: NATIVE_OK, count: i },
+            i == out.length -> NativeBindingAdmissionOutcome { status: NATIVE_CAPACITY_EXCEEDED, count: 0 },
+            _ -> {
+                let event: ExecutedNativeBindingEvent = events[i];
+                let bound: Materialized = materialize(supplier, @event, formations, pool, @out[0..i]);
+                transition bound.status == NATIVE_OK {
+                    false -> NativeBindingAdmissionOutcome { status: bound.status, count: 0 },
+                    true -> {
+                        out[i] = bound.selection;
+                        collect(supplier, events, formations, pool, out, i + 1)
+                    }
+                }
+            }
+        }
+    }
 }
 
 public data CapturedNativeScopeInput [copy] {
@@ -82,212 +264,6 @@ public data CapturedNativeScopeInput [copy] {
     symbol_product_package_id: u64;
     saved_requirement_identity_id: u64;
     resolved_requirement_identity_id: u64;
-}
-
-public machine span_key_equal(
-    left: BindingSpanKey,
-    right: BindingSpanKey
-) -> bool
-    reaches none {
-    left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
-}
-
-public machine span_key_less(
-    left: BindingSpanKey,
-    right: BindingSpanKey
-) -> bool
-    reaches none {
-    match left.source_id != right.source_id {
-        true -> left.source_id < right.source_id,
-        false ->
-            match left.span_start != right.span_start {
-                true -> left.span_start < right.span_start,
-                false -> left.span_end < right.span_end
-            }
-    }
-}
-
-machine lower_bound_declared(
-    sorted_rows: @[DeclaredNativeBindingRow],
-    target_key: BindingSpanKey
-) -> u64
-    reaches none
-    ensures result <= sorted_rows.length {
-    walk(sorted_rows, 0u64, sorted_rows.length, target_key)
-
-    machine walk(
-        sorted_rows: @[DeclaredNativeBindingRow],
-        low_index: u64,
-        high_index: u64,
-        target_key: BindingSpanKey
-    ) -> u64
-        reaches none
-        requires high_index <= sorted_rows.length
-        requires low_index <= high_index
-        ensures result <= sorted_rows.length
-        terminates by high_index - low_index {
-        match low_index == high_index {
-            true -> low_index,
-            false -> {
-                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
-                let next_low: u64 = midpoint + 1u64;
-                match low_index <= midpoint && midpoint < high_index && next_low <= high_index && high_index - next_low < high_index - low_index
-                        && midpoint - low_index < high_index - low_index {
-                    false -> low_index,
-                    true ->
-                        match span_key_less(sorted_rows[midpoint].span_key, target_key) {
-                            true -> walk(sorted_rows, next_low, high_index, target_key),
-                            false -> walk(sorted_rows, low_index, midpoint, target_key)
-                        }
-                }
-            }
-        }
-    }
-}
-
-public machine find_declared_binding_row(
-    sorted_rows: @[DeclaredNativeBindingRow],
-    target_key: BindingSpanKey,
-    request_signature_id: u64
-) -> u64
-    reaches none
-    ensures result <= sorted_rows.length {
-    let start_index: u64 = lower_bound_declared(sorted_rows, target_key);
-    scan_bucket(sorted_rows, target_key, request_signature_id, start_index)
-
-    machine scan_bucket(
-        sorted_rows: @[DeclaredNativeBindingRow],
-        target_key: BindingSpanKey,
-        request_signature_id: u64,
-        row_index: u64
-    ) -> u64
-        reaches none
-        requires row_index <= sorted_rows.length
-        ensures result <= sorted_rows.length
-        terminates by sorted_rows.length - row_index {
-        match row_index == sorted_rows.length {
-            true -> sorted_rows.length,
-            false -> {
-                let row: DeclaredNativeBindingRow = sorted_rows[row_index];
-                match !span_key_equal(row.span_key, target_key) {
-                    true -> sorted_rows.length,
-                    false ->
-                        match row.request_signature_id == request_signature_id {
-                            true -> row_index,
-                            false -> scan_bucket(sorted_rows, target_key, request_signature_id, row_index + 1u64)
-                        }
-                }
-            }
-        }
-    }
-}
-
-// Two selections at one supplier precedence cannot claim the same
-// applied requirement and target, even when both locators agree.
-machine conflicts(
-    rows: @[|choices|::NativeBindingSelection],
-    count: u64,
-    row: @DeclaredNativeBindingRow,
-    event: @ExecutedNativeBindingEvent
-) -> bool
-    requires count <= rows.length
-    terminates by count {
-    transition count > 0u64 {
-        false -> false,
-        true -> {
-            let prior: |choices|::NativeBindingSelection = rows[count - 1u64];
-            let same_application: bool = prior.has_application == row.has_application && (!row.has_application || |choices|::provider_application_id_eq(
-                prior.application,
-                row.application
-            ));
-            match prior.requirement.raw == row.requirement.raw && same_application && prior.target == event.target && |provenance|::package_key_eq(
-                    prior.supplier_package,
-                    event.supplier_package
-                ) {
-                true -> true,
-                false -> conflicts(rows, count - 1u64, row, event)
-            }
-        }
-    }
-}
-
-public machine admit_native_bindings_into(
-    has_valid_activation: bool,
-    sorted_declared_rows: @[DeclaredNativeBindingRow],
-    executed_events: @[ExecutedNativeBindingEvent],
-    out_rows: @mutable [|choices|::NativeBindingSelection]
-) -> NativeBindingAdmissionOutcome
-    reaches none {
-    match executed_events.length == 0u64 {
-        true -> NativeBindingAdmissionOutcome { status: NATIVE_OK, count: 0u64 },
-        false ->
-            match !has_valid_activation {
-                true -> NativeBindingAdmissionOutcome { status: NATIVE_ACTIVATION_MISSING, count: 0u64 },
-                false -> walk_events(sorted_declared_rows, executed_events, 0u64, out_rows, 0u64)
-            }
-    }
-
-    machine walk_events(
-        sorted_declared_rows: @[DeclaredNativeBindingRow],
-        executed_events: @[ExecutedNativeBindingEvent],
-        event_index: u64,
-        out_rows: @mutable [|choices|::NativeBindingSelection],
-        count: u64
-    ) -> NativeBindingAdmissionOutcome
-        reaches none
-        requires event_index <= executed_events.length
-        requires count <= out_rows.length
-        terminates by executed_events.length - event_index {
-        match event_index == executed_events.length {
-            true -> NativeBindingAdmissionOutcome { status: NATIVE_OK, count: count },
-            false -> {
-                let event: ExecutedNativeBindingEvent = executed_events[event_index];
-                let matched_index: u64 = find_declared_binding_row(sorted_declared_rows, event.span_key, event.request_signature_id);
-                match matched_index >= sorted_declared_rows.length {
-                    true -> NativeBindingAdmissionOutcome { status: NATIVE_OCCURRENCE_MISSING, count: count },
-                    false ->
-                        match !event.has_valid_author || sorted_declared_rows[matched_index].author_symbol_id != event.author_symbol_id {
-                            true -> NativeBindingAdmissionOutcome { status: NATIVE_AUTHOR_INVALID, count: count },
-                            false ->
-                                match !|provenance|::package_key_is_valid(event.supplier_package) || !event.has_requirement_signature || !event.function_field_valid {
-                                    true -> NativeBindingAdmissionOutcome { status: NATIVE_BINDING_INVALID, count: count },
-                                    false -> {
-                                        let row: DeclaredNativeBindingRow = sorted_declared_rows[matched_index];
-                                        match conflicts(@out_rows[..], count, @row, @event) {
-                                            true -> NativeBindingAdmissionOutcome { status: NATIVE_BINDING_CONFLICT, count: count },
-                                            false ->
-                                                match count >= out_rows.length {
-                                                    true -> NativeBindingAdmissionOutcome { status: NATIVE_CAPACITY_EXCEEDED, count: count },
-                                                    false -> {
-                                                        out_rows[count] = |choices|::NativeBindingSelection {
-                                                            subject: row.subject,
-                                                            requirement: row.requirement,
-                                                            has_application: row.has_application,
-                                                            application: row.application,
-                                                            requirement_identity: row.requirement_identity,
-                                                            service_declaration: row.service_declaration,
-                                                            source_occurrence_digest: row.source_occurrence_digest,
-                                                            target: event.target,
-                                                            locator_kind: event.locator_kind,
-                                                            locator_ref: event.locator_ref,
-                                                            producer_callable_identity: event.producer_callable_identity,
-                                                            supplier_package: event.supplier_package,
-                                                            source_span: |st|::source_span_new(
-                                                                |st|::source_id_new(row.span_key.source_id),
-                                                                |st|::span_new(row.span_key.span_start, row.span_key.span_end)
-                                                            )
-                                                        };
-                                                        walk_events(sorted_declared_rows, executed_events, event_index + 1u64, out_rows, count + 1u64)
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
-                        }
-                }
-            }
-        }
-    }
 }
 
 public machine validate_captured_native_declaration(
@@ -333,145 +309,47 @@ public machine validate_captured_native_declaration(
     }
 }
 
-public const NATIVE_DEFAULT_POLICY_OK: u8 = 0u8;
-public const NATIVE_DEFAULT_POLICY_SKIPPED_UNREACHED: u8 = 1u8;
-public const NATIVE_DEFAULT_POLICY_ERR_MISSING_REQUIREMENT: u8 = 2u8;
-public const NATIVE_DEFAULT_POLICY_ERR_DEFAULT_BODY_TARGET: u8 = 3u8;
-public const NATIVE_DEFAULT_POLICY_ERR_CONFLICTING_PRECEDENCE: u8 = 4u8;
-
-// Mirrors `#24122` `native_binding_declarations.rs`:
-// refuses missing requirements, duplicate `(requirement, target, supplier precedence)`
-// conflicts, local bindings targeting default-body requirements (even uncalled),
-// and reached dependency bindings targeting default-body requirements while
-// leaving unreached dependency bindings unjudged.
-public machine admit_native_binding_default_body_policy(
-    requirement_visible: bool,
-    requirement_has_default_body: bool,
-    binding_is_local: bool,
-    binding_is_reached: bool,
-    duplicate_same_target_and_precedence: bool
-) -> u8
-    reaches none {
-    match requirement_visible {
-        false -> NATIVE_DEFAULT_POLICY_ERR_MISSING_REQUIREMENT,
-        true ->
-            match duplicate_same_target_and_precedence {
-                true -> NATIVE_DEFAULT_POLICY_ERR_CONFLICTING_PRECEDENCE,
-                false ->
-                    match requirement_has_default_body {
-                        false -> NATIVE_DEFAULT_POLICY_OK,
-                        true ->
-                            match binding_is_local || binding_is_reached {
-                                true -> NATIVE_DEFAULT_POLICY_ERR_DEFAULT_BODY_TARGET,
-                                false -> NATIVE_DEFAULT_POLICY_SKIPPED_UNREACHED
-                            }
-                    }
-            }
-    }
+// Dependency bindings are recorded before target filtering. Like
+// complete_native_supplies, reject the first default whose owner and state
+// signature occur in the lowered requirements. The length means no match.
+public data BoundaryRequirement [copy] {
+    owner: |sym|::SymbolHandle;
+    signature: u32;
 }
 
-machine native_key_range_equal_loop(
-    left_bytes: @[u8],
-    left_offset: u64,
-    right_bytes: @[u8],
-    right_offset: u64,
-    count: u64,
-    byte_index: u64
-) -> bool
-    reaches none
-    requires left_offset <= left_bytes.length && count <= left_bytes.length - left_offset
-    requires right_offset <= right_bytes.length && count <= right_bytes.length - right_offset
-    requires byte_index <= count
-    terminates by count - byte_index {
-    match byte_index == count {
-        true -> true,
-        false ->
-            match left_bytes[left_offset + byte_index] == right_bytes[right_offset + byte_index] {
-                false -> false,
-                true -> native_key_range_equal_loop(left_bytes, left_offset, right_bytes, right_offset, count, byte_index + 1u64)
-            }
-    }
-}
+public machine first_reached_default_binding(
+    defaults: @[BoundaryRequirement],
+    lowered: @[BoundaryRequirement]
+) -> u64
+    ensures result <= defaults.length {
+    scan(defaults, lowered, 0)
 
-machine native_key_bytes_equal(
-    left_bytes: @[u8],
-    right_bytes: @[u8]
-) -> bool
-    reaches none {
-    match left_bytes.length == right_bytes.length {
-        false -> false,
-        true -> native_key_range_equal_loop(left_bytes, 0u64, right_bytes, 0u64, left_bytes.length, 0u64)
-    }
-}
-
-machine native_key_starts_with(
-    text: @[u8],
-    prefix: @[u8]
-) -> bool
-    reaches none {
-    match prefix.length <= text.length {
-        false -> false,
-        true -> native_key_range_equal_loop(text, 0u64, prefix, 0u64, prefix.length, 0u64)
-    }
-}
-
-machine native_key_starts_with_hash_suffix(
-    text: @[u8],
-    prefix: @[u8]
-) -> bool
-    reaches none {
-    match prefix.length < text.length {
-        false -> false,
-        true -> native_key_range_equal_loop(text, 0u64, prefix, 0u64, prefix.length, 0u64) && text[prefix.length] == 35u8
-    }
-}
-
-machine native_key_ends_with_colon_colon_suffix(
-    text: @[u8],
-    suffix: @[u8]
-) -> bool
-    reaches none {
-    match text.length >= 2u64 {
-        false -> false,
-        true -> {
-            let prefix_limit: u64 = text.length - 2u64;
-            match suffix.length <= prefix_limit {
-                false -> false,
-                true -> {
-                    let colon_offset: u64 = prefix_limit - suffix.length;
-                    let second_colon: u64 = colon_offset + 1u64;
-                    let suffix_offset: u64 = colon_offset + 2u64;
-                    match colon_offset < text.length && second_colon < text.length && suffix_offset <= text.length && suffix.length <= text.length - suffix_offset {
-                        false -> false,
-                        true ->
-                            text[colon_offset] == 58u8 && text[second_colon] == 58u8 && native_key_range_equal_loop(
-                                text,
-                                suffix_offset,
-                                suffix,
-                                0u64,
-                                suffix.length,
-                                0u64
-                            )
-                    }
-                }
-            }
+    machine scan(
+        defaults: @[BoundaryRequirement],
+        lowered: @[BoundaryRequirement],
+        i: u64
+    ) -> u64
+        requires i <= defaults.length
+        ensures result <= defaults.length
+        terminates by defaults.length - i {
+        transition {
+            i == defaults.length -> i,
+            reached(defaults[i], lowered, 0) -> i,
+            _ -> scan(defaults, lowered, i + 1)
         }
     }
-}
 
-// Mirrors `#24028` canonical package-qualified native requirement identity matching.
-public machine canonical_native_requirement_key_matches(
-    abi_identity: @[u8],
-    short_requirement: @[u8],
-    exact_path: @[u8]
-) -> bool
-    reaches none {
-    match native_key_starts_with(abi_identity, "named-callable(") {
-        true -> false,
-        false ->
-            native_key_bytes_equal(abi_identity, short_requirement) || native_key_starts_with_hash_suffix(abi_identity, short_requirement) || native_key_bytes_equal(
-                abi_identity,
-                exact_path
-            ) || native_key_ends_with_colon_colon_suffix(abi_identity, exact_path) || native_key_ends_with_colon_colon_suffix(abi_identity, short_requirement)
+    machine reached(
+        candidate: BoundaryRequirement,
+        lowered: @[BoundaryRequirement],
+        i: u64
+    ) -> bool
+        requires i <= lowered.length
+        terminates by lowered.length - i {
+        transition {
+            i == lowered.length -> false,
+            candidate.owner.raw == lowered[i].owner.raw && candidate.signature == lowered[i].signature -> true,
+            _ -> reached(candidate, lowered, i + 1)
+        }
     }
 }

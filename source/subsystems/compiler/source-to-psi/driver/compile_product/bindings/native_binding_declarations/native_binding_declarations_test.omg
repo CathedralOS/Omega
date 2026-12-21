@@ -1,3 +1,5 @@
+use {source_declarations}/selections/declaration_selection.omg as ds;
+use {omega_source_text}/source_text.omg as st;
 use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
 use {compiler_foundation}/declaration-identity/symbol.omg as sym;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -23,80 +25,154 @@ machine require_true(
     }
 }
 
-machine declaration(
-    key: |bindings|::BindingSpanKey,
-    signature: u64,
-    subject: u32,
-    requirement: u32
-) -> |bindings|::DeclaredNativeBindingRow {
-    mutable service: [u8; 32] = zero_value::<[u8; 32]>();
-    mutable occurrence: [u8; 32] = zero_value::<[u8; 32]>();
-    service[0] = 7u8;
-    occurrence[0] = 8u8;
-    |bindings|::DeclaredNativeBindingRow {
-        span_key: key,
-        request_signature_id: signature,
-        author_symbol_id: 50u64,
-        subject: |sym|::SymbolHandle { raw: subject },
-        requirement: |sym|::SymbolHandle { raw: requirement },
-        has_application: false,
-        application: |choices|::provider_application_id_default(),
-        requirement_identity: |custody|::TextSpan { start: 4u64, len: 5u64 },
-        service_declaration: service,
-        source_occurrence_digest: occurrence
-    }
+const POOL: [u8; 16] = "req.IdKeyfuncreq";
+
+machine supplier(
+) -> |provenance|::PackageKeyIdentity {
+    mutable key: |provenance|::PackageKeyIdentity = |provenance|::package_key_zero();
+    key.digest[0] = 17;
+    key
 }
 
 machine executed(
-    row: |bindings|::DeclaredNativeBindingRow,
-    locator: u64
-) -> |bindings|::ExecutedNativeBindingEvent {
-    mutable supplier: |provenance|::PackageKeyIdentity = |provenance|::package_key_zero();
-    supplier.digest[0] = 17u8;
+    i: u64
+) -> |bindings|::ExecutedNativeBindingEvent
+    requires i < 24 {
+    let source: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(2), |st|::span_new(i, i + 1));
+    mutable service: [u8; 32] = zero_value::<[u8; 32]>();
+    service[0] = 7;
     |bindings|::ExecutedNativeBindingEvent {
-        span_key: row.span_key,
-        request_signature_id: row.request_signature_id,
-        has_valid_author: true,
-        author_symbol_id: row.author_symbol_id,
-        supplier_package: supplier,
-        target: 1u8,
-        locator_kind: 2u8,
-        locator_ref: locator,
-        producer_callable_identity: |custody|::TextSpan { start: 9u64, len: 3u64 },
-        has_requirement_signature: true,
-        function_field_valid: true
+        request: |bindings|::NativeRequest {
+            source: source,
+            operand: |ds|::ProductDeclarationOperandView {
+                path: |custody|::TextSpan { start: 0, len: 3 },
+                source_span: source
+            },
+            ..
+        },
+        selecting_machine: |st|::source_span_new(|st|::source_id_new(1), |st|::span_new(8, 17)),
+        target: 1,
+        locator_kind: 2,
+        locator_ref: 7000 + i,
+        subject: |sym|::SymbolHandle { raw: (300u64 + i) as u32 },
+        requirement: |sym|::SymbolHandle { raw: (400u64 + i) as u32 },
+        requirement_identity: |custody|::TextSpan { start: 4, len: 5 },
+        service_declaration: service,
+        has_default_body: false
     }
 }
 
-public machine test_binding_conflicts_follow_applied_requirement_and_supplier()
+machine formed(
+    event: |bindings|::ExecutedNativeBindingEvent
+) -> |bindings|::NativeFormation {
+    mutable occurrence: [u8; 32] = zero_value::<[u8; 32]>();
+    occurrence[0] = 8;
+    |bindings|::NativeFormation {
+        source: event.request.source,
+        operand_span: event.request.operand.source_span,
+        has_application: event.request.has_application,
+        application: event.request.application,
+        origin: |ds|::NativeBindingFormation {
+            operand_count: 1,
+            // Identical path bytes at a different capture offset.
+            requirement_path: |custody|::TextSpan { start: 13, len: 3 },
+            author: event.selecting_machine,
+            has_author_package: true,
+            author_package: supplier(),
+            root_scope: true,
+            declaration_path: |custody|::TextSpan { start: 4, len: 5 },
+            callable_identity: |custody|::TextSpan { start: 9, len: 4 },
+            source_occurrence_digest: occurrence,
+            ..
+        }
+    }
+}
+
+public machine test_bindings_need_one_exact_sealed_formation()
     satisfies CompilerDriverNativeBindingDeclarationsTests::run
     crashes? Trap {
-    mutable declared: [|bindings|::DeclaredNativeBindingRow; 2];
-    declared[0] = declaration(|bindings|::BindingSpanKey { source_id: 0u64, span_start: 10u64, span_end: 25u64 }, 101u64, 300u32, 301u32);
-    declared[1] = declaration(|bindings|::BindingSpanKey { source_id: 0u64, span_start: 30u64, span_end: 50u64 }, 102u64, 300u32, 301u32);
-    declared[0].has_application = true;
-    declared[0].application = |choices|::provider_application_id_from_parts(90u32, 1u32);
-    declared[1].has_application = true;
-    declared[1].application = |choices|::provider_application_id_from_parts(90u32, 2u32);
-    mutable events: [|bindings|::ExecutedNativeBindingEvent; 2] = [executed(declared[0], 5000u64), executed(declared[1], 5000u64)];
+    mutable event: |bindings|::ExecutedNativeBindingEvent = executed(0);
+    mutable origin: |bindings|::NativeFormation = formed(event);
+    mutable formations: [|bindings|::NativeFormation; 2] = [origin, origin];
+    mutable events: [|bindings|::ExecutedNativeBindingEvent; 1] = [event];
+    mutable out: [|choices|::NativeBindingSelection; 1];
+    require_true(|bindings|::collect_native_bindings(supplier(), @events[..], @formations[..], @POOL[..], @mutable out[..]).status == |bindings|::NATIVE_FORMATION_INVALID);
+    formations[0].origin.author.span.start = 7;
+    require_true(|bindings|::collect_native_bindings(supplier(), @events[..], @formations[..], @POOL[..], @mutable out[..]).status == |bindings|::NATIVE_OK);
+    require_true(|bindings|::collect_native_bindings(supplier(), @events[..], @formations[0..1], @POOL[..], @mutable out[..]).status == |bindings|::NATIVE_FORMATION_INVALID);
+    origin.operand_span.span.start = 5;
+    check_invalid(event, origin, |bindings|::NATIVE_FORMATION_INVALID);
+    origin = formed(event);
+    origin.origin.requirement_path.start = 4;
+    check_invalid(event, origin, |bindings|::NATIVE_FORMATION_INVALID);
+    origin = formed(event);
+    origin.origin.author_package.digest[31] = 2;
+    check_invalid(event, origin, |bindings|::NATIVE_FORMATION_INVALID);
+    origin = formed(event);
+    origin.origin.root_scope = false;
+    check_invalid(event, origin, |bindings|::NATIVE_FORMATION_INVALID);
+    origin = formed(event);
+    origin.origin.source_occurrence_digest[0] = 0;
+    check_invalid(event, origin, |bindings|::NATIVE_FORMATION_INVALID);
+    origin = formed(event);
+    event.has_default_body = true;
+    check_invalid(event, origin, |bindings|::NATIVE_BINDING_INVALID);
+    event = executed(0);
+    event.requirement = |sym|::symbol_handle_invalid();
+    check_invalid(event, origin, |bindings|::NATIVE_BINDING_INVALID);
+    event = executed(0);
+    event.request.operand.path.len = 0;
+    check_invalid(event, origin, |bindings|::NATIVE_BINDING_INVALID);
+    event = executed(0);
+    event.service_declaration[0] = 0;
+    check_invalid(event, origin, |bindings|::NATIVE_BINDING_INVALID);
+
+    machine check_invalid(
+        event: |bindings|::ExecutedNativeBindingEvent,
+        origin: |bindings|::NativeFormation,
+        status: u8
+    )
+        crashes? Trap {
+        let events: [|bindings|::ExecutedNativeBindingEvent; 1] = [event];
+        let formations: [|bindings|::NativeFormation; 1] = [origin];
+        mutable out: [|choices|::NativeBindingSelection; 1];
+        let result: |bindings|::NativeBindingAdmissionOutcome = |bindings|::collect_native_bindings(
+            supplier(),
+            @events[..],
+            @formations[..],
+            @POOL[..],
+            @mutable out[..]
+        );
+        require_true(result.status == status && result.count == 0);
+    }
+}
+
+public machine test_binding_conflicts_follow_applied_requirement_and_target()
+    satisfies CompilerDriverNativeBindingDeclarationsTests::run
+    crashes? Trap {
+    mutable events: [|bindings|::ExecutedNativeBindingEvent; 2] = [executed(0), executed(0)];
+    events[0].request.has_application = true;
+    events[0].request.application = |choices|::provider_application_id_from_parts(90, 1);
+    events[1].request.has_application = true;
+    events[1].request.application = |choices|::provider_application_id_from_parts(90, 2);
+    let forms: [|bindings|::NativeFormation; 2] = [formed(events[1]), formed(events[0])];
     mutable rows: [|choices|::NativeBindingSelection; 2];
-    let distinct: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]);
-    require_true(distinct.status == |bindings|::NATIVE_OK && distinct.count == 2u64);
-    require_true(rows[1].has_application && rows[1].application.generation == 2u32);
-    declared[1].application = declared[0].application;
-    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_BINDING_CONFLICT);
-    events[1].locator_ref = 5001u64;
-    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_BINDING_CONFLICT);
-    events[1].target = 2u8;
-    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_OK);
-    events[1].target = 1u8;
-    events[1].supplier_package.digest[31] = 1u8;
-    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_OK);
-    events[1].author_symbol_id = 51u64;
-    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_AUTHOR_INVALID);
-    events[1].author_symbol_id = 50u64;
-    events[1].request_signature_id = 999u64;
-    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_OCCURRENCE_MISSING);
+    let distinct: |bindings|::NativeBindingAdmissionOutcome = |bindings|::collect_native_bindings(
+        supplier(),
+        @events[..],
+        @forms[..],
+        @POOL[..],
+        @mutable rows[..]
+    );
+    require_true(distinct.status == |bindings|::NATIVE_OK && distinct.count == 2);
+    require_true(rows[1].has_application && rows[1].application.generation == 2);
+    events[1].request.application = events[0].request.application;
+    events[1].locator_ref = 5001;
+    require_true(|bindings|::collect_native_bindings(supplier(), @events[..], @forms[..], @POOL[..], @mutable rows[..]).status == |bindings|::NATIVE_BINDING_CONFLICT);
+    events[1].target = 2;
+    require_true(|bindings|::collect_native_bindings(supplier(), @events[..], @forms[..], @POOL[..], @mutable rows[..]).status == |bindings|::NATIVE_OK);
+    events[1].request.application = |choices|::provider_application_id_from_parts(90, 3);
+    require_true(|bindings|::collect_native_bindings(supplier(), @events[..], @forms[..], @POOL[..], @mutable rows[..]).status == |bindings|::NATIVE_FORMATION_INVALID);
 }
 
 public machine test_captured_native_declaration_scope_and_toolchain_rules()
@@ -177,12 +253,17 @@ public machine test_captured_native_declaration_scope_and_toolchain_rules()
 public machine test_attach_admitted_local_and_dependency_bindings()
     satisfies CompilerDriverNativeBindingDeclarationsTests::run
     crashes? Trap {
-    mutable declared: [|bindings|::DeclaredNativeBindingRow; 24];
+    mutable forms: [|bindings|::NativeFormation; 24];
     mutable events: [|bindings|::ExecutedNativeBindingEvent; 24];
-    fill_native_bindings(@mutable declared[..], @mutable events[..], 0u64);
+    fill_native_bindings(@mutable forms[..], @mutable events[..], 0);
     mutable out_rows: [|choices|::NativeBindingSelection; 24];
-
-    let ok_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable out_rows[..]);
+    let ok_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::collect_native_bindings(
+        supplier(),
+        @events[..],
+        @forms[..],
+        @POOL[..],
+        @mutable out_rows[..]
+    );
     require_true(ok_outcome.status == |bindings|::NATIVE_OK && ok_outcome.count == 24u64);
     require_true(out_rows[0u64].requirement.raw == 400u32 && out_rows[0u64].locator_ref == 7000u64);
     require_true(out_rows[23u64].requirement.raw == 423u32 && out_rows[23u64].locator_ref == 7023u64);
@@ -204,65 +285,54 @@ public machine test_attach_admitted_local_and_dependency_bindings()
     let short: |supply|::Attachment = |supply|::attach_native_bindings(@out_rows[12..24], true, 600u64, @mutable supplies[..23], 12u64);
     require_true(short.status == |supply|::ATTACH_CAPACITY && short.count == 23u64);
 
-    let short_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(
-        true,
-        @declared[..],
+    let short_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::collect_native_bindings(
+        supplier(),
         @events[..],
-        @mutable out_rows[0u64..23u64]
+        @forms[..],
+        @POOL[..],
+        @mutable out_rows[0..23]
     );
-    require_true(short_outcome.status == |bindings|::NATIVE_CAPACITY_EXCEEDED && short_outcome.count == 23u64);
-    // Conflict at index 23 (> 16 away from row 0) is detected across the full slice.
-    events[23u64].span_key = declared[0u64].span_key;
-    events[23u64].request_signature_id = declared[0u64].request_signature_id;
-    events[23u64].locator_ref = 9999u64;
-    let conflict_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(
-        true,
-        @declared[..],
+    require_true(short_outcome.status == |bindings|::NATIVE_CAPACITY_EXCEEDED && short_outcome.count == 0);
+    events[23] = events[0];
+    events[23].locator_ref = 9999;
+    let conflict: |bindings|::NativeBindingAdmissionOutcome = |bindings|::collect_native_bindings(
+        supplier(),
         @events[..],
+        @forms[..],
+        @POOL[..],
         @mutable out_rows[..]
     );
-    require_true(conflict_outcome.status == |bindings|::NATIVE_BINDING_CONFLICT && conflict_outcome.count == 23u64);
+    require_true(conflict.status == |bindings|::NATIVE_BINDING_CONFLICT && conflict.count == 0);
 
     machine fill_native_bindings(
-        declared: @mutable [|bindings|::DeclaredNativeBindingRow],
+        forms: @mutable [|bindings|::NativeFormation],
         events: @mutable [|bindings|::ExecutedNativeBindingEvent],
-        idx: u64
+        i: u64
     )
-        reaches none
-        requires declared.length == 24u64 && events.length == 24u64
-        requires idx <= 24u64
-        terminates by 24u64 - idx {
-        match idx == 24u64 {
-            true -> {},
-            false -> {
-                let key: |bindings|::BindingSpanKey = |bindings|::BindingSpanKey { source_id: 2u64, span_start: idx, span_end: idx + 1u64 };
-                declared[idx] = declaration(key, 200u64 + idx, (300u64 + idx) as u32, (400u64 + idx) as u32);
-                events[idx] = executed(declared[idx], 7000u64 + idx);
-                fill_native_bindings(declared, events, idx + 1u64)
+        requires forms.length == 24, events.length == 24, i <= 24
+        terminates by 24 - i {
+        transition i < 24 {
+            false -> {},
+            true -> {
+                let event: |bindings|::ExecutedNativeBindingEvent = executed(i);
+                events[i] = event;
+                forms[23 - i] = formed(event);
+                fill_native_bindings(forms, events, i + 1)
             }
         }
     }
 }
 
-// #24122 & #24028: Live `native_binding_declarations` default-body admission and canonical key matching.
-public machine test_native_binding_default_body_policy_and_canonical_keys()
+public machine test_dependency_defaults_match_only_reached_owner_and_signature()
     satisfies CompilerDriverNativeBindingDeclarationsTests::run
     crashes? Trap {
-    // Positive twins: non-default binding passes; unreached dependency default-body binding stays unjudged.
-    require_true(|bindings|::admit_native_binding_default_body_policy(true, false, true, false, false) == |bindings|::NATIVE_DEFAULT_POLICY_OK);
-    require_true(|bindings|::admit_native_binding_default_body_policy(true, true, false, false, false) == |bindings|::NATIVE_DEFAULT_POLICY_SKIPPED_UNREACHED);
-
-    // Negative twins: missing requirement, conflict, uncalled local default-body, and reached dep default-body fail closed.
-    require_true(|bindings|::admit_native_binding_default_body_policy(false, false, true, false, false) == |bindings|::NATIVE_DEFAULT_POLICY_ERR_MISSING_REQUIREMENT);
-    require_true(|bindings|::admit_native_binding_default_body_policy(true, false, true, true, true) == |bindings|::NATIVE_DEFAULT_POLICY_ERR_CONFLICTING_PRECEDENCE);
-    require_true(|bindings|::admit_native_binding_default_body_policy(true, true, true, false, false) == |bindings|::NATIVE_DEFAULT_POLICY_ERR_DEFAULT_BODY_TARGET);
-    require_true(|bindings|::admit_native_binding_default_body_policy(true, true, false, true, false) == |bindings|::NATIVE_DEFAULT_POLICY_ERR_DEFAULT_BODY_TARGET);
-
-    // Canonical package-qualified requirement key matching (#24028).
-    let short_req: @[u8] = "Console::write";
-    let exact_path: @[u8] = "main.omg::Console::write";
-    require_true(|bindings|::canonical_native_requirement_key_matches("package:abcd1234::main.omg::Console::write", short_req, exact_path));
-    require_true(|bindings|::canonical_native_requirement_key_matches("Console::write#1", short_req, exact_path));
-    require_true(!|bindings|::canonical_native_requirement_key_matches("named-callable(path(main.omg::Console::write))", short_req, exact_path));
-    require_true(!|bindings|::canonical_native_requirement_key_matches("package:abcd1234::main.omg::Console::flush", short_req, exact_path));
+    let a: |bindings|::BoundaryRequirement = |bindings|::BoundaryRequirement { owner: |sym|::SymbolHandle { raw: 1 }, signature: 4 };
+    let b: |bindings|::BoundaryRequirement = |bindings|::BoundaryRequirement { owner: |sym|::SymbolHandle { raw: 2 }, signature: 4 };
+    let c: |bindings|::BoundaryRequirement = |bindings|::BoundaryRequirement { owner: |sym|::SymbolHandle { raw: 1 }, signature: 5 };
+    let defaults: [|bindings|::BoundaryRequirement; 2] = [a, b];
+    let lowered: [|bindings|::BoundaryRequirement; 3] = [c, b, a];
+    require_true(|bindings|::first_reached_default_binding(@defaults[..], @lowered[0..0]) == defaults.length);
+    require_true(|bindings|::first_reached_default_binding(@defaults[0..1], @lowered[0..2]) == 1);
+    require_true(|bindings|::first_reached_default_binding(@defaults[..], @lowered[0..2]) == 1);
+    require_true(|bindings|::first_reached_default_binding(@defaults[..], @lowered[..]) == 0);
 }

@@ -198,9 +198,9 @@ public machine text_span_eq(
     b_span: TextSpan,
     b_buf: @[u8]
 ) -> bool {
-    match a_span.start <= MAX_BYTES_LEN && a_span.len <= MAX_BYTES_LEN && a_span.start + a_span.len <= a_buf.length {
+    match a_span.start <= a_buf.length && a_span.len <= a_buf.length - a_span.start {
         true ->
-            match b_span.start <= MAX_BYTES_LEN && b_span.len <= MAX_BYTES_LEN && b_span.start + b_span.len <= b_buf.length {
+            match b_span.start <= b_buf.length && b_span.len <= b_buf.length - b_span.start {
                 true -> {
                     let ae: u64 = a_span.start + a_span.len;
                     let be: u64 = b_span.start + b_span.len;
