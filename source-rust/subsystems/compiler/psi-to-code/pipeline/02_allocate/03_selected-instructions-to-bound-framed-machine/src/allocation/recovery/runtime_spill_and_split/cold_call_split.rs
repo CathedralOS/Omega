@@ -1,4 +1,4 @@
-// Splits loop-carried registers strictly around calls inside conditional cold call blocks so hot loop paths stay spill-free.
+// Keep call clobbers and temporary pressure on conditional loop paths local to those paths.
 
 use std::sync::Arc;
 
@@ -34,24 +34,14 @@ fn is_body_call_with_clobbers(inst: &SelectedInstruction) -> bool {
             ))
 }
 
-/// Identifies blocks inside natural loops that contain a body call with clobbers
-/// and do not dominate any natural-loop back-edge latch (conditional cold call
-/// blocks such as `if nb < 16 { refill() }`).
-pub(crate) fn find_conditional_cold_call_blocks(
-    body: &SelectedFunction,
-    dominance: &BlockDominance,
-) -> Vec<bool> {
+/// A conditional block can be bypassed on the way to the latch. Use a structural
+/// heuristic because selected successors carry no execution frequencies.
+fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) -> Vec<bool> {
     let block_count = body.blocks.len();
     let mut cold = vec![false; block_count];
-    if block_count < 2
-        || !body
-            .blocks
-            .iter()
-            .any(|block| block.instructions.iter().any(is_body_call_with_clobbers))
-    {
+    if block_count < 2 {
         return cold;
     }
-
     let mut latches: Vec<usize> = Vec::new();
     let mut backedges: Vec<(usize, usize)> = Vec::new();
     let mut pred_counts = vec![0usize; block_count];
@@ -138,7 +128,7 @@ pub(crate) fn find_conditional_cold_call_blocks(
     }
 
     for (pos, block) in body.blocks.iter().enumerate() {
-        if !block.instructions.iter().any(is_body_call_with_clobbers) {
+        if block.instructions.is_empty() {
             continue;
         }
         // A conditional error exit can consume loop values after a call
@@ -551,13 +541,51 @@ fn emit_cold_reload(
     Some(())
 }
 
-/// Attempts to relieve register pressure on a hot loop by splitting one
-/// candidate virtual register strictly around calls inside conditional cold
-/// call blocks.
-///
-/// Returns `Some((split_register, rewritten_program))` when a sound cold-call
-/// split unlocks caller-saved registers for `split_register` without inserting
-/// any spill/reload into the hot loop path.
+/// Count simultaneous values, not definitions. Half-open fragments allow a
+/// dying operand and its replacement to share a home at the same point.
+fn pressured_blocks(
+    function: &SelectedFunction,
+    ranges: &FunctionLiveRanges,
+    cold: &[bool],
+    class: register_model::RegisterClassId,
+    capacity: usize,
+) -> Vec<bool> {
+    let mut changes = vec![Vec::<isize>::new(); cold.len()];
+    for range in ranges
+        .virtual_registers
+        .iter()
+        .filter(|range| range.class == class)
+    {
+        for fragment in &range.fragments {
+            let Some(index) = function.block_index(fragment.block) else {
+                continue;
+            };
+            if !cold[index] {
+                continue;
+            }
+            let domain = &ranges.block_domains[index];
+            let counts = &mut changes[index];
+            if counts.is_empty() {
+                counts.resize((domain.end.0 - domain.start.0) as usize + 1, 0);
+            }
+            counts[(fragment.start.0 - domain.start.0) as usize] += 1;
+            counts[(fragment.end.0 - domain.start.0) as usize] -= 1;
+        }
+    }
+    changes
+        .into_iter()
+        .map(|counts| {
+            let mut live = 0;
+            counts.into_iter().any(|delta| {
+                live += delta;
+                live > capacity as isize
+            })
+        })
+        .collect()
+}
+
+/// Split one candidate around conditional calls or an over-capacity block
+/// body. Both forms share the same unit-effect and settlement checks.
 pub(crate) fn try_split_cold_call_register(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,
@@ -572,7 +600,7 @@ pub(crate) fn try_split_cold_call_register(
     }
     let plan = source.selected_plan();
     let func = plan.functions.get(function_index)?;
-    let cold_blocks = find_conditional_cold_call_blocks(func, dominance);
+    let cold_blocks = conditional_loop_blocks(func, dominance);
     if !cold_blocks.iter().any(|&b| b) {
         return None;
     }
@@ -580,17 +608,15 @@ pub(crate) fn try_split_cold_call_register(
     // Collect all body call sites with clobbers across the function.
     let mut call_sites: Vec<CallSiteInfo<'_>> = Vec::new();
     for (block_idx, sb) in func.blocks.iter().enumerate() {
-        let Some(domain) = ranges.block_domains.get(block_idx) else {
-            continue;
-        };
+        let domain = ranges.block_domains.get(block_idx)?;
         if domain.block != sb.id {
-            continue;
+            return None;
         }
         let expected_len = (sb.instructions.len() as u32)
             .checked_add(1)
             .and_then(|n| n.checked_mul(2));
         if expected_len.and_then(|n| domain.start.0.checked_add(n)) != Some(domain.end.0) {
-            continue;
+            return None;
         }
         let is_cold = cold_blocks[block_idx];
         for (inst_idx, inst) in sb.instructions.iter().enumerate() {
@@ -608,9 +634,6 @@ pub(crate) fn try_split_cold_call_register(
             }
         }
     }
-    if call_sites.is_empty() {
-        return None;
-    }
 
     // Precompute allocatable units per register class in a dense Vec indexed by class ID.
     let model = environment.physical().model();
@@ -621,6 +644,12 @@ pub(crate) fn try_split_cold_call_register(
         .map(|c| usize::from(c.id.0))
         .max()
         .unwrap_or(0);
+    let word_class = environment
+        .constraint(environment.selected_keys().materialize_i64)?
+        .operands
+        .first()?
+        .class;
+    let mut capacity = 0;
     let mut class_units: Vec<Option<UnitBitSet>> = vec![None; max_class_id + 1];
     for class in &model.classes {
         let mut units = UnitBitSet::default();
@@ -637,11 +666,19 @@ pub(crate) fn try_split_cold_call_register(
                     .chain(&view.write_units)
                     .all(|u| reserved.binary_search(u).is_err())
             {
+                if class.id == word_class {
+                    capacity += 1;
+                }
                 units.extend_slice(&view.units);
                 units.extend_slice(&view.write_units);
             }
         }
         class_units[usize::from(class.id.0)] = Some(units);
+    }
+
+    let pressure = pressured_blocks(func, ranges, &cold_blocks, word_class, capacity);
+    if !pressure.iter().any(|&over| over) && !call_sites.iter().any(|site| site.is_cold) {
+        return None;
     }
 
     // Index ranges by virtual register ID for O(1) lookup.
@@ -758,6 +795,38 @@ pub(crate) fn try_split_cold_call_register(
                 intervals_by_block.push((last_block, intervals));
             } else {
                 valid = false;
+            }
+        }
+        // A full-body split also covers any calls in that body. Never hide
+        // an operand or overwrite a definition with the saved entry value.
+        if valid && vreg.class == word_class {
+            for fragment in &cand_range.fragments {
+                let block_index = func.block_index(fragment.block)?;
+                if !pressure[block_index] {
+                    continue;
+                }
+                let domain = &ranges.block_domains[block_index];
+                let block = &func.blocks[block_index];
+                if fragment.start != domain.start
+                    || fragment.end != domain.end
+                    || block.instructions.iter().any(|instruction| {
+                        instruction
+                            .operands
+                            .iter()
+                            .any(|operand| operand.virtual_register == candidate)
+                    })
+                {
+                    continue;
+                }
+                let interval = vec![(0, block.instructions.len() - 1)];
+                if let Some((_, intervals)) = intervals_by_block
+                    .iter_mut()
+                    .find(|(index, _)| *index == block_index)
+                {
+                    *intervals = interval;
+                } else {
+                    intervals_by_block.push((block_index, interval));
+                }
             }
         }
         if !valid || intervals_by_block.is_empty() {
@@ -1071,19 +1140,19 @@ mod tests {
     }
 
     #[derive(Clone, Copy)]
-    enum CallPath {
+    enum LoopPath {
+        Pressure,
         Rejoin,
         Exit,
         Unconditional,
     }
 
-    /// Keep the same values live across a conditional call that rejoins
-    /// the latch, exits the loop, or runs unconditionally on every iteration.
-    fn build_loop_with_call(
+    /// Keep the same values live across a call or a burst of temporaries.
+    fn build_loop(
         target: NativeTarget,
         env: &ValidatedTargetRegisterEnvironment,
         live_count: u32,
-        path: CallPath,
+        path: LoopPath,
     ) -> SelectedProgram {
         let keys = env.selected_keys();
         let mat_key = keys.materialize_i64;
@@ -1193,7 +1262,7 @@ mod tests {
                 &[copy_id, live_ids[0], tmp_id],
             ));
         }
-        let header_term = if !matches!(path, CallPath::Unconditional) {
+        let header_term = if !matches!(path, LoopPath::Unconditional) {
             let cmp = make_inst(
                 next_inst,
                 env,
@@ -1241,7 +1310,7 @@ mod tests {
         next_inst += 1;
 
         let cold_jump_id = next_inst;
-        if !matches!(path, CallPath::Exit) {
+        if !matches!(path, LoopPath::Exit) {
             next_inst += 1;
         }
         // Use every live value after the call, on the exit or at the latch.
@@ -1277,8 +1346,48 @@ mod tests {
                 ],
             ));
         }
-        let mut cold_instructions = vec![call_inst];
-        let cold_terminator = if matches!(path, CallPath::Exit) {
+        let mut cold_instructions = Vec::new();
+        if matches!(path, LoopPath::Pressure) {
+            // Five simultaneous arithmetic results in addition to the live-through GPRs.
+            let mut results = Vec::new();
+            for _ in 0..5 {
+                let copy = VirtualRegisterId(next_reg);
+                let result = VirtualRegisterId(next_reg + 1);
+                next_reg += 2;
+                vregs.push(make_vreg(copy.0, gpr_class, next_inst));
+                cold_instructions.push(make_inst(
+                    next_inst,
+                    env,
+                    copy_key,
+                    SelectedInstructionKind::CopyI64,
+                    &[live_ids[0], copy],
+                ));
+                next_inst += 1;
+                vregs.push(make_vreg(result.0, gpr_class, next_inst));
+                cold_instructions.push(make_inst(
+                    next_inst,
+                    env,
+                    add_key,
+                    SelectedInstructionKind::WrappingAddI64,
+                    &[copy, live_ids[1], result],
+                ));
+                next_inst += 1;
+                results.push(result);
+            }
+            for result in results {
+                cold_instructions.push(make_inst(
+                    next_inst,
+                    env,
+                    keys.compare_i64_zero,
+                    SelectedInstructionKind::CompareI64Zero,
+                    &[result],
+                ));
+                next_inst += 1;
+            }
+        } else {
+            cold_instructions.push(call_inst);
+        }
+        let cold_terminator = if matches!(path, LoopPath::Exit) {
             // The error handler consumes the same loop values after the call,
             // but returns directly instead of continuing to the latch.
             cold_instructions.append(&mut merge_insts);
@@ -1424,15 +1533,47 @@ mod tests {
     }
 
     #[test]
-    fn cold_call_split_keeps_hot_loop_spill_free_on_arm64_and_x86_64() {
+    fn x64_pressure_split_requires_excess_live_values_and_an_untouched_victim() {
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        // Five results plus ten live-through values fill all 15 baseline x64 views.
+        // Register 2 is read by the burst, while register 6 passes through.
+        for (live_count, victim, expected) in
+            [(9, 6, false), (10, 6, false), (11, 6, true), (11, 2, false)]
+        {
+            let program = build_loop(target, &environment, live_count, LoopPath::Pressure);
+            let liveness = analyze_liveness(&program).unwrap();
+            let ranges = analyze_live_ranges(&program, &liveness).unwrap();
+            let function = &ranges.plan().functions[0];
+            let dominance = BlockDominance::of_function(0, &program.plan.functions[0]).unwrap();
+            let split = try_split_cold_call_register(
+                &program,
+                0,
+                function,
+                &[VirtualRegisterId(victim)],
+                &SameHomeComponents::from_ranges(function),
+                &environment,
+                &dominance,
+            );
+            assert_eq!(
+                split.is_some(),
+                expected,
+                "live_count={live_count} victim={victim}"
+            );
+        }
+    }
+
+    #[test]
+    fn cold_calls_and_temporary_pressure_keep_hot_loop_spill_free() {
         for (target, live_count, path) in [
-            (NativeTarget::macos_arm64(), 12u32, CallPath::Rejoin),
-            (NativeTarget::linux_x64(), 8u32, CallPath::Rejoin),
-            (NativeTarget::macos_arm64(), 12u32, CallPath::Exit),
-            (NativeTarget::linux_x64(), 8u32, CallPath::Exit),
+            (NativeTarget::macos_arm64(), 12u32, LoopPath::Rejoin),
+            (NativeTarget::linux_x64(), 8u32, LoopPath::Rejoin),
+            (NativeTarget::macos_arm64(), 12u32, LoopPath::Exit),
+            (NativeTarget::linux_x64(), 8u32, LoopPath::Exit),
+            (NativeTarget::linux_x64(), 12u32, LoopPath::Pressure),
         ] {
             let env = baseline_target_register_environment(target).unwrap();
-            let program = build_loop_with_call(target, &env, live_count, path);
+            let program = build_loop(target, &env, live_count, path);
             let liveness = analyze_liveness(&program).unwrap();
             let ranges = analyze_live_ranges(&program, &liveness).unwrap();
             let availability = materialize_allocator_availability(
@@ -1456,8 +1597,7 @@ mod tests {
             )
             .unwrap();
 
-            // Initial allocation MUST fail with NoCompatibleHome because
-            // `live_count` exceeds the target's callee-saved GPR count.
+            // Both call clobbers and excess temporary pressure require recovery.
             let mut pressure = Vec::new();
             let initial_err = compute_function(
                 0,
@@ -1475,9 +1615,9 @@ mod tests {
             let budget =
                 OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20).unwrap();
 
-            // Only a rejoining call forces baseline recovery to spill on the
+            // Rejoining paths force baseline recovery to spill on the
             // hot path. An exit can also be handled by ordinary splitting.
-            if matches!(path, CallPath::Rejoin) {
+            if matches!(path, LoopPath::Rejoin | LoopPath::Pressure) {
                 let baseline = recover_single_function(
                 crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
                     function_index: 0,
@@ -1527,7 +1667,7 @@ mod tests {
 
             // 1. Hot loop blocks (header=1 and merge/latch=3) MUST have ZERO
             //    spill/reload instructions!
-            for hot_block_idx in [1usize, 3usize] {
+            for hot_block_idx in [0usize, 1, 3, 4] {
                 let spill_count = recovered.function.blocks[hot_block_idx]
                     .instructions
                     .iter()
@@ -1539,25 +1679,44 @@ mod tests {
                 );
             }
 
-            // 2. Cold call block (block 2) MUST contain both save (Store64) and
-            //    reload (Load64Frame) surrounding the call.
+            // The cold block must bracket the call or the entire temporary burst.
             let cold_insts = &recovered.function.blocks[2].instructions;
-            let call_pos = cold_insts
-                .iter()
-                .position(|inst| matches!(inst.kind, SelectedInstructionKind::CallUnit { .. }))
-                .expect("cold block retains CallUnit");
-            assert!(
-                cold_insts[..call_pos]
+            if matches!(path, LoopPath::Pressure) {
+                let original = &program.plan.functions[0].blocks[2].instructions;
+                let saves = cold_insts
                     .iter()
-                    .any(|inst| matches!(inst.kind, SelectedInstructionKind::Store64 { .. })),
-                "{target:?}: cold block must save split register before the call"
-            );
-            assert!(
-                cold_insts[call_pos + 1..]
+                    .take_while(|inst| matches!(inst.kind, SelectedInstructionKind::Store64 { .. }))
+                    .count();
+                assert!(saves > 0);
+                assert_eq!(cold_insts.len(), original.len() + 2 * saves);
+                assert_eq!(&cold_insts[saves..saves + original.len()], &original[..]);
+                assert!(
+                    cold_insts[saves + original.len()..]
+                        .iter()
+                        .all(|inst| matches!(
+                            inst.kind,
+                            SelectedInstructionKind::Load64Frame { .. }
+                        ))
+                );
+            } else {
+                let call_pos = cold_insts
                     .iter()
-                    .any(|inst| matches!(inst.kind, SelectedInstructionKind::Load64Frame { .. })),
-                "{target:?}: cold block must reload split register after the call"
-            );
+                    .position(|inst| matches!(inst.kind, SelectedInstructionKind::CallUnit { .. }))
+                    .expect("cold block retains CallUnit");
+                assert!(
+                    cold_insts[..call_pos]
+                        .iter()
+                        .any(|inst| matches!(inst.kind, SelectedInstructionKind::Store64 { .. })),
+                    "{target:?}: cold block must save split register before the call"
+                );
+                assert!(
+                    cold_insts[call_pos + 1..].iter().any(|inst| matches!(
+                        inst.kind,
+                        SelectedInstructionKind::Load64Frame { .. }
+                    )),
+                    "{target:?}: cold block must reload split register after the call"
+                );
+            }
             // Every emitted Store64/Load64Frame must match its constraint operand count
             // (including AArch64's optional second address-scratch operand).
             for inst in cold_insts {
@@ -1655,16 +1814,15 @@ mod tests {
             }
         }
     }
-
     #[test]
     fn conditional_loop_exit_with_call_is_cold_but_shared_exit_is_not() {
         let target = NativeTarget::linux_x64();
         let environment = baseline_target_register_environment(target).unwrap();
-        let mut program = build_loop_with_call(target, &environment, 8, CallPath::Exit);
+        let mut program = build_loop(target, &environment, 8, LoopPath::Exit);
         let function = &mut Arc::make_mut(&mut program.plan).functions[0];
         let dominance = BlockDominance::of_function(0, function).unwrap();
         assert_eq!(
-            find_conditional_cold_call_blocks(function, &dominance),
+            conditional_loop_blocks(function, &dominance),
             [false, false, true, false, false]
         );
         let SelectedTerminator::ConditionalBranchZero { when_zero, .. } =
@@ -1674,7 +1832,7 @@ mod tests {
         };
         when_zero.block = SelectedBlockId(2);
         let dominance = BlockDominance::of_function(0, function).unwrap();
-        assert!(!find_conditional_cold_call_blocks(function, &dominance)[2]);
+        assert!(!conditional_loop_blocks(function, &dominance)[2]);
     }
 
     #[test]
@@ -1684,9 +1842,9 @@ mod tests {
             (NativeTarget::linux_x64(), 8u32),
         ] {
             let env = baseline_target_register_environment(target).unwrap();
-            let program = build_loop_with_call(target, &env, live_count, CallPath::Unconditional);
+            let program = build_loop(target, &env, live_count, LoopPath::Unconditional);
             let dom = BlockDominance::of_function(0, &program.plan.functions[0]).unwrap();
-            let cold = find_conditional_cold_call_blocks(&program.plan.functions[0], &dom);
+            let cold = conditional_loop_blocks(&program.plan.functions[0], &dom);
             assert!(
                 cold.iter().all(|&c| !c),
                 "{target:?}: unconditional call block dominating loop latch must NOT be classified as cold"
@@ -1704,7 +1862,7 @@ mod tests {
         // `cold_call_split`, recovering via whole-function `PerUse` spilling.
         let target = NativeTarget::macos_arm64();
         let env = baseline_target_register_environment(target).unwrap();
-        let program = build_loop_with_call(target, &env, 30, CallPath::Rejoin);
+        let program = build_loop(target, &env, 30, LoopPath::Rejoin);
         let liveness = analyze_liveness(&program).unwrap();
         let ranges = analyze_live_ranges(&program, &liveness).unwrap();
         let availability = materialize_allocator_availability(
@@ -1783,7 +1941,7 @@ mod tests {
         let target = NativeTarget::linux_x64();
         let env = baseline_target_register_environment(target).unwrap();
         let keys = env.selected_keys();
-        let mut program = build_loop_with_call(target, &env, 4, CallPath::Rejoin);
+        let mut program = build_loop(target, &env, 4, LoopPath::Rejoin);
 
         // Locate the cold call block (block 2) and attach a live flag span across
         // its call by stripping condition flags from the call's clobbers and adding
