@@ -3849,6 +3849,93 @@ public machine test_owned_record_call_copies_before_forwarding(
     check_record_call(bufs, |tags|::ACCESS_MUTABLE_BORROW, 31, 0, |tags|::ACCESS_OWNED, false);
 }
 
+// A layout Schema has three sum fields per SchemaField, including the
+// inactive rows, and one identity per case. Keep the argument, the owned
+// parameter and a forwarded copy live together. Use a projected source so
+// copying must also remove the parent path.
+public machine test_owned_argument_keeps_all_schema_cases(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap {
+    let count: u64 = (64 + 32 * 32) * 3 + 32;
+    let empty: |st|::PathKey = |st|::empty_path();
+    let parent: |st|::PathKey = |st|::path_append(empty, |st|::SEG_KIND_FIELD, 9);
+    let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
+    let original: |st|::PlaceBinding = |st|::PlaceBinding {
+        kind: |st|::PLACE_HOME,
+        access: |tags|::ACCESS_OWNED,
+        root_id: root,
+        type_id: 31,
+        path: parent,
+        ..
+    };
+    bufs.vm.frame_depth = 1;
+    require_ok(seed(@mutable bufs.vm, root, parent, count));
+    bufs.vm.cell_count = count;
+    bufs.vm.case_count = count;
+    // A borrowed view travels with the argument but keeps its backing.
+    let backing: u64 = |st|::fresh_root_id(@mutable bufs.vm);
+    let view: |st|::PlaceBinding = |st|::PlaceBinding {
+        kind: |st|::PLACE_ELEM_VIEW,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        root_id: backing,
+        type_id: 33,
+        len: 2,
+        cap: 2,
+        ..
+    };
+    let descriptor: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, 4);
+    require_ok(|st|::byte_field_set(@mutable bufs.vm, root, descriptor, view));
+    // This sibling is not part of the selected argument.
+    require_ok(|st|::case_set(@mutable bufs.vm, root, empty, 99));
+    require_ok(|st|::bind_argument(@mutable bufs.vm, 7, original, |tags|::MULTIPLICITY_UNRESTRICTED));
+    let first: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 7);
+    require_ok(first.found && first.binding.path.len == 0 && first.binding.root_id != root);
+    require_ok(|st|::bind_argument(@mutable bufs.vm, 8, first.binding, |tags|::MULTIPLICITY_UNRESTRICTED));
+    let second: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
+    require_ok(second.found && second.binding.root_id != first.binding.root_id && second.binding.root_id != root);
+    require_ok(bufs.vm.case_count == 3 * count + 1 && bufs.vm.cell_count == 3 * count);
+    let field: |st|::PathKey = |st|::path_append(empty, |st|::SEG_KIND_FIELD, 4);
+    let copied: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, second.binding.root_id, field);
+    require_ok(bufs.vm.byte_field_count == 3 && copied.found && copied.binding.root_id == backing && copied.binding.len == 2);
+    let last: |st|::PathKey = |st|::path_append(empty, |st|::SEG_KIND_INDEX, count - 1);
+    let value: |st|::PathKey = |st|::path_append(last, |st|::SEG_KIND_CASE_FIELD, 1);
+    require_ok(|st|::case_get(@bufs.vm, second.binding.root_id, last).case_id == count);
+    require_ok(|st|::cell_get(@bufs.vm, second.binding.root_id, value).val.lo == count);
+    require_ok(|st|::case_set(@mutable bufs.vm, second.binding.root_id, last, 1));
+    require_ok(|st|::cell_set(@mutable bufs.vm, second.binding.root_id, value, |vals|::u64_val(2)));
+    require_ok(|st|::case_get(@bufs.vm, first.binding.root_id, last).case_id == count);
+    require_ok(|st|::cell_get(@bufs.vm, first.binding.root_id, value).val.lo == count);
+    require_ok(bufs.vm.case_count == 3 * count + 1 && bufs.vm.cell_count == 3 * count);
+
+    machine seed(
+        vm: @mutable |st|::InterpreterState,
+        root: u64,
+        parent: |st|::PathKey,
+        remaining: u64
+    ) -> bool
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            remaining > vm.cases.length || remaining > vm.cells.length -> false,
+            _ -> {
+                let index: u64 = remaining - 1;
+                let path: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_INDEX, index);
+                vm.cases[index] = |st|::CaseCell { root_id: root, path: path, case_id: remaining };
+                vm.cells[index] = |st|::LeafCell {
+                    root_id: root,
+                    path: |st|::path_append(path, |st|::SEG_KIND_CASE_FIELD, 1),
+                    val: |vals|::u64_val(remaining),
+                    ..
+                };
+                seed(vm, root, parent, index)
+            }
+        }
+    }
+}
+
 public machine test_mutable_record_call_checks_borrow_and_type(
     bufs: @mutable EngineTestBufs
 )
