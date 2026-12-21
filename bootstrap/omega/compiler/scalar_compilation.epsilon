@@ -6687,7 +6687,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine validate_generic(index: i32, row: OmegaDataSyntax) {
         transition self.check_generic_data_template(source, row) {
             1 -> check_scoped_demanded_data(index + 1)
-            _ -> {}
+            0 -> {}
+            _ -> internal()
         }
     }
     machine field_scope(index: i32, row: OmegaDataSyntax) {
