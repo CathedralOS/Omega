@@ -186,8 +186,8 @@ call-lower-mutated-offset-refused	refuse	2	0	input[offset],
 slice-extent-zero-const-index-zero-refused	refuse	2	0	offsets[0u64] = 0u64;
 slice-extent-one-const-index-one-refused	refuse	2	0	offsets[1u64] = 0u64;
 small-bridge-off-by-one-refused	refuse	2	0	accept_count(match_count + 1u64, count)
-sub-slice-rank-missing-shift-entry-refused	refuse	1	0	machine bad(blocks: @[u64], i: u64) -> bool
-sub-slice-rank-shift2-insufficient-entry-refused	refuse	1	0	machine bad(blocks: @[u64], i: u64) -> bool
+sub-slice-rank-missing-shift-entry-refused	refuse	1	0	machine bad(blocks: @[u64], i: u64) -> bool8
+sub-slice-rank-shift2-insufficient-entry-refused	refuse	1	0	machine bad(blocks: @[u64], i: u64) -> bool8
 sub-slice-rank-non-increasing-self-call-refused	refuse	2	0	bad(blocks, i),
 slice-term-headroom-inclusive-guard-refused	refuse	2	0	bad(blocks, i + 1u64),
 slice-term-headroom-step-two-refused	refuse	2	0	bad(blocks, i + 2u64),
@@ -262,7 +262,7 @@ record-const-wrong-type-rejected	refuse	1	0	Other { a: 1u32, b: 2u32 };
 record-const-field-bound-violation-rejected	refuse	1	0	const BAD: Bounded = Bounded { x: 11u32 };
 record-const-cycle-rejected	refuse	1	0	A: Pair = B;
 record-const-affine-refused	refuse	2	0	const BAD: Aff = Aff { x: 1u32 };
-case-arm-transition-in-let-init-refused	refuse	2	0	@116
+case-arm-transition-in-let-init	exit	42
 case-arm-transition-non-exhaustive-rejected	refuse	1	0	-> 1u64 }
 case-arm-transition-unproved-requires-refused	refuse	2	0	step(x),
 const-field-missing-rejected	refuse	1	0	missing; 42u8 }
@@ -348,7 +348,7 @@ guarded-order-transfer-unbounded-upper-refused	refuse	2	0	buf[i], false -> 0u64 
 guarded-order-transfer-mutated-upper-refused	refuse	2	0	buf[i] }, false -> 0u64 }
 modus-tollens-diff-pos-not-strictly-below-refused	refuse	2	0	+ 2u64
 modus-tollens-diff-pos-ge2-not-entailed-refused	refuse	2	0	+ 2u64
-match-arm-crash-missing-ceiling-refused	refuse	2	0	machine bad(cond: bool) {
+match-arm-crash-missing-ceiling-refused	refuse	2	0	machine bad(cond: bool8) {
 match-arm-crash-caller-missing-ceiling-refused	refuse	2	0	machine caller() { assert_true(true); }
 match-arm-crash-trailing-stmt-refused	refuse	2	0	crash Trap; x = 1u64; } };
 transitive-slice-call-reversed-order-refused	refuse	2	0	clear(dst, n);

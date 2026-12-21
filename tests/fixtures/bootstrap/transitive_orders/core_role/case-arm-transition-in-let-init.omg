@@ -1,0 +1,18 @@
+data K [copy] { case A; case B; }
+machine choose(k: K, flag: bool8) -> u64 {
+    let v: u64 = match k {
+        K::A -> {
+            transition flag { true -> 1u64, false -> 2u64 }
+        },
+        K::B -> 3u64
+    };
+    v
+}
+machine main() -> u8 {
+    transition {
+        choose(K::A, true) != 1u64 -> 1u8,
+        choose(K::A, false) != 2u64 -> 2u8,
+        choose(K::B, true) != 3u64 -> 3u8,
+        _ -> 42u8
+    }
+}

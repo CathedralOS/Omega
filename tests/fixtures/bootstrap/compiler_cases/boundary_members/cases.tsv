@@ -8,11 +8,11 @@ opt-out	exit	42
 free-machine	exit	42
 direct-call	refuse	1	0	second() }
 unselected	refuse	1	0	second() }
-missing	refuse	2	0	Offline satisfies
+missing	refuse	2	0	machine finish(session: @mutable Session) reaches External {
 repeated	refuse	2	0	Backend satisfies
-extra	refuse	2	0	Backend satisfies
+extra	refuse	2	0	machine second() -> u8 reaches none {
 duplicate-owner	refuse	2	0	Backend satisfies
-wrong-reach	refuse	1	0	supported() -> bool reaches External
+wrong-reach	refuse	1	0	supported() -> bool8 reaches External
 absent	refuse	1	0	Missing {}
 bad-body	refuse	1	0	true }
 wrong-type	refuse	1	0	locator: @Session
@@ -20,4 +20,4 @@ bad-return	refuse	1	0	machine first() -> u64
 inferred-wrong	refuse	1	0	helper()
 explicit-wrong	refuse	1	0	helper()
 later	exit	42
-later-mismatch	refuse	1	1	supported() -> bool reaches External
+later-mismatch	refuse	1	1	supported() -> bool8 reaches External
