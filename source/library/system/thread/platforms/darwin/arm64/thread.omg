@@ -16,9 +16,7 @@ public boundary trait DarwinThreadEntry {
     ) -> u64
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort;
+        terminates?;
 }
 
 public DarwinWorkerPoolEntry satisfies DarwinThreadEntry {
@@ -27,9 +25,7 @@ public DarwinWorkerPoolEntry satisfies DarwinThreadEntry {
     ) -> u64
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         // Request QOS_CLASS_USER_INTERACTIVE (0x21 = 33) so Apple Silicon
         // schedules worker threads on Performance cores.
         let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
@@ -44,9 +40,7 @@ public DarwinTaskWorkerEntry satisfies DarwinThreadEntry {
     ) -> u64
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         blocks? |pool_state|::worker_pool_run_task_loop(pool);
         0u64
@@ -59,9 +53,7 @@ public boundary trait DarwinFloatSliceThreadEntry {
     ) -> u64
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort;
+        terminates?;
 }
 
 public DarwinFloatSliceWorkerEntry satisfies DarwinFloatSliceThreadEntry {
@@ -70,9 +62,7 @@ public DarwinFloatSliceWorkerEntry satisfies DarwinFloatSliceThreadEntry {
     ) -> u64
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _priority_status: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         blocks? |pool|::worker_pool_run_float_slice_loop(pool);
         0u64
@@ -85,9 +75,7 @@ public DarwinByteSliceWorkerEntry satisfies DarwinFloatSliceThreadEntry {
     ) -> u64
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _priority_status: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         blocks? |pool|::worker_pool_run_byte_slice_loop(pool);
         0u64
@@ -101,9 +89,7 @@ boundary trait DarwinThreadIo {
         native callback start_routine from Entry,
         argument: @|pool_state|::WorkerPoolState
     ) -> i32
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 
     machine pthread_create<const Entry: DarwinThreadEntry::run>(
         thread_out: @mutable u64,
@@ -111,26 +97,20 @@ boundary trait DarwinThreadIo {
         native callback start_routine from Entry,
         argument: @|pool_state|::WorkerPoolState
     ) -> i32
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 
     machine pthread_join(
         handle: u64,
         retval: u64
     ) -> i32
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     // Darwin `_SC_NPROCESSORS_ONLN` is 58.
     machine sysconf(
         name: i32
     ) -> i64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 
     // Darwin `pthread_set_qos_class_self_np(qos_class_t, int)`.
     // `QOS_CLASS_USER_INTERACTIVE` is 0x21 (33).
@@ -138,17 +118,13 @@ boundary trait DarwinThreadIo {
         qos_class: u32,
         relative_priority: i32
     ) -> i32
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 }
 
 public DarwinThreadHost satisfies |thread|::ThreadHost {
     machine logical_cpu_count(
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let raw: i64 = DarwinThreadIo::sysconf(58i32);
         transition raw > 0i64 {
             true -> raw as u64,
@@ -159,9 +135,7 @@ public DarwinThreadHost satisfies |thread|::ThreadHost {
     machine spawn_worker(
         pool: @|pool_state|::WorkerPoolState
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         mutable handle: u64 = 0u64;
         let rc: i32 = DarwinThreadIo::pthread_create::<DarwinWorkerPoolEntry::run>(@mutable handle, 0u64, pool);
@@ -175,9 +149,7 @@ public DarwinThreadHost satisfies |thread|::ThreadHost {
         handle: u64
     )
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         transition handle == 0u64 {
             true -> noop(),
             false -> blocks? do_join(handle)
@@ -187,9 +159,7 @@ public DarwinThreadHost satisfies |thread|::ThreadHost {
             handle: u64
         )
             reaches |core_wait|::WaitWake
-            blocks?
-            crashes? Trap
-            crashes? Abort {
+            blocks? {
             let _rc: i32 = blocks? DarwinThreadIo::pthread_join(handle, 0u64);
         }
 
@@ -200,9 +170,7 @@ public DarwinThreadHost satisfies |thread|::ThreadHost {
 
     machine set_high_priority_hint(
     ) -> bool
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let rc: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         rc == 0i32
     }
@@ -212,9 +180,7 @@ public DarwinTaskThreadHost satisfies |thread|::TaskThreadHost {
     machine spawn_task_worker(
         pool: @|pool_state|::WorkerPoolState
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         mutable handle: u64 = 0u64;
         let rc: i32 = DarwinThreadIo::pthread_create::<DarwinTaskWorkerEntry::run>(@mutable handle, 0u64, pool);
@@ -229,9 +195,7 @@ public DarwinFloatSliceThreadHost satisfies |thread|::FloatSliceThreadHost {
     machine spawn_slice_worker(
         pool: @|pool_state|::WorkerPoolState
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         mutable handle: u64 = 0u64;
         let create_status: i32 = DarwinThreadIo::pthread_create_slice_worker::<DarwinFloatSliceWorkerEntry::run>(@mutable handle, 0u64, pool);
@@ -246,9 +210,7 @@ public DarwinByteSliceThreadHost satisfies |thread|::ByteSliceThreadHost {
     machine spawn_byte_slice_worker(
         pool: @|pool_state|::WorkerPoolState
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         mutable handle: u64 = 0u64;
         let create_status: i32 = DarwinThreadIo::pthread_create_slice_worker::<DarwinByteSliceWorkerEntry::run>(@mutable handle, 0u64, pool);
@@ -285,18 +247,14 @@ boundary trait DarwinStripThreadIo {
         native callback start_routine from Entry,
         argument: @mutable |strip_state|::StripWorkerSlot
     ) -> i32
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 }
 
 public DarwinStripThreadHost satisfies |thread|::StripThreadHost {
     machine spawn_strip_worker(
         slot: @mutable |strip_state|::StripWorkerSlot
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         mutable handle: u64 = 0u64;
         let rc: i32 = DarwinStripThreadIo::pthread_create_strip::<DarwinStripWorkerEntry::run>(@mutable handle, 0u64, slot);
         transition rc == 0i32 {

@@ -65,28 +65,14 @@ public LinuxArm64VirtualMemory satisfies |vm|::VirtualMemoryHost {
     machine try_allocate(
         byte_count: u64
     ) -> |vm|::VirtualMemoryResult
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        reaches |vm|::OsPageMemory {
         |linux_vm|::try_allocate::<LinuxArm64VirtualMemorySyscalls>(byte_count)
-    }
-
-    machine allocate(
-        byte_count: u64
-    ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-        reaches |vm|::OsPageMemory
-        ensures result.length >= byte_count
-        crashes? Trap
-        crashes? Abort {
-        |linux_vm|::allocate::<LinuxArm64VirtualMemorySyscalls>(byte_count)
     }
 
     machine deallocate(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
     )
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        reaches |vm|::OsPageMemory {
         |linux_vm|::deallocate::<LinuxArm64VirtualMemorySyscalls>(storage);
     }
 }

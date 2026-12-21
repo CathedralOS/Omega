@@ -53,8 +53,7 @@ data CheckedProduct [copy] {
 public machine create_pool(
 ) -> StripPool
     reaches |vmem|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     let slot_bytes: u64 = size_of::<|strip_state|::StripWorkerSlot>();
     let r0: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
     let r1: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
@@ -80,8 +79,7 @@ public machine create_pool(
         slot_bytes: u64
     ) -> |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
         reaches |vmem|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        crashes? Trap {
         transition |vmem|::VirtualMemoryHost::try_allocate(slot_bytes) {
             |vmem|::VirtualMemoryResult::Ok { extent } -> |run|::Run::initialize_zeroed::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory,
             |strip_state|::StripWorkerSlot>(move extent), _ -> {
@@ -95,9 +93,7 @@ public machine create_pool(
 public machine destroy_pool(
     pool: StripPool
 )
-    reaches |vmem|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vmem|::OsPageMemory {
     let { s0, s1, s2, s3, s4, s5, s6, s7, max_workers as _ } = move pool;
     free_slot(move s0);
     free_slot(move s1);
@@ -111,9 +107,7 @@ public machine destroy_pool(
     machine free_slot(
         r: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
     )
-        reaches |vmem|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        reaches |vmem|::OsPageMemory {
         let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(move r);
         |vmem|::VirtualMemoryHost::deallocate(move ext);
     }
@@ -145,9 +139,7 @@ public machine dispatch_strips(
     requires total_units > 0u64, in_stride <= 1048576u64, out_stride <= 1048576u64
     blocks?
     terminates?
-    reaches |core_wait|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |core_wait|::WaitWake {
     let workers: u64 = clamp_workers(requested_workers, total_units);
     let base_units: u64 = total_units / workers;
     let rem_units: u64 = total_units % workers;
@@ -423,9 +415,7 @@ public machine dispatch_strips(
         params: [u64; 16]
     ) -> u64
         terminates?
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         transition wid < workers && sl.length > 0u64 {
             true -> launch_active(@mutable sl[0u64], wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params),
             false -> 0u64
@@ -444,9 +434,7 @@ public machine dispatch_strips(
             params: [u64; 16]
         ) -> u64
             terminates?
-            reaches |core_wait|::WaitWake
-            crashes? Trap
-            crashes? Abort {
+            reaches |core_wait|::WaitWake {
             transition prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params) {
                 false -> 0u64,
                 true -> {

@@ -299,9 +299,7 @@ public machine worker_pool_run_loop(
 )
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let worker_id: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
     mark_worker_state(pool, worker_id, 1u64);
     let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
@@ -315,9 +313,7 @@ public machine worker_pool_run_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let current_epoch: u64 = pool.epoch.load(Receive);
         transition current_epoch == seen_epoch {
             true -> blocks? check_shutdown_or_park(pool, worker_id, seen_epoch),
@@ -332,9 +328,7 @@ public machine worker_pool_run_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let stopping: u64 = pool.shutdown.load(Receive);
         transition stopping != 0u64 {
             true -> finish_worker(pool, worker_id),
@@ -349,9 +343,7 @@ public machine worker_pool_run_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@pool.epoch, seen_epoch);
         blocks? await_epoch(pool, worker_id, seen_epoch)
     }
@@ -363,9 +355,7 @@ public machine worker_pool_run_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let stopping: u64 = pool.shutdown.load(Receive);
         transition stopping != 0u64 {
             true -> finish_worker(pool, worker_id),
@@ -380,9 +370,7 @@ public machine worker_pool_run_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let limit: u64 = pool.ticket_limit.load(Receive);
         let kind: u64 = pool.task_kind.load(Receive);
         let arg: u64 = pool.task_arg.load(Receive);
@@ -399,9 +387,7 @@ public machine worker_pool_run_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let ticket: u64 = pool.next_ticket.fetch_add(1u64, ReceivePublish);
         transition ticket < limit {
             true -> blocks? do_ticket(pool, worker_id, current_epoch, limit, kind, arg),
@@ -419,9 +405,7 @@ public machine worker_pool_run_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         execute_worker_ticket(pool, worker_id, kind, arg);
         blocks? claim_tickets(pool, worker_id, current_epoch, limit, kind, arg)
     }
@@ -433,9 +417,7 @@ public machine worker_pool_run_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let prev_active: u64 = pool.active_workers.fetch_sub(1u64, ReceivePublish);
         transition prev_active == 1u64 {
             true -> blocks? wake_coordinator(pool, worker_id, current_epoch),
@@ -450,9 +432,7 @@ public machine worker_pool_run_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _woke: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_epoch(pool, worker_id, current_epoch)
     }
@@ -472,9 +452,7 @@ public machine worker_pool_run_task_loop(
 )
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let worker_id: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
     mark_worker_state(pool, worker_id, 1u64);
     let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
@@ -488,9 +466,7 @@ public machine worker_pool_run_task_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let current_epoch: u64 = pool.epoch.load(Receive);
         transition current_epoch == seen_epoch {
             true -> blocks? check_shutdown_or_park(pool, worker_id, seen_epoch),
@@ -505,9 +481,7 @@ public machine worker_pool_run_task_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let stopping: u64 = pool.shutdown.load(Receive);
         transition stopping != 0u64 {
             true -> finish_worker(pool, worker_id),
@@ -522,9 +496,7 @@ public machine worker_pool_run_task_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@pool.epoch, seen_epoch);
         blocks? await_epoch(pool, worker_id, seen_epoch)
     }
@@ -536,9 +508,7 @@ public machine worker_pool_run_task_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let stopping: u64 = pool.shutdown.load(Receive);
         transition stopping != 0u64 {
             true -> finish_worker(pool, worker_id),
@@ -553,9 +523,7 @@ public machine worker_pool_run_task_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let limit: u64 = pool.ticket_limit.load(Receive);
         let kind: u64 = pool.task_kind.load(Receive);
         let arg: u64 = pool.task_arg.load(Receive);
@@ -572,9 +540,7 @@ public machine worker_pool_run_task_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let ticket: u64 = pool.next_ticket.fetch_add(1u64, ReceivePublish);
         transition ticket < limit {
             true -> blocks? do_ticket(pool, worker_id, current_epoch, limit, kind, arg, ticket),
@@ -593,9 +559,7 @@ public machine worker_pool_run_task_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         execute_task_ticket(pool, worker_id, ticket, kind, arg);
         blocks? claim_tickets(pool, worker_id, current_epoch, limit, kind, arg)
     }
@@ -607,9 +571,7 @@ public machine worker_pool_run_task_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let prev_active: u64 = pool.active_workers.fetch_sub(1u64, ReceivePublish);
         transition prev_active == 1u64 {
             true -> blocks? wake_coordinator(pool, worker_id, current_epoch),
@@ -624,9 +586,7 @@ public machine worker_pool_run_task_loop(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _woke: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_epoch(pool, worker_id, current_epoch)
     }
