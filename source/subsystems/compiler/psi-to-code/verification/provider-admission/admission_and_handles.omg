@@ -249,12 +249,8 @@ machine check_boundaries_loop(
     transition idx < rows.length {
         true -> {
             let r: BoundaryDeclRow = rows[idx];
-            let valid: bool8 = r.identity_index != 0u32 && !u32_seen_earlier_boundary_id(rows, r.boundary_id, idx, 0u64) && !u32_seen_earlier_identity(
-                rows,
-                r.identity_index,
-                idx,
-                0u64
-            );
+            let valid: bool8 = r.boundary_id != 0u32 && r.identity_index != 0u32 && !u32_seen_earlier_boundary_id(rows, r.boundary_id, idx, 0u64)
+                && !u32_seen_earlier_identity(rows, r.identity_index, idx, 0u64);
             match valid {
                 true -> check_boundaries_loop(rows, idx + 1u64),
                 _ -> false
@@ -300,6 +296,23 @@ machine u32_all_unique(
     }
 }
 
+machine u32_has_zero(
+    values: @[u32],
+    idx: u64
+) -> bool8
+    requires idx <= values.length
+    terminates by values.length - idx {
+    transition idx < values.length {
+        true -> {
+            match values[idx] == 0u32 {
+                true -> true,
+                _ -> u32_has_zero(values, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
 machine check_bindings_loop(
     mechanism_boundaries: @[u32],
     native_binding_boundaries: @[u32],
@@ -310,7 +323,7 @@ machine check_bindings_loop(
     transition idx < native_binding_boundaries.length {
         true -> {
             let b: u32 = native_binding_boundaries[idx];
-            match !u32_in_prefix(mechanism_boundaries, b, mechanism_boundaries.length, 0u64) {
+            match b == 0u32 || !u32_in_prefix(mechanism_boundaries, b, mechanism_boundaries.length, 0u64) {
                 true -> CTX_MISSING_MECHANISM,
                 _ -> {
                     match u32_in_prefix(native_binding_boundaries, b, idx, 0u64) {
@@ -331,7 +344,7 @@ public machine validate_review_context_tables(
     mechanism_boundaries: @[u32],
     native_binding_boundaries: @[u32]
 ) -> u32 {
-    match !check_boundaries_loop(boundaries, 0u64) {
+    match !check_boundaries_loop(boundaries, 0u64) || u32_has_zero(mechanism_boundaries, 0u64) {
         true -> CTX_DUP_OR_EMPTY_BOUNDARY,
         _ -> {
             match !u32_all_unique(mechanism_boundaries, 0u64) {
@@ -508,6 +521,24 @@ machine check_reached_coverage_loop(
     }
 }
 
+machine regs_nonzero_loop(
+    regs: @[InterruptRegRow],
+    idx: u64
+) -> bool8
+    requires idx <= regs.length
+    terminates by regs.length - idx {
+    transition idx < regs.length {
+        true -> {
+            let r: InterruptRegRow = regs[idx];
+            match r.machine_id == 0u32 || r.operation_id == 0u32 {
+                true -> false,
+                _ -> regs_nonzero_loop(regs, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
 // Mirrors static_interrupts.rs::admit roster uniqueness, proposal matching,
 // and reached-handler completeness checks.
 public machine validate_static_interrupt_admission(
@@ -518,16 +549,21 @@ public machine validate_static_interrupt_admission(
     match is_wasm {
         true -> INT_WASM_UNSUPPORTED,
         _ -> {
-            match !regs_unique_loop(regs, 0u64) {
-                true -> INT_DUP_REGISTRATION,
+            match !regs_nonzero_loop(regs, 0u64) {
+                true -> INT_UNKNOWN_REGISTRATION,
                 _ -> {
-                    let p_status: u32 = check_proposals_loop(regs, props, 0u64);
-                    match p_status != INT_OK {
-                        true -> p_status,
+                    match !regs_unique_loop(regs, 0u64) {
+                        true -> INT_DUP_REGISTRATION,
                         _ -> {
-                            match check_reached_coverage_loop(regs, props, 0u64) {
-                                true -> INT_OK,
-                                _ -> INT_MISSING_REACHED_HANDLER
+                            let p_status: u32 = check_proposals_loop(regs, props, 0u64);
+                            match p_status != INT_OK {
+                                true -> p_status,
+                                _ -> {
+                                    match check_reached_coverage_loop(regs, props, 0u64) {
+                                        true -> INT_OK,
+                                        _ -> INT_MISSING_REACHED_HANDLER
+                                    }
+                                }
                             }
                         }
                     }

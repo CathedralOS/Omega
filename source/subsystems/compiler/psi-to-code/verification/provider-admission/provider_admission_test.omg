@@ -146,6 +146,14 @@ public machine test_review_context_table_validation(
     require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_dup[..], @binds_ok[..]) == |ah|::CTX_DUP_MECHANISM);
     require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_ok[..], @binds_missing[..]) == |ah|::CTX_MISSING_MECHANISM);
     require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_ok[..], @binds_competing[..]) == |ah|::CTX_COMPETING_BINDING);
+
+    // Zero boundary IDs in declarations, mechanisms, or bindings must fail closed.
+    let bounds_zero_id: [|ah|::BoundaryDeclRow; 1] = [|ah|::BoundaryDeclRow { boundary_id: 0u32, identity_index: 10u32 }];
+    let mechs_zero: [u32; 1] = [0u32];
+    let binds_zero: [u32; 1] = [0u32];
+    require_ok(|ah|::validate_review_context_tables(@bounds_zero_id[..], @mechs_ok[..], @binds_ok[..]) == |ah|::CTX_DUP_OR_EMPTY_BOUNDARY);
+    require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_zero[..], @binds_zero[..]) == |ah|::CTX_DUP_OR_EMPTY_BOUNDARY);
+    require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_ok[..], @binds_zero[..]) == |ah|::CTX_MISSING_MECHANISM);
 }
 
 public machine test_static_interrupt_admission_validation(
@@ -207,6 +215,12 @@ public machine test_static_interrupt_admission_validation(
         }
     ];
     require_ok(|ah|::validate_static_interrupt_admission(false, @aliased_regs[..], @props_ok[..]) == |ah|::INT_MISSING_REACHED_HANDLER);
+
+    // Zero machine_id or operation_id in interrupt registrations must fail closed.
+    let zero_machine_reg: [|ah|::InterruptRegRow; 1] = [|ah|::InterruptRegRow { machine_id: 0u32, operation_id: 10u32, application_index: 0u32, is_reached: false }];
+    let zero_op_reg: [|ah|::InterruptRegRow; 1] = [|ah|::InterruptRegRow { machine_id: 1u32, operation_id: 0u32, application_index: 0u32, is_reached: false }];
+    require_ok(|ah|::validate_static_interrupt_admission(false, @zero_machine_reg[..], @props_empty[..]) == |ah|::INT_UNKNOWN_REGISTRATION);
+    require_ok(|ah|::validate_static_interrupt_admission(false, @zero_op_reg[..], @props_empty[..]) == |ah|::INT_UNKNOWN_REGISTRATION);
 }
 
 public machine test_task_wcsu_stack_composition(
