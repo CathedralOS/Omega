@@ -16,10 +16,7 @@ public data DataflowTestBufs {
     rw_ops: [|rw|::OperandWriteSpec; 8];
     rw_imps: [|rw|::ImplicitWriteSpec; 8];
     rw_units: [|rw|::CalleeSavedUnitCount; 8];
-    lf_transfers: [|lf|::BlockTransferSummary; 8];
-    lf_edges: [|lf|::LivenessEdge; 8];
     lf_subs: [|lf|::EdgeSubPair; 8];
-    lf_states: [|lf|::BlockLiveState; 8];
     lf_cops: [|lf|::ConstraintOperand; 8];
     me_decl_idx: [|me|::DeclIndexEntry; 8];
     me_calls: [|me|::CallContractRow; 8];
@@ -329,6 +326,48 @@ public machine test_register_writes_traversal_and_usage(
     }
 }
 
+data FlowFixture {
+    shape: |lf|::FlowShape;
+    uses: [u64; 8];
+    kills: [u64; 8];
+    offsets: [u32; 4];
+    targets: [u32; 3];
+    sub_offsets: [u32; 4];
+    valid: [u64; 2];
+    entries: [u64; 8];
+    exits: [u64; 8];
+}
+
+machine solve(
+    graph: @mutable FlowFixture,
+    substitutions: @[|lf|::EdgeSubPair]
+) -> u32 {
+    mutable predecessors: [u32; 4];
+    mutable cursors: [u32; 3];
+    mutable sources: [u32; 3];
+    mutable pending: [bool8; 3];
+    mutable stack: [u32; 3];
+    mutable parameters: [u64; 2];
+    |lf|::compute_liveness_flow(
+        graph.shape,
+        @graph.uses[..],
+        @graph.kills[..],
+        @graph.offsets[..],
+        @graph.targets[..],
+        @graph.sub_offsets[..],
+        substitutions,
+        @graph.valid[..],
+        @mutable predecessors[..],
+        @mutable cursors[..],
+        @mutable sources[..],
+        @mutable pending[..],
+        @mutable stack[..],
+        @mutable graph.exits[..],
+        @mutable parameters[..],
+        @mutable graph.entries[..]
+    )
+}
+
 public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
     bufs: @mutable DataflowTestBufs
 )
@@ -336,48 +375,26 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
     crashes? Trap {
     // CFG: block 0 -> block 1 (edge substitutes param v2 <- arg v1), block 1 uses v2 and v3 (pass-through).
     // Block 0 kills v1 (defines it), uses v0.
-    bufs.lf_transfers[0u64] = |lf|::BlockTransferSummary {
-        virtual_uses_mask: 0x01u64, // v0
-        virtual_kills_mask: 0x02u64, // v1
-        unit_uses_mask: 0x01u64,
-        unit_kills_mask: 0u64
-    };
-    bufs.lf_transfers[1u64] = |lf|::BlockTransferSummary {
-        virtual_uses_mask: 0x0Cu64, // v2 | v3
-        virtual_kills_mask: 0u64,
-        unit_uses_mask: 0x02u64,
-        unit_kills_mask: 0u64
-    };
-    bufs.lf_edges[0u64] = |lf|::LivenessEdge {
-        source_block: 0u64,
-        target_block: 1u64,
-        sub_start: 0u64,
-        sub_count: 1u64
-    };
-    bufs.lf_subs[0u64] = |lf|::EdgeSubPair { parameter: 2u32, argument: 1u32 };
-
-    let valid_mask: u64 = 0x0Fu64; // v0, v1, v2, v3
-    let st: u32 = |lf|::compute_liveness_flow(
-        @bufs.lf_transfers[..],
-        2u64,
-        @bufs.lf_edges[..],
-        1u64,
-        @bufs.lf_subs[..],
-        valid_mask,
-        @mutable bufs.lf_states[..]
-    );
-    require_true(st == |lf|::LIVE_OK);
-    // Block 1 live-in: v2 | v3 = 0x0C; unit live-in: 0x02.
-    require_true(bufs.lf_states[1u64].virtual_entry == 0x0Cu64);
-    // Block 0 live-out: v2 substituted by v1, plus pass-through v3 -> v1 | v3 = 0x0A.
-    require_true(bufs.lf_states[0u64].virtual_exit == 0x0Au64);
-    // Block 0 live-in: (0x0A & ~v1) | v0 = v0 | v3 = 0x09.
-    require_true(bufs.lf_states[0u64].virtual_entry == 0x09u64);
-    require_true(bufs.lf_states[0u64].unit_entry == 0x03u64);
-
-    // has_edge_use detects v1 on edge 0->1, not v3.
-    require_true(|lf|::has_edge_use(@bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], 1u32));
-    require_true(!|lf|::has_edge_use(@bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], 3u32));
+    mutable graph: FlowFixture;
+    graph.shape = |lf|::FlowShape { blocks: 2, edges: 1, virtual_words: 1, unit_words: 1 };
+    graph.uses[0] = 1;
+    graph.uses[1] = 1;
+    graph.kills[0] = 2;
+    graph.uses[2] = 12;
+    graph.uses[3] = 2;
+    graph.valid[0] = 15;
+    graph.valid[1] = 3;
+    graph.offsets[1] = 1;
+    graph.offsets[2] = 1;
+    graph.targets[0] = 1;
+    graph.sub_offsets[1] = 1;
+    bufs.lf_subs[0] = |lf|::EdgeSubPair { parameter: 2, argument: 1 };
+    require_true(solve(@mutable graph, @bufs.lf_subs[..1]) == |lf|::LIVE_OK);
+    require_true(graph.entries[2] == 12 && graph.entries[3] == 2);
+    require_true(graph.exits[0] == 10 && graph.exits[1] == 2);
+    require_true(graph.entries[0] == 9 && graph.entries[1] == 3);
+    require_true(|lf|::has_edge_use(@bufs.lf_subs[..1], 1));
+    require_true(!|lf|::has_edge_use(@bufs.lf_subs[..1], 3));
 
     // Bitmask + sorted high-unit filter membership (1:1 with Rust liveness/compute/flow.rs).
     let high_filter: [u16; 3] = [64u16, 130u16, 200u16];
@@ -466,42 +483,21 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
         @mutable bufs.tr_comps[..]
     ) == |lf|::LIVE_ERR_UNSUPPORTED_USE_DEF);
 
-    // Out-of-bounds edge target/source, OOB substitution range, and vreg >= 64 must fail closed.
-    bufs.lf_edges[0u64] = |lf|::LivenessEdge {
-        source_block: 0u64,
-        target_block: 2u64,
-        sub_start: 0u64,
-        sub_count: 0u64
-    };
-    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 2u64, @bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], valid_mask, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
-
-    bufs.lf_edges[0u64] = |lf|::LivenessEdge {
-        source_block: 2u64,
-        target_block: 1u64,
-        sub_start: 0u64,
-        sub_count: 0u64
-    };
-    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 2u64, @bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], valid_mask, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
-
-    bufs.lf_edges[0u64] = |lf|::LivenessEdge {
-        source_block: 0u64,
-        target_block: 1u64,
-        sub_start: 8u64,
-        sub_count: 1u64
-    };
-    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 2u64, @bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], valid_mask, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
-
-    bufs.lf_edges[0u64] = |lf|::LivenessEdge {
-        source_block: 0u64,
-        target_block: 1u64,
-        sub_start: 0u64,
-        sub_count: 1u64
-    };
-    bufs.lf_subs[0u64] = |lf|::EdgeSubPair { parameter: 64u32, argument: 1u32 };
-    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 2u64, @bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], valid_mask, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
-
-    bufs.lf_subs[0u64] = |lf|::EdgeSubPair { parameter: 2u32, argument: 64u32 };
-    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 2u64, @bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], valid_mask, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+    // Invalid target, source range, substitution span and register IDs.
+    graph.targets[0] = 2;
+    require_true(solve(@mutable graph, @bufs.lf_subs[..1]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+    graph.targets[0] = 1;
+    graph.offsets[1] = 2;
+    require_true(solve(@mutable graph, @bufs.lf_subs[..1]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+    graph.offsets[1] = 1;
+    graph.sub_offsets[1] = 2;
+    require_true(solve(@mutable graph, @bufs.lf_subs[..1]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+    graph.sub_offsets[1] = 1;
+    // A virtual operand must never select the adjacent unit word.
+    bufs.lf_subs[0] = |lf|::EdgeSubPair { parameter: 64, argument: 1 };
+    require_true(solve(@mutable graph, @bufs.lf_subs[..1]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+    bufs.lf_subs[0] = |lf|::EdgeSubPair { parameter: 2, argument: 64 };
+    require_true(solve(@mutable graph, @bufs.lf_subs[..1]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
 
     // Nine tied edges (18 distinct virtual registers) plus an untied early-clobber def
     // on one of those tied registers must still be rejected instead of overflowing the register table.
@@ -1063,21 +1059,109 @@ public machine test_liveness_edge_order_and_predecessor_mask(
 )
     satisfies DataflowTests::run
     crashes? Trap {
-    bufs.lf_transfers[0] = |lf|::BlockTransferSummary { virtual_uses_mask: 8, .. };
-    bufs.lf_transfers[1] = |lf|::BlockTransferSummary { virtual_uses_mask: 1, .. };
-    bufs.lf_transfers[2] = |lf|::BlockTransferSummary { virtual_uses_mask: 2, .. };
-    let first: |lf|::LivenessEdge = |lf|::LivenessEdge { source_block: 0, target_block: 1, .. };
-    let last: |lf|::LivenessEdge = |lf|::LivenessEdge { source_block: 1, target_block: 2, .. };
-    bufs.lf_edges[0] = first;
-    bufs.lf_edges[1] = |lf|::LivenessEdge { source_block: 0, target_block: 2, .. };
-    bufs.lf_edges[2] = last;
-    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 3, @bufs.lf_edges[..], 3, @bufs.lf_subs[..], 3, @mutable bufs.lf_states[..]) == |lf|::LIVE_OK);
-    require_true(bufs.lf_states[0].virtual_entry == 11 && bufs.lf_states[1].virtual_exit == 2);
-    bufs.lf_edges[0] = last;
-    bufs.lf_edges[2] = first;
-    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 3, @bufs.lf_edges[..], 3, @bufs.lf_subs[..], 3, @mutable bufs.lf_states[..]) == |lf|::LIVE_OK);
-    require_true(bufs.lf_states[0].virtual_entry == 11 && bufs.lf_states[1].virtual_exit == 2);
-    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 3, @bufs.lf_edges[..], 3, @bufs.lf_subs[..], 1, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+    mutable graph: FlowFixture;
+    graph.shape = |lf|::FlowShape { blocks: 3, edges: 3, virtual_words: 1, unit_words: 0 };
+    graph.uses[0] = 8;
+    graph.uses[1] = 1;
+    graph.uses[2] = 2;
+    graph.offsets[1] = 2;
+    graph.offsets[2] = 3;
+    graph.offsets[3] = 3;
+    graph.targets[0] = 1;
+    graph.targets[1] = 2;
+    graph.targets[2] = 2;
+    graph.valid[0] = 3;
+    require_true(solve(@mutable graph, @bufs.lf_subs[..0]) == |lf|::LIVE_OK);
+    require_true(graph.entries[0] == 11 && graph.exits[1] == 2);
+    graph.targets[0] = 2;
+    graph.targets[1] = 1;
+    require_true(solve(@mutable graph, @bufs.lf_subs[..0]) == |lf|::LIVE_OK);
+    require_true(graph.entries[0] == 11 && graph.exits[1] == 2);
+    graph.valid[0] = 1;
+    require_true(solve(@mutable graph, @bufs.lf_subs[..0]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+}
+
+public machine test_liveness_uses_the_whole_graph_and_register_domain(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap {
+    mutable uses: [u64; 4097];
+    mutable kills: [u64; 4097];
+    mutable offsets: [u32; 4098];
+    mutable targets: [u32; 0];
+    mutable valid: [u64; 257];
+    mutable predecessors: [u32; 4098];
+    mutable cursors: [u32; 4097];
+    mutable sources: [u32; 0];
+    mutable pending: [bool8; 4097];
+    mutable stack: [u32; 4097];
+    mutable parameters: [u64; 257];
+    mutable entries: [u64; 4097];
+    mutable exits: [u64; 4097];
+    uses[4096] = 4;
+    uses[256] = 16;
+    valid[0] = 20;
+    valid[256] = 16;
+    let many: |lf|::FlowShape = |lf|::FlowShape { blocks: 4097, edges: 0, virtual_words: 1, unit_words: 0 };
+    require_true(|lf|::compute_liveness_flow(
+        many,
+        @uses[..],
+        @kills[..],
+        @offsets[..],
+        @targets[..],
+        @offsets[..1],
+        @bufs.lf_subs[..0],
+        @valid[..],
+        @mutable predecessors[..],
+        @mutable cursors[..],
+        @mutable sources[..],
+        @mutable pending[..],
+        @mutable stack[..],
+        @mutable exits[..],
+        @mutable parameters[..],
+        @mutable entries[..]
+    ) == |lf|::LIVE_OK);
+    require_true(entries[4096] == 4 && exits[4096] == 0);
+    let wide: |lf|::FlowShape = |lf|::FlowShape { blocks: 1, edges: 0, virtual_words: 257, unit_words: 0 };
+    require_true(|lf|::compute_liveness_flow(
+        wide,
+        @uses[..],
+        @kills[..],
+        @offsets[..],
+        @targets[..],
+        @offsets[..1],
+        @bufs.lf_subs[..0],
+        @valid[..],
+        @mutable predecessors[..],
+        @mutable cursors[..],
+        @mutable sources[..],
+        @mutable pending[..],
+        @mutable stack[..],
+        @mutable exits[..256],
+        @mutable parameters[..],
+        @mutable entries[..]
+    ) == |lf|::LIVE_ERR_SHORT_SCRATCH);
+    entries[256] = 0;
+    require_true(|lf|::compute_liveness_flow(
+        wide,
+        @uses[..],
+        @kills[..],
+        @offsets[..],
+        @targets[..],
+        @offsets[..1],
+        @bufs.lf_subs[..0],
+        @valid[..],
+        @mutable predecessors[..],
+        @mutable cursors[..],
+        @mutable sources[..],
+        @mutable pending[..],
+        @mutable stack[..],
+        @mutable exits[..],
+        @mutable parameters[..],
+        @mutable entries[..]
+    ) == |lf|::LIVE_OK);
+    require_true(entries[256] == 16 && exits[256] == 0);
 }
 
 public machine test_wired_selected_analyses_subpackages(
@@ -1130,7 +1214,7 @@ public machine test_empty_analysis_inputs_and_tied_register_membership(
     satisfies DataflowTests::run
     crashes? Trap {
     // 1. liveness_flow.omg (empty edge list has no edge use)
-    require_true(!|lf|::has_edge_use(@bufs.lf_edges[..], 0u64, @bufs.lf_subs[..], 1u32));
+    require_true(!|lf|::has_edge_use(@bufs.lf_subs[..0], 1u32));
 
     // 2. machine_effects.omg (mismatched target id fails closed)
     mutable bad_spec: |me|::CatalogRootSpec;
@@ -1226,14 +1310,12 @@ public machine test_liveness_multiword_worklist_past_64_vregs(
     mutable pred_entries: [u32; 5];
     mutable pending: [bool8; 4];
     mutable work_stack: [u32; 4];
-    mutable scratch_exit: [u64; 3];
+    mutable exits: [u64; 12];
     mutable scratch_param: [u64; 3];
     mutable entry_out: [u64; 12];
 
-    let ok: u32 = |lf|::compute_liveness_flow_words(
-        4u64,
-        3u64,
-        5u64,
+    let ok: u32 = |lf|::compute_liveness_flow(
+        |lf|::FlowShape { blocks: 4, edges: 5, virtual_words: 3, unit_words: 0 },
         @use_words[..],
         @kill_words[..],
         @edge_offsets[..],
@@ -1246,7 +1328,7 @@ public machine test_liveness_multiword_worklist_past_64_vregs(
         @mutable pred_entries[..],
         @mutable pending[..],
         @mutable work_stack[..],
-        @mutable scratch_exit[..],
+        @mutable exits[..],
         @mutable scratch_param[..],
         @mutable entry_out[..]
     );
@@ -1262,10 +1344,8 @@ public machine test_liveness_multiword_worklist_past_64_vregs(
 
     // Omitting v180 from valid_words fails closed because block 1 (which has predecessors) has v180 live-in.
     let bad_valid: [u64; 3] = [m5, m70, m140];
-    let bad_rc: u32 = |lf|::compute_liveness_flow_words(
-        4u64,
-        3u64,
-        5u64,
+    let bad_rc: u32 = |lf|::compute_liveness_flow(
+        |lf|::FlowShape { blocks: 4, edges: 5, virtual_words: 3, unit_words: 0 },
         @use_words[..],
         @kill_words[..],
         @edge_offsets[..],
@@ -1278,7 +1358,7 @@ public machine test_liveness_multiword_worklist_past_64_vregs(
         @mutable pred_entries[..],
         @mutable pending[..],
         @mutable work_stack[..],
-        @mutable scratch_exit[..],
+        @mutable exits[..],
         @mutable scratch_param[..],
         @mutable entry_out[..]
     );
