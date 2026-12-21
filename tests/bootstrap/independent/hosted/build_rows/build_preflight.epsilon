@@ -288,9 +288,35 @@ machine Main::service_names(@mutable self, source: @[u8]) {
     assert self.compiler.outcome_coordinate == 195;
 }
 
+// Resource reuse must not carry a previous invocation's directory admission.
+machine Main::construction(@mutable self, source: @[u8]) {
+    self.compiler.entry_unit = 0;
+    self.compiler.parser.sources.unit_count = 2;
+    self.unit(0, 23, 37);
+    self.unit(1, 37, 51);
+    self.compiler.prepare_construction(source, "a");
+    assert self.compiler.parser.machine_count == 2;
+    self.compiler.parser.sources.units[1].end = source.len + 1;
+    self.compiler.prepare_construction(source, "a");
+    transition self.compiler.parser.status {
+        OmegaParserStatus::Incomplete -> invalid()
+        _ -> self.console.exit_process(28)
+    }
+    machine invalid() {
+        assert self.compiler.parser.machine_count == 0;
+        assert self.compiler.parser.incomplete_start == 0;
+        assert self.compiler.parser.incomplete_end == 0;
+        assert self.compiler.construction.active == 0;
+        self.unit(1, 37, 51);
+        self.compiler.prepare_construction(source, "a");
+        assert self.compiler.parser.machine_count == 2;
+    }
+}
+
 machine Main::main(@mutable self) {
     self.compiler.parser.sources.package_count = 1;
     self.compiler.parser.sources.packages[0].name.end = 3;
+    self.construction("appa.omgb.omgc.omgd.omgmachine a(){} machine b(){} ");
     self.compiler.parser.sources.unit_count = 4;
     self.unit(0, 23, 37);
     self.unit(1, 37, 51);

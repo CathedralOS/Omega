@@ -167,10 +167,16 @@ data OmegaMemberBlock {
 machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], entry: @[u8]) {
     self.reset_construction_directory();
     self.parser.sources.demand_active = 0;
-    transition (self.parser.sources.unit_count > 1) && (self.entry_unit >= 0) &&
-        (self.entry_unit < self.parser.sources.unit_count) && (self.parser.sources.valid(source) == 1) {
-        true -> demand()
-        _ -> choose_mode(OmegaUnitPreflight::Required)
+    transition self.parser.admit_unit_set(source, 0) {
+        1 -> admitted()
+        _ -> {}
+    }
+    machine admitted() {
+        transition (self.parser.sources.unit_count > 1) && (self.entry_unit >= 0) &&
+            (self.entry_unit < self.parser.sources.unit_count) {
+            true -> demand()
+            _ -> choose_mode(OmegaUnitPreflight::Required)
+        }
     }
     machine demand() {
         transition true { true -> choose_mode(self.discover_product_demand(source)) }
@@ -180,18 +186,11 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         // defer uncalled free-machine bodies until demanded, avoiding both
         // double-parsing and eager body parsing of unreached dependencies.
         transition (self.parser.sources.unit_count > 1) && (source.len >= 32768) {
-            true -> validate_probe(preflight)
+            true -> probe(self.parser, self.selected_machine, preflight)
             _ -> pooled(self.parser, preflight, 0)
         }
     }
-    machine validate_probe(preflight: OmegaUnitPreflight) {
-        transition self.parser.sources.valid(source) {
-            1 -> probe(self.parser, self.selected_machine, preflight)
-            _ -> pooled(self.parser, OmegaUnitPreflight::Required, 0)
-        }
-    }
     machine probe(original: OmegaParser, selected: i32, preflight: OmegaUnitPreflight) {
-        self.parser.streaming = 0;
         self.index_demanded_units(source, entry, preflight);
         transition self.construction.active {
             1 -> {}
@@ -214,7 +213,9 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     // out of pooled rows cannot change what indexing the same files found.
     machine pooled(original: OmegaParser, preflight: OmegaUnitPreflight, indexed: i32) {
         let parser: OmegaParser = original;
-        parser.parse_unit_set(source, 0, preflight);
+        // Demand marks included files without changing their owners or
+        // ranges. The snapshot predates any speculative syntax rows.
+        parser.parse_valid_units(source, preflight);
         transition parser.status {
             OmegaParserStatus::ResourceFailure -> exhausted(parser, indexed)
             _ -> install(parser)
