@@ -80,7 +80,7 @@ fn rejected_cell_transfer() {
 }
 
 #[test]
-fn run_custody_refuses_leak_release_and_empty_extraction() {
+fn run_custody_refuses_invalid_transfers_and_lender_writes() {
     for (name, body, reason) in [
         (
             "run-loan-conflict",
