@@ -510,7 +510,17 @@ public data ScalarPromises [copy] {
     crash_mask: u8;
 }
 
+// A single static machine operand qualifies the nominal identity. Keep
+// its source owner and path separate from the template's display name.
+public data StaticCallback [copy] {
+    start: u64;
+    len: u64;
+    owner: [u8; 32];
+    toolchain: bool8;
+}
+
 public data PublishedMachineSpec [copy] {
+    callback: StaticCallback;
     // Private progress can strengthen the callable envelope without
     // changing the declaration or its contract digest.
     derived_termination: bool8;

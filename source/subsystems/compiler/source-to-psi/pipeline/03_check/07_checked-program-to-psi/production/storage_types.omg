@@ -292,6 +292,23 @@ public machine declaration_key(
     }
 }
 
+// The callback can be declared in a different file from the template.
+public machine callback_identity(
+    path: Name,
+    fallback: [u8; 32]
+) -> |canonical_publish|::StaticCallback {
+    match path.len == 0 {
+        true -> |canonical_publish|::StaticCallback { .. },
+        false ->
+            |canonical_publish|::StaticCallback {
+                start: path.start,
+                len: path.len,
+                owner: declaration_key(path, fallback),
+                toolchain: path.owner in |resolved_table|::FileOwner::Toolchain
+            }
+    }
+}
+
 // Nested bodies use their own leaf and the enclosing file. Their
 // callable identity carries the ordinal that distinguishes equal leaves.
 // Only a named conformance contributes a qualifier to a Product method.

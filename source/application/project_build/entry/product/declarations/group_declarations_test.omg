@@ -134,6 +134,10 @@ machine verify(
     inputs: @Inputs
 )
     crashes? Trap {
+    check(|declarations|::bare_fixture("setup"));
+    check(!|declarations|::bare_fixture(""));
+    check(!|declarations|::bare_fixture("|fx|::setup"));
+    check(!|declarations|::bare_fixture("Other::setup"));
     mutable build: |custody|::SourceFile = inputs.file;
     build.source.start = 29;
     build.package_root = |custody|::TextSpan { start: 0, len: 2 };

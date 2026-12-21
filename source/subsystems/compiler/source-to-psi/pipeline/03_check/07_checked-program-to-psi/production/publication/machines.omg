@@ -134,9 +134,14 @@ machine translate_machines(
                 shape.referent != 0 && lowered_machine.param_count == 0 -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
                 _ -> {
                     let name_result: |storage|::Name = |storage|::push_declaration_path(resolved, lowered_machine.sym_id, @mutable workspace.input);
-                    transition name_result.len == 0 {
+                    let callback: u32 = program.callback_symbols[machine_slot];
+                    let argument: |storage|::Name = match callback == 0 {
+                        true -> |storage|::Name { .. },
+                        false -> |storage|::push_declaration_path(resolved, callback, @mutable workspace.input)
+                    };
+                    transition name_result.len == 0 || (callback != 0 && argument.len == 0) {
                         true ->
-                            match name_result.full {
+                            match name_result.full || argument.full {
                                 true -> |publisher|::CANONICAL_PUB_CAPACITY,
                                 false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
                             },
@@ -285,6 +290,7 @@ machine translate_machines(
                                                             workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
                                                                 package_key: |storage|::declaration_key(name_result, custody.package_key),
                                                                 nested: name_result.nested,
+                                                                callback: |storage|::callback_identity(argument, custody.package_key),
                                                                 may_block: machine_may_block,
                                                                 declared_must_crash: routes.guaranteed,
                                                                 derived_termination: program.progress[machine_slot].derive_termination && !program.progress[machine_slot].may_diverge,

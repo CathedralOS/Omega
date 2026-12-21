@@ -120,6 +120,27 @@ public machine select_pools(
     )
 }
 
+// The short adapter spelling inherits the requirement's file. Never
+// retry a failed qualified lookup against the requirement's module.
+machine bare_fixture(
+    path: @[u8]
+) -> bool8 {
+    path.length != 0 && single(path, 0)
+
+    machine single(
+        path: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= path.length
+        terminates by path.length - index {
+        transition {
+            index == path.length -> true,
+            path[index] == 124 || path[index] == 58 -> false,
+            _ -> single(path, index + 1)
+        }
+    }
+}
+
 // The Build scope owns the registration. The Product scope owns its
 // declaration. Neither can be inferred from an unqualified symbol name.
 public machine select_in_scope(
@@ -144,7 +165,12 @@ public machine select_in_scope(
     names: @[|ids|::Identifier],
     module_scope: u32
 ) -> Selection {
-    let role: |groups|::Role = role_of(declaration);
+    let role: |groups|::Role = match {
+        index >= session.groups.rows.length -> role_of(declaration),
+        declaration in Root::Machine && bare_fixture(|executed|::path(@session.groups.names, session.groups.rows[index].request.provider.name)) ->
+            |groups|::Role::Requirement,
+        _ -> role_of(declaration)
+    };
     mutable request: |authored|::EntryImports;
     let result: |deferred|::Selection = |groups|::select(session, index, role, build, build_pool, resolved, scope, generation, items, members, @mutable request);
     select_imported(
@@ -232,7 +258,17 @@ machine select_imported(
                 |groups|::Role::Requirement -> session.groups.rows[index].request.subject,
                 |groups|::Role::Fixture -> session.groups.rows[index].request.provider
             };
-            let path: @[u8] = |deferred|::member(|executed|::path(@session.groups.names, operand.name), alias);
+            let written: @[u8] = |executed|::path(@session.groups.names, operand.name);
+            let path: @[u8] = match role in |groups|::Role::Fixture && bare_fixture(written) {
+                true -> {
+                    let subject: @[u8] = |executed|::path(@session.groups.names, session.groups.rows[index].request.subject.name);
+                    match |deferred|::member(subject, alias).length != 0 {
+                        true -> written,
+                        false -> @written[..0]
+                    }
+                },
+                false -> |deferred|::member(written, alias)
+            };
             let kind: u8 = match role {
                 |groups|::Role::Requirement -> |symbols|::KIND_STATE,
                 |groups|::Role::Fixture -> |symbols|::KIND_MACHINE

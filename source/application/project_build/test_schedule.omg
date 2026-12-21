@@ -65,7 +65,7 @@ machine file_indices(
     }
 }
 
-public machine prepare<'a>(
+public machine candidates<'a>(
     plan: @mutable |roster|::Plan,
     route: |preflight|::Route,
     target: u8,
@@ -84,11 +84,10 @@ public machine prepare<'a>(
     reaches |process|::StandardError
     crashes? Trap {
     mutable indices: [u64; 512];
-    let discovery: |test_entries|::DiscoveryOutcome = match typed_pages.length == 0 || product.imports.count != execution.dependencies.groups.count
-            || !file_indices(@product.imports, @mutable indices[..], 0) {
+    match typed_pages.length == 0 || product.imports.count != execution.dependencies.groups.count || !file_indices(@product.imports, @mutable indices[..], 0) {
         true -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
         false ->
-            |test_entries|::admit_and_discover(
+            |test_entries|::collect_candidates(
                 selected,
                 target,
                 route,
@@ -107,9 +106,41 @@ public machine prepare<'a>(
                 @indices[..],
                 plan
             )
-    };
+    }
+}
+
+// Resolve every pair against the final Product before reporting the plan.
+public machine verify_adapters(
+    tests: @[|roster|::Test],
+    source: @[u8],
+    binding: @|resolver|::ResolvedPage,
+    product: @|frontend|::Stage06Workspace,
+    index: u64
+) -> bool8
+    requires index <= tests.length
+    terminates by tests.length - index {
+    transition index == tests.length {
+        true -> true,
+        false -> {
+            let row: |roster|::Test = tests[index];
+            transition row.adapter == 0 || |frontend|::valid_test_adapter(source, binding, row.requirement, row.symbol, row.adapter, product) {
+                false -> false,
+                true -> verify_adapters(tests, source, binding, product, index + 1)
+            }
+        }
+    }
+}
+
+public machine report(
+    plan: @|roster|::Plan,
+    route: |preflight|::Route,
+    target: u8,
+    execution: @|activation|::InterpreterWorkspace,
+    product: @|bound|::Workspace
+) -> |test_entries|::DiscoveryOutcome
+    reaches |process|::StandardError
+    crashes? Trap {
     transition {
-        !(discovery in |test_entries|::DiscoveryOutcome::Ready) -> discovery,
         plan.count > plan.tests.length || plan.group_count > plan.groups.length -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
         _ -> {
             mutable unmatched: [bool8; 512];

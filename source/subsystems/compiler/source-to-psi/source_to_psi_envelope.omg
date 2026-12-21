@@ -839,7 +839,7 @@ machine supported_root_machine(
     let slot: u64 = index as u64;
     transition {
         declaration.satisfies_clause.arena_index == 0 ->
-            supported_machine(workspace, declaration) || specialized_machine(roots, workspace, index, declaration) || borrowed_result(
+            supported_machine(workspace, declaration) || specialized_machine(workspace, index, declaration) || borrowed_result(
                 roots,
                 workspace,
                 index,
@@ -881,8 +881,9 @@ machine callable_alias(
 
 // Every emitted instance must belong to this template and retain the
 // closed arguments that Stage 05 used to specialize its body.
+// An unused template has no executable instance. This also occurs when
+// publishing the application after running its registered tests.
 machine specialized_machine(
-    roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
     index: u32,
     declaration: |machine_decl|::Machine
@@ -892,7 +893,7 @@ machine specialized_machine(
         false -> false,
         true -> {
             let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
-            symbol != 0 && instances(workspace, symbol, arity, 0, false)
+            symbol != 0 && instances(workspace, symbol, arity, 0)
         }
     }
 
@@ -900,15 +901,14 @@ machine specialized_machine(
         workspace: @Stage06Workspace,
         symbol: u32,
         arity: u32,
-        index: u64,
-        found: bool8
+        index: u64
     ) -> bool8
         requires index <= workspace.lowered.machines.length
         terminates by workspace.lowered.machines.length - index {
         transition {
-            index == workspace.lowered.machine_count as u64 -> found,
+            index == workspace.lowered.machine_count as u64 -> true,
             index >= workspace.lowered.machines.length -> false,
-            workspace.lowered.machines[index].sym_id != symbol -> instances(workspace, symbol, arity, index + 1, found),
+            workspace.lowered.machines[index].sym_id != symbol -> instances(workspace, symbol, arity, index + 1),
             _ -> {
                 let spec: u64 = workspace.lowered.machines[index].spec_id as u64;
                 let specs: @|pside|::SpecializationTable = @workspace.prepared.specs;
@@ -923,7 +923,7 @@ machine specialized_machine(
                         symbol as u64,
                         spec - 1
                     ) {
-                    true -> instances(workspace, symbol, arity, index + 1, true),
+                    true -> instances(workspace, symbol, arity, index + 1),
                     false -> false
                 }
             }
@@ -1497,6 +1497,69 @@ machine supported_local_store(
     }
 }
 
+// A template has syntax and symbols even when no call selected it.
+// Only a local belonging to that exact dormant declaration can lack
+// storage. An emitted body must have a lowered local and default facts.
+machine dormant_local(
+    workspace: @Stage06Workspace,
+    symbol: u32
+) -> bool8 {
+    let table: @|rside|::ResolvedSyntaxSideTable = @workspace.resolved;
+    let id: u64 = symbol as u64;
+    id > 0 && id <= table.symbol_count && id <= table.symbol_kind.length && table.symbol_kind[id - 1] == |rside|::KIND_LOCAL && owner(
+        workspace,
+        table.symbol_parent[id - 1]
+    )
+
+    machine owner(
+        workspace: @Stage06Workspace,
+        scope: u32
+    ) -> bool8
+        terminates by scope {
+        let table: @|rside|::ResolvedSyntaxSideTable = @workspace.resolved;
+        let id: u64 = scope as u64;
+        transition {
+            scope <= |rside|::ROOT_SYMBOL || scope > table.symbol_count || id > |rside|::MAX_SYMBOLS -> false,
+            table.symbol_kind[id - 1] == |rside|::KIND_BLOCK_SCOPE -> {
+                let parent: u32 = table.symbol_parent[id - 1];
+                transition parent < scope {
+                    true -> owner(workspace, parent),
+                    false -> false
+                }
+            },
+            table.symbol_kind[id - 1] != |rside|::KIND_MACHINE || table.symbol_parent[id - 1] != |rside|::ROOT_SYMBOL -> false,
+            _ -> {
+                let index: u64 = table.symbol_decl_index[id - 1] as u64;
+                let roots: @|parser|::ParsedRootItems = @workspace.parsed.roots;
+                transition index < roots.count && index < roots.items.length {
+                    false -> false,
+                    true -> {
+                        let root: |parser|::Root = roots.items[index];
+                        match root {
+                            |parser|::Root::Machine { declaration } -> declaration.generics.type_parameters.count != 0 && unused(@workspace.lowered, scope, 0),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine unused(
+        program: @|lpir|::LoweredProgram,
+        symbol: u32,
+        index: u64
+    ) -> bool8
+        requires index <= program.machines.length
+        terminates by program.machines.length - index {
+        transition {
+            index == program.machine_count as u64 -> true,
+            index >= program.machines.length || program.machines[index].sym_id == symbol -> false,
+            _ -> unused(program, symbol, index + 1)
+        }
+    }
+}
+
 // A record whose predicate excludes zero can have storage without a
 // resident. Stage 06 checks each later read. Never synthesize a default
 // for it, or omit the default store for a type that does admit zero.
@@ -1507,7 +1570,7 @@ machine supported_default(
     let symbol: u32 = |rside|::local_symbol(@workspace.resolved, statement);
     let id: u64 = |lpir|::find_local_by_sym(@workspace.lowered, 0, workspace.lowered.local_count, symbol) as u64;
     transition id > 0 && id <= workspace.lowered.locals.length {
-        false -> false,
+        false -> id == 0 && dormant_local(workspace, symbol),
         true -> {
             let local: |lpir|::LoweredLocal = workspace.lowered.locals[id - 1];
             let ty: u32 = local.type_id;
@@ -2272,6 +2335,91 @@ public machine publish_checked_application(
     crashes? Trap {
     let entries: [|tests|::Entry; 0] = [];
     publish_direct(@entries[..], entry_name, target, workspace, publish_workspace, output)
+}
+
+// The test names the result. Its selected specialization names the
+// executable entry. Resolve both again against the current checked Product.
+data AdapterEntry [copy] {
+    test: u32;
+    adapter: u32;
+}
+
+machine adapter_entry(
+    source: @[u8],
+    binding: @|resolve_batch|::ResolvedPage,
+    requirement: u32,
+    symbol: u32,
+    adapter: u32,
+    workspace: @Stage06Workspace
+) -> AdapterEntry {
+    let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+    let id: u32 = |lpir|::find_machine_by_spec(@workspace.lowered, spec);
+    match spec != 0 && id != 0 {
+        false -> AdapterEntry { .. },
+        true -> AdapterEntry {
+                test: id,
+                adapter: |tests|::adapter_id(source, binding, workspace, id, symbol, requirement, adapter)
+            }
+    }
+}
+
+public machine valid_test_adapter(
+    source: @[u8],
+    binding: @|resolve_batch|::ResolvedPage,
+    requirement: u32,
+    symbol: u32,
+    adapter: u32,
+    workspace: @Stage06Workspace
+) -> bool8 {
+    let entry: AdapterEntry = adapter_entry(source, binding, requirement, symbol, adapter, workspace);
+    entry.adapter != 0 && |stage07_canonical|::valid_test_adapter(
+        @workspace.lowered,
+        @workspace.verdict,
+        entry.test,
+        symbol,
+        requirement,
+        entry.adapter,
+        adapter
+    )
+}
+
+public machine publish_checked_adapter(
+    source: @[u8],
+    binding: @|resolve_batch|::ResolvedPage,
+    requirement: u32,
+    symbol: u32,
+    adapter: u32,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publication: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    crashes? Trap {
+    let entry: AdapterEntry = adapter_entry(source, binding, requirement, symbol, adapter, workspace);
+    transition entry.adapter == 0 {
+        true -> ApplicationPublication { .. },
+        false -> {
+            let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
+            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_adapter(
+                @workspace.lowered,
+                @workspace.verdict,
+                @custody,
+                entry.test,
+                symbol,
+                requirement,
+                entry.adapter,
+                adapter,
+                @mutable publication.publication,
+                output
+            );
+            ApplicationPublication {
+                ok: published.result.ok && published.result.entry_machine_id == entry.adapter as u64,
+                written: published.result.written,
+                entry_machine_id: published.result.entry_machine_id,
+                fingerprint: published.fingerprint
+            }
+        }
+    }
 }
 
 // A registered test may have a satisfies clause. Require its exact lowered

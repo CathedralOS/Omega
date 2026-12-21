@@ -3267,16 +3267,7 @@ machine prepare_call_expression(
                 true -> target_sym,
                 false -> callee_sym
             };
-            // Typing chose one member of the visible overloads. Mark its
-            // body once, before processing any recursive edges.
-            let body: u64 = body_sym as u64;
-            match |pside|::needs_call(resolved, body_sym) && body > 0 && body <= prepared.bodies.length && prepared.bodies[body - 1] in |pside|::BodyDemand::Unselected {
-                true -> {
-                    prepared.bodies[body - 1] = |pside|::BodyDemand::Pending;
-                    prepared.pending_bodies = prepared.pending_bodies +| 1;
-                },
-                false -> {}
-            };
+            request_body(resolved, body_sym, prepared);
 
             let inferred: u32 = typed.inferred_calls[expr_slot];
             let receiver: u64 = call_value.receiver.arena_index as u64;
@@ -4892,6 +4883,76 @@ public machine prepare_const_projection_substitution(
                     false -> {}
                 };
                 write_folded_consts(expressions, expr_index + 1u64, expr_end, prepared)
+            }
+        }
+    }
+}
+
+// Ordinary calls and externally selected specialization roots can share
+// a body. Queue it only once, before processing any recursive edges.
+machine request_body(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let body: u64 = symbol as u64;
+    match |pside|::needs_call(resolved, symbol) && body > 0 && body <= prepared.bodies.length && prepared.bodies[body - 1] in |pside|::BodyDemand::Unselected {
+        true -> {
+            prepared.bodies[body - 1] = |pside|::BodyDemand::Pending;
+            prepared.pending_bodies = prepared.pending_bodies +| 1;
+        },
+        false -> {}
+    }
+}
+
+// A caller outside the source has no typed call expression. Validate its
+// one static operand against the declared binder before registering it.
+// A monomorphic callback closes by declaration symbol, not by spec ID.
+public machine prepare_static_callback(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    declaration: |machines|::Machine,
+    template: u32,
+    callback: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool8 {
+    let parameters: |rel|::PageHandleSpan = declaration.generics.type_parameters;
+    let first: u64 = parameters.start.arena_index as u64;
+    let owner: u64 = template as u64;
+    transition {
+        owner == 0 || owner >(resolved.symbol_count as u64) || owner > resolved.type_parameters.length -> false,
+        parameters.count != 1 || first == 0 || first > tables.generics.types.length || first >(tables.generics.type_count as u64) -> false,
+        parameters.start.generation == 0 || parameters.start.generation != tables.text.sources[0].generation -> false,
+        resolved.type_parameters[owner - 1].count != 1 || resolved.type_parameters[owner - 1].start.arena_index != parameters.start.arena_index || resolved.type_parameters[owner - 1].start.generation != parameters.start.generation ->
+            false,
+        |pside|::find_monomorphic_spec(@prepared.specs, callback) == |pside|::SPEC_NONE -> false,
+        _ -> {
+            let kind: |decl|::TypeParameterKind = tables.generics.types[first - 1].kind;
+            let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, template, (first - 1) as u32, |rside|::KIND_GENERIC_PARAM);
+            transition {
+                !(kind in |decl|::TypeParameterKind::Const) && !(kind in |decl|::TypeParameterKind::Machine) -> false,
+                !contract_operand(resolved, typed, 0, binder, |pside|::OpenArgument::Symbol { symbol: callback }) -> false,
+                _ -> {
+                    let arguments: [u32; 1] = [callback];
+                    let spec: u32 = prepare_generic_specialization(
+                        tables,
+                        resolved,
+                        declaration,
+                        template,
+                        resolved.symbol_decl_index[owner - 1],
+                        @arguments[..],
+                        prepared
+                    );
+                    transition spec != |pside|::SPEC_NONE {
+                        false -> false,
+                        true -> {
+                            request_body(resolved, template, prepared);
+                            request_body(resolved, callback, prepared);
+                            true
+                        }
+                    }
+                }
             }
         }
     }

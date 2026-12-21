@@ -163,7 +163,7 @@ machine run_roster<'a>(
                 totals: totals,
                 last_failure: last_failure
             },
-        |roster|::Step::Test { requirement, symbol, engines as plan, after } -> {
+        |roster|::Step::Test { requirement, symbol, adapter, engines as plan, after } -> {
             let group_index: u64 = after.registration;
             transition {
                 slots.length == 0 || group_index >= execution.dependencies.groups.rows.length -> |test_entries|::GroupRunResult::DiscoveryFailed,
@@ -181,6 +181,7 @@ machine run_roster<'a>(
                                 binding,
                                 requirement,
                                 symbol,
+                                adapter,
                                 directory,
                                 target,
                                 emission,
@@ -228,6 +229,7 @@ machine run_single_entry<'a>(
     binding: @|resolution|::ResolvedPage,
     requirement: u32,
     symbol: u32,
+    adapter: u32,
     directory: @|output|::Directory,
     target: u8,
     emission: @mutable |executable|::Workspace,
@@ -250,6 +252,7 @@ machine run_single_entry<'a>(
         binding,
         requirement,
         symbol,
+        adapter,
         target,
         product,
         @mutable emission.publication,

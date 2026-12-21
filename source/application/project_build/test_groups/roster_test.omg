@@ -31,7 +31,7 @@ machine expect(
 ) -> |roster|::Cursor
     crashes? Trap {
     transition step {
-        |roster|::Step::Test { requirement, symbol, engines, after } -> {
+        |roster|::Step::Test { requirement, symbol, engines, after,.. } -> {
             check(engines.psi && !engines.native);
             check(after.registration == registration && requirement == expected_requirement && symbol == wanted);
             |roster|::record(after, symbol, failure)

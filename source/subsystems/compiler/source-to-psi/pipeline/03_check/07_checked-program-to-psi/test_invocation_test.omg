@@ -1,0 +1,128 @@
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use test_invocation.omg as invocation;
+
+public trait InvocationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine run()
+    satisfies InvocationTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    |ir|::init_lowered_program(@mutable program);
+    // Machine 1 is selected. Machine 4 has the same declaration, with a
+    // different specialization. The adapter starts at its second block.
+    program.machine_count = 4;
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 9,
+        spec_id: 51,
+        block_start: 0,
+        block_count: 1,
+        entry_block: 1,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 10,
+        spec_id: 52,
+        block_start: 1,
+        block_count: 3,
+        entry_block: 3,
+        ..
+    };
+    program.machines[2] = |ir|::LoweredMachine {
+        sym_id: 11,
+        spec_id: 53,
+        block_start: 4,
+        block_count: 1,
+        entry_block: 5,
+        ..
+    };
+    program.machines[3] = |ir|::LoweredMachine {
+        sym_id: 9,
+        spec_id: 54,
+        block_start: 5,
+        block_count: 1,
+        entry_block: 6,
+        ..
+    };
+    program.block_count = 6;
+    program.blocks[0] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
+    program.blocks[1] = |ir|::LoweredBlock {
+        inst_start: 0,
+        inst_count: 1,
+        terminator_kind: |ir|::TERM_RETURN,
+        ..
+    };
+    program.blocks[2] = |ir|::LoweredBlock {
+        terminator_kind: |ir|::TERM_BRANCH,
+        term_target_true: 2,
+        term_target_false: 4,
+        ..
+    };
+    program.blocks[3] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
+    program.blocks[4] = |ir|::LoweredBlock {
+        inst_start: 1,
+        inst_count: 1,
+        terminator_kind: |ir|::TERM_RETURN,
+        ..
+    };
+    program.blocks[5] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
+    program.inst_count = 2;
+    program.insts[0] = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 53, .. };
+    program.insts[1] = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 51, .. };
+
+    // A helper invokes the test, but the other branch returns without it.
+    check(!|invocation|::required(@program, 2, 1));
+    program.blocks[3].terminator_kind = |ir|::TERM_CRASH;
+    check(|invocation|::required(@program, 2, 1));
+    program.blocks[3].terminator_kind = |ir|::TERM_JUMP;
+    program.blocks[3].term_target_true = 2;
+    check(|invocation|::required(@program, 2, 1));
+    program.insts[1].arg_a = 54;
+    check(!|invocation|::required(@program, 2, 1));
+    check(|invocation|::required(@program, 2, 4));
+
+    // A recursive helper has no finite return to the following test call.
+    program.blocks[1].inst_count = 2;
+    program.inst_count = 3;
+    program.insts[2] = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 53, .. };
+    program.blocks[4].inst_start = 2;
+    program.insts[1].arg_a = 51;
+    check(!|invocation|::required(@program, 2, 1));
+    program.insts[0].arg_a = 51;
+    check(|invocation|::required(@program, 2, 1));
+
+    // No inference from an unknown specialization, malformed span, or
+    // successor outside the adapter. An indirect operand earns no credit.
+    program.insts[0].arg_a = 1;
+    check(!|invocation|::required(@program, 2, 1));
+    program.insts[0].arg_a = 51;
+    program.insts[0].op = |ir|::OP_INDIRECT_CALL;
+    check(!|invocation|::required(@program, 2, 1));
+    program.insts[0].op = |ir|::OP_CALL;
+    program.blocks[1].inst_count = 4;
+    check(!|invocation|::required(@program, 2, 1));
+    program.blocks[1].inst_count = 1;
+    program.blocks[2].term_target_false = 2;
+    check(!|invocation|::required(@program, 2, 1)); // Block 4 is unreachable.
+    program.blocks[2].term_target_false = 5;
+    check(!|invocation|::required(@program, 2, 1));
+    program.blocks[2].term_target_false = 4;
+    check(|invocation|::required(@program, 2, 1));
+    check(!|invocation|::required(@program, 0, 1));
+    check(!|invocation|::required(@program, 2, 2));
+    check(!|invocation|::required(@program, 2, 5));
+}

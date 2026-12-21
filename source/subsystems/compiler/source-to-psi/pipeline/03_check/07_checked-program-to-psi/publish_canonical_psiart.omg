@@ -6,6 +6,7 @@
 // `publish_canonical_psiart_v4` to emit sealed canonical `PSIART` v4 bytes,
 // and verifies closed-module custody and scalar inspection round-trips.
 
+use test_invocation.omg;
 use production/publication/publication_checks.omg;
 use production/publication/native_bindings.omg;
 use production/publication/machines.omg;
@@ -473,16 +474,9 @@ public machine publish_checked_test(
     workspace.application_target = 0;
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
     let slot: u64 = (machine_id as u64) -| 1;
-    let member: u64 = (requirement as u64) -| 1;
     transition {
         status != CANONICAL_PUB_OK -> failed_custody_result(status, 0, 0),
-        requirement <= |resolved_table|::ROOT_SYMBOL || requirement > resolved.symbol_count || member >= resolved.symbol_kind.length || resolved.symbol_kind[member] != |resolved_table|::KIND_STATE ->
-            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
-        slot >= program.machine_requirement.length || program.machine_requirement[slot] != requirement ->
-            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
-        slot >= program.machines.length || program.machines[slot].param_count != 0 || program.machines[slot].return_type != |typed_table|::TYPE_UNIT ->
-            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
-        slot >= program.residual_requires.length || slot >= program.residual_ensures.length || program.residual_requires[slot] || program.residual_ensures[slot] ->
+        !test_edge(resolved, program, slot, requirement) || slot >= program.machines.length || program.machines[slot].param_count != 0 ->
             failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
         !direct_execution(program) -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
         _ ->
@@ -493,6 +487,124 @@ public machine publish_checked_test(
                 verdict,
                 custody,
                 machine_id as u64,
+                |typed_table|::TYPE_NONE,
+                CallablePurpose::Application,
+                workspace,
+                output
+            )
+    }
+}
+
+machine closed_unit(
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64
+) -> bool8 {
+    slot < program.machines.length && program.machines[slot].return_type == |typed_table|::TYPE_UNIT && slot < program.residual_requires.length
+        && !program.residual_requires[slot] && slot < program.residual_ensures.length && !program.residual_ensures[slot]
+}
+
+machine test_edge(
+    resolved: @|resolved_table|::Publication,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    requirement: u32
+) -> bool8 {
+    let member: u64 = (requirement as u64) -| 1;
+    requirement > |resolved_table|::ROOT_SYMBOL && requirement <= resolved.symbol_count && member < resolved.symbol_kind.length && resolved.symbol_kind[member] == |resolved_table|::KIND_STATE
+        && slot < program.machine_requirement.length && program.machine_requirement[slot] == requirement && closed_unit(program, slot)
+}
+
+// The adapter supplies either no arguments or one mutable fixture. Join
+// the original argument type to its actual parameter in the lowered body.
+machine test_inputs(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    row: |lowered_ir|::LoweredMachine,
+    adapter: bool8
+) -> bool8 {
+    let slot: u64 = (row.sym_id as u64) -| 1;
+    transition {
+        row.sym_id <= |resolved_table|::ROOT_SYMBOL || slot >= |resolved_table|::MAX_SYMBOLS || slot >= typed.sym_types.length || row.spec_id == 0 -> false,
+        resolved.symbol_parent[slot] != |resolved_table|::ROOT_SYMBOL || resolved.machine_attached_data[slot] != 0 || typed.boundary_owner[slot] != 0 -> false,
+        _ -> {
+            let signature: u32 = typed.sym_types[slot];
+            let argument: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;
+            let local: u64 = row.param_start as u64;
+            transition {
+                |typed_table|::type_kind(@typed.pool, signature) != |typed_table|::TY_KIND_MACHINE || |typed_table|::type_data_c(@typed.pool, signature) != |typed_table|::TYPE_UNIT ->
+                    false,
+                |typed_table|::type_data_b(@typed.pool, signature) != row.param_count -> false,
+                row.param_count == 0 -> true,
+                adapter || row.param_count != 1 || row.param_start != row.local_start || row.local_count == 0 -> false,
+                argument >= typed.pool.args.length || argument >= (typed.pool.args_count as u64) || local >= program.locals.length || local >= (program.local_count as u64) ->
+                    false,
+                _ -> {
+                    let borrow: u32 = typed.pool.args[argument];
+                    program.locals[local].is_param && program.locals[local].type_id == borrow && |typed_table|::type_kind(@typed.pool, borrow) == |typed_table|::TY_KIND_REFERENCE
+                        && |typed_table|::type_data_b(@typed.pool, borrow) == |typed_table|::REF_ACCESS_MUTABLE
+                }
+            }
+        }
+    }
+}
+
+// Source selection has already resolved the closed adapter specialization.
+// Recheck both machine identities and the exact satisfaction edge here,
+// then prove that a normal return requires invoking the selected test.
+public machine valid_test_adapter(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    machine_id: u32,
+    machine_symbol: u32,
+    requirement: u32,
+    adapter_id: u32,
+    adapter_symbol: u32
+) -> bool8 {
+    let resolved: @|resolved_table|::Publication = @program.types.publication;
+    let typed: @|typed_table|::LoweredTypes = @program.types;
+    let test: u64 = (machine_id as u64) -| 1;
+    let runner: u64 = (adapter_id as u64) -| 1;
+    transition {
+        machine_id == adapter_id || machine_symbol == adapter_symbol -> false,
+        check_callable(resolved, program, verdict, machine_id, machine_symbol) != CANONICAL_PUB_OK -> false,
+        check_callable(resolved, program, verdict, adapter_id, adapter_symbol) != CANONICAL_PUB_OK -> false,
+        !test_edge(resolved, program, test, requirement) || !closed_unit(program, runner) -> false,
+        runner >= program.callback_symbols.length || program.callback_symbols[runner] != machine_symbol -> false,
+        runner >= program.machine_requirement.length || program.machine_requirement[runner] != 0 -> false,
+        test >= program.machines.length || runner >= program.machines.length || program.machines[test].spec_id == program.machines[runner].spec_id -> false,
+        program.reach.counts[test] != 0 || program.reach.counts[runner] != 0 -> false,
+        !test_inputs(resolved, typed, program, program.machines[test], false) || !test_inputs(resolved, typed, program, program.machines[runner], true) -> false,
+        _ -> direct_execution(program) && |test_invocation|::required(program, adapter_id, machine_id)
+    }
+}
+
+public machine publish_checked_adapter(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    machine_id: u32,
+    machine_symbol: u32,
+    requirement: u32,
+    adapter_id: u32,
+    adapter_symbol: u32,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult {
+    let resolved: @|resolved_table|::Publication = @program.types.publication;
+    let typed: @|typed_table|::LoweredTypes = @program.types;
+    workspace.boundaries.requests.entry_id = 0;
+    workspace.application_target = 0;
+    transition valid_test_adapter(program, verdict, machine_id, machine_symbol, requirement, adapter_id, adapter_symbol) {
+        false -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        true ->
+            publish_selected(
+                resolved,
+                typed,
+                program,
+                verdict,
+                custody,
+                adapter_id as u64,
                 |typed_table|::TYPE_NONE,
                 CallablePurpose::Application,
                 workspace,

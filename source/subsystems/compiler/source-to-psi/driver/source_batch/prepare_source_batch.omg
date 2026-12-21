@@ -10,6 +10,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 
+use driver/source_batch/adapter_requests.omg;
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/packed_syntax.omg as packed;
 use driver/source_batch/resolve_source_batch.omg as resolve;
@@ -926,6 +927,24 @@ public machine prepare_with_entry(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     output: @mutable [PreparedPage]
 ) -> ModuleResult {
+    let empty: [|adapter_requests|::Request; 0] = [];
+    prepare_with_adapters(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, @empty[..])
+}
+
+// An adapter is a requested specialization, not an extra source call.
+// Wait for every header before seeding it into the normal body pass.
+public machine prepare_with_adapters(
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolve|::ResolvedPage,
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    output: @mutable [PreparedPage],
+    requests: @[|adapter_requests|::Request]
+) -> ModuleResult {
     |stage04_prepare|::init_prepared_side_table(prepared);
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> ModuleResult::TypingFailed,
@@ -935,9 +954,14 @@ public machine prepare_with_entry(
             mutable prior: |typing|::TypedPage;
             |typing|::save_page(typed, @mutable prior);
             let declarations: ModuleResult = walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Declarations, 0, 0);
-            let result: ModuleResult = match declarations in ModuleResult::Complete {
-                false -> declarations,
-                true -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Bodies, 0, 0)
+            match declarations in ModuleResult::Complete && requests.length > 0 {
+                true -> |adapter_requests|::seed(roots, entry, resolved, typed, requests, prepared),
+                false -> {}
+            };
+            let result: ModuleResult = match {
+                !(declarations in ModuleResult::Complete) -> declarations,
+                !|pside|::is_ok(prepared) -> ModuleResult::Refused { source_id: entry.source_id, refusal: prepared.refusal },
+                _ -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Bodies, 0, 0)
             };
             let complete: ModuleResult = match result in ModuleResult::Complete && prepared.pending_bodies > 0 {
                 false -> result,

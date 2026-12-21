@@ -480,6 +480,15 @@ machine bind_requirements_inner(
                     id == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
                     id > input.machine_count || id > input.machines.length || input.machines[id - 1].id != id -> false,
                     _ -> {
+                        // Scalar calls read the callee's crash mask at encoding time.
+                        // Structural calls store it on the call, even if the callee
+                        // has no requirements. Boundary calls have their own contract.
+                        match direct_id != 0 && op.kind == |codec|::OP_STRUCTURAL_DISPATCH && op.constant < input.struct_ops.length {
+                            true -> {
+                                input.struct_ops[op.constant].sub_tag = input.machines[id - 1].promises.crash_mask;
+                            },
+                            false -> {}
+                        };
                         let req_first: u32 = input.machines[id - 1].first_contract_require;
                         let req_count: u32 = input.machines[id - 1].contract_require_count;
                         let count: u64 = req_count as u64;
