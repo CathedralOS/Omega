@@ -15,6 +15,7 @@ public const TARGET_WASM: u8 = 4u8;
 public const LAYOUT_OK: u8 = 0u8;
 public const LAYOUT_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
 public const LAYOUT_ERR_CAPACITY: u8 = 2u8;
+public const LAYOUT_ERR_TYPE_IDS: u8 = 3;
 
 public data FieldSpec [copy] {
     field_id: u64;
@@ -73,237 +74,146 @@ public machine target_is_hosted_native(
     target_family == TARGET_LINUX || target_family == TARGET_MACOS || target_family == TARGET_WINDOWS
 }
 
-data MeasureFieldsOutcome [copy] {
-    ok: bool;
+// Measurements append to a shared placement table. Commit the new end only
+// after every live field and the record's tail padding have been measured.
+data RecordMeasurement [copy] {
+    present: bool;
     capacity_exceeded: bool;
-    end_offset: u32;
-    max_alignment: u32;
-    written_placements: u64;
-}
-
-data BuildLayoutsStepOutcome [copy] {
-    capacity_exceeded: bool;
-    placement_count: u64;
+    size: u32;
+    alignment: u32;
+    end: u64;
 }
 
 machine measure_record_fields(
-    field_specs: @[FieldSpec],
+    fields: @[FieldSpec],
     cursor: u64,
-    end_index: u64,
-    current_offset: u32,
-    current_max_align: u32,
-    placements_out: @mutable [|ordering|::Placement],
-    written_count: u64
-) -> MeasureFieldsOutcome
-    requires end_index <= field_specs.length
-    requires cursor <= end_index
-    requires written_count <= placements_out.length
-    ensures result.written_placements <= placements_out.length
-    terminates by end_index - cursor {
-    transition cursor == end_index {
-        true ->
-            MeasureFieldsOutcome {
-                ok: true,
-                capacity_exceeded: false,
-                end_offset: current_offset,
-                max_alignment: current_max_align,
-                written_placements: written_count
-            },
-        false -> {
-            let field: FieldSpec = field_specs[cursor];
-            transition field.is_erased {
-                true -> measure_record_fields(field_specs, cursor + 1u64, end_index, current_offset, current_max_align, placements_out, written_count),
-                false -> {
-                    transition field.has_explicit_storage || field.alignment == 0u32 {
-                        true ->
-                            MeasureFieldsOutcome {
-                                ok: false,
-                                capacity_exceeded: false,
-                                end_offset: 0u32,
-                                max_alignment: 1u32,
-                                written_placements: written_count
-                            },
-                        false -> {
-                            transition written_count >= placements_out.length {
-                                true ->
-                                    MeasureFieldsOutcome {
-                                        ok: false,
-                                        capacity_exceeded: true,
-                                        end_offset: 0u32,
-                                        max_alignment: 1u32,
-                                        written_placements: written_count
-                                    },
-                                false -> {
-                                    let aligned: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(current_offset, field.alignment);
-                                    transition !aligned.ok {
-                                        true ->
-                                            MeasureFieldsOutcome {
-                                                ok: false,
-                                                capacity_exceeded: false,
-                                                end_offset: 0u32,
-                                                max_alignment: 1u32,
-                                                written_placements: written_count
-                                            },
-                                        false -> {
-                                            let next_end: |ordering|::CheckedU32 = |ordering|::checked_add_u32(aligned.value, field.byte_size);
-                                            transition !next_end.ok {
-                                                true ->
-                                                    MeasureFieldsOutcome {
-                                                        ok: false,
-                                                        capacity_exceeded: false,
-                                                        end_offset: 0u32,
-                                                        max_alignment: 1u32,
-                                                        written_placements: written_count
-                                                    },
-                                                false -> {
-                                                    placements_out[written_count] = |ordering|::Placement {
-                                                        field_id: field.field_id,
-                                                        ordinal: field.ordinal,
-                                                        offset: aligned.value,
-                                                        size: field.byte_size,
-                                                        alignment: field.alignment
-                                                    };
-                                                    let next_align: u32 = match field.alignment > current_max_align {
-                                                        true -> field.alignment,
-                                                        _ -> current_max_align
-                                                    };
-                                                    measure_record_fields(
-                                                        field_specs,
-                                                        cursor + 1u64,
-                                                        end_index,
-                                                        next_end.value,
-                                                        next_align,
-                                                        placements_out,
-                                                        written_count + 1u64
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    offset: u32,
+    alignment: u32,
+    placements: @mutable [|ordering|::Placement],
+    written: u64
+) -> RecordMeasurement
+    requires cursor <= fields.length, written <= placements.length
+    ensures result.end <= placements.length
+    terminates by fields.length - cursor {
+    transition {
+        cursor == fields.length -> {
+            let size: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(offset, alignment);
+            RecordMeasurement {
+                present: size.ok,
+                size: size.value,
+                alignment: alignment,
+                end: written,
+                ..
+            }
+        },
+        fields[cursor].is_erased -> measure_record_fields(fields, cursor + 1, offset, alignment, placements, written),
+        fields[cursor].has_explicit_storage || fields[cursor].alignment == 0 -> RecordMeasurement { .. },
+        written == placements.length -> RecordMeasurement { capacity_exceeded: true, .. },
+        _ -> {
+            let field: FieldSpec = fields[cursor];
+            let start: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(offset, field.alignment);
+            let next: |ordering|::CheckedU32 = |ordering|::checked_add_u32(start.value, field.byte_size);
+            transition start.ok && next.ok {
+                false -> RecordMeasurement { .. },
+                true -> {
+                    placements[written] = |ordering|::Placement {
+                        field_id: field.field_id,
+                        ordinal: field.ordinal,
+                        offset: start.value,
+                        size: field.byte_size,
+                        alignment: field.alignment
+                    };
+                    let widest: u32 = match field.alignment > alignment {
+                        true -> field.alignment,
+                        false -> alignment
+                    };
+                    measure_record_fields(fields, cursor + 1, next.value, widest, placements, written + 1)
                 }
             }
         }
+    }
+}
+
+// The Rust geometry resolver builds IdTable::from_rows. A nonzero base
+// may start anywhere. Subtraction also rejects a span wrapping past u64.
+machine dense_type_ids(
+    declarations: @[RecordDeclSpec],
+    cursor: u64
+) -> bool
+    requires cursor <= declarations.length
+    terminates by declarations.length - cursor {
+    transition {
+        cursor == declarations.length -> true,
+        declarations[cursor].type_id == 0 -> false,
+        declarations[cursor].type_id -| declarations[0].type_id != cursor -> false,
+        _ -> dense_type_ids(declarations, cursor + 1)
     }
 }
 
 machine build_layouts_step(
     declarations: @[RecordDeclSpec],
     cursor: u64,
-    decl_count: u64,
-    field_specs: @[FieldSpec],
-    records_out: @mutable [MeasuredRecord],
-    placements_out: @mutable [|ordering|::Placement],
-    placement_count: u64
-) -> BuildLayoutsStepOutcome
-    requires decl_count <= declarations.length
-    requires decl_count <= records_out.length
-    requires cursor <= decl_count
-    requires placement_count <= placements_out.length
-    ensures result.placement_count <= placements_out.length
-    terminates by decl_count - cursor {
-    transition cursor == decl_count {
-        true -> BuildLayoutsStepOutcome { capacity_exceeded: false, placement_count: placement_count },
+    fields: @[FieldSpec],
+    records: @mutable [MeasuredRecord],
+    placements: @mutable [|ordering|::Placement],
+    written: u64
+) -> BuildLayoutsOutcome
+    requires declarations.length <= records.length, cursor <= declarations.length
+    requires written <= placements.length
+    terminates by declarations.length - cursor {
+    transition cursor == declarations.length {
+        true -> {
+            let first: u64 = match declarations.length == 0 {
+                true -> 0,
+                false -> declarations[0].type_id
+            };
+            BuildLayoutsOutcome {
+                status: LAYOUT_OK,
+                first_type_id: first,
+                record_count: declarations.length,
+                placement_count: written
+            }
+        },
         false -> {
-            let decl: RecordDeclSpec = declarations[cursor];
-            let valid_packed: bool = decl.shape_kind == |constraints|::SHAPE_PACKED_RECORD && decl.fields_start <= field_specs.length && decl.fields_count <= field_specs.length - decl.fields_start;
-            transition !valid_packed {
-                true -> {
-                    records_out[cursor] = MeasuredRecord {
-                        present: false,
-                        type_id: decl.type_id,
+            let declaration: RecordDeclSpec = declarations[cursor];
+            let start: u64 = declaration.fields_start;
+            let count: u64 = declaration.fields_count;
+            let measured: RecordMeasurement = match {
+                declaration.shape_kind != |constraints|::SHAPE_PACKED_RECORD -> RecordMeasurement { .. },
+                start > fields.length || count > fields.length - start -> RecordMeasurement { .. },
+                _ -> measure_record_fields(@fields[start..start + count], 0, 0, 1, placements, written)
+            };
+            transition {
+                measured.capacity_exceeded -> BuildLayoutsOutcome { status: LAYOUT_ERR_CAPACITY, .. },
+                !measured.present || measured.end < written -> {
+                    records[cursor] = MeasuredRecord {
+                        type_id: declaration.type_id,
                         decl_index: cursor,
-                        size: 0u32,
-                        alignment: 1u32,
-                        placements_start: placement_count,
-                        placements_count: 0u64
+                        alignment: 1,
+                        placements_start: written,
+                        ..
                     };
-                    build_layouts_step(declarations, cursor + 1u64, decl_count, field_specs, records_out, placements_out, placement_count)
+                    build_layouts_step(declarations, cursor + 1, fields, records, placements, written)
                 },
-                false -> {
-                    let measured: MeasureFieldsOutcome = measure_record_fields(
-                        field_specs,
-                        decl.fields_start,
-                        decl.fields_start + decl.fields_count,
-                        0u32,
-                        1u32,
-                        placements_out,
-                        placement_count
-                    );
-                    transition measured.capacity_exceeded {
-                        true -> BuildLayoutsStepOutcome { capacity_exceeded: true, placement_count: 0u64 },
-                        false -> {
-                            transition !measured.ok {
-                                true -> {
-                                    records_out[cursor] = MeasuredRecord {
-                                        present: false,
-                                        type_id: decl.type_id,
-                                        decl_index: cursor,
-                                        size: 0u32,
-                                        alignment: 1u32,
-                                        placements_start: placement_count,
-                                        placements_count: 0u64
-                                    };
-                                    build_layouts_step(declarations, cursor + 1u64, decl_count, field_specs, records_out, placements_out, placement_count)
-                                },
-                                false -> {
-                                    let aligned_size: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(measured.end_offset, measured.max_alignment);
-                                    transition !aligned_size.ok || measured.written_placements < placement_count {
-                                        true -> {
-                                            records_out[cursor] = MeasuredRecord {
-                                                present: false,
-                                                type_id: decl.type_id,
-                                                decl_index: cursor,
-                                                size: 0u32,
-                                                alignment: 1u32,
-                                                placements_start: placement_count,
-                                                placements_count: 0u64
-                                            };
-                                            build_layouts_step(
-                                                declarations,
-                                                cursor + 1u64,
-                                                decl_count,
-                                                field_specs,
-                                                records_out,
-                                                placements_out,
-                                                placement_count
-                                            )
-                                        },
-                                        false -> {
-                                            records_out[cursor] = MeasuredRecord {
-                                                present: true,
-                                                type_id: decl.type_id,
-                                                decl_index: cursor,
-                                                size: aligned_size.value,
-                                                alignment: measured.max_alignment,
-                                                placements_start: placement_count,
-                                                placements_count: measured.written_placements - placement_count
-                                            };
-                                            build_layouts_step(
-                                                declarations,
-                                                cursor + 1u64,
-                                                decl_count,
-                                                field_specs,
-                                                records_out,
-                                                placements_out,
-                                                measured.written_placements
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                _ -> {
+                    records[cursor] = MeasuredRecord {
+                        present: true,
+                        type_id: declaration.type_id,
+                        decl_index: cursor,
+                        size: measured.size,
+                        alignment: measured.alignment,
+                        placements_start: written,
+                        placements_count: measured.end - written
+                    };
+                    build_layouts_step(declarations, cursor + 1, fields, records, placements, measured.end)
                 }
             }
         }
     }
 }
 
-// Mirrors `layout.rs::Layouts::new`.
+// Mirrors layout.rs::Layouts::new. Validate only the active prefix before
+// writing any measurements. Unmeasured declarations still own their slots.
 public machine build_layouts(
     target_family: u8,
     declarations: @[RecordDeclSpec],
@@ -313,46 +223,26 @@ public machine build_layouts(
     placements_out: @mutable [|ordering|::Placement]
 ) -> BuildLayoutsOutcome
     requires decl_count <= declarations.length {
-    transition !target_is_hosted_native(target_family) {
-        true -> BuildLayoutsOutcome {
-                status: LAYOUT_ERR_UNSUPPORTED_TARGET,
-                first_type_id: 0u64,
-                record_count: 0u64,
-                placement_count: 0u64
-            },
-        false -> {
-            transition decl_count > records_out.length {
-                true -> BuildLayoutsOutcome {
-                        status: LAYOUT_ERR_CAPACITY,
-                        first_type_id: 0u64,
-                        record_count: 0u64,
-                        placement_count: 0u64
-                    },
-                false -> {
-                    let built_step: BuildLayoutsStepOutcome = build_layouts_step(declarations, 0u64, decl_count, field_specs, records_out, placements_out, 0u64);
-                    transition built_step.capacity_exceeded {
-                        true -> BuildLayoutsOutcome {
-                                status: LAYOUT_ERR_CAPACITY,
-                                first_type_id: 0u64,
-                                record_count: 0u64,
-                                placement_count: 0u64
-                            },
-                        false -> {
-                            let first_type_id: u64 = match decl_count > 0u64 {
-                                true -> declarations[0u64].type_id,
-                                _ -> 0u64
-                            };
-                            BuildLayoutsOutcome {
-                                status: LAYOUT_OK,
-                                first_type_id: first_type_id,
-                                record_count: decl_count,
-                                placement_count: built_step.placement_count
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let active: @[RecordDeclSpec] = @declarations[..decl_count];
+    transition {
+        !target_is_hosted_native(target_family) -> BuildLayoutsOutcome { status: LAYOUT_ERR_UNSUPPORTED_TARGET, .. },
+        !dense_type_ids(active, 0) -> BuildLayoutsOutcome { status: LAYOUT_ERR_TYPE_IDS, .. },
+        decl_count > records_out.length -> BuildLayoutsOutcome { status: LAYOUT_ERR_CAPACITY, .. },
+        _ -> build_layouts_step(active, 0, field_specs, records_out, placements_out, 0)
+    }
+}
+
+// Mirrors Layouts::record. The active length is the missing slot.
+machine record_position(
+    records: @[MeasuredRecord],
+    first_type_id: u64,
+    owner_type_id: u64
+) -> u64 {
+    let slot: u64 = owner_type_id -| first_type_id;
+    transition {
+        first_type_id == 0 || owner_type_id < first_type_id || slot >= records.length -> records.length,
+        !records[slot].present || records[slot].type_id != owner_type_id -> records.length,
+        _ -> slot
     }
 }
 
@@ -363,41 +253,10 @@ public machine layout_record_size(
     owner_type_id: u64
 ) -> SizeLookup
     requires record_count <= records.length {
-    transition owner_type_id < first_type_id {
-        true -> SizeLookup { found: false, size: 0u32 },
-        false -> {
-            let slot: u64 = owner_type_id - first_type_id;
-            transition slot >= record_count || slot >= records.length {
-                true -> SizeLookup { found: false, size: 0u32 },
-                false -> {
-                    let record: MeasuredRecord = records[slot];
-                    transition record.present && record.type_id == owner_type_id {
-                        true -> SizeLookup { found: true, size: record.size },
-                        false -> SizeLookup { found: false, size: 0u32 }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine find_placement_size(
-    placements: @[|ordering|::Placement],
-    cursor: u64,
-    end_index: u64,
-    target_field_id: u64
-) -> SizeLookup
-    requires end_index <= placements.length
-    requires cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor == end_index {
-        true -> SizeLookup { found: false, size: 0u32 },
-        false -> {
-            transition placements[cursor].field_id == target_field_id {
-                true -> SizeLookup { found: true, size: placements[cursor].size },
-                false -> find_placement_size(placements, cursor + 1u64, end_index, target_field_id)
-            }
-        }
+    let slot: u64 = record_position(@records[..record_count], first_type_id, owner_type_id);
+    transition slot < record_count {
+        true -> SizeLookup { found: true, size: records[slot].size },
+        false -> SizeLookup { .. }
     }
 }
 
@@ -410,36 +269,30 @@ public machine layout_field_size(
     field_id: u64
 ) -> SizeLookup
     requires record_count <= records.length {
-    transition owner_type_id < first_type_id {
-        true -> SizeLookup { found: false, size: 0u32 },
+    let slot: u64 = record_position(@records[..record_count], first_type_id, owner_type_id);
+    transition slot >= record_count {
+        true -> SizeLookup { .. },
         false -> {
-            let slot: u64 = owner_type_id - first_type_id;
-            transition slot >= record_count || slot >= records.length {
-                true -> SizeLookup { found: false, size: 0u32 },
-                false -> {
-                    let record: MeasuredRecord = records[slot];
-                    transition !record.present || record.type_id != owner_type_id {
-                        true -> SizeLookup { found: false, size: 0u32 },
-                        false -> {
-                            transition record.placements_start <= placements.length {
-                                false -> SizeLookup { found: false, size: 0u32 },
-                                true -> {
-                                    transition record.placements_count <= placements.length - record.placements_start {
-                                        false -> SizeLookup { found: false, size: 0u32 },
-                                        true ->
-                                            find_placement_size(
-                                                placements,
-                                                record.placements_start,
-                                                record.placements_start + record.placements_count,
-                                                field_id
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let start: u64 = records[slot].placements_start;
+            transition start <= placements.length {
+                true -> find_placement_size(@placements[start..], 0, records[slot].placements_count, field_id),
+                false -> SizeLookup { .. }
             }
+        }
+    }
+
+    machine find_placement_size(
+        placements: @[|ordering|::Placement],
+        cursor: u64,
+        count: u64,
+        field_id: u64
+    ) -> SizeLookup
+        requires cursor <= count
+        terminates by count - cursor {
+        transition {
+            count > placements.length || cursor == count -> SizeLookup { .. },
+            placements[cursor].field_id == field_id -> SizeLookup { found: true, size: placements[cursor].size },
+            _ -> find_placement_size(placements, cursor + 1, count, field_id)
         }
     }
 }

@@ -28,6 +28,7 @@ public const ANALYZE_OK: u8 = 0u8;
 public const ANALYZE_ERR_CONFIG: u8 = 1u8;
 public const ANALYZE_ERR_TARGET: u8 = 2u8;
 public const ANALYZE_ERR_CAPACITY: u8 = 3u8;
+public const ANALYZE_ERR_TYPE_IDS: u8 = 4;
 
 // A first block consisting only of a jump can select an entry in a shared
 // family. The span covers all following blocks in the canonical semantic
@@ -469,8 +470,9 @@ public machine analyze_padding_module(
             transition built.status != |layout|::LAYOUT_OK {
                 true ->
                     AnalyzeOutcome {
-                        status: match built.status == |layout|::LAYOUT_ERR_UNSUPPORTED_TARGET {
-                            true -> ANALYZE_ERR_TARGET,
+                        status: match {
+                            built.status == |layout|::LAYOUT_ERR_UNSUPPORTED_TARGET -> ANALYZE_ERR_TARGET,
+                            built.status == |layout|::LAYOUT_ERR_TYPE_IDS -> ANALYZE_ERR_TYPE_IDS,
                             _ -> ANALYZE_ERR_CAPACITY
                         },
                         report: |model|::ReportHeader {

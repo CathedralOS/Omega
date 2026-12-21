@@ -1098,6 +1098,76 @@ public machine test_sparse_layout_constraints()
     require_true(expanded.ok && constrained[5] && visited[4] && !constrained[3]);
 }
 
+// Rust's native geometry uses a dense table even when the first ID is not one.
+// The standalone constraint walk deliberately accepts sparse inputs.
+public machine test_layout_type_ids_and_placement_rollback()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap {
+    mutable declarations: [|layout|::RecordDeclSpec; 3];
+    declarations[0] = |layout|::RecordDeclSpec {
+        type_id: 41,
+        shape_kind: |constraints|::SHAPE_PACKED_RECORD,
+        fields_count: 2,
+        ..
+    };
+    declarations[1] = |layout|::RecordDeclSpec {
+        type_id: 42,
+        shape_kind: |constraints|::SHAPE_PACKED_RECORD,
+        fields_start: 2,
+        fields_count: 1,
+        ..
+    };
+    declarations[2].type_id = 44;
+    mutable fields: [|layout|::FieldSpec; 3];
+    fields[0] = |layout|::FieldSpec { field_id: 1, byte_size: 8, alignment: 8, .. };
+    fields[1] = |layout|::FieldSpec {
+        field_id: 2,
+        ordinal: 1,
+        has_explicit_storage: true,
+        byte_size: 8,
+        alignment: 8,
+        ..
+    };
+    fields[2] = |layout|::FieldSpec { field_id: 3, byte_size: 3, alignment: 4, .. };
+    mutable records: [|layout|::MeasuredRecord; 3];
+    mutable placements: [|ordering|::Placement; 1];
+    // A gap in the active range must be rejected before writing a prefix.
+    let gap: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
+        |layout|::TARGET_LINUX,
+        @declarations[..],
+        3,
+        @fields[..],
+        @mutable records[..],
+        @mutable placements[..]
+    );
+    require_true(gap.status == |layout|::LAYOUT_ERR_TYPE_IDS && gap.record_count == 0 && gap.placement_count == 0);
+    require_true(records[0].type_id == 0 && placements[0].field_id == 0);
+
+    // Ignore the inactive third row. The explicit field disqualifies the
+    // first record, freeing the only placement for the second record.
+    let built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
+        |layout|::TARGET_LINUX,
+        @declarations[..],
+        2,
+        @fields[..],
+        @mutable records[..],
+        @mutable placements[..]
+    );
+    require_true(built.status == |layout|::LAYOUT_OK && built.first_type_id == 41 && built.record_count == 2);
+    require_true(built.placement_count == 1 && placements[0].field_id == 3);
+    require_true(!records[0].present && records[1].placements_start == 0 && records[1].placements_count == 1);
+    require_true(!|layout|::layout_record_size(@records[..], 2, 41, 41).found);
+    require_true(|layout|::layout_record_size(@records[..], 2, 41, 42).size == 4);
+    require_true(|layout|::layout_field_size(@records[..], 2, 41, @placements[..], 42, 3).size == 3);
+    require_true(!|layout|::layout_field_size(@records[..], 2, 41, @placements[..0], 42, 3).found);
+    require_true(!|layout|::layout_record_size(@records[..], 1, 41, 42).found);
+
+    declarations[1].type_id = 41;
+    require_true(|layout|::build_layouts(|layout|::TARGET_LINUX, @declarations[..], 2, @fields[..], @mutable records[..], @mutable placements[..]).status == |layout|::LAYOUT_ERR_TYPE_IDS);
+    declarations[0].type_id = 0;
+    require_true(|layout|::build_layouts(|layout|::TARGET_LINUX, @declarations[..], 1, @fields[..], @mutable records[..], @mutable placements[..]).status == |layout|::LAYOUT_ERR_TYPE_IDS);
+}
+
 // Mirrors `layout/tests.rs` + `layout/constraints.omg`.
 public machine test_layout_ordering_constraints_and_standalone_padding()
     satisfies SourceAnalysisTests::run
