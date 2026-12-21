@@ -31,64 +31,86 @@ machine require_true(
     }
 }
 
-public machine test_two_tier_root_solver_and_dominators()
+machine solve_small_graph(
+    slots: @[|sp|::SlotDescriptor],
+    edges: @[|sp|::SlotEdge],
+    pass1: @mutable [|sp|::RootLatticeValue],
+    pass2: @mutable [|sp|::RootLatticeValue],
+    anchors: @mutable [bool]
+)
+    requires slots.length <= 4 && edges.length <= 7
+    requires pass1.length == slots.length && pass2.length == slots.length && anchors.length == slots.length {
+    mutable counts: [u64; 4];
+    mutable offsets: [u64; 5];
+    mutable targets: [u64; 7];
+    mutable worklist: [u64; 16];
+    mutable queued: [bool; 4];
+    |sp|::solve_two_tier_roots_worklist(
+        slots,
+        edges,
+        pass1,
+        pass2,
+        anchors,
+        @mutable counts[..slots.length],
+        @mutable offsets[..slots.length + 1],
+        @mutable targets[..],
+        @mutable worklist[..],
+        @mutable queued[..slots.length]
+    );
+}
+
+public machine test_distinct_invariant_roots_do_not_merge()
     satisfies SharedParametersTests::run
     crashes? Trap {
-    // 4 slots:
-    // - slot 0: entry invariant 77 + self-loop (0 -> 0) => Pass 1 resolves to Invariant(77)
-    // - slot 1: receives slot 0 + self-loop (1 -> 1) => Pass 1 resolves to Invariant(77)
-    // - slot 2: opaque external edge + loop back from slot 3 => fails Pass 1, becomes Anchor(2) in Pass 2
-    // - slot 3: receives slot 2 only => Pass 2 resolves to Anchor(2)
-    mutable slots: [|sp|::SlotDescriptor; 4];
-    slots[0u64] = |sp|::SlotDescriptor {
-        unwritten: true,
-        has_case_dispatch: false,
-        has_opaque_edge: false,
-        edge_start: 0u32,
-        edge_count: 2u32
-    };
-    slots[1u64] = |sp|::SlotDescriptor {
-        unwritten: true,
-        has_case_dispatch: false,
-        has_opaque_edge: false,
-        edge_start: 2u32,
-        edge_count: 2u32
-    };
-    slots[2u64] = |sp|::SlotDescriptor {
-        unwritten: true,
-        has_case_dispatch: false,
-        has_opaque_edge: true,
-        edge_start: 4u32,
-        edge_count: 2u32
-    };
-    slots[3u64] = |sp|::SlotDescriptor {
-        unwritten: true,
-        has_case_dispatch: false,
-        has_opaque_edge: false,
-        edge_start: 6u32,
-        edge_count: 1u32
-    };
+    check_distinct_roots(false);
+}
 
-    mutable edges: [|sp|::SlotEdge; 7];
-    edges[0u64] = |sp|::SlotEdge { kind: |sp|::EDGE_INVARIANT, target_id: 77u32 };
-    edges[1u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
-    edges[2u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
-    edges[3u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 1u32 };
-    edges[4u64] = |sp|::SlotEdge { kind: |sp|::EDGE_OPAQUE, target_id: 0u32 };
-    edges[5u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 3u32 };
-    edges[6u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 2u32 };
+public machine test_distinct_anchor_roots_do_not_merge()
+    satisfies SharedParametersTests::run
+    crashes? Trap {
+    check_distinct_roots(true);
+}
 
-    mutable pass1: [|sp|::RootLatticeValue; 4];
-    mutable pass2: [|sp|::RootLatticeValue; 4];
-    mutable is_anchor: [bool; 4];
-    |sp|::solve_two_tier_roots(@slots[..], @edges[..], @mutable pass1[..], @mutable pass2[..], @mutable is_anchor[..]);
+machine check_distinct_roots(
+    opaque: bool
+)
+    crashes? Trap {
+    // Two different sources feed slot 2. Its first incoming edge alone
+    // would make it look interchangeable with slot 0.
+    let kind: u8 = match opaque {
+        true -> |sp|::EDGE_OPAQUE,
+        false -> |sp|::EDGE_INVARIANT
+    };
+    let slots: [|sp|::SlotDescriptor; 3] = [
+        |sp|::SlotDescriptor { unwritten: true, has_opaque_edge: opaque, edge_count: 1, .. },
+        |sp|::SlotDescriptor {
+            unwritten: true,
+            has_opaque_edge: opaque,
+            edge_start: 1,
+            edge_count: 1,
+            ..
+        },
+        |sp|::SlotDescriptor { unwritten: true, edge_start: 2, edge_count: 2, .. }
+    ];
+    let edges: [|sp|::SlotEdge; 4] = [
+        |sp|::SlotEdge { kind: kind, target_id: 7 },
+        |sp|::SlotEdge { kind: kind, target_id: 9 },
+        |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0 },
+        |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 1 }
+    ];
+    mutable pass1: [|sp|::RootLatticeValue; 3];
+    mutable pass2: [|sp|::RootLatticeValue; 3];
+    mutable anchors: [bool; 3];
+    solve_small_graph(@slots[..], @edges[..], @mutable pass1[..], @mutable pass2[..], @mutable anchors[..]);
+    match opaque {
+        true -> require_true(anchors[0] && anchors[1] && pass2[2].tag == |sp|::LATTICE_BOTTOM),
+        false -> require_true(pass1[0].root_id == 7 && pass1[1].root_id == 9 && pass1[2].tag == |sp|::LATTICE_BOTTOM)
+    };
+}
 
-    require_true(pass2[0u64].tag == |sp|::LATTICE_INVARIANT && pass2[0u64].root_id == 77u32);
-    require_true(pass2[1u64].tag == |sp|::LATTICE_INVARIANT && pass2[1u64].root_id == 77u32);
-    require_true(pass2[2u64].tag == |sp|::LATTICE_ANCHOR && pass2[2u64].root_id == 2u32);
-    require_true(pass2[3u64].tag == |sp|::LATTICE_ANCHOR && pass2[3u64].root_id == 2u32);
-    require_true(is_anchor[2u64] && !is_anchor[3u64]);
-
+public machine test_diamond_dominators_and_unreachable_block()
+    satisfies SharedParametersTests::run
+    crashes? Trap {
     // Diamond CFG: 0 -> {1, 2}, 1 -> {3}, 2 -> {3}, plus unreachable block 4.
     mutable succ_spans: [|sp|::CfgEdgeSpan; 5];
     succ_spans[0u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 2u32 };
@@ -136,9 +158,14 @@ public machine test_two_tier_root_solver_and_dominators()
     require_true(!|sp|::dominator_bitset_contains(@reachable[..], @dom_bits[..], 0u64, 4u64));
 }
 
-public machine test_worklist_roots_and_euler_dominators()
+public machine test_invariants_and_anchors_propagate_through_loops()
     satisfies SharedParametersTests::run
     crashes? Trap {
+    // 4 slots:
+    // - slot 0: entry invariant 77 + self-loop (0 -> 0) => Pass 1 resolves to Invariant(77)
+    // - slot 1: receives slot 0 + self-loop (1 -> 1) => Pass 1 resolves to Invariant(77)
+    // - slot 2: opaque external edge + loop back from slot 3 => fails Pass 1, becomes Anchor(2) in Pass 2
+    // - slot 3: receives slot 2 only => Pass 2 resolves to Anchor(2)
     mutable slots: [|sp|::SlotDescriptor; 4];
     slots[0u64] = |sp|::SlotDescriptor {
         unwritten: true,
@@ -180,23 +207,7 @@ public machine test_worklist_roots_and_euler_dominators()
     mutable wl_pass1: [|sp|::RootLatticeValue; 4];
     mutable wl_pass2: [|sp|::RootLatticeValue; 4];
     mutable wl_anchor: [bool; 4];
-    mutable consumer_counts: [u64; 4];
-    mutable consumer_offsets: [u64; 5];
-    mutable consumer_targets: [u64; 7];
-    mutable worklist: [u64; 16];
-    mutable in_worklist: [bool; 4];
-    |sp|::solve_two_tier_roots_worklist(
-        @slots[..],
-        @edges[..],
-        @mutable wl_pass1[..],
-        @mutable wl_pass2[..],
-        @mutable wl_anchor[..],
-        @mutable consumer_counts[..],
-        @mutable consumer_offsets[..],
-        @mutable consumer_targets[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..]
-    );
+    solve_small_graph(@slots[..], @edges[..], @mutable wl_pass1[..], @mutable wl_pass2[..], @mutable wl_anchor[..]);
     require_true(wl_pass2[0u64].tag == |sp|::LATTICE_INVARIANT && wl_pass2[0u64].root_id == 77u32);
     require_true(wl_pass2[1u64].tag == |sp|::LATTICE_INVARIANT && wl_pass2[1u64].root_id == 77u32);
     require_true(wl_pass2[2u64].tag == |sp|::LATTICE_ANCHOR && wl_pass2[2u64].root_id == 2u32);
@@ -322,7 +333,7 @@ public machine test_noop_edge_clearing_and_invariance_rules()
     mutable inv_p1: [|sp|::RootLatticeValue; 2];
     mutable inv_p2: [|sp|::RootLatticeValue; 2];
     mutable inv_anchor: [bool; 2];
-    |sp|::solve_two_tier_roots(@inv_slots[..], @inv_edges[..], @mutable inv_p1[..], @mutable inv_p2[..], @mutable inv_anchor[..]);
+    solve_small_graph(@inv_slots[..], @inv_edges[..], @mutable inv_p1[..], @mutable inv_p2[..], @mutable inv_anchor[..]);
     require_true(inv_p2[0u64].tag == |sp|::LATTICE_INVARIANT && inv_p2[0u64].root_id == 9u32);
     require_true(inv_p2[1u64].tag == |sp|::LATTICE_INVARIANT && inv_p2[1u64].root_id == 9u32);
     require_true(!inv_anchor[0u64] && !inv_anchor[1u64]);
