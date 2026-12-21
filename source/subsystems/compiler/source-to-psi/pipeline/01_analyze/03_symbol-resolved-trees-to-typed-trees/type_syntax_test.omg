@@ -69,6 +69,8 @@ use {stage03_selections}/operator_calls.omg as sel_op;
 use {stage03_type_reference_lowering}/alias_and_operand_unification.omg as ref_alias;
 use {stage03_typing_queries}/projection_spine_and_fields.omg as tq_proj;
 use {stage03_typing_queries}/result_types.omg as tq_res;
+use expressions/work_stack.omg as work;
+use {stage03_local_types}/local_types.omg as local_ty;
 use {stage03_undeclared_type_names}/undeclared_type_names.omg as undecl;
 
 public trait TypeSyntaxTests {
@@ -5385,4 +5387,43 @@ public machine test_reference_reborrow_compatibility_twins()
     require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_u32, mut_u64));
     require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, write_u64, mut_u64));
     require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_slice_u32, mut_arr_u8_4));
+}
+
+public machine test_local_type_capacity_and_overflow_twins()
+    satisfies PolicyBoundaryTests::run
+    crashes? Trap {
+    mutable context: |work|::LocalTypeContext;
+    |work|::init_local_type_context(@mutable context);
+    require_ok(context.rows.length >= 512u64 && context.slots.length >= 512u64);
+    // Positive: machines with >64 locals (e.g. engine.omg::exec_op_payload with 133 lets) fit.
+    declare_loop(@mutable context, 1u32, 320u32);
+    require_ok(context.table.spilled && context.table.row_count == 320u64);
+    let last_sym: |local_ty|::SymbolKey = |local_ty|::SymbolKey { valid: true, arena_index: 320u32, generation: 1u32 };
+    let hit: |local_ty|::LookupTypeResult = |local_ty|::lookup_local_type_open(@context.table, @context.rows[..], @context.slots[..], last_sym);
+    require_ok(hit.found && hit.type_ref == 320u32);
+
+    // Negative twin: exhausting the local table reports LT_ERR_CAPACITY, not repeated binder.
+    declare_loop(@mutable context, 321u32, 192u32);
+    require_ok(context.table.row_count == 512u64);
+    let overflow_sym: |local_ty|::SymbolKey = |local_ty|::SymbolKey { valid: true, arena_index: 513u32, generation: 1u32 };
+    require_ok(|local_ty|::declare_block_local_open(@mutable context.table, @mutable context.rows[..], @mutable context.slots[..], overflow_sym) == |local_ty|::LT_ERR_CAPACITY);
+
+    machine declare_loop(
+        ctx: @mutable |work|::LocalTypeContext,
+        next_sym: u32,
+        remaining: u32
+    )
+        requires remaining <= 512u32
+        terminates by remaining
+        crashes? Trap {
+        transition remaining == 0u32 {
+            true -> {},
+            false -> {
+                let sym: |local_ty|::SymbolKey = |local_ty|::SymbolKey { valid: true, arena_index: next_sym, generation: 1u32 };
+                require_ok(|local_ty|::declare_block_local_open(@mutable ctx.table, @mutable ctx.rows[..], @mutable ctx.slots[..], sym) == |local_ty|::LT_OK);
+                require_ok(|local_ty|::publish_local_type_open(@ctx.table, @mutable ctx.rows[..], @ctx.slots[..], sym, next_sym) == |local_ty|::LT_OK);
+                declare_loop(ctx, next_sym +| 1u32, remaining - 1u32)
+            }
+        }
+    }
 }

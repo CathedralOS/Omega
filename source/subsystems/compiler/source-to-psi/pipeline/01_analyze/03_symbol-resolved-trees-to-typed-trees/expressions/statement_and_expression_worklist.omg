@@ -692,14 +692,23 @@ machine drain_expr_worklist(
                             sym_key,
                             local_type
                         );
-                        match pub_status == |local_ty|::LT_OK {
-                            true -> {
+                        match pub_status {
+                            |local_ty|::LT_OK -> {
                                 typed.metrics.local_bindings_indexed = |type_declarations|::increment_metric_u32(typed.metrics.local_bindings_indexed);
                             },
-                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, pub_status as u32)
+                            |local_ty|::LT_ERR_CAPACITY ->
+                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, local_sym, pub_status as u32),
+                            |local_ty|::LT_ERR_REPEATED_BINDER ->
+                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, pub_status as u32),
+                            |local_ty|::LT_ERR_UNDECLARED_BINDER ->
+                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, pub_status as u32),
+                            _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, pub_status as u32)
                         };
                     },
+                    |local_ty|::LT_ERR_CAPACITY -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, local_sym, decl_status as u32),
                     |local_ty|::LT_ERR_REPEATED_BINDER ->
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, decl_status as u32),
+                    |local_ty|::LT_ERR_UNDECLARED_BINDER ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, decl_status as u32),
                     _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, decl_status as u32)
                 };
