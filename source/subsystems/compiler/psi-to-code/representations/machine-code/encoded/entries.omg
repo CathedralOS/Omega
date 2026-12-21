@@ -23,14 +23,6 @@ public data EncodedHostedEntrySummary [copy] {
     has_body_call: bool8;
 }
 
-// Summary of a `CallableContext` (ABI request + calling convention + entry control).
-public data CallableContextSummary [copy] {
-    plan: |pr_be|::CallPlanSummary;
-    formal_count: u32;
-    body_param_count: u32;
-    is_identity_transport: bool8;
-}
-
 // Summary of a `NativeForeignBridgeCode` (marshalling stub + fixups).
 public data NativeForeignBridgeSummary [copy] {
     arch: u8;
@@ -50,7 +42,7 @@ public data IssuedFixedActivationCall [copy] {
 
 public data CallableEntryTransport [copy] {
     origin: |iss|::EncodingOrigin;
-    context: CallableContextSummary;
+    context: |pr_be|::CallableContext;
     has_bridge: bool8;
     bridge: |pr_be|::NativeEntryBridgeCodeSummary;
 }
@@ -98,7 +90,7 @@ public machine issue_fixed_activation_call(
 
 public machine callable_entry_transport_from_encoding(
     issuer: |iss|::EncodingIssuer,
-    context: CallableContextSummary,
+    context: |pr_be|::CallableContext,
     has_bridge: bool8,
     bridge: |pr_be|::NativeEntryBridgeCodeSummary
 ) -> CallableEntryTransport {
@@ -167,7 +159,7 @@ public machine encoded_physical_entry_from_encoding(
 public machine private_entry_is_valid(
     entry: EncodedPrivateEntry
 ) -> bool8 {
-    |iss|::origin_is_valid(entry.origin) && |iss|::origin_is_valid(entry.transport.origin) && |fi|::identity_is_valid(entry.identity)
+    |iss|::origin_is_valid(entry.origin) && |iss|::origin_is_valid(entry.transport.origin) && |fi|::identity_is_valid(entry.identity) && |pr_be|::valid_context(entry.transport.context)
 }
 
 // Verify an `EncodedPhysicalEntry` has an authentic stage-11 origin and a
