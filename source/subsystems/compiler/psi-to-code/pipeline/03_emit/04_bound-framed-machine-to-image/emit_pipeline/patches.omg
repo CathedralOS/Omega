@@ -1,3 +1,4 @@
+use {native_stack_demand}/model/physical_stack.omg as physical;
 use emit_pipeline.omg as pipeline;
 use text_buffer.omg as text;
 use arm64_opcodes.omg as opcodes;
@@ -191,21 +192,21 @@ machine apply_branch_patches(
 machine record_call_patch(
     workspace: @mutable |pipeline|::EmitScratch,
     call_patch_offsets: @mutable [u64],
-    call_target_machines: @mutable [u64],
+    calls: @mutable [|physical|::PhysicalStackCall],
     text_offset: u64,
     target_machine_id: u64,
     outgoing_bytes: u64
 ) -> bool8 {
     let slot: u64 = workspace.call_patch_count;
-    transition slot < call_patch_offsets.length && slot < call_target_machines.length && |hosted_stack|::record_call(
-            @mutable workspace.frames,
+    transition slot < call_patch_offsets.length && slot < calls.length && |hosted_stack|::record_call(
+            @mutable workspace.current_frame,
+            calls,
             slot,
             target_machine_id,
             outgoing_bytes
         ) {
         true -> {
             call_patch_offsets[slot] = text_offset;
-            call_target_machines[slot] = target_machine_id;
             workspace.call_patch_count = slot + 1u64;
             true
         },
@@ -214,30 +215,42 @@ machine record_call_patch(
 }
 
 machine find_function_text_offset(
-    function_ids: @[u64],
-    function_offsets: @[u64],
-    fn_count: u64,
-    wanted_machine_id: u64
+    functions: @[|physical|::PhysicalStackFunction],
+    offsets: @[u64],
+    count: u64,
+    wanted: u64
 ) -> u64
-    requires fn_count <= function_ids.length && fn_count <= function_offsets.length {
-    scan(function_ids, function_offsets, 0u64, fn_count, wanted_machine_id)
+    requires count <= functions.length && count <= offsets.length {
+    search(functions, offsets, 0, count, wanted)
 
-    machine scan(
-        ids: @[u64],
+    machine search(
+        functions: @[|physical|::PhysicalStackFunction],
         offsets: @[u64],
-        idx: u64,
-        limit: u64,
-        wanted_id: u64
+        start: u64,
+        span: u64,
+        wanted: u64
     ) -> u64
-        requires idx <= limit && limit <= ids.length && limit <= offsets.length
-        terminates by limit - idx {
-        transition idx < limit {
-            true ->
-                match ids[idx] == wanted_id {
-                    true -> offsets[idx],
-                    false -> scan(ids, offsets, idx + 1u64, limit, wanted_id)
-                },
-            false -> |text|::INVALID_OFFSET
+        requires start <= functions.length && span <= functions.length - start
+        requires start <= offsets.length && span <= offsets.length - start
+        terminates by span {
+        match span == 0 {
+            true -> |text|::INVALID_OFFSET,
+            false -> {
+                let last: u64 = span - 1;
+                let half: u64 = span / 2;
+                match half <= last && half < functions.length - start && half < offsets.length - start {
+                    false -> |text|::INVALID_OFFSET,
+                    true -> {
+                        let middle: u64 = start + half;
+                        let id: u64 = functions[middle].machine_id;
+                        transition {
+                            id < wanted -> search(functions, offsets, middle + 1, last - half, wanted),
+                            id > wanted -> search(functions, offsets, start, half, wanted),
+                            _ -> offsets[middle]
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -245,73 +258,39 @@ machine find_function_text_offset(
 machine apply_call_patches(
     text_store: @mutable [u8],
     workspace: @|pipeline|::EmitScratch,
-    function_ids: @[u64],
+    functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u64],
     call_patch_offsets: @[u64],
-    call_target_machines: @[u64],
+    calls: @[|physical|::PhysicalStackCall],
     function_count: u64,
     architecture: u8
 ) -> bool8
-    requires function_count <= function_ids.length && function_count <= function_offsets.length {
+    requires function_count <= functions.length && function_count <= function_offsets.length {
     let count: u64 = workspace.call_patch_count;
     transition {
-        count == 0 -> true,
-        count > call_patch_offsets.length || count > call_target_machines.length || function_count == 0 -> false,
-        _ -> {
-            let ids: @[u64] = @function_ids[..function_count];
-            let prefix: u64 = match count == 1 {
-                true -> 1,
-                false -> dense_prefix(ids, 1)
-            };
-            patch_loop(text_store, ids, @function_offsets[..function_count], call_patch_offsets, call_target_machines, prefix, architecture, 0, count)
-        }
-    }
-
-    // Check the completed layout once across all batches. Only the initial
-    // consecutive IDs can be indexed directly without assuming layout order.
-    machine dense_prefix(
-        ids: @[u64],
-        row: u64
-    ) -> u64
-        requires 0 < row && row <= ids.length
-        ensures result <= ids.length
-        terminates by ids.length - row {
-        transition row < ids.length && ids[row] -% ids[0] == row {
-            true -> dense_prefix(ids, row + 1),
-            false -> row
-        }
+        count > call_patch_offsets.length || count > calls.length -> false,
+        _ -> patch_loop(text_store, @functions[..function_count], @function_offsets[..function_count], call_patch_offsets, calls, architecture, 0, count)
     }
 
     machine patch_loop(
         text: @mutable [u8],
-        ids: @[u64],
+        functions: @[|physical|::PhysicalStackFunction],
         offsets: @[u64],
         patch_offsets: @[u64],
-        target_machines: @[u64],
-        prefix: u64,
-        target_architecture: u8,
+        calls: @[|physical|::PhysicalStackCall],
+        arch: u8,
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit
-            && limit <= patch_offsets.length
-            && limit <= target_machines.length
-            && ids.length > 0
-            && prefix <= ids.length
-            && ids.length == offsets.length
+        requires index <= limit && limit <= patch_offsets.length && limit <= calls.length && functions.length == offsets.length
         terminates by limit - index {
-        transition index < limit {
-            false -> true,
-            true -> {
-                let target: u64 = target_machines[index];
-                let row: u64 = target -% ids[0];
-                let callee: u64 = match row < prefix {
-                    true -> offsets[row],
-                    false -> find_function_text_offset(@ids[prefix..], @offsets[prefix..], ids.length - prefix, target)
-                };
-                transition |image_emission|::resolve_direct_call(target_architecture, text, patch_offsets[index], callee) {
-                    false -> false,
-                    true -> patch_loop(text, ids, offsets, patch_offsets, target_machines, prefix, target_architecture, index + 1, limit)
+        transition {
+            index == limit -> true,
+            _ -> {
+                let callee: u64 = find_function_text_offset(functions, offsets, functions.length, calls[index].target);
+                transition {
+                    callee == |text|::INVALID_OFFSET || !|image_emission|::resolve_direct_call(arch, text, patch_offsets[index], callee) -> false,
+                    _ -> patch_loop(text, functions, offsets, patch_offsets, calls, arch, index + 1, limit)
                 }
             }
         }

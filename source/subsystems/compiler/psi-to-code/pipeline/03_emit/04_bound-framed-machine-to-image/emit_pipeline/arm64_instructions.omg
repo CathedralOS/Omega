@@ -1,3 +1,4 @@
+use {native_stack_demand}/model/physical_stack.omg as physical;
 use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
 use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
 use {native_image}/imports_and_thunks.omg as thk;
@@ -23,7 +24,7 @@ machine encode_aarch64_instruction(
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch,
     call_patch_offsets: @mutable [u64],
-    call_target_machines: @mutable [u64]
+    calls: @mutable [|physical|::PhysicalStackCall]
 ) -> |text|::EncodeCursor {
     let op: u8 = inst.opcode;
     let dst: u8 = inst.destination_preg;
@@ -1132,7 +1133,7 @@ machine encode_aarch64_instruction(
             let recorded: bool8 = after_call <= |text|::REL32_SPAN && (external || |patches|::record_call_patch(
                 workspace,
                 call_patch_offsets,
-                call_target_machines,
+                calls,
                 patch_off,
                 inst.call_target_id,
                 inst.outgoing_bytes as u64

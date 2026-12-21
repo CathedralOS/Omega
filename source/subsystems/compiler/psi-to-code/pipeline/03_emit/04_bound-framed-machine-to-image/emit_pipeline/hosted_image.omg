@@ -1,3 +1,5 @@
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/stack_demand.omg as demand;
 use emit_pipeline.omg as pipeline;
 use text_buffer.omg as text;
 use patches.omg;
@@ -20,10 +22,14 @@ machine emit_hosted_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,
     workspace: @mutable |pipeline|::EmitScratch,
-    function_ids: @mutable [u64],
+    functions: @mutable [|physical|::PhysicalStackFunction],
     function_offsets: @mutable [u64],
     call_patch_offsets: @mutable [u64],
-    call_target_machines: @mutable [u64],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
     image_output: @mutable [u8],
     first: u64,
     total: u64
@@ -41,9 +47,10 @@ machine emit_hosted_image(
         !granule.some || granule.value == 0 -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         !arch_ok -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
         _ -> {
-            transition total > function_ids.length || total > function_offsets.length || first > total || bound.function_count > total - first
-                    || first > function_ids.length || bound.function_count > function_ids.length - first || first > function_offsets.length || bound.function_count > function_offsets.length - first
-                    || bound.function_count == 0u64 || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS
+            transition total > nodes.length || total > stack.length || total > path.length || total > contributors.length || total > functions.length
+                    || total > function_offsets.length || first > total || bound.function_count > total - first || first > functions.length || bound.function_count > functions.length - first
+                    || first > function_offsets.length || bound.function_count > function_offsets.length - first || bound.function_count == 0u64
+                    || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS
                     || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
                 false -> {
@@ -72,10 +79,10 @@ machine emit_hosted_image(
                         first,
                         init_cursor,
                         workspace,
-                        function_ids,
+                        functions,
                         function_offsets,
                         call_patch_offsets,
-                        call_target_machines
+                        calls
                     );
                     transition after_fns.status != |pipeline|::EMIT_OK || after_fns.text_len == 0u64 || after_fns.text_len > text_store.length {
                         true ->
@@ -103,21 +110,27 @@ machine emit_hosted_image(
                                     let calls_ok: bool8 = |patches|::apply_call_patches(
                                         @mutable text_store[..after_fns.text_len],
                                         workspace,
-                                        @function_ids[..total],
+                                        @functions[..total],
                                         @function_offsets[..total],
                                         @call_patch_offsets[..],
-                                        @call_target_machines[..],
+                                        @calls[..],
                                         total,
                                         native_target.architecture
                                     );
                                     let entry_offset: u64 = |patches|::find_function_text_offset(
-                                        @function_ids[..total],
+                                        @functions[..total],
                                         @function_offsets[..total],
                                         total,
                                         bound.entry_machine_id
                                     );
                                     let entry: |hosted_stack|::Entry = |hosted_stack|::finish(
-                                        @mutable workspace.frames,
+                                        @functions[..],
+                                        @calls[..],
+                                        nodes,
+                                        stack,
+                                        path,
+                                        contributors,
+
                                         total,
                                         workspace.call_patch_count,
                                         bound.entry_machine_id,
@@ -161,15 +174,15 @@ machine emit_hosted_image(
         base: u64,
         cursor: |text|::EncodeCursor,
         ws: @mutable |pipeline|::EmitScratch,
-        function_ids: @mutable [u64],
+        functions: @mutable [|physical|::PhysicalStackFunction],
         function_offsets: @mutable [u64],
         call_patch_offsets: @mutable [u64],
-        call_target_machines: @mutable [u64]
+        calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
         requires fn_index <= fn_count
             && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
-            && base <= function_ids.length
-            && fn_count <= function_ids.length - base
+            && base <= functions.length
+            && fn_count <= functions.length - base
             && base <= function_offsets.length
             && fn_count <= function_offsets.length - base
         terminates by fn_count - fn_index {
@@ -189,8 +202,6 @@ machine emit_hosted_image(
                             encoded_count: cursor.encoded_count
                         },
                     false -> {
-                        function_ids[base + fn_index] = func.machine_id;
-                        function_offsets[base + fn_index] = cursor.text_len;
                         ws.patch_count = 0u64;
                         ws.block_base = bstart;
                         ws.dense_prefix = true;
@@ -223,14 +234,8 @@ machine emit_hosted_image(
                                     true -> aligned_frame | 8u64,
                                     false -> aligned_frame
                                 };
-                                let stack_ok: bool8 = |hosted_stack|::begin_function(
-                                    @mutable ws.frames,
-                                    base + fn_index,
-                                    func.machine_id,
-                                    frame_bytes,
-                                    ws.call_patch_count
-                                );
-                                let saved_entry: u64 = match !stack_ok {
+                                ws.current_frame = |hosted_stack|::frame(func.machine_id, frame_bytes, ws.call_patch_count);
+                                let saved_entry: u64 = match frame_bytes > 2147483647 {
                                     true -> |text|::INVALID_OFFSET,
                                     false ->
                                         |frames|::emit_function_prologue(
@@ -297,7 +302,7 @@ machine emit_hosted_image(
                                             @mutable flag_events[..],
                                             ws,
                                             call_patch_offsets,
-                                            call_target_machines
+                                            calls
                                         );
                                         transition after_blocks.status != |pipeline|::EMIT_OK {
                                             true -> after_blocks,
@@ -306,7 +311,13 @@ machine emit_hosted_image(
                                                     true -> |patches|::apply_branch_patches(@mutable text_store[..after_blocks.text_len], ws, blen),
                                                     false -> false
                                                 };
-                                                transition !patched_ok {
+                                                transition !patched_ok || !|hosted_stack|::insert_function(
+                                                        functions,
+                                                        function_offsets,
+                                                        base + fn_index,
+                                                        ws.current_frame,
+                                                        cursor.text_len
+                                                    ) {
                                                     true ->
                                                         |text|::EncodeCursor {
                                                             status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
@@ -325,10 +336,10 @@ machine emit_hosted_image(
                                                             base,
                                                             after_blocks,
                                                             ws,
-                                                            function_ids,
+                                                            functions,
                                                             function_offsets,
                                                             call_patch_offsets,
-                                                            call_target_machines
+                                                            calls
                                                         )
                                                 }
                                             }
@@ -374,7 +385,7 @@ machine emit_hosted_image(
         flag_events: @mutable [u8],
         ws: @mutable |pipeline|::EmitScratch,
         call_patch_offsets: @mutable [u64],
-        call_target_machines: @mutable [u64]
+        calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
         requires boffset <= blen
             && blen <= |bound_ir|::MAX_BOUND_BLOCKS
@@ -426,7 +437,7 @@ machine emit_hosted_image(
                             cursor,
                             ws,
                             call_patch_offsets,
-                            call_target_machines
+                            calls
                         );
                         transition after_insts.status != |pipeline|::EMIT_OK {
                             true -> after_insts,
@@ -526,7 +537,7 @@ machine emit_hosted_image(
                                             flag_events,
                                             ws,
                                             call_patch_offsets,
-                                            call_target_machines
+                                            calls
                                         )
                                     }
                                 }
@@ -554,7 +565,7 @@ machine emit_hosted_image(
         cursor: |text|::EncodeCursor,
         ws: @mutable |pipeline|::EmitScratch,
         call_patch_offsets: @mutable [u64],
-        call_target_machines: @mutable [u64]
+        calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
         requires events.length == ilen && ioffset <= ilen && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
         terminates by ilen - ioffset {
@@ -596,7 +607,7 @@ machine emit_hosted_image(
                             next_cursor,
                             ws,
                             call_patch_offsets,
-                            call_target_machines
+                            calls
                         )
                     },
                     false -> {
@@ -734,7 +745,7 @@ machine emit_hosted_image(
                                                     pre_cursor,
                                                     ws,
                                                     call_patch_offsets,
-                                                    call_target_machines
+                                                    calls
                                                 ),
                                             false -> {
                                                 let live: |flags|::FlagsLivenessStep = |flags|::flags_dead_step(
@@ -754,7 +765,7 @@ machine emit_hosted_image(
                                                     pre_cursor,
                                                     ws,
                                                     call_patch_offsets,
-                                                    call_target_machines
+                                                    calls
                                                 )
                                             }
                                         }
@@ -768,7 +779,7 @@ machine emit_hosted_image(
                                             pre_cursor,
                                             ws,
                                             call_patch_offsets,
-                                            call_target_machines
+                                            calls
                                         )
                                 };
                                 transition encoded_cursor.status != |pipeline|::EMIT_OK {
@@ -822,7 +833,7 @@ machine emit_hosted_image(
                                             next_cursor,
                                             ws,
                                             call_patch_offsets,
-                                            call_target_machines
+                                            calls
                                         )
                                     }
                                 }

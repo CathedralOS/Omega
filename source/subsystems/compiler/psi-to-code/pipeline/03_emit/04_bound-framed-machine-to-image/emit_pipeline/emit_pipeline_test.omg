@@ -1,3 +1,6 @@
+use patches.omg;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/stack_demand.omg as demand;
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {native_image}/imports_and_thunks.omg as thk;
 use arm64_instructions.omg as arm64;
@@ -24,10 +27,14 @@ use text_buffer.omg as text;
 public data TestEmitWorkspace {
     state: |emitter|::EmitScratch;
     text_bytes: [u8; 8192];
-    function_ids: [u64; 32];
+    functions: [|physical|::PhysicalStackFunction; 32];
     function_offsets: [u64; 32];
     call_patch_offsets: [u64; 32];
-    call_target_machines: [u64; 32];
+    calls: [|physical|::PhysicalStackCall; 32];
+    nodes: [|demand|::VisitNode; 32];
+    stack: [|demand|::DfsFrame; 32];
+    path: [u64; 32];
+    contributors: [u64; 32];
     alpha_symbols: [|alpha|::AlphaPackageSymbol; 32];
     alpha_patches: [|alpha|::AlphaCallPatch; 32];
 }
@@ -90,10 +97,14 @@ machine emit_image_with_selections(
         profile,
         selected,
         @mutable workspace.state,
-        @mutable workspace.function_ids[..],
+        @mutable workspace.functions[..],
         @mutable workspace.function_offsets[..],
         @mutable workspace.call_patch_offsets[..],
-        @mutable workspace.call_target_machines[..],
+        @mutable workspace.calls[..],
+        @mutable workspace.nodes[..],
+        @mutable workspace.stack[..],
+        @mutable workspace.path[..],
+        @mutable workspace.contributors[..],
         @mutable workspace.alpha_symbols[..],
         @mutable workspace.alpha_patches[..],
         image_output,
@@ -254,10 +265,14 @@ public machine test_pending_batches_keep_the_admitted_entry(
             profile,
             all_sel,
             @mutable bufs.workspace.state,
-            @mutable bufs.workspace.function_ids[..],
+            @mutable bufs.workspace.functions[..],
             @mutable bufs.workspace.function_offsets[..],
             @mutable bufs.workspace.call_patch_offsets[..],
-            @mutable bufs.workspace.call_target_machines[..],
+            @mutable bufs.workspace.calls[..],
+            @mutable bufs.workspace.nodes[..],
+            @mutable bufs.workspace.stack[..],
+            @mutable bufs.workspace.path[..],
+            @mutable bufs.workspace.contributors[..],
             @mutable bufs.workspace.alpha_symbols[..],
             @mutable bufs.workspace.alpha_patches[..],
             @mutable bufs.image_output[..],
@@ -1355,21 +1370,35 @@ machine test_call_targets_follow_machine_identity(
             @mutable buffers.image_output[..]
         );
         require_ok(image.admitted && buffers.workspace.state.call_patch_count == 2);
-        check_target(@buffers.workspace, 0);
-        check_target(@buffers.workspace, 1);
+        // The row key is machine identity even when the helper is emitted last.
+        match helper_id < 41 {
+            true -> {
+                check_target(@buffers.workspace, 0, 42, 2);
+                check_target(@buffers.workspace, 1, helper_id, 0);
+                require_ok(buffers.workspace.function_offsets[2] < buffers.workspace.function_offsets[0]);
+            },
+            false -> {
+                check_target(@buffers.workspace, 0, 42, 1);
+                check_target(@buffers.workspace, 1, helper_id, 2);
+                require_ok(buffers.workspace.function_offsets[1] < buffers.workspace.function_offsets[2]);
+            }
+        }
     }
 
     machine check_target(
         workspace: @TestEmitWorkspace,
-        call_index: u64
+        call_index: u64,
+        machine_id: u64,
+        row: u64
     )
-        requires call_index < 2
+        requires call_index < 2 && row < 3
         crashes? Trap {
+        require_ok(workspace.calls[call_index].target == machine_id && workspace.functions[row].machine_id == machine_id);
         let field: u64 = workspace.call_patch_offsets[call_index];
         require_ok(field > 0 && field <= workspace.text_bytes.length - 4);
         let bytes: @[u8] = @workspace.text_bytes[field - 1..field + 4];
         require_ok(bytes[0] == 232 && bytes[2] == 0 && bytes[3] == 0 && bytes[4] == 0);
-        require_ok(field + 4 + (bytes[1] as u64) == workspace.function_offsets[call_index + 1]);
+        require_ok(field + 4 + (bytes[1] as u64) == workspace.function_offsets[row]);
     }
 }
 
@@ -1678,7 +1707,8 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
         @mutable bufs.image_output[..]
     );
     require_ok(x64_img.admitted && x64_img.status == |emitter|::EMIT_OK);
-    require_ok(bufs.workspace.function_offsets[1] > 0u64);
+    require_ok(bufs.workspace.functions[0].machine_id == 1 && bufs.workspace.function_offsets[0] > 0);
+    require_ok(bufs.workspace.functions[1].machine_id == 2 && bufs.workspace.function_offsets[1] == 0);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. macOS ARM64 signed Mach-O: entry_address advances past helper function offset,
@@ -1698,7 +1728,8 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     // Followed at offset 8 by `LSL x0, x0, #1` = `UBFM x0, x0, #63, #62` = 0xD37F_F800 (`00 f8 7f d3`).
     require_ok(bufs.workspace.text_bytes[8] == 0u8 && bufs.workspace.text_bytes[9] == 248u8 && bufs.workspace.text_bytes[10] == 127u8 && bufs.workspace.text_bytes[11] == 211u8);
     // Entry function (offset 16, frame_bytes = 32): word 1 at offset 20 is `STR X30, [SP, #24]` = 0xF900_0FFE (`fe 0f 00 f9`).
-    let entry_off: u64 = bufs.workspace.function_offsets[1];
+    require_ok(bufs.workspace.functions[0].machine_id == 1 && bufs.workspace.functions[1].machine_id == 2);
+    let entry_off: u64 = bufs.workspace.function_offsets[0];
     require_ok(entry_off == 16u64);
     require_ok(bufs.workspace.text_bytes[20] == 254u8 && bufs.workspace.text_bytes[21] == 15u8 && bufs.workspace.text_bytes[22] == 0u8 && bufs.workspace.text_bytes[23] == 249u8);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
@@ -5621,10 +5652,14 @@ public machine test_jump_patch_crosses_text_page(
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.functions[..],
         @mutable bufs.workspace.function_offsets[..],
         @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         @mutable bufs.workspace.alpha_symbols[..],
         @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
@@ -6188,10 +6223,14 @@ public machine test_emit_pipeline_entrypoints(
         |target_profile_mod|::PROFILE_NONE,
         |selections|::opt_selections_empty(),
         @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.functions[..],
         @mutable bufs.workspace.function_offsets[..],
         @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         @mutable bufs.workspace.alpha_symbols[..],
         @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
@@ -6447,10 +6486,14 @@ public machine test_emit_alpha_batched_relocatable_link(
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         no_opts,
         @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.functions[..],
         @mutable bufs.workspace.function_offsets[..],
         @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         @mutable bufs.workspace.alpha_symbols[..],
         @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
@@ -6492,10 +6535,14 @@ public machine test_emit_alpha_batched_relocatable_link(
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         no_opts,
         @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.functions[..],
         @mutable bufs.workspace.function_offsets[..],
         @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         @mutable bufs.workspace.alpha_symbols[..],
         @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
@@ -6590,10 +6637,14 @@ machine run_alpha_chain_batches(
     bound: @mutable |bound_ir|::BoundFramedMachineProgram,
     text_store: @mutable [u8],
     workspace: @mutable |emitter|::EmitScratch,
-    function_ids: @mutable [u64],
+    functions: @mutable [|physical|::PhysicalStackFunction],
     function_offsets: @mutable [u64],
     call_patch_offsets: @mutable [u64],
-    call_target_machines: @mutable [u64],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
     alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
     alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     image_output: @mutable [u8],
@@ -6615,10 +6666,14 @@ machine run_alpha_chain_batches(
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         no_opts,
         workspace,
-        function_ids,
+        functions,
         function_offsets,
         call_patch_offsets,
-        call_target_machines,
+        calls,
+        nodes,
+        stack,
+        path,
+        contributors,
         alpha_symbols,
         alpha_patches,
         image_output,
@@ -6631,10 +6686,14 @@ machine run_alpha_chain_batches(
                 bound,
                 text_store,
                 workspace,
-                function_ids,
+                functions,
                 function_offsets,
                 call_patch_offsets,
-                call_target_machines,
+                calls,
+                nodes,
+                stack,
+                path,
+                contributors,
                 alpha_symbols,
                 alpha_patches,
                 image_output,
@@ -6655,10 +6714,10 @@ public machine test_emit_alpha_batched_over_128_functions(
     mutable large_text: [u8; 32768];
     mutable large_symbols: [|alpha|::AlphaPackageSymbol; 160];
     mutable large_patches: [|alpha|::AlphaCallPatch; 160];
-    mutable empty_ids: [u64; 0];
+    mutable empty_ids: [|physical|::PhysicalStackFunction; 0];
     mutable empty_offsets: [u64; 0];
     mutable empty_patch_offsets: [u64; 0];
-    mutable empty_targets: [u64; 0];
+    mutable empty_targets: [|physical|::PhysicalStackCall; 0];
 
     // Positive twin: 160 functions across 10 batches of 16, 159 forward calls.
     let ok_res: |emitter|::EmittedNativeImage = run_alpha_chain_batches(
@@ -6669,6 +6728,10 @@ public machine test_emit_alpha_batched_over_128_functions(
         @mutable empty_offsets[..],
         @mutable empty_patch_offsets[..],
         @mutable empty_targets[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         @mutable large_symbols[..],
         @mutable large_patches[..],
         @mutable bufs.image_output[..],
@@ -6690,6 +6753,10 @@ public machine test_emit_alpha_batched_over_128_functions(
         @mutable empty_offsets[..],
         @mutable empty_patch_offsets[..],
         @mutable empty_targets[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         @mutable large_symbols[..128],
         @mutable large_patches[..],
         @mutable bufs.image_output[..],
@@ -6707,6 +6774,10 @@ public machine test_emit_alpha_batched_over_128_functions(
         @mutable empty_offsets[..],
         @mutable empty_patch_offsets[..],
         @mutable empty_targets[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         @mutable large_symbols[..],
         @mutable large_patches[..128],
         @mutable bufs.image_output[..],
@@ -6722,13 +6793,38 @@ machine test_hosted_stack_uses_reachable_peak(
     bufs: @mutable EmitTestBuffers
 )
     crashes? Trap {
-    let frames: @mutable |hosted_stack|::Frames = @mutable bufs.workspace.state.frames;
-    require_ok(|hosted_stack|::begin_function(frames, 0, 9, 9000000, 0));
-    require_ok(|hosted_stack|::begin_function(frames, 1, 2, 8323056, 0));
-    require_ok(|hosted_stack|::begin_function(frames, 2, 1, 8, 0));
-    require_ok(|hosted_stack|::record_call(frames, 0, 2, 8));
+    bufs.workspace.state.current_frame = |hosted_stack|::frame(9, 9000000, 0);
+    require_ok(|hosted_stack|::insert_function(
+        @mutable bufs.workspace.functions[..],
+        @mutable bufs.workspace.function_offsets[..],
+        0,
+        bufs.workspace.state.current_frame,
+        0
+    ));
+    bufs.workspace.state.current_frame = |hosted_stack|::frame(2, 8323056, 0);
+    require_ok(|hosted_stack|::insert_function(
+        @mutable bufs.workspace.functions[..],
+        @mutable bufs.workspace.function_offsets[..],
+        1,
+        bufs.workspace.state.current_frame,
+        0
+    ));
+    bufs.workspace.state.current_frame = |hosted_stack|::frame(1, 8, 0);
+    require_ok(|hosted_stack|::record_call(@mutable bufs.workspace.state.current_frame, @mutable bufs.workspace.calls[..], 0, 2, 8));
+    require_ok(|hosted_stack|::insert_function(
+        @mutable bufs.workspace.functions[..],
+        @mutable bufs.workspace.function_offsets[..],
+        2,
+        bufs.workspace.state.current_frame,
+        0
+    ));
     let small: |hosted_stack|::Entry = |hosted_stack|::finish(
-        frames,
+        @bufs.workspace.functions[..],
+        @bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         3,
         1,
         1,
@@ -6738,11 +6834,30 @@ machine test_hosted_stack_uses_reachable_peak(
         0
     );
     require_ok(small.ok && small.offset == 0 && small.length == 16);
-    require_ok(|hosted_stack|::begin_function(frames, 0, 2, 8323057, 0));
-    require_ok(|hosted_stack|::begin_function(frames, 1, 1, 8, 0));
-    require_ok(|hosted_stack|::record_call(frames, 0, 2, 8));
+    bufs.workspace.state.current_frame = |hosted_stack|::frame(2, 8323057, 0);
+    require_ok(|hosted_stack|::insert_function(
+        @mutable bufs.workspace.functions[..],
+        @mutable bufs.workspace.function_offsets[..],
+        0,
+        bufs.workspace.state.current_frame,
+        0
+    ));
+    bufs.workspace.state.current_frame = |hosted_stack|::frame(1, 8, 0);
+    require_ok(|hosted_stack|::record_call(@mutable bufs.workspace.state.current_frame, @mutable bufs.workspace.calls[..], 0, 2, 8));
+    require_ok(|hosted_stack|::insert_function(
+        @mutable bufs.workspace.functions[..],
+        @mutable bufs.workspace.function_offsets[..],
+        1,
+        bufs.workspace.state.current_frame,
+        0
+    ));
     let large: |hosted_stack|::Entry = |hosted_stack|::finish(
-        frames,
+        @bufs.workspace.functions[..],
+        @bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         2,
         1,
         1,
@@ -6754,7 +6869,12 @@ machine test_hosted_stack_uses_reachable_peak(
     require_ok(large.ok && large.offset == 16 && large.length == 118);
     require_ok(bufs.workspace.text_bytes[113] == 233 && bufs.workspace.text_bytes[114] == 138);
     let arm: |hosted_stack|::Entry = |hosted_stack|::finish(
-        frames,
+        @bufs.workspace.functions[..],
+        @bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         2,
         1,
         1,
@@ -6766,7 +6886,12 @@ machine test_hosted_stack_uses_reachable_peak(
     require_ok(arm.ok && arm.offset == 16 && arm.length == 124);
     require_ok(bufs.workspace.text_bytes[120] == 226 && bufs.workspace.text_bytes[123] == 23);
     let mac: |hosted_stack|::Entry = |hosted_stack|::finish(
-        frames,
+        @bufs.workspace.functions[..],
+        @bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         2,
         1,
         1,
@@ -6777,7 +6902,12 @@ machine test_hosted_stack_uses_reachable_peak(
     );
     require_ok(mac.ok && mac.offset == 0 && mac.length == 16 && mac.reserve == 8454144);
     let win: |hosted_stack|::Entry = |hosted_stack|::finish(
-        frames,
+        @bufs.workspace.functions[..],
+        @bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
         2,
         1,
         1,
@@ -7203,6 +7333,113 @@ public machine test_emit_macho_external_imports_and_refusals(
                         }
                 }
             }
+        }
+    }
+}
+
+// Emit 1,025 forward calls. The root is last in layout and first in
+// demand order. Every patch and the peak walk must see the same target.
+public machine test_caller_sized_hosted_rows(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    require_ok(|emitter|::hosted_text_length(8192) == 8192);
+    require_ok(|emitter|::hosted_text_length(2147483648) == |text|::REL32_SPAN);
+    mutable functions: [|physical|::PhysicalStackFunction; 257];
+    mutable offsets: [u64; 257];
+    mutable calls: [|physical|::PhysicalStackCall; 1025];
+    mutable sites: [u64; 1025];
+    mutable nodes: [|demand|::VisitNode; 257];
+    mutable stack: [|demand|::DfsFrame; 257];
+    mutable path: [u64; 257];
+    mutable contributors: [u64; 257];
+    let ws: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
+    leaves(@mutable functions[..], @mutable offsets[..], 0);
+    require_ok(!|hosted_stack|::insert_function(@mutable functions[..], @mutable offsets[..], 256, |hosted_stack|::frame(257, 32, 0), 64));
+    ws.current_frame = |hosted_stack|::frame(1, 16, 0);
+    ws.call_patch_count = 0;
+    forward_calls(ws, code, @mutable sites[..], @mutable calls[..], 0);
+    require_ok(ws.call_patch_count == 1025 && ws.current_frame.call_count == 1025);
+    require_ok(!|patches|::record_call_patch(ws, @mutable sites[..], @mutable calls[..], 0, 257, 8));
+    require_ok(!|hosted_stack|::insert_function(@mutable functions[..256], @mutable offsets[..], 256, ws.current_frame, 0));
+    require_ok(|hosted_stack|::insert_function(@mutable functions[..], @mutable offsets[..], 256, ws.current_frame, 0));
+    require_ok(functions[0].machine_id == 1 && functions[256].machine_id == 257 && offsets[256] == 5381);
+    require_ok(|patches|::find_function_text_offset(@functions[..], @offsets[..], 257, 2) == 5126);
+    require_ok(|patches|::find_function_text_offset(@functions[..], @offsets[..], 257, 258) == |text|::INVALID_OFFSET);
+    require_ok(|patches|::apply_call_patches(code, ws, @functions[..], @offsets[..], @sites[..], @calls[..], 257, |target_profile_mod|::ARCH_X86_64));
+    require_ok(code[1] == 0 && code[2] == 21 && code[5121] == 0 && code[5122] == 1);
+    let entry: |hosted_stack|::Entry = |hosted_stack|::finish(
+        @functions[..],
+        @calls[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..],
+        257,
+        1025,
+        1,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        code,
+        5382,
+        0
+    );
+    require_ok(entry.ok && entry.offset == 0 && entry.length == 5382);
+    let short: |hosted_stack|::Entry = |hosted_stack|::finish(
+        @functions[..],
+        @calls[..],
+        @mutable nodes[..256],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..],
+        257,
+        1025,
+        1,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        code,
+        5382,
+        0
+    );
+    require_ok(!short.ok);
+
+    machine leaves(
+        functions: @mutable [|physical|::PhysicalStackFunction],
+        offsets: @mutable [u64],
+        index: u64
+    )
+        requires index <= 256
+        terminates by 256 - index
+        crashes? Trap {
+        transition index < 256 {
+            true -> {
+                let row: |physical|::PhysicalStackFunction = |hosted_stack|::frame(index + 2, 32, 0);
+                require_ok(|hosted_stack|::insert_function(functions, offsets, index, row, 5126 + index));
+                leaves(functions, offsets, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine forward_calls(
+        state: @mutable |emitter|::EmitScratch,
+        code: @mutable [u8],
+        sites: @mutable [u64],
+        calls: @mutable [|physical|::PhysicalStackCall],
+        index: u64
+    )
+        requires index <= 1025
+        terminates by 1025 - index
+        crashes? Trap {
+        transition index < 1025 {
+            true -> {
+                let start: u64 = index * 5;
+                let call: [u8; 5] = [0xe8, 0, 0, 0, 0];
+                require_ok(|text|::append_text_slice(@call[..], 5, start, code) == start + 5);
+                require_ok(|patches|::record_call_patch(state, sites, calls, start + 1, 257, 8));
+                forward_calls(state, code, sites, calls, index + 1)
+            },
+            false -> {}
         }
     }
 }
