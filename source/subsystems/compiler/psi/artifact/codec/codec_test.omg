@@ -37,6 +37,7 @@ use envelope.omg as env;
 use publication/entry_receipt.omg as er;
 use publication/entry_signatures.omg;
 use publication/canonical_publish.omg as canon;
+use publication/publication_lists.omg as lists;
 use publication/target_records.omg;
 use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as target_wire;
 use tests/fixtures/entry/program.omg as entry_fixture;
@@ -1035,7 +1036,10 @@ public machine test_publish_selected_record(
         name_start: field,
         name_len: 4,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
-        field_type: |sfield|::FieldType::Scalar { value: |canon|::publication_type(|scalar|::boolean_type()) },
+        // This application maps the flag to a single bit at destination 7.
+        field_type: |sfield|::FieldType::Scalar {
+            value: |canon|::publication_type(|scalar|::boolean_storage_type(1))
+        },
         ..
     };
     bufs.input.structural_fields[1] = bufs.input.structural_fields[0];
@@ -1084,6 +1088,8 @@ public machine test_publish_selected_record(
     };
     bufs.input.layouts.fragment_count = 1;
     bufs.input.layouts.fragments[0] = |stype|::BitFragmentRec { container_width_bits: 8, destination_lsb: 7, width: 1, .. };
+    // The wrapper precedes the storage tag and its target application.
+    require_ok(|canon|::push_structural_requirements(@mutable bufs.input, 11, "\x01\0\0\0\x01\0\0\0\x01"));
     let result: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(@mutable bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bufs.artifact.length);
     let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..result.written], |cm|::default_load_limits());
@@ -1096,6 +1102,7 @@ public machine test_publish_selected_record(
     require_ok(module.status == 0 && module.next == len && module.counts.structural_type_count == 2);
     require_ok(module.counts.native_layout_record_count == 1 && tables.native_layouts[0].record_id == 7);
     require_ok(module.counts.target_layout_application_count == 1 && tables.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT);
+    require_ok(tables.structural_types[1].header.shape.declares_requires && tables.structural_types[1].clause_count == 1);
     require_ok(tables.target_layout_applications[0].application_id == 1 && tables.target_layout_applications[0].record_id == 11 && tables.target_layout_applications[0].schema_id == 7);
     require_ok(tables.target_layout_applications[0].realization_count == 1 && tables.target_layout_applications[0].first_byte_size == 1);
     require_ok(tables.target_layout_applications[0].policy_identity != 0 && tables.target_layout_applications[0].plan_identity != 0);
@@ -1115,7 +1122,7 @@ public machine test_publish_selected_record(
     bufs.input.layouts.count = 0;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     unit_program(bufs);
-    require_ok(bufs.input.layouts.target_count == 0 && bufs.input.layouts.fragment_count == 0);
+    require_ok(bufs.input.layouts.target_count == 0 && bufs.input.layouts.fragment_count == 0 && bufs.input.requirement_list_count == 0);
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }
 
@@ -2840,7 +2847,9 @@ public machine test_published_module_operation_budget(
     fill(@mutable bufs.input.ops[..], 0);
     bufs.input.op_count = count;
     bufs.input.blocks.rows[0].op_count = count;
-    mutable bytes: [u8; 1048576];
+    // Each u64 constant occupies 50 bytes including its operation prefix,
+    // result and evidence flag. Reserve room for the fixed module and envelope.
+    mutable bytes: [u8; 4096 + 50 * |canon|::CANONICAL_MAX_OPS];
     let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
     let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bytes[..result.written], |cm|::default_load_limits());
@@ -4070,6 +4079,65 @@ public machine test_canonical_publish_crash_routes(
     require_ok(!bad_guard.ok && bad_guard.written == 0);
 }
 
+// The Rust record fixture deliberately uses Truth followed by Falsehood.
+// Publication preserves both terms and their order without evaluating them.
+machine require_structural_requirements(
+    bufs: @mutable PublishTestBufs,
+    plain: [u8; 32],
+    ids: @mutable [|prefix|::IdentitySlot],
+    tables: @mutable |catalog|::ModuleCatalogTables
+)
+    crashes? Trap {
+    let pair: @[u8] = "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x02";
+    let choice: @[u8] = "\x01\0\0\0\x01\0\0\0\x01";
+    require_ok(!|canon|::push_structural_requirements(@mutable bufs.input, 2, "\0\0\0\0"));
+    require_ok(!|canon|::push_structural_requirements(@mutable bufs.input, 2, "\x01\0\0\0\x01\0\0\0"));
+    require_ok(!|canon|::push_structural_requirements(@mutable bufs.input, 2, "\x01\0\0\0\x01\0\0\0\x01\0"));
+    require_ok(bufs.input.requirement_list_count == 0);
+    require_ok(|canon|::push_structural_requirements(@mutable bufs.input, 2, pair));
+    require_ok(!|canon|::push_structural_requirements(@mutable bufs.input, 2, choice));
+    require_ok(!|canon|::push_structural_requirements(@mutable bufs.input, 1, choice));
+    require_ok(|canon|::push_structural_requirements(@mutable bufs.input, 5, choice));
+    require_ok(bufs.input.requirement_list_count == 2);
+
+    let gated: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let length: u64 = gated.written;
+    require_ok(gated.ok && length <= bufs.artifact.length && !|cm|::digest32_eq(@plain, @gated.fingerprint));
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..length], |cm|::default_load_limits());
+    let start: u64 = decoded.slices.semantic_start;
+    let size: u64 = decoded.slices.semantic_len;
+    require_ok(decoded.status == |env|::ENV_OK && start <= length && size <= length - start);
+    let semantic: @[u8] = @bufs.artifact[start..start + size];
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(semantic, ids, tables);
+    require_ok(module.status == 0 && module.next == size && module.counts.structural_type_count == 11);
+    require_ok(tables.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED && tables.structural_types[1].header.shape.declares_requires);
+    require_ok(tables.structural_types[1].field_count == 2 && tables.structural_types[1].clause_count == 2);
+    let first: u64 = tables.structural_types[1].payload_end;
+    let end: u64 = tables.structural_types[1].end;
+    require_ok(first < end && end <= size);
+    require_ok(|lists|::bytes_equal(@semantic[first..end], pair, 0));
+    require_ok(tables.structural_types[2].target_type == 2 && !tables.structural_types[2].header.shape.declares_requires);
+    require_ok(tables.structural_types[4].header.shape.shape_tag == |stype|::TAG_SUM_WITH_REQUIRES && tables.structural_types[4].header.shape.declares_requires);
+    require_ok(tables.structural_types[4].case_count == 2 && tables.structural_types[4].field_count == 1 && tables.structural_types[4].clause_count == 1);
+    let cases: u64 = tables.structural_types[4].payload_end;
+    let after: u64 = tables.structural_types[4].end;
+    require_ok(cases < after && after <= size);
+    require_ok(|lists|::bytes_equal(@semantic[cases..after], choice, 0));
+
+    // Direct table producers cannot attach requirements to an array, lose
+    // an unmatched owner, or let one list consume part of the next.
+    bufs.input.requirement_lists[1].owner = 3;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.requirement_lists[1].owner = 14;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.requirement_lists[1].owner = 5;
+    bufs.input.requirement_lists[0].end = 15;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.requirement_list_count = 0;
+    let restored: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(restored.ok && |cm|::digest32_eq(@plain, @restored.fingerprint));
+}
+
 public machine test_canonical_publish_structural_types_and_native_layouts(
     bufs: @mutable PublishTestBufs
 )
@@ -4127,12 +4195,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         width_bits: 32u16,
         contract_id: 0u64
     };
-    let wire_bool: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
-        tag: |places|::SCALAR_BOOLEAN,
-        sub_tag: 0u8,
-        width_bits: 1u16,
-        contract_id: 0u64
-    };
+    let wire_bool: |places|::ScalarTypeWire = |canon|::publication_type(|scalar|::boolean_type());
 
     // Fields: [0..2] belong to Pair, [2..3] belong to Choice::Some.
     bufs.input.structural_fields[0] = |canon|::PublishedStructuralField {
@@ -4474,6 +4537,8 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
             _ -> false
         }
     );
+
+    require_structural_requirements(bufs, pub_res.fingerprint, @mutable ids[..], @mutable tables);
 
     // Negative twin 1: non-increasing structural type IDs refuse.
     bufs.input.structural_types[2].id = 2u64;

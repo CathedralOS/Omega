@@ -14,14 +14,14 @@ machine write_structural_types(
     offset: u64
 ) -> |codec_bytes|::WriteResult {
     transition input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
-            && input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES {
+            && input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES && input.requirement_list_count <= input.structural_type_count {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
             writer.offset = offset;
             let s0: u8 = |decl_wire|::write_len(@mutable writer, @mutable scratch.semantic_bytes[..], input.structural_type_count);
             let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                true -> walk_types(input, scratch, @mutable writer, 0u64),
+                true -> walk_types(input, scratch, @mutable writer, 0, 0),
                 false -> s0
             };
             |codec_bytes|::WriteResult { ok: s1 == |decl_err|::CODEC_OK, next_pos: writer.offset }
@@ -126,18 +126,52 @@ machine write_structural_types(
         }
     }
 
+    // Recheck the exact range at publication because callers can also
+    // populate the table directly. A clause cannot borrow the next list's
+    // bytes, and unused suffixes do not form part of a valid proposition.
+    machine write_requirements(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        writer: @mutable |decl_wire|::WireWriter,
+        index: u64
+    ) -> u8 {
+        transition {
+            index >= input.requirement_lists.length -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            _ -> {
+                let start: u64 = match index == 0 {
+                    true -> 0,
+                    false -> input.requirement_lists[index - 1].end
+                };
+                let end: u64 = input.requirement_lists[index].end;
+                transition {
+                    start >= end || end > input.requirement_bytes.length -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    _ -> {
+                        let bytes: @[u8] = @input.requirement_bytes[start..end];
+                        match |canon|::framed_requirements(bytes) {
+                            true -> |decl_wire|::write_bytes(writer, @mutable scratch.semantic_bytes[..], bytes),
+                            false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine walk_types(
         input: @|canon|::CanonicalPublishInput,
         scratch: @mutable |canon|::CanonicalPublishScratch,
         writer: @mutable |decl_wire|::WireWriter,
-        type_index: u64
+        type_index: u64,
+        list: u64
     ) -> u8
         requires type_index <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS, input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
         terminates by input.structural_type_count - type_index {
-        transition type_index == input.structural_type_count {
-            true -> |decl_err|::CODEC_OK,
+        transition {
+            type_index == input.structural_type_count && list != input.requirement_list_count -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            type_index == input.structural_type_count -> |decl_err|::CODEC_OK,
             _ -> {
                 let spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[type_index];
+                let gated: bool = list < input.requirement_list_count && list < input.requirement_lists.length && input.requirement_lists[list].owner == spec.id;
                 let tid: u32 = scratch.structural_type_id_idx[type_index];
                 mutable hdr: |stype|::DeclarationHeader;
                 hdr.quotient_carrier = 0u64;
@@ -152,18 +186,28 @@ machine write_structural_types(
                 hdr.cleanup_declaration = 0u32;
                 hdr.cleanup_machine = 0u64;
                 let s0: u8 = |stype|::encode_declaration_header(writer, @mutable scratch.semantic_bytes[..], @hdr);
-                let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                    false -> s0,
-                    true ->
+                // A record wraps the storage tag. A sum replaces its tag.
+                // Both carry the ordered list after the entire shape.
+                let s1: u8 = match {
+                    s0 != |decl_err|::CODEC_OK -> s0,
+                    gated && spec.shape_tag != |stype|::TAG_SUM && !|stype|::is_ordinary_record_storage_tag(spec.shape_tag) ->
+                        |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    gated && spec.shape_tag != |stype|::TAG_SUM && |decl_wire|::write_u8(writer, @mutable scratch.semantic_bytes[..], |stype|::TAG_RECORD_WITH_REQUIRES) != |decl_err|::CODEC_OK ->
+                        |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                    _ ->
                         match spec.shape_tag {
                             |stype|::TAG_RECORD_PACKED -> write_record(input, scratch, writer, spec, 0),
                             |stype|::TAG_RECORD_TARGET_LAYOUT -> write_record(input, scratch, writer, spec, scratch.layouts.by_type[type_index]),
                             2u8 -> |stype|::encode_fixed_array_literal_shape(writer, @mutable scratch.semantic_bytes[..], spec.target_type, spec.array_length),
-                            3u8 ->
+                            |stype|::TAG_SUM ->
                                 match spec.first_case <= input.structural_case_count && spec.case_count <= input.structural_case_count - spec.first_case {
                                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                                     _ -> {
-                                        let r0: u8 = |decl_wire|::write_u8(writer, @mutable scratch.semantic_bytes[..], |stype|::TAG_SUM);
+                                        let tag: u8 = match gated {
+                                            true -> |stype|::TAG_SUM_WITH_REQUIRES,
+                                            false -> |stype|::TAG_SUM
+                                        };
+                                        let r0: u8 = |decl_wire|::write_u8(writer, @mutable scratch.semantic_bytes[..], tag);
                                         let r1: u8 = match r0 == |decl_err|::CODEC_OK {
                                             true -> |decl_wire|::write_len(writer, @mutable scratch.semantic_bytes[..], spec.case_count),
                                             false -> r0
@@ -189,9 +233,16 @@ machine write_structural_types(
                             _ -> |decl_err|::CODEC_ERR_INVALID_TAG
                         }
                 };
-                match s1 == |decl_err|::CODEC_OK {
-                    true -> walk_types(input, scratch, writer, type_index + 1u64),
-                    false -> s1
+                transition {
+                    s1 != |decl_err|::CODEC_OK -> s1,
+                    !gated -> walk_types(input, scratch, writer, type_index + 1, list),
+                    _ -> {
+                        let tail: u8 = write_requirements(input, scratch, writer, list);
+                        transition tail == |decl_err|::CODEC_OK {
+                            true -> walk_types(input, scratch, writer, type_index + 1, list + 1),
+                            false -> tail
+                        }
+                    }
                 }
             }
         }
