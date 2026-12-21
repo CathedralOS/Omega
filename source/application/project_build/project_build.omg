@@ -2108,6 +2108,23 @@ machine report_activation(
     reason: @[u8]
 )
     reaches |process|::StandardError {
+    let code: u64 = |activation|::malformed_code(result);
+    mutable number: [u8; 20];
+    let digits: u64 = |src|::append_u64_decimal(@mutable number[..], 0, code);
+    match code > 0 && digits > 0 && digits <= number.length {
+        true -> source_error(command, "", path, ": malformed Build operation (interpreter code ", @number[..digits], ")"),
+        false -> report_destination(command, path, result, product_text, reason)
+    }
+}
+
+machine report_destination(
+    command: SourceCommand,
+    path: @[u8],
+    result: |initial|::Invocation,
+    product_text: @[u8],
+    reason: @[u8]
+)
+    reaches |process|::StandardError {
     let destination: |returned|::Destination = match result {
         |initial|::Invocation::Completed { destination as selected,.. } -> selected,
         _ -> |returned|::Destination::Unselected
