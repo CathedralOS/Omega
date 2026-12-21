@@ -593,17 +593,7 @@ fn machine_write_frame(
             let StorageWriteTarget::NativeAddress(formal) = target else {
                 return Ok(None);
             };
-            let scalar = machine
-                .parameters
-                .iter()
-                .position(|parameter| parameter.id == formal)
-                .ok_or("native write frame has no corresponding scalar formal")?;
-            let ordinal = machine
-                .structural_parameters
-                .len()
-                .checked_add(scalar)
-                .and_then(|index| u32::try_from(index).ok())
-                .ok_or("native write formal exceeds ordinal range")?;
+            let ordinal = translate_native_formal(machine, formal)?;
             paths.push((ordinal, Vec::new()));
             continue;
         };
@@ -920,11 +910,17 @@ fn translate_native_formal(
     machine: &terminal_psi::TerminalMachine,
     formal: semantic_vocabulary::ValueId,
 ) -> Result<u32, &'static str> {
-    let scalar = machine
+    let mut matching = machine
         .parameters
         .iter()
-        .position(|parameter| parameter.id == formal)
+        .enumerate()
+        .filter(|(_, parameter)| parameter.id == formal);
+    let (scalar, _) = matching
+        .next()
         .ok_or("native write frame has no corresponding scalar formal")?;
+    if matching.next().is_some() {
+        return Err("native write frame has an ambiguous scalar formal");
+    }
     machine
         .structural_parameters
         .len()
@@ -1292,5 +1288,53 @@ mod tests {
         assert_eq!(csr.slot(3), &[t3]);
         assert_eq!(csr.slot(4), &[]);
         assert_eq!(csr.slot(u32::MAX), &[]);
+    }
+
+    #[test]
+    fn translate_native_formal_rejects_duplicate_scalar_parameter_ids() {
+        use semantic_vocabulary::{
+            BlockId, ContractId, EdgeId, MachineId, ScalarQualificationSetId, ScalarType, ValueId,
+        };
+        use terminal_psi::{
+            Block, MachineContract, RegisterTargetApplicability, TerminalMachine, Terminator,
+            ValueDeclaration,
+        };
+
+        let formal = ValueId::new(1).unwrap();
+        let param = ValueDeclaration {
+            id: formal,
+            scalar_type: ScalarType::Boolean,
+            qualifications: ScalarQualificationSetId::ZERO,
+        };
+        let mut machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: MachineId::new(1).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: BlockId::new(1).unwrap(),
+            blocks: vec![Block::plain(
+                BlockId::new(1).unwrap(),
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            )],
+            contract: MachineContract::empty(ContractId::new(1).unwrap()),
+        };
+        machine.contract.parameters.push(param);
+        assert_eq!(translate_native_formal(&machine, formal), Ok(0));
+
+        machine.contract.parameters.push(param);
+        assert_eq!(
+            translate_native_formal(&machine, formal),
+            Err("native write frame has an ambiguous scalar formal")
+        );
     }
 }

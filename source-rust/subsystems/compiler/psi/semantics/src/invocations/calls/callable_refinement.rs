@@ -283,12 +283,16 @@ fn same_evidence_meaning(
         return Ok(false);
     }
     let term = |lane: &EvidenceContractLane| {
-        module
+        let mut terms = module
             .proofs
             .evidence_terms
             .iter()
-            .find(|term| term.id == lane.term)
-            .ok_or("refinement evidence term is absent")
+            .filter(|term| term.id == lane.term);
+        let found = terms.next().ok_or("refinement evidence term is absent")?;
+        if terms.next().is_some() {
+            return Err("refinement evidence term is ambiguous");
+        }
+        Ok(found)
     };
     let left_term = term(left)?;
     let right_term = term(right)?;
@@ -296,12 +300,18 @@ fn same_evidence_meaning(
         return Ok(false);
     }
     let application = |id| {
-        module
+        let mut applications = module
             .proofs
             .proposition_applications
             .iter()
-            .find(|row| row.id == id)
-            .ok_or("refinement evidence application is absent")
+            .filter(|row| row.id == id);
+        let found = applications
+            .next()
+            .ok_or("refinement evidence application is absent")?;
+        if applications.next().is_some() {
+            return Err("refinement evidence application is ambiguous");
+        }
+        Ok(found)
     };
     let left_application = application(left_term.proposition)?;
     let right_application = application(right_term.proposition)?;
@@ -550,6 +560,7 @@ pub fn contract_refinement_goals(
     {
         return Err("refinement callable formal or result shape differs");
     }
+    contract_refinement_context(required)?;
     let mut values = Vec::with_capacity(
         selected.scalar_parameters.len()
             + selected.proof.erased_scalar_formals.len()
@@ -900,6 +911,54 @@ pub fn callable_refinement_context(
 pub fn contract_refinement_context(
     contract: CallableContractView<'_>,
 ) -> Result<semantic_vocabulary::PropositionContext, &'static str> {
+    let mut scalar_ids = Vec::with_capacity(
+        contract.scalar_parameters.len()
+            + contract.proof.erased_scalar_formals.len()
+            + usize::from(contract.result.scalar().is_some()),
+    );
+    let mut scalar_ids_strictly_increasing = true;
+    for value in contract
+        .scalar_parameters
+        .iter()
+        .chain(&contract.proof.erased_scalar_formals)
+        .chain(contract.result.scalar_ref())
+    {
+        if let Some(previous) = scalar_ids.last()
+            && *previous >= value.id
+        {
+            scalar_ids_strictly_increasing = false;
+        }
+        scalar_ids.push(value.id);
+    }
+    if !scalar_ids_strictly_increasing {
+        scalar_ids.sort_unstable();
+        if scalar_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("runtime callable refinement context has conflicting declarations");
+        }
+    }
+    let mut structural_places = Vec::with_capacity(
+        contract.structural_parameters.len() + usize::from(contract.result.structural().is_some()),
+    );
+    let mut structural_places_strictly_increasing = true;
+    for place in contract
+        .structural_parameters
+        .iter()
+        .map(|parameter| parameter.place)
+        .chain(contract.result.structural().map(|result| result.place))
+    {
+        if let Some(previous) = structural_places.last()
+            && *previous >= place
+        {
+            structural_places_strictly_increasing = false;
+        }
+        structural_places.push(place);
+    }
+    if !structural_places_strictly_increasing {
+        structural_places.sort_unstable();
+        if structural_places.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("runtime callable refinement context has conflicting declarations");
+        }
+    }
     semantic_vocabulary::PropositionContext::from_value_types_and_places(
         contract
             .scalar_parameters
@@ -1032,6 +1091,15 @@ pub fn validate_callable_evidence_contracts_in(
     terms: &[terminal_psi::EvidenceTermDeclaration],
     lanes: &[EvidenceContractLane],
 ) -> Result<(), &'static str> {
+    if catalog.contracts.len() > 1 {
+        let mut contract_ids: Vec<_> = catalog.contracts.iter().map(|c| c.id).collect();
+        if !contract_ids.windows(2).all(|pair| pair[0] < pair[1]) {
+            contract_ids.sort_unstable();
+            if contract_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err("runtime callable catalog repeats a contract identity");
+            }
+        }
+    }
     let mut runtime_lanes: Vec<(CallableContractId, &EvidenceContractLane)> = lanes
         .iter()
         .filter_map(|lane| match lane.owner {
@@ -1213,5 +1281,212 @@ mod correspondence_and_obligation_tests {
         assert!(retained.slots.is_some());
         assert!(!retained.insert(ObligationId::new(7).unwrap()));
         assert!(retained.insert(ObligationId::new(9999).unwrap()));
+    }
+
+    #[test]
+    fn same_evidence_meaning_rejects_duplicate_terms_and_applications() {
+        use super::{
+            EvidenceCallableOwner, EvidenceContractLane, EvidenceContractLaneKind,
+            same_evidence_meaning,
+        };
+        use semantic_vocabulary::EvidenceTermId;
+        use terminal_psi::{
+            EvidenceInterfaceIdentity, EvidenceTermDeclaration, PropositionApplicationIdentity,
+            TerminalIdentityIndex, TerminalModule,
+        };
+
+        let term_id = EvidenceTermId::new(1).unwrap();
+        let prop_id = PropositionId::new(1).unwrap();
+        let decl_id = PropositionId::new(2).unwrap();
+        let interface = EvidenceInterfaceIdentity {
+            trait_identity: TerminalIdentityIndex::ABSENT,
+            arguments: Vec::new(),
+            requirements: Vec::new(),
+        };
+        let term = EvidenceTermDeclaration {
+            id: term_id,
+            proposition: prop_id,
+            interface: interface.clone(),
+        };
+        let app = PropositionApplicationIdentity {
+            id: prop_id,
+            declaration: decl_id,
+            binder_arguments: Vec::new(),
+            arguments: Vec::new(),
+            evidence_interface: Some(interface),
+        };
+        let lane = EvidenceContractLane {
+            owner: EvidenceCallableOwner::Runtime(
+                semantic_vocabulary::CallableContractId::new(1).unwrap(),
+            ),
+            kind: EvidenceContractLaneKind::Requires,
+            position: 0,
+            term: term_id,
+            output_field: None,
+            argument_subjects: Vec::new(),
+        };
+
+        let mut module = TerminalModule::declarations();
+        module.proofs.evidence_terms.push(term.clone());
+        module.proofs.proposition_applications.push(app.clone());
+        assert_eq!(same_evidence_meaning(&module, &lane, &lane), Ok(true));
+
+        let mut dup_term = module.clone();
+        dup_term.proofs.evidence_terms.push(term);
+        assert_eq!(
+            same_evidence_meaning(&dup_term, &lane, &lane),
+            Err("refinement evidence term is ambiguous")
+        );
+
+        let mut dup_app = module;
+        dup_app.proofs.proposition_applications.push(app);
+        assert_eq!(
+            same_evidence_meaning(&dup_app, &lane, &lane),
+            Err("refinement evidence application is ambiguous")
+        );
+    }
+
+    #[test]
+    fn contract_refinement_goals_rejects_colliding_required_namespace() {
+        use super::{CallableContractView, CallableCrashPolicy, contract_refinement_goals};
+        use semantic_vocabulary::{ContractId, ScalarQualificationSetId, ScalarType, ValueId};
+        use terminal_psi::{
+            BoundaryParameterKind, MachineContract, TerminalMachineResult, TerminalModule,
+            ValueDeclaration,
+        };
+
+        let module = TerminalModule::declarations();
+        let param_order = [BoundaryParameterKind::Scalar];
+        let v1 = ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: ScalarQualificationSetId::ZERO,
+        };
+        let v2 = ValueDeclaration {
+            id: ValueId::new(2).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: ScalarQualificationSetId::ZERO,
+        };
+        let proof = MachineContract::empty(ContractId::new(1).unwrap());
+        let selected_params = [v1];
+        let selected_result = TerminalMachineResult::Scalar(v2);
+        let selected = CallableContractView {
+            parameter_order: &param_order,
+            scalar_parameters: &selected_params,
+            structural_parameters: &[],
+            result: &selected_result,
+            proof: &proof,
+            evidence_owner: None,
+            crash_policy: CallableCrashPolicy::Closed,
+        };
+
+        let valid_required_params = [v1];
+        let valid_required_result = TerminalMachineResult::Scalar(v2);
+        let valid_required = CallableContractView {
+            parameter_order: &param_order,
+            scalar_parameters: &valid_required_params,
+            structural_parameters: &[],
+            result: &valid_required_result,
+            proof: &proof,
+            evidence_owner: None,
+            crash_policy: CallableCrashPolicy::Closed,
+        };
+        assert!(contract_refinement_goals(&module, valid_required, selected).is_ok());
+
+        // Colliding required parameter and result ValueId must fail closed.
+        let colliding_result = TerminalMachineResult::Scalar(v1);
+        let colliding_required = CallableContractView {
+            result: &colliding_result,
+            ..valid_required
+        };
+        assert_eq!(
+            contract_refinement_goals(&module, colliding_required, selected),
+            Err("runtime callable refinement context has conflicting declarations")
+        );
+
+        // Colliding required structural parameter PlaceId must also fail closed.
+        let p1 = semantic_vocabulary::PlaceId::new(1).unwrap();
+        let p2 = semantic_vocabulary::PlaceId::new(2).unwrap();
+        let structural_type = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
+        let structural_param_order = [
+            BoundaryParameterKind::Structural,
+            BoundaryParameterKind::Structural,
+        ];
+        let structural_param = |place, position| terminal_psi::StructuralParameterDeclaration {
+            place,
+            position,
+            structural_type,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            access: terminal_psi::StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        let selected_structural = [structural_param(p1, 0), structural_param(p2, 1)];
+        let colliding_structural = [structural_param(p1, 0), structural_param(p1, 0)];
+        let unit_result = TerminalMachineResult::Unit;
+        let selected_structural_view = CallableContractView {
+            parameter_order: &structural_param_order,
+            scalar_parameters: &[],
+            structural_parameters: &selected_structural,
+            result: &unit_result,
+            proof: &proof,
+            evidence_owner: None,
+            crash_policy: CallableCrashPolicy::Closed,
+        };
+        let colliding_structural_view = CallableContractView {
+            structural_parameters: &colliding_structural,
+            ..selected_structural_view
+        };
+        assert_eq!(
+            contract_refinement_goals(&module, colliding_structural_view, selected_structural_view),
+            Err("runtime callable refinement context has conflicting declarations")
+        );
+    }
+
+    #[test]
+    fn validate_callable_evidence_contracts_in_rejects_duplicate_contract_ids() {
+        use super::validate_callable_evidence_contracts_in;
+        use semantic_vocabulary::{CallableContractId, ContractId};
+        use terminal_psi::{
+            BoundaryMachineResult, MachineContract, TerminalCallableCatalog,
+            TerminalCallableContract, TerminalCallableEnvelope, TerminalCallableTermination,
+            TerminalIdentityIndex, TerminalMachineResult,
+        };
+
+        let contract = TerminalCallableContract {
+            id: CallableContractId::new(1).unwrap(),
+            identity: TerminalIdentityIndex(1),
+            requirement: None,
+            scalar_parameters: Vec::new(),
+            parameter_order: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            proof_result: TerminalMachineResult::Unit,
+            entry_claim_paths: Vec::new(),
+            result_claim_paths: Vec::new(),
+            result_reference_regions: Vec::new(),
+            proof: MachineContract::empty(ContractId::new(1).unwrap()),
+            evidence_contract: Vec::new(),
+            envelope: TerminalCallableEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: TerminalCallableTermination::NotGuaranteed,
+            },
+        };
+        let mut catalog = TerminalCallableCatalog::default();
+        catalog.contracts.push(contract.clone());
+        assert_eq!(
+            validate_callable_evidence_contracts_in(&catalog, &[], &[], &[], &[]),
+            Ok(())
+        );
+
+        catalog.contracts.push(contract);
+        assert_eq!(
+            validate_callable_evidence_contracts_in(&catalog, &[], &[], &[], &[]),
+            Err("runtime callable catalog repeats a contract identity")
+        );
     }
 }
