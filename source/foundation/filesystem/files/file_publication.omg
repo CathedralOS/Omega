@@ -147,13 +147,14 @@ machine install_batch_loop(
 
 // Mirrors `file_publication::install_staged_files` rollback contract: on any
 // install or post-install replay failure, unlink ONLY the members already
-// installed by this attempt (`0..installed_count`).
+// installed by this attempt (`0..installed_count`). Fails closed with
+// `PUB_ERR_CAPACITY` if `rolled_back_destinations` cannot record all `member_count` entries.
 public machine evaluate_staged_batch_install(
     members: @[StagedInstallMember],
     member_count: u64,
     rolled_back_destinations: @mutable [u64]
 ) -> BatchInstallOutcome {
-    match member_count <= members.length {
+    match member_count <= members.length && member_count <= rolled_back_destinations.length {
         true -> install_batch_loop(members, member_count, rolled_back_destinations, 0u64),
         false -> BatchInstallOutcome {
                 status: PUB_ERR_CAPACITY,

@@ -223,29 +223,27 @@ public machine append_u64_decimal(
     }
 }
 
-// Format `.omega-record-stage-<pid>-<stage_id>` without heap allocation.
+// Format `.omega-record-stage-<pid>-<stage_id>` atomically without heap allocation.
 public machine format_record_stage_name(
     process_id: u64,
     stage_id: u64,
     output: @mutable [u8]
 ) -> FormatNameResult {
-    let prefix: [u8; 20] = ".omega-record-stage-";
-    match output.length < 20u64 {
-        true -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 },
-        false -> {
+    let pid_digits: u64 = count_u64_digits(process_id, 1u64);
+    let stage_digits: u64 = count_u64_digits(stage_id, 1u64);
+    let pid_end: u64 = 20u64 + pid_digits;
+    let stage_start: u64 = pid_end + 1u64;
+    let total_length: u64 = stage_start + stage_digits;
+    match total_length <= output.length {
+        false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 },
+        true -> {
+            let prefix: [u8; 20] = ".omega-record-stage-";
+            let dash: [u8; 1] = "-";
             copy_slice_bytes(@mutable output[0u64..20u64], @prefix[..], 0u64);
-            let process_id_result: FormatNameResult = append_u64_decimal(output, 20u64, process_id);
-            match process_id_result.status != REC_FILE_OK {
-                true -> process_id_result,
-                false ->
-                    match process_id_result.len < output.length {
-                        true -> {
-                            output[process_id_result.len] = 45u8;
-                            append_u64_decimal(output, process_id_result.len + 1u64, stage_id)
-                        },
-                        false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
-                    }
-            }
+            write_u64_digits_reverse(@mutable output[20u64..pid_end], process_id, pid_digits - 1u64);
+            copy_slice_bytes(@mutable output[pid_end..stage_start], @dash[..], 0u64);
+            write_u64_digits_reverse(@mutable output[stage_start..total_length], stage_id, stage_digits - 1u64);
+            FormatNameResult { status: REC_FILE_OK, len: total_length }
         }
     }
 }

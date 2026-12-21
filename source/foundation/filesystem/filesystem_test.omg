@@ -186,8 +186,12 @@ public machine test_record_file_and_publication_custody()
     require_true(minimum_stage_result.status == |rf|::REC_FILE_OK && minimum_stage_result.len == 23u64);
 
     mutable tight_stage_buffer: [u8; 22];
+    tight_stage_buffer[0u64] = 0xAAu8;
+    tight_stage_buffer[21u64] = 0xBBu8;
     let tight_stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(0u64, 0u64, @mutable tight_stage_buffer[..]);
-    require_true(tight_stage_result.status == |rf|::REC_FILE_ERR_CAPACITY);
+    require_true(tight_stage_result.status == |rf|::REC_FILE_ERR_CAPACITY && tight_stage_result.len == 0u64);
+    // Atomic capacity failure must leave the caller's output buffer untouched.
+    require_true(tight_stage_buffer[0u64] == 0xAAu8 && tight_stage_buffer[21u64] == 0xBBu8);
 
     mutable wide_stage_buffer: [u8; 64];
     let wide_stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(4294967295u64, 18446744073709551615u64, @mutable wide_stage_buffer[..]);
@@ -222,6 +226,12 @@ public machine test_record_file_and_publication_custody()
     require_true(outcome.status == |fp|::PUB_ERR_REPLAY_FAILED);
     require_true(outcome.installed_count == 2u64 && outcome.rolled_back_count == 2u64 && outcome.failed_index == 1u64);
     require_true(rolled_back[0u64] == 10u64 && rolled_back[1u64] == 20u64);
+    // Undersized rollback destination buffer must fail closed upfront with PUB_ERR_CAPACITY
+    // instead of installing entries whose rollback targets would be silently truncated.
+    mutable undersized_rollback: [u64; 1] = [999u64];
+    let cap_outcome: |fp|::BatchInstallOutcome = |fp|::evaluate_staged_batch_install(@batch[..], 3u64, @mutable undersized_rollback[..]);
+    require_true(cap_outcome.status == |fp|::PUB_ERR_CAPACITY && cap_outcome.installed_count == 0u64 && cap_outcome.rolled_back_count == 0u64);
+    require_true(undersized_rollback[0u64] == 999u64);
 
     let deny_tags: [i32; 2] = [|fp|::ACL_TAG_EXTENDED_DENY, |fp|::ACL_TAG_EXTENDED_DENY];
     let allow_tags: [i32; 2] = [|fp|::ACL_TAG_EXTENDED_DENY, |fp|::ACL_TAG_EXTENDED_ALLOW];
