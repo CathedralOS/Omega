@@ -1,3 +1,4 @@
+use {machine_code_core}/encoding/encoding_records.omg as mc;
 use {backend_target}/target_profile.omg as tp;
 use {physical_recipes}/hosted_entry.omg as recipe;
 // Adapter instruction, hosted entry, and physical stack-switch byte encoders.
@@ -2012,11 +2013,6 @@ machine encode_x86_adapter_template_hi(
     }
 }
 
-public const ENTRY_FIXUP_X86_REL32: u8 = 0u8;
-public const ENTRY_FIXUP_A64_PAGE21: u8 = 1u8;
-public const ENTRY_FIXUP_A64_PAGEOFF12: u8 = 2u8;
-public const ENTRY_FIXUP_A64_BRANCH26: u8 = 3u8;
-
 public const HOSTED_ENCODE_OK: u8 = 0u8;
 public const HOSTED_ENCODE_ERR_ARCH: u8 = 1u8;
 public const HOSTED_ENCODE_ERR_OP: u8 = 2u8;
@@ -2024,13 +2020,6 @@ public const HOSTED_ENCODE_ERR_CAPACITY: u8 = 3u8;
 public const HOSTED_ENCODE_ERR_DUP_FAILURE_LABEL: u8 = 4u8;
 public const HOSTED_ENCODE_ERR_MISSING_FAILURE_LABEL: u8 = 5u8;
 public const HOSTED_ENCODE_ERR_FAILURE_BRANCH_RANGE: u8 = 6u8;
-
-public data EntryFixup [copy] {
-    offset: u64;
-    destination: |recipe|::EntrySymbol;
-    addend: i64;
-    kind: u8;
-}
 
 public data HostedEntryEncodeResult [copy] {
     status: u8;
@@ -2050,7 +2039,7 @@ machine emit_x86_init_bytes_loop(
     init_len: u64,
     destination: |recipe|::EntrySymbol,
     out: @mutable [u8],
-    out_fixups: @mutable [EntryFixup],
+    out_fixups: @mutable [|mc|::EntryFixup],
     pos: u64,
     fixup_count: u64,
     idx: u64
@@ -2067,11 +2056,11 @@ machine emit_x86_init_bytes_loop(
                     out[pos + 1u64] = 0x05u8;
                     write_u32_le(out, pos + 2u64, 0u32);
                     out[pos + 6u64] = init_pool[init_off + idx];
-                    out_fixups[fixup_count] = EntryFixup {
+                    out_fixups[fixup_count] = |mc|::EntryFixup {
                         offset: pos + 2u64,
                         destination: destination,
                         addend: (idx as i64) - 1i64,
-                        kind: ENTRY_FIXUP_X86_REL32
+                        kind: |mc|::EntryFixupKind::X86Relative32
                     };
                     emit_x86_init_bytes_loop(init_pool, init_off, init_len, destination, out, out_fixups, pos + 7u64, fixup_count + 1u64, idx + 1u64)
                 }
@@ -2145,7 +2134,7 @@ machine encode_hosted_operation(
     operation: |recipe|::HostedEntryOperation,
     init_pool: @[u8],
     out: @mutable [u8],
-    out_fixups: @mutable [EntryFixup],
+    out_fixups: @mutable [|mc|::EntryFixup],
     scratch_failures: @mutable [u64],
     pos: u64,
     fixup_count: u64,
@@ -2202,11 +2191,11 @@ machine encode_hosted_operation(
                             match !r.ok || out.length < 7u64 || pos > out.length - 7u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                                 false -> {
-                                    out_fixups[fixup_count] = EntryFixup {
+                                    out_fixups[fixup_count] = |mc|::EntryFixup {
                                         offset: pos + 3u64,
                                         destination: destination,
                                         addend: addend,
-                                        kind: ENTRY_FIXUP_X86_REL32
+                                        kind: |mc|::EntryFixupKind::X86Relative32
                                     };
                                     HostedCursor {
                                         pos: r.next_pos,
@@ -2439,17 +2428,17 @@ machine encode_hosted_operation(
                             match !r.ok || out.length < 8u64 || pos > out.length - 8u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                                 false -> {
-                                    out_fixups[fixup_count] = EntryFixup {
+                                    out_fixups[fixup_count] = |mc|::EntryFixup {
                                         offset: pos,
                                         destination: destination,
                                         addend: 0i64,
-                                        kind: ENTRY_FIXUP_A64_PAGE21
+                                        kind: |mc|::EntryFixupKind::Aarch64Page21
                                     };
-                                    out_fixups[fixup_count + 1u64] = EntryFixup {
+                                    out_fixups[fixup_count + 1u64] = |mc|::EntryFixup {
                                         offset: pos + 4u64,
                                         destination: destination,
                                         addend: 0i64,
-                                        kind: ENTRY_FIXUP_A64_PAGEOFF12
+                                        kind: |mc|::EntryFixupKind::Aarch64PageOffset12
                                     };
                                     HostedCursor {
                                         pos: r.next_pos,
@@ -2476,17 +2465,17 @@ machine encode_hosted_operation(
                             match !ra.ok || out.length < 8u64 || pos > out.length - 8u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                                 false -> {
-                                    out_fixups[fixup_count] = EntryFixup {
+                                    out_fixups[fixup_count] = |mc|::EntryFixup {
                                         offset: pos,
                                         destination: destination,
                                         addend: 0i64,
-                                        kind: ENTRY_FIXUP_A64_PAGE21
+                                        kind: |mc|::EntryFixupKind::Aarch64Page21
                                     };
-                                    out_fixups[fixup_count + 1u64] = EntryFixup {
+                                    out_fixups[fixup_count + 1u64] = |mc|::EntryFixup {
                                         offset: pos + 4u64,
                                         destination: destination,
                                         addend: 0i64,
-                                        kind: ENTRY_FIXUP_A64_PAGEOFF12
+                                        kind: |mc|::EntryFixupKind::Aarch64PageOffset12
                                     };
                                     let ri: EncodeResult = emit_a64_init_bytes_loop(init_pool, start, length, out, ra.next_pos, 0u64);
                                     match !ri.ok {
@@ -2539,11 +2528,11 @@ machine encode_hosted_operation(
                                 false -> {
                                     out[pos] = 0xe8u8;
                                     write_u32_le(out, pos + 1u64, 0u32);
-                                    out_fixups[fixup_count] = EntryFixup {
+                                    out_fixups[fixup_count] = |mc|::EntryFixup {
                                         offset: pos + 1u64,
                                         destination: destination,
                                         addend: 0i64,
-                                        kind: ENTRY_FIXUP_X86_REL32
+                                        kind: |mc|::EntryFixupKind::X86Relative32
                                     };
                                     HostedCursor {
                                         pos: pos + 5u64,
@@ -2560,11 +2549,11 @@ machine encode_hosted_operation(
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                                 false -> {
                                     write_u32_le(out, pos, 0x94000000u32);
-                                    out_fixups[fixup_count] = EntryFixup {
+                                    out_fixups[fixup_count] = |mc|::EntryFixup {
                                         offset: pos,
                                         destination: destination,
                                         addend: 0i64,
-                                        kind: ENTRY_FIXUP_A64_BRANCH26
+                                        kind: |mc|::EntryFixupKind::Aarch64Branch26
                                     };
                                     HostedCursor {
                                         pos: pos + 4u64,
@@ -2586,7 +2575,7 @@ machine encode_hosted_ops_loop(
     ops: @[|recipe|::HostedEntryOperation],
     init_pool: @[u8],
     out: @mutable [u8],
-    out_fixups: @mutable [EntryFixup],
+    out_fixups: @mutable [|mc|::EntryFixup],
     scratch_failures: @mutable [u64],
     idx: u64,
     pos: u64,
@@ -2672,7 +2661,7 @@ public machine encode_hosted_entry(
     ops: @[|recipe|::HostedEntryOperation],
     init_pool: @[u8],
     out: @mutable [u8],
-    out_fixups: @mutable [EntryFixup],
+    out_fixups: @mutable [|mc|::EntryFixup],
     scratch_failures: @mutable [u64]
 ) -> HostedEntryEncodeResult {
     match arch == |tp|::ARCH_X86_64 || arch == |tp|::ARCH_AARCH64 {

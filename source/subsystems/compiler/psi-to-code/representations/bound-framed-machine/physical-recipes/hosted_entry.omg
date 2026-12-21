@@ -68,16 +68,13 @@ public const A64_TMPL_WINDOWS_OBSERVER_FAILURE: u8 = 27u8;
 public const A64_TMPL_WINDOWS_RESTORE_AND_RETURN: u8 = 28u8;
 public const A64_TMPL_WINDOWS_EXIT_STATUS_ZERO: u8 = 29u8;
 
-public const SYM_BODY: u64 = 0u64;
-public const SYM_SCRATCH: u64 = 1u64;
-public const SYM_STACK_TOP: u64 = 2u64;
-public const SYM_PRIVATE_RAM: u64 = 3u64;
-public const SYM_OBSERVATION_HEADER: u64 = 4u64;
-public const SYM_IMPORT: u64 = 5u64;
-
 public data EntrySymbol [copy] {
-    kind: u64;
-    index: u64;
+    case Scratch;
+    case StackTop;
+    case PrivateRam(index: u64);
+    case ObservationHeader(index: u64);
+    case Body;
+    case Import(index: u64);
 }
 
 // Initializers are spans in the immutable entry data pool. Destinations keep

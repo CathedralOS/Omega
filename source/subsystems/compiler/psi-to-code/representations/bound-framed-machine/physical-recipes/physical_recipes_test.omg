@@ -300,9 +300,7 @@ public machine test_stack_switch_validation_and_frame_recipes()
 
     let hops: [|he|::HostedEntryOperation; 3] = [
         |he|::HostedEntryOperation::X86Fixed { template: |he|::X86_TMPL_ALIGN_STACK },
-        |he|::HostedEntryOperation::Call {
-            destination: |he|::EntrySymbol { kind: |he|::SYM_IMPORT, index: 1 }
-        },
+        |he|::HostedEntryOperation::Call { destination: |he|::EntrySymbol::Import { index: 1 } },
         |he|::HostedEntryOperation::FailureLabel
     ];
     require_true(|he|::count_calls(@hops[0u64..3u64]) == 1u64 && |he|::count_failure_labels(@hops[0u64..3u64]) == 1u64);

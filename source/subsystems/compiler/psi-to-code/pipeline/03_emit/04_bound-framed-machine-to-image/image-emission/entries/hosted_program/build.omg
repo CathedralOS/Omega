@@ -10,5 +10,6 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../../../../representations/bound-framed-machine/physical-recipes" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/machine-code/core" }));
     _ = builder.tests.group::<|hptest|::HostedProgramTests::run, |hptest|::run_hosted_program_test>();
 }

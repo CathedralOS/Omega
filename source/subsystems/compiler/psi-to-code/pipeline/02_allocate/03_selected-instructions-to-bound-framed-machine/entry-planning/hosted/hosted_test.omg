@@ -66,7 +66,7 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     );
     assert_true(
         match ops[1] {
-            |recipe|::HostedEntryOperation::Call { destination } -> destination.kind == |recipe|::SYM_BODY && destination.index == 0,
+            |recipe|::HostedEntryOperation::Call { destination } -> (destination in |recipe|::EntrySymbol::Body),
             _ -> false
         }
     );
@@ -78,7 +78,13 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     );
     assert_true(
         match ops[3] {
-            |recipe|::HostedEntryOperation::Call { destination } -> destination.kind == |recipe|::SYM_IMPORT && destination.index == 0,
+            |recipe|::HostedEntryOperation::Call { destination } ->
+                (
+                    match destination {
+                        |recipe|::EntrySymbol::Import { index } -> index == 0,
+                        _ -> false
+                    }
+                ),
             _ -> false
         }
     );
@@ -101,7 +107,7 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     );
     assert_true(
         match ops[1] {
-            |recipe|::HostedEntryOperation::Call { destination } -> destination.kind == |recipe|::SYM_BODY && destination.index == 0,
+            |recipe|::HostedEntryOperation::Call { destination } -> (destination in |recipe|::EntrySymbol::Body),
             _ -> false
         }
     );
@@ -113,7 +119,13 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     );
     assert_true(
         match ops[3] {
-            |recipe|::HostedEntryOperation::Call { destination } -> destination.kind == |recipe|::SYM_IMPORT && destination.index == 0,
+            |recipe|::HostedEntryOperation::Call { destination } ->
+                (
+                    match destination {
+                        |recipe|::EntrySymbol::Import { index } -> index == 0,
+                        _ -> false
+                    }
+                ),
             _ -> false
         }
     );
@@ -199,14 +211,24 @@ public machine test_hosted_receiver_linux_darwin_and_windows_plans()
     assert_true(
         match ops[4] {
             |recipe|::HostedEntryOperation::X86Reference { reference, reg, destination, addend } ->
-                reg == |he|::REG_X86_RDI && destination.kind == |recipe|::SYM_PRIVATE_RAM && destination.index == 1,
+                reg == |he|::REG_X86_RDI && (
+                    match destination {
+                        |recipe|::EntrySymbol::PrivateRam { index } -> index == 1,
+                        _ -> false
+                    }
+                ),
             _ -> false
         }
     );
     assert_true(
         match ops[5] {
             |recipe|::HostedEntryOperation::X86Reference { reference, reg, destination, addend } ->
-                reg == |he|::REG_X86_RSI && destination.kind == |recipe|::SYM_PRIVATE_RAM && destination.index == 0,
+                reg == |he|::REG_X86_RSI && (
+                    match destination {
+                        |recipe|::EntrySymbol::PrivateRam { index } -> index == 0,
+                        _ -> false
+                    }
+                ),
             _ -> false
         }
     );

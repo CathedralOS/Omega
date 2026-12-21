@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use machine_code_test.omg as mct;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "machine_code_core" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../bound-framed-machine/physical-recipes" }));
     _ = builder.tests.group::<|mct|::MachineCodeCoreTests::run, |mct|::with_mc_bufs>();
 }
