@@ -1,3 +1,4 @@
+use proofs/bounds/result_field_limit.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/branch_bounds.omg;
 use result_lifetimes.omg;
@@ -611,13 +612,14 @@ machine proves_ensures_comparisons(
     }
 }
 
-// Discharge `program.ensures_field_bounds` at normal return for both
-// `result.items[k].field` and `@mutable param.field[k]` postconditions.
+// Discharge field postconditions at every normal return. Indexed paths
+// retain their existing equality and constant-bound interpretation.
 machine proves_ensures_field_bounds(
     program: @|lpir|::LoweredProgram,
     machine_idx: u32,
     block_idx: u32,
     blk: |lpir|::LoweredBlock,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let owner: u64 = (machine_idx as u64) -| 1u64;
@@ -627,7 +629,7 @@ machine proves_ensures_field_bounds(
     };
     transition machine_idx == 0u32 || owner >= program.machines.length {
         true -> false,
-        false -> check_all(program, owner, block_idx, blk, verdict, 0u64, limit)
+        false -> check_all(program, owner, block_idx, blk, workspace, verdict, 0u64, limit)
     }
 
     machine check_all(
@@ -635,6 +637,7 @@ machine proves_ensures_field_bounds(
         owner: u64,
         block_idx: u32,
         blk: |lpir|::LoweredBlock,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
         index: u64,
         limit: u64
@@ -645,13 +648,14 @@ machine proves_ensures_field_bounds(
             true -> true,
             false -> {
                 let bound: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
-                match bound.owner == owner {
-                    false -> check_all(program, owner, block_idx, blk, verdict, index + 1u64, limit),
-                    true ->
-                        match proves_one(program, owner, block_idx, blk, bound, verdict) {
-                            true -> check_all(program, owner, block_idx, blk, verdict, index + 1u64, limit),
-                            false -> false
-                        }
+                let proved: bool8 = match {
+                    bound.owner != owner -> true,
+                    bound.value_param != 0 && bound.upper -> |result_field_limit|::proves(program, workspace, verdict, bound, blk.term_val_a),
+                    _ -> proves_one(program, owner, block_idx, blk, bound, verdict)
+                };
+                transition proved {
+                    false -> false,
+                    true -> check_all(program, owner, block_idx, blk, workspace, verdict, index + 1, limit)
                 }
             }
         }

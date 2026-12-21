@@ -3165,6 +3165,7 @@ machine compare(
                 target,
                 variable,
                 constant,
+                false,
                 program
             ),
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Binary && retain_result_binary(tables, resolved, typed, target, variable, constant, program) ->
@@ -4713,13 +4714,28 @@ machine compound(
         true -> test.left,
         false -> test.right
     };
+    let lower_slot: u64 = match comparison == |ir|::OP_GE {
+        true -> test.right,
+        false -> test.left
+    };
+    let ordered: bool8 = comparison == |ir|::OP_LE || comparison == |ir|::OP_GE;
     transition {
         !test.valid || comparison == 0 || test.left >= typed.expr_types.length || test.right >= typed.expr_types.length || !(target in Target::Machine) -> false,
-        (comparison == |ir|::OP_LE || comparison == |ir|::OP_GE) && typed.expr_types[test.left] == typed.expr_types[test.right] && upper_slot < typed.member_fields.length && typed.member_fields[upper_slot] != 0 && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 -> {
-            let lower_slot: u64 = match comparison == |ir|::OP_GE {
-                true -> test.right,
-                false -> test.left
-            };
+        // A field below a scalar parameter is an assumption only in requires.
+        // The same shape on result must be proved at every normal exit.
+        ordered && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && typed.expr_types[upper_slot] == |tside|::TYPE_U64 && lower_slot < typed.member_fields.length && typed.member_fields[lower_slot] != 0 && upper_slot < tables.expressions.nodes.length && tables.expressions.nodes[upper_slot] in |exprs|::ExpressionNode::Name -> {
+            transition target {
+                Target::Machine { postcondition,.. } if postcondition ->
+                    retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, true, program),
+                _ -> {
+                    let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
+                    let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
+                    record_parameter(program, typed, lower) && upper.local > 0 && (upper.local as u64) <= program.locals.length && !program.locals[(upper.local - 1) as u64].is_mutable
+                        && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Ordered { lower: lower, upper: upper })
+                }
+            }
+        },
+        ordered && typed.expr_types[test.left] == typed.expr_types[test.right] && upper_slot < typed.member_fields.length && typed.member_fields[upper_slot] != 0 && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 -> {
             let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
             let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
             lower.local != 0 && upper.local != 0 && upper.field != 0 && retain_guard(
@@ -5106,7 +5122,7 @@ machine retain_element_predicate(
                         },
                         true -> {
                             mutable template: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, .. };
-                            let resolved_ok: bool8 = extract_ensures_array_root(
+                            let resolved_ok: bool8 = extract_ensures_field_prefix(
                                 tables,
                                 resolved,
                                 typed,
@@ -5431,7 +5447,7 @@ machine reverse_offsets_8(
 
 // Extract a root-to-leaf field path ending at an array (`holder.items` or `result.items`)
 // into `out.param_local`, `out.prefix_offsets`, `out.prefix_depth`.
-machine extract_ensures_array_root(
+machine extract_ensures_field_prefix(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -5573,7 +5589,7 @@ machine extract_ensures_field_path(
                                 out.has_index = true;
                                 out.index_const = prepared.expr_const[idx_idx - 1u64].u64_val;
                                 out.suffix_depth = depth;
-                                extract_ensures_array_root(tables, resolved, typed, prepared, col_idx - 1u64, machine_row, program, out)
+                                extract_ensures_field_prefix(tables, resolved, typed, prepared, col_idx - 1u64, machine_row, program, out)
                             }
                         }
                     },
@@ -5632,6 +5648,7 @@ machine retain_ensures_field_bound_param(
     target: Target,
     variable: u64,
     input: u64,
+    upper: bool8,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
     transition target {
@@ -5651,9 +5668,19 @@ machine retain_ensures_field_bound_param(
                         ) != |tside|::TY_KIND_INT {
                         true -> false,
                         false -> {
-                            mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, value_param: param_local, .. };
-                            let appended: bool8 = extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, @mutable bound)
-                                && |ir|::append_ensures_field_bound(program, bound, row.sym_id);
+                            mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
+                                owner: machine_index,
+                                value_param: param_local,
+                                upper: upper,
+                                ..
+                            };
+                            let found: bool8 = match upper {
+                                true ->
+                                    extract_ensures_field_prefix(tables, resolved, typed, prepared, variable, row, program, @mutable bound) && bound.param_local == 0
+                                        && bound.prefix_depth == 1,
+                                false -> extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, @mutable bound)
+                            };
+                            let appended: bool8 = found && |ir|::append_ensures_field_bound(program, bound, row.sym_id);
                             match appended && machine_index < program.guarantees.length {
                                 true -> {
                                     program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;

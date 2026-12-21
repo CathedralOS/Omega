@@ -2228,6 +2228,63 @@ public machine test_nested_transition_leaves_return_from_the_machine()
     check(work.lowered.blocks[6].terminator_kind == |ir|::TERM_RETURN);
 }
 
+public machine test_returned_field_limit_checks_each_match_arm()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    expect(
+        "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R requires x.used <= n ensures result.used <= n { let i: u64 = match x.used < n { true -> x.used + 1, false -> x.used }; match m == 0 { true -> R { used: i, .. }, false -> R { used: i, extra: m } } }",
+        true,
+        @mutable work
+    );
+    expect(
+        "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R requires x.used <= n ensures n >= result.used { let i: u64 = match x.used < n { true -> x.used + 1, false -> x.used }; R { used: i, .. } }",
+        true,
+        @mutable work
+    );
+    expect(
+        "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R  ensures result.used <= n { let i: u64 = match x.used < n { true -> x.used + 1, false -> x.used }; R { used: i, .. } }",
+        false,
+        @mutable work
+    );
+    expect(
+        "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R requires x.used <= n ensures result.used <= n { let i: u64 = match x.used < n { true -> x.used + 1, false -> x.extra }; R { used: i, .. } }",
+        false,
+        @mutable work
+    );
+    expect(
+        "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R requires x.used <= n ensures result.used <= m { let i: u64 = match x.used < n { true -> x.used + 1, false -> x.used }; R { used: i, .. } }",
+        false,
+        @mutable work
+    );
+    expect(
+        "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R requires x.used <= n ensures result.used <= n { let i: u64 = match x.used < n { true -> x.used + 1, false -> x.used }; match m == 0 { true -> R { used: i, .. }, false -> R { used: m, extra: m } } }",
+        false,
+        @mutable work
+    );
+    expect(
+        "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R requires x.used <= n ensures result.used <= n { let i: u64 = match x.used < n { true -> x.used +| 2, false -> x.used }; R { used: i, .. } }",
+        false,
+        @mutable work
+    );
+
+    machine expect(
+        source: @[u8],
+        allowed: bool8,
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap {
+        let checked: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source, work);
+        match allowed {
+            true -> check(checked in |envelope|::ParseThroughCheckResult::Complete),
+            false -> {
+                check(checked in |envelope|::ParseThroughCheckResult::CheckRefused);
+                check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_POSTCONDITION);
+            }
+        };
+    }
+}
+
 public machine test_match_exit_uses_machine_result_instead_of_join_type()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
