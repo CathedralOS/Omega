@@ -35,7 +35,7 @@ machine build(plan: @mutable BuildPlan) {
     let members: WorkspaceMembers = roster(plan, alpha, true);
     plan.product = BuildProduct::Workspace { members: members };
 }
-machine roster(plan: @mutable BuildPlan, members: WorkspaceMembers, enabled: bool) -> WorkspaceMembers {
+machine roster(plan: @mutable BuildPlan, members: WorkspaceMembers, enabled: bool8) -> WorkspaceMembers {
     match enabled {
         true -> |workspace|::with_member(plan, members, "nested/beta"),
         false -> |workspace|::with_member(plan, members, "undeclared")

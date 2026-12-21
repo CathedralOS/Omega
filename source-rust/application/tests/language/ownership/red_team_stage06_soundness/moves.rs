@@ -104,7 +104,7 @@ fn evil_moves_branches_sums_and_linear() {
         "conditional_move_in_match_then_use",
         r"data Token { id: u64; }
 machine consume(token: Token) -> u64 { token.id }
-machine attack(flag: bool) -> u64 {
+machine attack(flag: bool8) -> u64 {
     let token: Token = Token { id: 3u64 };
     match flag {
         true -> { let consumed: u64 = consume(token); _ = consumed; },
@@ -120,7 +120,7 @@ machine main() { let _: u64 = attack(true); }",
         "conditional_move_in_transition_then_use",
         r"data Token { id: u64; }
 machine consume(token: Token) -> u64 { token.id }
-machine attack(flag: bool) -> u64 {
+machine attack(flag: bool8) -> u64 {
     let token: Token = Token { id: 3u64 };
     let _: u64 = match flag {
         true -> consume(token),
@@ -139,7 +139,7 @@ machine main() { let _: u64 = attack(false); }",
         "move_in_match_arm_then_use_in_same_arm",
         r"data Token { id: u64; }
 machine consume(token: Token) -> u64 { token.id }
-machine attack(flag: bool) -> u64 {
+machine attack(flag: bool8) -> u64 {
     let token: Token = Token { id: 9u64 };
     match flag {
         true -> {
@@ -199,7 +199,7 @@ machine main() {
         "move_affine_before_transition_then_use_in_arm",
         r"data Token { id: u64; }
 machine consume(token: Token) -> u64 { token.id }
-machine attack(flag: bool) -> u64 {
+machine attack(flag: bool8) -> u64 {
     let token: Token = Token { id: 6u64 };
     let a: u64 = consume(token);
     transition flag {
@@ -227,7 +227,7 @@ machine release(lease: Lease) -> u64 {
     let Lease { id } = lease;
     id
 }
-machine attack(flag: bool) -> u64 {
+machine attack(flag: bool8) -> u64 {
     let lease: Lease = Lease { id: 11u64 };
     transition flag {
         true -> 0u64,
@@ -258,7 +258,7 @@ fn legal_move_twins_match_psi_and_native() {
         "legal_move_affine_in_disjoint_transition_arms",
         r"data Token { id: u64; }
 machine consume(token: Token) -> u64 { token.id }
-machine run_case(flag: bool) -> u64 {
+machine run_case(flag: bool8) -> u64 {
     let token: Token = Token { id: 12u64 };
     transition flag {
         true -> consume(token),
@@ -281,7 +281,7 @@ machine release(lease: Lease) -> u64 {
     let Lease { id } = lease;
     id
 }
-machine run_case(flag: bool) -> u64 {
+machine run_case(flag: bool8) -> u64 {
     let lease: Lease = Lease { id: 11u64 };
     transition flag {
         true -> release(lease) +% 1u64,

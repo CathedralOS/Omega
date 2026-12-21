@@ -1,5 +1,5 @@
 // Tier 2 negative (MUT-4 / F7): crashing operation without crashes? / crashes declaration fails.
-machine undeclared_crash_bad(trigger: bool) -> u64 {
+machine undeclared_crash_bad(trigger: bool8) -> u64 {
     match trigger {
         true -> { crash Trap; },
         false -> 1u64,

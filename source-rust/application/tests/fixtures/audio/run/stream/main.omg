@@ -2,7 +2,7 @@ use {audio}/pcm.omg;
 use {system}/audio/audio.omg as sound;
 use {omega}/language/core/process/process_exit.omg as exit;
 
-machine play(format: |pcm|::Format, device: |pcm|::Device) -> bool
+machine play(format: |pcm|::Format, device: |pcm|::Device) -> bool8
     blocks?
     reaches |sound|::AudioOutput {
     mutable frames: [i16; 128];
@@ -20,7 +20,7 @@ machine play(format: |pcm|::Format, device: |pcm|::Device) -> bool
     }
 }
 
-machine record(format: |pcm|::Format) -> bool
+machine record(format: |pcm|::Format) -> bool8
     blocks?
     reaches |sound|::AudioInput {
     mutable frames: [i16; 128];
@@ -40,8 +40,8 @@ public machine main()
     blocks?
     reaches |sound|::AudioInput + |sound|::AudioOutput + |exit|::ProcessExit {
     let format: |pcm|::Format = |pcm|::Format { channels: 2, rate: 48000, latency_us: 30000 };
-    let played: bool = blocks? play(format, |pcm|::Device::Null);
-    let captured: bool = blocks? record(format);
+    let played: bool8 = blocks? play(format, |pcm|::Device::Null);
+    let captured: bool8 = blocks? record(format);
     transition played && captured {
         true -> |exit|::ProcessExit::exit_process(0),
         false -> |exit|::ProcessExit::exit_process(1)
@@ -53,8 +53,8 @@ public machine desktop()
     reaches |sound|::AudioInput + |sound|::AudioOutput + |exit|::ProcessExit {
     let format: |pcm|::Format = |pcm|::Format { channels: 2, rate: 48000, latency_us: 30000 };
     // No desktop null device. Never silently fall back to the microphone.
-    let played: bool = blocks? play(format, |pcm|::Device::Default);
-    let refused: bool = match blocks? |pcm|::open_input(|pcm|::Device::Null, format) {
+    let played: bool8 = blocks? play(format, |pcm|::Device::Default);
+    let refused: bool8 = match blocks? |pcm|::open_input(|pcm|::Device::Null, format) {
         |pcm|::InputResult::Error { .. } -> true,
         |pcm|::InputResult::Ok { stream } -> {
             _ = blocks? |pcm|::close_input(stream);

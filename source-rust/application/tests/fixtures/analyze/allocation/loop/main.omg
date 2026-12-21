@@ -2,7 +2,7 @@ use {omega}/language/core/concurrency/activation.omg;
 
 machine scratch(
     size: u64
-) -> bool {
+) -> bool8 {
     match |activation|::Activation::try_claim::<256>(size) {
         |activation|::ActivationClaimAttempt::Established { claim } -> {
             |activation|::ActivationClaim::release(claim);
@@ -23,7 +23,7 @@ machine main() {
         requires remaining <= 10, remaining > 0
         terminates by remaining
     {
-        let accepted: bool = match |activation|::Activation::try_claim::<128>(64) {
+        let accepted: bool8 = match |activation|::Activation::try_claim::<128>(64) {
             |activation|::ActivationClaimAttempt::Established { claim } -> {
                 |activation|::ActivationClaim::release(claim);
                 true

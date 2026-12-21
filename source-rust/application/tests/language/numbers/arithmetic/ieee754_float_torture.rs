@@ -134,7 +134,7 @@ machine emit_f64_canon_nan(tag: @[u8], value: f64) reaches |process_authority|::
     emit_u64_hex(tag, |float|::to_bits(|float|::canonicalize_nan::<f64>(value)));
 }
 
-machine emit_bool(tag: @[u8], value: bool) reaches |process_authority|::StandardOutput {
+machine emit_bool(tag: @[u8], value: bool8) reaches |process_authority|::StandardOutput {
     |console|::Console::write(tag);
     |console|::Console::write_byte(61i32);
     transition value {
@@ -513,41 +513,41 @@ use {{omega}}/language/core/process/process_exit.omg;
 use {{system}}/console/console.omg;
 {HEX_EMITTER_HELPERS}
 
-machine branch_lt_f32(a: f32, b: f32) -> bool {{
+machine branch_lt_f32(a: f32, b: f32) -> bool8 {{
     transition a < b {{ true -> (true), _ -> (false) }}
 }}
-machine branch_le_f32(a: f32, b: f32) -> bool {{
+machine branch_le_f32(a: f32, b: f32) -> bool8 {{
     transition a <= b {{ true -> (true), _ -> (false) }}
 }}
-machine branch_gt_f32(a: f32, b: f32) -> bool {{
+machine branch_gt_f32(a: f32, b: f32) -> bool8 {{
     transition a > b {{ true -> (true), _ -> (false) }}
 }}
-machine branch_ge_f32(a: f32, b: f32) -> bool {{
+machine branch_ge_f32(a: f32, b: f32) -> bool8 {{
     transition a >= b {{ true -> (true), _ -> (false) }}
 }}
-machine branch_eq_f32(a: f32, b: f32) -> bool {{
+machine branch_eq_f32(a: f32, b: f32) -> bool8 {{
     transition a == b {{ true -> (true), _ -> (false) }}
 }}
-machine branch_ne_f32(a: f32, b: f32) -> bool {{
+machine branch_ne_f32(a: f32, b: f32) -> bool8 {{
     transition a != b {{ true -> (true), _ -> (false) }}
 }}
 
-machine branch_lt_f64(a: f64, b: f64) -> bool {{
+machine branch_lt_f64(a: f64, b: f64) -> bool8 {{
     transition a < b {{ true -> (true), _ -> (false) }}
 }}
-machine branch_le_f64(a: f64, b: f64) -> bool {{
+machine branch_le_f64(a: f64, b: f64) -> bool8 {{
     transition a <= b {{ true -> (true), _ -> (false) }}
 }}
-machine branch_gt_f64(a: f64, b: f64) -> bool {{
+machine branch_gt_f64(a: f64, b: f64) -> bool8 {{
     transition a > b {{ true -> (true), _ -> (false) }}
 }}
-machine branch_ge_f64(a: f64, b: f64) -> bool {{
+machine branch_ge_f64(a: f64, b: f64) -> bool8 {{
     transition a >= b {{ true -> (true), _ -> (false) }}
 }}
-machine branch_eq_f64(a: f64, b: f64) -> bool {{
+machine branch_eq_f64(a: f64, b: f64) -> bool8 {{
     transition a == b {{ true -> (true), _ -> (false) }}
 }}
-machine branch_ne_f64(a: f64, b: f64) -> bool {{
+machine branch_ne_f64(a: f64, b: f64) -> bool8 {{
     transition a != b {{ true -> (true), _ -> (false) }}
 }}
 

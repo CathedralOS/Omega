@@ -115,7 +115,7 @@ Seal satisfies |layout|::AccessPolicy {
     }
 }
 machine seal() -> Answer in Answer::Sealed { Answer::Number { value: 7u32 } as +Answer::Sealed }
-machine is_empty(answer: @Answer in Answer::Sealed) -> bool {
+machine is_empty(answer: @Answer in Answer::Sealed) -> bool8 {
     transition answer { ARM }
 }
 "#;
@@ -775,12 +775,12 @@ public data Pages {
 }
 
 public boundary trait Fill {
-    machine write(rows: @mutable [Entry], bytes: @mutable [u8]) -> bool
+    machine write(rows: @mutable [Entry], bytes: @mutable [u8]) -> bool8
         reaches Fill;
 }
 
 public Writer satisfies Fill {
-    machine write(rows: @mutable [Entry], bytes: @mutable [u8]) -> bool
+    machine write(rows: @mutable [Entry], bytes: @mutable [u8]) -> bool8
         reaches Fill
     {
         transition rows.length > 0 && bytes.length > 0 {
@@ -794,7 +794,7 @@ public Writer satisfies Fill {
     }
 }
 
-machine forward(rows: @mutable [Entry], bytes: @mutable [u8]) -> bool
+machine forward(rows: @mutable [Entry], bytes: @mutable [u8]) -> bool8
     reaches Fill
 {
     Fill::write(rows, bytes)
@@ -806,7 +806,7 @@ public machine main()
 {
     mutable pages: Pages = Pages { fixed: seal_page(), scratch: [0, 0, 0, 0] };
     mutable records: [Entry; 2];
-    let wrote: bool = forward(@mutable ROWS[..], @mutable pages.ARRAY[1..3]);
+    let wrote: bool8 = forward(@mutable ROWS[..], @mutable pages.ARRAY[1..3]);
     transition wrote && pages.scratch[1] == 7 && records[0].key == 42 {
         true -> {},
         false -> { crash Trap; }
@@ -855,7 +855,7 @@ fn selected_provider_with_host_reach_checks_the_actual_record_through_a_helper()
     let source = r#"use {omega}/language/core/memory/unsafe.omg;
 DECLARATIONS
 public data Status [copy] { case Updated; case Failed; }
-public data Response { success: bool; name: [u8; 32]; }
+public data Response { success: bool8; name: [u8; 32]; }
 public data Counter { value: u32; }
 public boundary trait Change {
     machine update(counter: @mutable Counter) -> RESULT
@@ -887,8 +887,8 @@ public machine main()
 }
 "#;
     for (name, effect, result, success, succeeded) in [
-        ("host-record", "", "bool", "true", "changed"),
-        ("blocking-record", "blocks?", "bool", "true", "changed"),
+        ("host-record", "", "bool8", "true", "changed"),
+        ("blocking-record", "blocks?", "bool8", "true", "changed"),
         (
             "status",
             "blocks?",
@@ -1149,12 +1149,12 @@ DECLARATIONS
 public data Counter [copy] { value: u32; }
 
 public boundary trait Change {
-    machine update(counters: @mutable [Counter]) -> bool
+    machine update(counters: @mutable [Counter]) -> bool8
         reaches |presentation|::WindowManagement;
 }
 
 public Provider satisfies Change {
-    machine update(counters: @mutable [Counter]) -> bool {
+    machine update(counters: @mutable [Counter]) -> bool8 {
         transition counters.length > 0 {
             true -> {
                 counters[0].value = 9;
@@ -1165,7 +1165,7 @@ public Provider satisfies Change {
     }
 }
 
-machine forward(counters: @mutable [Counter]) -> bool
+machine forward(counters: @mutable [Counter]) -> bool8
     reaches |presentation|::WindowManagement {
     Change::update(counters)
 }
@@ -1176,7 +1176,7 @@ public machine main()
     let zero: Counter = Counter { value: 0 };
     mutable fixed: Ticket in Stamped = stamp(Ticket { amount: [zero, zero] });
     mutable scratch: Ticket = Ticket { amount: [zero, zero] };
-    let changed: bool = forward(@mutable FIELD.amount[1..2]);
+    let changed: bool8 = forward(@mutable FIELD.amount[1..2]);
     transition changed && scratch.amount[0].value == 0 && scratch.amount[1].value == 9 {
         true -> {},
         false -> { crash Trap; }
@@ -1219,11 +1219,11 @@ DECLARATIONS
 public data Counter [copy] { value: u32; }
 
 public boundary trait Change {
-    machine update(counters: @mutable [Counter]) -> bool
+    machine update(counters: @mutable [Counter]) -> bool8
         reaches |presentation|::WindowManagement;
 }
 
-machine forward(counters: @mutable [Counter]) -> bool
+machine forward(counters: @mutable [Counter]) -> bool8
     reaches |presentation|::WindowManagement {
     Change::update(counters)
 }

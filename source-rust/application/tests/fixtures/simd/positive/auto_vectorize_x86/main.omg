@@ -246,7 +246,7 @@ machine seed(
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
 {

@@ -93,13 +93,13 @@ fn raw_bytes_remain_rejected_in_utf16_text_sugar() {
 /// it refuses with the replacement instead of parsing as an alias.
 #[test]
 fn a_trait_requirement_carries_its_token_on_the_ordinary_machine_head() {
-    let tokens = Lexer::new("trait Ranked { machine < before(left: Self, right: Self) -> bool; }")
+    let tokens = Lexer::new("trait Ranked { machine < before(left: Self, right: Self) -> bool8; }")
         .tokenize()
         .expect("tokenize");
     parse_syntax_trees(&tokens).expect("a token-bearing trait requirement parses");
 
     assert_parse_refusal(
-        "trait Ranked { operator < before(left: Self, right: Self) -> bool; }",
+        "trait Ranked { operator < before(left: Self, right: Self) -> bool8; }",
         ParseRefusalKind::RetiredSyntax,
         "operator",
     );

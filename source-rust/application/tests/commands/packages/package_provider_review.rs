@@ -451,7 +451,7 @@ boundary trait Idle { machine idle() reaches none; }
 public machine uncalled<const Count: u64>(bytes: @[u8; Count]) -> u32
 reaches Reader + Idle { Reader::read() }
 public machine used<const Count: u64>(bytes: @[u8; Count]) -> u32 { 0u32 }
-public machine use_two(a: @[u8; 2], b: @[u8; 4]) -> bool { used(a) == used(b) }"#;
+public machine use_two(a: @[u8; 2], b: @[u8; 4]) -> bool8 { used(a) == used(b) }"#;
     let (status, report) = audit_reader_with_options(&project, source, &["--details"]);
     assert_eq!(status, Some(0), "{report}");
     let row = |name: &str| {

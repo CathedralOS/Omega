@@ -75,7 +75,7 @@ machine add_u63(a: u63, b: u63) -> u63 crashes? Trap { (a +! b) }
 machine sub_i63(a: i63, b: i63) -> i63 crashes? Trap { (a -! b) }
 
 machine main() crashes? Trap {
-    let ok_u1: bool = add_u1(0u1, 1u1) == 1u1
+    let ok_u1: bool8 = add_u1(0u1, 1u1) == 1u1
         && sub_u1(1u1, 1u1) == 0u1
         && mul_u1(1u1, 1u1) == 1u1
         && div_u1(1u1, 1u1) == 1u1
@@ -83,7 +83,7 @@ machine main() crashes? Trap {
         && shl_u1(1u1, 0u1) == 1u1
         && shr_u1(1u1, 0u1) == 1u1;
 
-    let ok_i1: bool = add_i1(-1i1, 0i1) == -1i1
+    let ok_i1: bool8 = add_i1(-1i1, 0i1) == -1i1
         && sub_i1(0i1, 0i1) == 0i1
         && mul_i1(-1i1, 0i1) == 0i1
         && div_i1(0i1, -1i1) == 0i1
@@ -91,7 +91,7 @@ machine main() crashes? Trap {
         && shl_i1(-1i1, 0u1) == -1i1
         && shr_i1(-1i1, 0u1) == -1i1;
 
-    let ok_u13: bool = add_u13(4000u13, 4191u13) == 8191u13
+    let ok_u13: bool8 = add_u13(4000u13, 4191u13) == 8191u13
         && sub_u13(8191u13, 8191u13) == 0u13
         && mul_u13(63u13, 130u13) == 8190u13
         && div_u13(8191u13, 13u13) == 630u13
@@ -100,7 +100,7 @@ machine main() crashes? Trap {
         && shl_u13_signed_count(1u13, 12i13) == 4096u13
         && shr_u13(4096u13, 12u13) == 1u13;
 
-    let ok_i13: bool = add_i13(4000i13, 95i13) == 4095i13
+    let ok_i13: bool8 = add_i13(4000i13, 95i13) == 4095i13
         && sub_i13(-4000i13, 96i13) == -4096i13
         && mul_i13(-64i13, 64i13) == -4096i13
         && div_i13(-4096i13, 2i13) == -2048i13
@@ -108,7 +108,7 @@ machine main() crashes? Trap {
         && shl_i13(-1i13, 12u13) == -4096i13
         && shr_i13(-4096i13, 12i13) == -1i13;
 
-    let ok_63: bool = add_u63(9223372036854775806u63, 1u63) == 9223372036854775807u63
+    let ok_63: bool8 = add_u63(9223372036854775806u63, 1u63) == 9223372036854775807u63
         && sub_i63(-4611686018427387903i63, 1i63) == -4611686018427387904i63;
 
     match ok_u1 && ok_i1 && ok_u13 && ok_i13 && ok_63 {

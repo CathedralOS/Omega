@@ -159,7 +159,7 @@ fn represented_result_fields_keep_the_domain_of_their_semantic_record() {
         public data Holder { field: |c_layout|::CLayout<Fields> in Fields::Initialized; }
         public machine keep(holder: Holder) -> Holder
         ensures result.field in Fields::Initialized { holder }
-        public machine initialized(holder: Holder) -> bool {
+        public machine initialized(holder: Holder) -> bool8 {
             holder.field in Fields::Initialized
         }"#;
     for (program, refusal) in [

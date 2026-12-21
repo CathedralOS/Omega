@@ -63,8 +63,8 @@ public machine main()
         true -> {
             send_test(@window);
             // Waiting twice must leave the first queued message intact.
-            let ready: bool = blocks? |api|::WindowHost::wait(@window) && blocks? |api|::WindowHost::wait(@window);
-            let correct: bool = ready && drain(@mutable window, 0, 256) && resize(@mutable window) && draw_client(window.handle);
+            let ready: bool8 = blocks? |api|::WindowHost::wait(@window) && blocks? |api|::WindowHost::wait(@window);
+            let correct: bool8 = ready && drain(@mutable window, 0, 256) && resize(@mutable window) && draw_client(window.handle);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 && window.handle == 0 && custom_client(@mutable window) {
                 true -> {},
@@ -103,7 +103,7 @@ machine drain(
     window: @mutable |api|::Window,
     found: u32,
     remaining: u32
-) -> bool
+) -> bool8
     terminates? {
     mutable event: |api|::Event;
     _ = |api|::WindowHost::poll(window, @mutable event);
@@ -118,7 +118,7 @@ machine drain(
 machine wheel_at_expected_point(
     handle: u64,
     position: |input|::ScrollPosition
-) -> bool {
+) -> bool8 {
     mutable point: [i32; 2] = [-12, 17];
     transition position {
         |input|::ScrollPosition::Client { x, y } ->
@@ -161,12 +161,12 @@ machine checked(
 // SetWindowPos delivers WM_SIZE synchronously, outside the queued messages.
 machine resize(
     window: @mutable |api|::Window
-) -> bool
+) -> bool8
     terminates? {
     mutable client: |gui|::WindowsRectangle;
     // Resize twice without polling. Hide the window and avoid moving,
     // activating or reordering it. Only the final client size should arrive.
-    let changed: bool = Test::position(window.handle, 0, 0, 0, 384, 256, 0x96) != 0 && Test::position(window.handle, 0, 0, 0, 512, 384, 0x96) != 0;
+    let changed: bool8 = Test::position(window.handle, 0, 0, 0, 384, 256, 0x96) != 0 && Test::position(window.handle, 0, 0, 0, 512, 384, 0x96) != 0;
     transition changed && |gui|::WindowsGuiHost::client_rectangle(window.handle, @mutable client) != 0 && client.right > 0 && client.bottom > 0 {
         false -> false,
         true -> {
@@ -183,12 +183,12 @@ machine resized(
     window: @mutable |api|::Window,
     width: i32,
     height: i32,
-    seen: bool,
+    seen: bool8,
     remaining: u32
-) -> bool
+) -> bool8
     terminates? {
     mutable event: |api|::Event;
-    let change: bool = |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::RESIZED;
+    let change: bool8 = |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::RESIZED;
     transition {
         change && (seen || event.width as i64 != width as i64 || event.height as i64 != height as i64) -> false,
         remaining == 0 -> change || seen,
@@ -200,7 +200,7 @@ machine resized(
 // has no portable event. The next poll must still deliver the double click.
 machine custom_client(
     window: @mutable |api|::Window
-) -> bool
+) -> bool8
     terminates? {
     let class_name: [u8; 7] = "STATIC\0";
     let title: [u8; 7] = "Hidden\0";
@@ -208,10 +208,10 @@ machine custom_client(
         false -> false,
         true -> {
             let handle: u64 = window.handle;
-            let received: bool = Test::post(handle, 0x8000, 123, 0) != 0 && Test::post(handle, 0x0203, 1, 0x00020001) != 0 && messages(window, false, 64);
-            let captured: bool = received && drag_capture(window);
+            let received: bool8 = Test::post(handle, 0x8000, 123, 0) != 0 && Test::post(handle, 0x0203, 1, 0x00020001) != 0 && messages(window, false, 64);
+            let captured: bool8 = received && drag_capture(window);
             mutable event: |api|::Event;
-            let disconnected: bool = Test::post(handle, 0x0010, 0, 0) != 0 && wait_for_close(window, 64) && |api|::WindowHost::poll(window, @mutable event)
+            let disconnected: bool8 = Test::post(handle, 0x0010, 0, 0) != 0 && wait_for_close(window, 64) && |api|::WindowHost::poll(window, @mutable event)
                 && event.kind == |api|::DISCONNECTED && !window.win32_dispatched;
             |api|::WindowHost::close(window);
             captured && disconnected && window.backend == 0 && window.handle == 0 && !window.win32_dispatched
@@ -222,7 +222,7 @@ machine custom_client(
 // Transfer capture directly. No WM_CAPTURECHANGED is posted to the queue.
 machine drag_capture(
     window: @mutable |api|::Window
-) -> bool
+) -> bool8
     terminates? {
     mutable other: |api|::Window;
     let class_name: [u8; 7] = "STATIC\0";
@@ -230,16 +230,16 @@ machine drag_capture(
     transition |windows|::open_client(@mutable other, @class_name[..], @title[..], 0x00CF0100, 80, 80, 256, 128) {
         false -> false,
         true -> {
-            let released: bool = |api|::DragCapture::begin(window) && |api|::DragCapture::release(window) && !|api|::DragCapture::release(window);
-            let transferred: bool = |api|::DragCapture::begin(window) && Test::post(other.handle, 0x0203, 1, 0x00020001) != 0 && messages(
+            let released: bool8 = |api|::DragCapture::begin(window) && |api|::DragCapture::release(window) && !|api|::DragCapture::release(window);
+            let transferred: bool8 = |api|::DragCapture::begin(window) && Test::post(other.handle, 0x0203, 1, 0x00020001) != 0 && messages(
                 @mutable other,
                 true,
                 64
             ) && |api|::DragCapture::begin(@mutable other);
             mutable event: |api|::Event;
-            let lost: bool = |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::CAPTURE_LOST && !window.win32_dispatched
+            let lost: bool8 = |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::CAPTURE_LOST && !window.win32_dispatched
                 && !window.input.drag_capture && !window.input.buttons.left;
-            let preserved: bool = !|api|::DragCapture::release(window) && !|api|::DragCapture::begin(window) && |api|::DragCapture::release(@mutable other);
+            let preserved: bool8 = !|api|::DragCapture::release(window) && !|api|::DragCapture::begin(window) && |api|::DragCapture::release(@mutable other);
             |api|::WindowHost::close(@mutable other);
             released && transferred && lost && preserved
         }
@@ -248,13 +248,13 @@ machine drag_capture(
 
 machine messages(
     window: @mutable |api|::Window,
-    seen: bool,
+    seen: bool8,
     remaining: u32
-) -> bool
+) -> bool8
     terminates? {
     mutable event: |api|::Event;
-    let delivered: bool = |api|::WindowHost::poll(window, @mutable event);
-    let client: bool = window.win32_dispatched && |gui|::windows_message_window(@window.win32_message) == window.handle;
+    let delivered: bool8 = |api|::WindowHost::poll(window, @mutable event);
+    let client: bool8 = window.win32_dispatched && |gui|::windows_message_window(@window.win32_message) == window.handle;
     transition {
         remaining == 0 -> false,
         client && |gui|::windows_message_kind(@window.win32_message) == 0x8000 -> {
@@ -273,7 +273,7 @@ machine messages(
 machine wait_for_close(
     window: @mutable |api|::Window,
     remaining: u32
-) -> bool
+) -> bool8
     terminates? {
     mutable event: |api|::Event;
     transition {

@@ -676,12 +676,12 @@ use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::create_dir("generated" as + |paths|::Path);
     _ = blocks? |files|::Filesystem::write_all("sibling.omg" as + |paths|::Path,
-        "public machine valid(value: u8) -> bool { true }");
+        "public machine valid(value: u8) -> bool8 { true }");
     _ = blocks? |files|::Filesystem::write_all("generated/next.omg" as + |paths|::Path,
         "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::InterpretedBuild { entry: \"final.omg\" }; }");
     _ = blocks? |files|::Filesystem::write_all("generated/final.omg" as + |paths|::Path, "ENTRY");
     _ = blocks? |files|::Filesystem::write_all("generated/policy.omg" as + |paths|::Path,
-        "public machine valid(value: u8) -> bool { value == 82u8 }");
+        "public machine valid(value: u8) -> bool8 { value == 82u8 }");
     _ = blocks? |files|::Filesystem::write_all("generated/settings.dat" as + |paths|::Path, "R");
     SELECT
     plan.product = BuildProduct::InterpretedBuild { entry: "next.omg" };
@@ -689,7 +689,7 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
     .replace("ENTRY", &entry.escape_default().to_string());
     fs::write(
         root.join("parent_only.omg"),
-        "public machine valid(value: u8) -> bool { false }",
+        "public machine valid(value: u8) -> bool8 { false }",
     )
     .unwrap();
     let run = |generator: &str, select: &str| {
@@ -767,7 +767,7 @@ fn successor_runtime_directories_are_narrowed_and_end_at_the_next_build() {
     let helpers = r#"
 machine failed() crashes? Trap { crash Trap; }
 machine passed() {}
-machine expect(value: bool) crashes? Trap { transition value { true -> passed(), false -> failed() } }
+machine expect(value: bool8) crashes? Trap { transition value { true -> passed(), false -> failed() } }
 machine expect_byte(result: |files|::IoResult, actual: u8, expected: u8) crashes? Trap {
     transition result { |files|::IoResult::Ok { count } -> expect(count == 1u64 && actual == expected), _ -> failed() }
 }

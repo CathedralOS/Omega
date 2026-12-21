@@ -533,7 +533,7 @@ ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     let pair: Parts = Parts { left: left, right: right };
     pair
 }
-machine choose(left: Region in Owned, right: Region in Owned, selected: bool) -> Parts
+machine choose(left: Region in Owned, right: Region in Owned, selected: bool8) -> Parts
 requires embed(left.base) + embed(left.length) == embed(right.base)
 ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     separate(Owned::content(old(@left)), Owned::content(old(@right))),

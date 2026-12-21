@@ -2,13 +2,13 @@
 // Every IEEE comparison is observed with distinct true and false outcomes.
 data Reading { before: u32; value: f64; after: u32; }
 
-machine expect(value: bool) crashes? Trap {
+machine expect(value: bool8) crashes? Trap {
     transition value { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }
 
-machine choose32(flag: bool, left: f32, right: f32) -> f32 {
+machine choose32(flag: bool8, left: f32, right: f32) -> f32 {
     match flag { true -> left, false -> right }
 }
 machine same32(value: f32) -> f32 { value }

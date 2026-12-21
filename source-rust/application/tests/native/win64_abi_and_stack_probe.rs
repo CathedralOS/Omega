@@ -198,7 +198,7 @@ machine non_leaf_probe(seed: u8, keep_a: f64, keep_b: f64) -> u64 {{
     buffer[{mid}] = seed +% 33u8;
     buffer[{last}] = seed +% 44u8;
     let mixed: f64 = helper((buffer[0] as u64) +% (buffer[{last}] as u64), keep_a);
-    let check_float: bool = (keep_a == 3.5) && (keep_b == -7.25) && (mixed > 0.0);
+    let check_float: bool8 = (keep_a == 3.5) && (keep_b == -7.25) && (mixed > 0.0);
     transition check_float {{
         true -> (buffer[0] as u64) +% (buffer[{page_mark}] as u64) +% (buffer[{mid}] as u64) +% (buffer[{last}] as u64),
         false -> 0u64
@@ -210,7 +210,7 @@ public machine main() reaches |process_exit|::ProcessExit {{
     let expected_leaf: u64 = 11u64 +% (13u64 << 16u64) +% (14u64 << 24u64) +% (15u64 << 32u64);
     let non_leaf_sum: u64 = non_leaf_probe(10u8, 3.5, -7.25);
     let expected_non_leaf: u64 = 21u64 +% 32u64 +% 43u64 +% 54u64;
-    let ok: bool = (leaf_sum == expected_leaf) && (non_leaf_sum == expected_non_leaf);
+    let ok: bool8 = (leaf_sum == expected_leaf) && (non_leaf_sum == expected_non_leaf);
     transition ok {{
         true -> |process_exit|::ProcessExit::exit_process(0),
         false -> |process_exit|::ProcessExit::exit_process(1)
@@ -415,7 +415,7 @@ machine large_frame_xmm_clobber(seed: f64) -> f64 terminates? {
     res + kept + (scratch[0] as f64) + (scratch[131072] as f64) + (scratch[262143] as f64)
 }
 
-machine verify_f64_xmm6_to_xmm15(seed: u64) -> bool
+machine verify_f64_xmm6_to_xmm15(seed: u64) -> bool8
     requires seed <= 1024u64
     reaches |trust|::ForeignCodeExecution
     terminates?
@@ -468,7 +468,7 @@ machine verify_f64_xmm6_to_xmm15(seed: u64) -> bool
         && (c6 == 30i32)
 }
 
-machine verify_f32_and_xmm128_xmm6_to_xmm15(seed: u32) -> bool
+machine verify_f32_and_xmm128_xmm6_to_xmm15(seed: u32) -> bool8
     requires seed <= 1024u32
     reaches |trust|::ForeignCodeExecution
     terminates?
@@ -551,8 +551,8 @@ public machine main()
     reaches |trust|::ForeignCodeExecution, |process_exit|::ProcessExit
     terminates?
 {
-    let ok64: bool = verify_f64_xmm6_to_xmm15(13u64);
-    let ok32: bool = verify_f32_and_xmm128_xmm6_to_xmm15(29u32);
+    let ok64: bool8 = verify_f64_xmm6_to_xmm15(13u64);
+    let ok32: bool8 = verify_f32_and_xmm128_xmm6_to_xmm15(29u32);
     transition ok64 && ok32 {
         true -> |process_exit|::ProcessExit::exit_process(0),
         false -> |process_exit|::ProcessExit::exit_process(1)
@@ -698,7 +698,7 @@ machine depth_11_args(
     let v1: |simd|::Lanes<f32, 4> = |f32x4|::splat(3.5f32);
     let v2: |simd|::Lanes<f32, 4> = |f32x4|::add(@v0, @v1);
 
-    let win32_ok: bool = (cmp_eq == 2i32)
+    let win32_ok: bool8 = (cmp_eq == 2i32)
         && (cmp_lt == 1i32)
         && (written == 4i32)
         && (utf16_dst[0] == 65u16)

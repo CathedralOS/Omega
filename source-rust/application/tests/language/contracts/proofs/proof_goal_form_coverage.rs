@@ -35,7 +35,7 @@ fn a_goal_without_a_rule_is_incomplete_at_code_36() {
 fn an_unproved_goal_with_rules_rejects_without_a_provision() {
     for source in [
         relayed("u8", "flag == 0u8", "0u8"),
-        relayed("bool", "flag == false", "false"),
+        relayed("bool8", "flag == false", "false"),
     ] {
         let (output, report) = program::invoke(&source, &["--check"]);
         assert_eq!(output.status.code(), Some(1), "{report}");
@@ -51,7 +51,7 @@ fn an_unproved_goal_with_rules_rejects_without_a_provision() {
 fn a_closed_comparison_establishes_which_boolean_is_supplied() {
     let source = |required| {
         format!(
-            "machine gated(flag: bool) requires flag == {required} {{}}
+            "machine gated(flag: bool8) requires flag == {required} {{}}
          machine main() {{ let value: f64 = 1.0; gated(value == value); }}"
         )
     };
@@ -86,7 +86,7 @@ fn a_negated_float_order_allows_an_unordered_operand() {
 
 #[test]
 fn unproved_exit_names_the_written_statement_after_an_assignment() {
-    let source = "machine check_bound(b: bool) -> u64 ensures result < 69u64 {
+    let source = "machine check_bound(b: bool8) -> u64 ensures result < 69u64 {
     mutable x: u64 = match b { true -> 2u64, false -> 1u64 };
     x = 69u64;
     x

@@ -6,6 +6,6 @@ requires Size <= 4u64 {
     base +% Size
 }
 
-public machine check() -> bool {
+public machine check() -> bool8 {
     FIRST == 9u64 && SECOND == 11u64
 }

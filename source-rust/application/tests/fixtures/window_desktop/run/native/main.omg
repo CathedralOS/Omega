@@ -10,11 +10,11 @@ public machine main()
     mutable scratch: [u8; 1];
     let empty: i64 = blocks? |desktop|::Desktop::read_text(@mutable scratch[0..0]);
     let result: |desktop|::TextRead = blocks? |desktop|::ClipboardRead::try_read_text(@mutable scratch[0..0]);
-    let rejected: bool = match result {
+    let rejected: bool8 = match result {
         |desktop|::TextRead::Failed -> true,
         _ -> false
     };
-    let invalid: bool = blocks? |desktop|::Desktop::write_text(0, "no\0suffix");
+    let invalid: bool8 = blocks? |desktop|::Desktop::write_text(0, "no\0suffix");
     transition empty < 0 && rejected && !invalid && ((screen.width == 0) == (screen.height == 0)) {
         true -> |exit|::ProcessExit::exit_process(0),
         false -> |exit|::ProcessExit::exit_process(1)

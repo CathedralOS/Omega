@@ -64,8 +64,8 @@ fn review_keeps_domain_removal_in_a_comparison() {
 fn review_requires_the_cleanup_body_for_the_exact_record() {
     for (owner, accepted) in [("Token", true), ("Other", false)] {
         let api = format!(
-            "data Other {{ ready: bool; }}
-             data Token dropped by dispose {{ ready: bool; }}
+            "data Other {{ ready: bool8; }}
+             data Token dropped by dispose {{ ready: bool8; }}
              machine dispose(token: {owner}) requires token.ready {{
                  let {owner} {{ ready as _ }} = move token;
              }}"
@@ -96,7 +96,7 @@ fn review_keeps_mathematical_and_runtime_arithmetic_distinct() {
         true,
     );
     review_signature(
-        "public machine invalid(left: bool, right: i64)
+        "public machine invalid(left: bool8, right: i64)
          requires embed(left) + 1 == embed(right)
          { }",
         false,
@@ -297,7 +297,7 @@ fn review_retains_private_domain_membership_and_private_conformance() {
 fn review_retains_effect_free_float_intrinsics() {
     review_signature(
         "machine store(slot: @write f64) { $slot = 6.0 / 8.0; }
-         public machine exact() -> bool {
+         public machine exact() -> bool8 {
              mutable slot: f64;
              store(@write slot);
              let value: f64 = slot;
@@ -321,16 +321,16 @@ fn review_retains_signature_domains_and_machine_premises() {
     // A private Boolean helper publishes `ensures result == true`, and a
     // private caller may name it as a premise.
     review_signature(
-        "machine premise(kept: bool) -> bool { true }
-         machine witness(kept: bool) -> bool
+        "machine premise(kept: bool8) -> bool8 { true }
+         machine witness(kept: bool8) -> bool8
          requires premise(kept)
          { premise(kept) }",
         true,
     );
     // A public contract cannot name a private machine.
     review_signature(
-        "machine premise(kept: bool) -> bool { true }
-         public machine witness(kept: bool) -> bool
+        "machine premise(kept: bool8) -> bool8 { true }
+         public machine witness(kept: bool8) -> bool8
          requires premise(kept)
          { premise(kept) }",
         false,
@@ -547,7 +547,7 @@ fn review_retains_guarded_and_private_must_crash_ceilings_and_rejects_public_mus
          public boundary trait CheckedIo {
              machine read(slot: @mutable u64) -> u64 reaches none crashes? Trap;
          }
-         public machine guard(ok: bool) crashes? Abort {
+         public machine guard(ok: bool8) crashes? Abort {
              transition ok { true -> done(), false -> halt() }
              machine done() {}
          }",
@@ -605,7 +605,7 @@ fn review_retains_checked_predicate_operands_for_calls_indexing_casts_and_layout
     review_signature(
         "public data Row [copy] { cells: [i32; 4]; value: i32; }
          public machine limit() -> u64 { 10u64 }
-         public machine installed(values: @[i32; 4]) -> bool { values[0] <= 10 }
+         public machine installed(values: @[i32; 4]) -> bool8 { values[0] <= 10 }
          public machine check(row: Row, index: u64, bound: u64) -> u64
          requires index < 4 && row.cells[index] <= 10 && row.value >= 0 && row.value <= 4 && bound <= limit() && installed(@row.cells) == true
          ensures result == size_of::<Row>() && result >= (row.value as u64)

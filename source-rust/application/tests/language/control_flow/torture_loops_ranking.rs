@@ -690,7 +690,7 @@ machine main() crashes? Trap {
 fn positive_early_return_out_of_nested_states() {
     let source = r#"
 data SearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
     value: u64;
 }
@@ -739,9 +739,9 @@ machine main() crashes? Trap {
     // Exhaustion return (none >= 99 and none doubled == 99).
     let miss: SearchResult = find_threshold(@table, 0u64, 99u64);
 
-    let ok_direct: bool = hit_direct.found && hit_direct.index == 4u64 && hit_direct.value == 30u64;
-    let ok_double: bool = hit_double.found && hit_double.index == 1u64 && hit_double.value == 18u64;
-    let ok_miss: bool = !miss.found && miss.index == 8u64 && miss.value == 0u64;
+    let ok_direct: bool8 = hit_direct.found && hit_direct.index == 4u64 && hit_direct.value == 30u64;
+    let ok_double: bool8 = hit_double.found && hit_double.index == 1u64 && hit_double.value == 18u64;
+    let ok_miss: bool8 = !miss.found && miss.index == 8u64 && miss.value == 0u64;
 
     transition ok_direct && ok_double && ok_miss {
         true -> done(),
@@ -871,8 +871,8 @@ machine main() crashes? Trap {
     //   slot 2: 3 + (3 + 2 + 1) = 9 (3 even_hits)
     //   slot 3: 4 + (3 + 2 + 1) = 10 (3 odd_hits)
     //   even_hits = 6, odd_hits = 6, canary = 555, outer_tag = 777.
-    let ok_buf: bool = buffer[0] == 31u64 && buffer[1] == 8u64 && buffer[2] == 9u64 && buffer[3] == 10u64;
-    let ok_counts: bool = envelope.counters.even_hits == 6u64
+    let ok_buf: bool8 = buffer[0] == 31u64 && buffer[1] == 8u64 && buffer[2] == 9u64 && buffer[3] == 10u64;
+    let ok_counts: bool8 = envelope.counters.even_hits == 6u64
         && envelope.counters.odd_hits == 6u64
         && envelope.counters.canary == 555u64
         && envelope.outer_tag == 777u64;
@@ -1123,7 +1123,7 @@ machine main() {
 #[test]
 fn negative_four_state_hidden_rank_preserving_subcycle() {
     let source = r#"
-machine four_with_bad_subcycle(remaining: u64, flag: bool) -> u64
+machine four_with_bad_subcycle(remaining: u64, flag: bool8) -> u64
 requires remaining <= 10
 terminates by remaining
 {
@@ -1132,21 +1132,21 @@ terminates by remaining
         false -> stage_zero(remaining, flag)
     }
 
-    machine stage_zero(rem: u64, mode: bool) -> u64
+    machine stage_zero(rem: u64, mode: bool8) -> u64
     requires rem > 0 && rem <= 10
     terminates by rem
     {
         stage_one(rem, mode)
     }
 
-    machine stage_one(rem: u64, mode: bool) -> u64
+    machine stage_one(rem: u64, mode: bool8) -> u64
     requires rem > 0 && rem <= 10
     terminates by rem
     {
         stage_two(rem, mode)
     }
 
-    machine stage_two(rem: u64, mode: bool) -> u64
+    machine stage_two(rem: u64, mode: bool8) -> u64
     requires rem > 0 && rem <= 10
     terminates by rem
     {
@@ -1157,7 +1157,7 @@ terminates by remaining
         }
     }
 
-    machine stage_three(rem: u64, mode: bool) -> u64
+    machine stage_three(rem: u64, mode: bool8) -> u64
     requires rem > 0 && rem <= 10
     terminates by rem
     {
@@ -1488,7 +1488,7 @@ data ScanCube [copy] {
 measure ScanCube::Order lexicographic { layer, row, col }
 
 data ScanOutcome [copy] {
-    stopped_early: bool;
+    stopped_early: bool8;
     writes: u64;
     checksum: u64;
 }
@@ -1614,12 +1614,12 @@ machine main() crashes? Trap {
         0u64
     );
 
-    let ok_full: bool = !full_res.stopped_early
+    let ok_full: bool8 = !full_res.stopped_early
         && full_res.writes == 16u64
         && full_res.checksum == 92u64
         && full_buf[0] == 8u64
         && full_buf[3] == 8u64;
-    let ok_early: bool = early_res.stopped_early
+    let ok_early: bool8 = early_res.stopped_early
         && early_res.writes == 5u64
         && early_res.checksum == 17u64
         && early_buf[3] == 5u64

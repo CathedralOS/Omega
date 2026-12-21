@@ -6,13 +6,13 @@ data Defaults [copy] requires narrow > 0.0f32 && wide >= 0.0f64 {
     wide: f64;
     after: u64;
 }
-machine positive_zero32(value: f32) -> bool requires true {
+machine positive_zero32(value: f32) -> bool8 requires true {
     value == 0.0f32 && 1.0f32 / value > 0.0f32
 }
-machine positive_zero64(value: f64) -> bool requires true {
+machine positive_zero64(value: f64) -> bool8 requires true {
     value == 0.0f64 && 1.0f64 / value > 0.0f64
 }
-machine probe() -> bool requires true {
+machine probe() -> bool8 requires true {
     mutable defaults: Defaults;
     let narrow: f32;
     let wide: f64;

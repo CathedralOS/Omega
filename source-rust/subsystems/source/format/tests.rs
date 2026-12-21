@@ -96,7 +96,7 @@ asm machine drain(
 #[test]
 fn formats_machine_with_vertical_params_clauses_and_hybrid_braces() {
     let input = "\
-machine has_duplicate(entries: @[|types|::Import; 4], i: u64, contract: u64, prior: u64) -> bool requires i < 4u64 terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {
+machine has_duplicate(entries: @[|types|::Import; 4], i: u64, contract: u64, prior: u64) -> bool8 requires i < 4u64 terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {
     transition prior < i { true -> compare(entries, i, contract, prior), _ -> (false) }
 }
 ";
@@ -106,7 +106,7 @@ machine has_duplicate(
     i: u64,
     contract: u64,
     prior: u64
-) -> bool
+) -> bool8
     requires i < 4u64
     terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {
     transition prior < i {
@@ -126,7 +126,7 @@ machine has_duplicate(
 #[test]
 fn compacts_only_empty_transition_and_match_arms() {
     let input = "\
-machine update(ready: bool) {
+machine update(ready: bool8) {
     match ready { true -> {
     }, false -> { apply(); } };
     match ready { true -> { /* unchanged */ }, false -> { // nothing to do
@@ -138,7 +138,7 @@ machine update(ready: bool) {
 ";
     let expected = "\
 machine update(
-    ready: bool
+    ready: bool8
 ) {
     match ready {
         true -> {},
@@ -171,28 +171,28 @@ machine update(
 fn formats_zero_arg_and_single_arg_machines_according_to_rules() {
     let input = "\
 machine asdf() {}
-machine with_ret() -> bool { true }
-machine with_ret_clause() -> bool reaches none { true }
-machine mark_tile(context: @mutable |context|::UiContext) -> bool { context.changed = true; true }
+machine with_ret() -> bool8 { true }
+machine with_ret_clause() -> bool8 reaches none { true }
+machine mark_tile(context: @mutable |context|::UiContext) -> bool8 { context.changed = true; true }
 ";
     let expected = "\
 machine asdf() {
 }
 
 machine with_ret(
-) -> bool {
+) -> bool8 {
     true
 }
 
 machine with_ret_clause(
-) -> bool
+) -> bool8
     reaches none {
     true
 }
 
 machine mark_tile(
     context: @mutable |context|::UiContext
-) -> bool {
+) -> bool8 {
     context.changed = true;
     true
 }
@@ -323,7 +323,7 @@ fn check_mode_and_in_place_write_work_on_files_and_directories() {
     let dir = temp_dir_path("dir_test");
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let file = dir.join("sample.omg");
-    std::fs::write(&file, "machine f() -> bool { true }\n").expect("write sample");
+    std::fs::write(&file, "machine f() -> bool8 { true }\n").expect("write sample");
 
     let check_before = format_paths(std::slice::from_ref(&dir), true).expect("check before");
     assert_eq!(check_before.checked_files, 1);
@@ -351,7 +351,7 @@ fn directory_traversal_skips_symlinks_cycles_and_dangling_links() {
     std::fs::create_dir_all(&nested).expect("create nested dir");
     std::fs::create_dir_all(&external_dir).expect("create external dir");
 
-    let unformatted = "machine f() -> bool { true }\n";
+    let unformatted = "machine f() -> bool8 { true }\n";
     let inside_file = nested.join("inside.omg");
     let external_file = external_dir.join("outside.omg");
     std::fs::write(&inside_file, unformatted).expect("write inside file");

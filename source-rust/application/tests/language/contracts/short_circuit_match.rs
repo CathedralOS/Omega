@@ -6,13 +6,13 @@ const SOURCE: &str = r"machine need(values: @[u32; 2]) -> u32
 requires values[0u64] == 47u32
 { values[0u64] }
 
-machine when_enabled(values: @[u32; 2], enabled: bool) -> u32 {
+machine when_enabled(values: @[u32; 2], enabled: bool8) -> u32 {
     match enabled && values[0u64] == 47u32 {
         true -> need(values), false -> 0u32,
     }
 }
 
-machine unless_disabled(values: @[u32; 2], disabled: bool) -> u32 {
+machine unless_disabled(values: @[u32; 2], disabled: bool8) -> u32 {
     match disabled || values[0u64] != 47u32 {
         false -> need(values), true -> 0u32,
     }
@@ -47,12 +47,12 @@ fn an_arm_reached_without_the_read_cannot_assume_its_value() {
 #[test]
 fn each_match_operand_runs_once_and_skips_an_unreached_crash() {
     let source = r"
-machine next_bit(bits: @mutable u64) -> bool {
+machine next_bit(bits: @mutable u64) -> bool8 {
     let before: u64 = $bits;
     $bits = before >> 1u64;
     (before & 1u64) == 1u64
 }
-machine stop() -> bool crashes Trap { crash Trap; }
+machine stop() -> bool8 crashes Trap { crash Trap; }
 machine conjunction(bits: @mutable u64) -> u32 crashes? Trap {
     match next_bit(bits) && next_bit(bits) && stop() {
         false -> 11u32, true -> 19u32,

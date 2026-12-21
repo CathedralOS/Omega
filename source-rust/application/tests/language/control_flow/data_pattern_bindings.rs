@@ -122,7 +122,7 @@ fn selecting_one_subject_cannot_establish_another_subjects_payload() {
 fn a_final_value_pattern_still_uses_its_own_subject_type() {
     let program = |second, argument| {
         format!(
-            r#"machine choose(flag: bool, other: {second}) {{
+            r#"machine choose(flag: bool8, other: {second}) {{
     transition (flag, other) {{
         (true, _) -> {{}},
         (false, _) -> {{}},
@@ -133,7 +133,7 @@ machine main() {{ choose(true, {argument}); }}
 "#
         )
     };
-    let (valid, report) = program::invoke(&program("bool", "false"), &["--check"]);
+    let (valid, report) = program::invoke(&program("bool8", "false"), &["--check"]);
     assert!(valid.status.success(), "{report}");
     let (invalid, report) = program::invoke(&program("u64", "0u64"), &["--check"]);
     assert!(!invalid.status.success(), "{report}");
@@ -226,7 +226,7 @@ machine increment(counter: @mutable Counter)
     requires counter.count < 32u64 {
     counter.count = counter.count + 1;
 }
-machine advance(counter: @mutable Counter, flag: bool) {
+machine advance(counter: @mutable Counter, flag: bool8) {
     match flag {
         true -> reset(counter),
         false -> {}
@@ -256,7 +256,7 @@ fn scalar_transition_evaluates_its_subject_once_before_testing_arms() {
     program::assert_silent_return(
         r#"
 machine consume(
-    seen: @mutable bool
+    seen: @mutable bool8
 ) -> u64 {
     transition $seen {
         true -> 0,
@@ -269,7 +269,7 @@ machine consume(
 
 public machine main()
     crashes? Trap {
-    mutable seen: bool = false;
+    mutable seen: bool8 = false;
     transition consume(@mutable seen) {
         0 -> { crash Trap; },
         1 -> {},
@@ -285,7 +285,7 @@ fn wildcard_transition_still_evaluates_its_scalar_subject() {
     program::assert_silent_return(
         r#"
 machine touch(
-    seen: @mutable bool
+    seen: @mutable bool8
 ) -> u64 {
     $seen = true;
     42
@@ -293,7 +293,7 @@ machine touch(
 
 public machine main()
     crashes? Trap {
-    mutable seen: bool = false;
+    mutable seen: bool8 = false;
     transition touch(@mutable seen) {
         _ -> {
             transition seen {
@@ -382,7 +382,7 @@ machine main() crashes? Trap {
     let Shape::Circle { radius as fresh } = c;
     let s: Shape = Shape::Square { radius: 19u64 };
     let e: Shape = Shape::Empty;
-    let ok: bool = fresh == 11u64
+    let ok: bool8 = fresh == 11u64
         && from_requires(c) == 11u64
         && from_borrowed(@s) == 19u64
         && from_guard(c) == 11u64

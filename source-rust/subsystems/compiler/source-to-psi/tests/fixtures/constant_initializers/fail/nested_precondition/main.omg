@@ -1,5 +1,5 @@
 use tables.omg as tables;
 
-machine main() -> bool {
+machine main() -> bool8 {
     |tables|::check()
 }

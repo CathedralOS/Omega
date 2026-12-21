@@ -163,7 +163,7 @@ public boundary trait AddressParts {
 
 public data AddressPair { first: InternetAddress; second: InternetAddress; }
 
-machine consume(first: InternetAddress, second: InternetAddress) -> bool reaches AddressParts {
+machine consume(first: InternetAddress, second: InternetAddress) -> bool8 reaches AddressParts {
     mutable pair: AddressPair = AddressPair { first: first, second: second };
     let old_host: u32 = AddressParts::host(pair.first);
     pair.first = AddressParts::make(10, 1027);

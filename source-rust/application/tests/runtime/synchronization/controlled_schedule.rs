@@ -122,19 +122,19 @@ fn helper_mapped_exchange_outcomes_do_not_rank_retries() {
 
         data WaitCell { state: AtomicU32; }
 
-        machine try_lock(cell: @WaitCell) -> bool {
+        machine try_lock(cell: @WaitCell) -> bool8 {
             let attempt: |layout|::AtomicCompareExchangeOutcome<u32> =
                 cell.state.compare_exchange(0, 1, ReceivePublish, Receive);
             transition attempt {
                 |layout|::AtomicCompareExchangeOutcome::Exchanged -> won(),
                 |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> lost()
             }
-            machine won() -> bool { true }
-            machine lost() -> bool { false }
+            machine won() -> bool8 { true }
+            machine lost() -> bool8 { false }
         }
 
         machine acquire(cell: @WaitCell) terminates? {
-            let ok: bool = try_lock(cell);
+            let ok: bool8 = try_lock(cell);
             transition ok {
                 true -> done(),
                 _ -> acquire(cell)

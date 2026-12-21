@@ -424,7 +424,7 @@ machine main() {
         (
             "non_total_target_bool_field",
             r#"data Raw { value: u8; }
-data Flag { value: bool; }
+data Flag { value: bool8; }
 machine overwrite(storage: @mutable Raw) {
     let view: @mutable Flag = storage as @mutable Flag;
     view.value = true;
@@ -811,7 +811,7 @@ fn scalar_references_read_and_write_the_selected_bytes() {
         (
             "invalid-boolean",
             source.replace("let word: @u64 = @map.buf[16..24] as @u64;\n    $word",
-                "let word: @bool = @map.buf[16..17] as @bool;\n    transition $word { true -> yes(), false -> no() }\n    machine yes() -> u64 { 1 }\n    machine no() -> u64 { 0 }"),
+                "let word: @bool8 = @map.buf[16..17] as @bool8;\n    transition $word { true -> yes(), false -> no() }\n    machine yes() -> u64 { 1 }\n    machine no() -> u64 { 0 }"),
             "validity",
         ),
     ] {

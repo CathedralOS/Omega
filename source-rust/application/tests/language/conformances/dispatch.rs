@@ -168,7 +168,7 @@ fn incompatible_result() {
     reject(
         ACCESS,
         "machine(value: @u64) -> u64",
-        "machine(value: @u64) -> bool",
+        "machine(value: @u64) -> bool8",
         "TypeMismatch",
     );
 }

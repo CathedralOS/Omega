@@ -6,7 +6,7 @@ machine select(level: @mutable Level, needle: RoomId) -> @mutable Room terminate
     transition { _ -> seek(rooms, needle, 0u64) }
     machine seek(rooms: @mutable [Room], needle: RoomId, index: u64) -> @mutable Room
     requires rooms.length == 2u64, index < 2u64 terminates? {
-        let found: bool = rooms[index].cell == needle;
+        let found: bool8 = rooms[index].cell == needle;
         let next: u64 = index + 1u64;
         transition {
             found -> @mutable rooms[index],

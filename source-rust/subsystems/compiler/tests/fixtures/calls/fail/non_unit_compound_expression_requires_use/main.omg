@@ -1,6 +1,6 @@
 // Consuming a call as an operand does not make the final statement value Unit.
-machine identity(value: bool) -> bool ensures result == value { value }
-machine invalid() -> bool {
+machine identity(value: bool8) -> bool8 ensures result == value { value }
+machine invalid() -> bool8 {
     identity(false) || identity(false);
     true
 }

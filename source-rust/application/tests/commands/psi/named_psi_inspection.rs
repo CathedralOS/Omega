@@ -85,7 +85,7 @@ fn saved_artifact_observation_profile_is_bound_to_the_inspected_program() {
     .unwrap();
     std::fs::write(
         project.path().join("main.omg"),
-        r#"machine first(fail: bool) crashes? Trap crashes? Abort {
+        r#"machine first(fail: bool8) crashes? Trap crashes? Abort {
     transition fail { true -> stop(), false -> abort() }
     machine stop() crashes Trap { crash Trap; }
     machine abort() crashes Abort { crash Abort; }

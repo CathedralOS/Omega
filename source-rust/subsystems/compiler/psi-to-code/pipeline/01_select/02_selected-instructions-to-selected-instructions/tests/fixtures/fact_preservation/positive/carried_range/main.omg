@@ -79,9 +79,9 @@ public machine check()
     satisfies CarriedRangeTests::run
     crashes? Trap
 {
-    let narrow: bool = relay(0, 1, 0) == 1 && relay(255, 23, 1) == 23 && relay(255, 1, 3) == 1;
-    let wider: bool = wide(0, 1, 0) == 1 && wide(255, 23, 1) == 23 && wide(256, 1, 3) == 257;
-    let replaced: bool = changed(0, 1, 0) == 1 && changed(255, 23, 1) == 279 && changed(255, 1, 3) == 257;
+    let narrow: bool8 = relay(0, 1, 0) == 1 && relay(255, 23, 1) == 23 && relay(255, 1, 3) == 1;
+    let wider: bool8 = wide(0, 1, 0) == 1 && wide(255, 23, 1) == 23 && wide(256, 1, 3) == 257;
+    let replaced: bool8 = changed(0, 1, 0) == 1 && changed(255, 23, 1) == 279 && changed(255, 1, 3) == 257;
     transition narrow && wider && replaced {
         true -> done(),
         false -> wrong()

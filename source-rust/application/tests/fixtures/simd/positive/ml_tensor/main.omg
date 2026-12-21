@@ -186,7 +186,7 @@ public machine main()
     let qnan: f32 = |flt|::from_bits(2143289344u32);
     let min_input: |simd|::Lanes<f32, 8> = |f32x8|::load(@[0.0f32, qnan, 6.0f32, 4.0f32, neg_zero, 7.0f32, qnan, 8.0f32]);
     let max_input: |simd|::Lanes<f32, 8> = |f32x8|::load(@[neg_zero, qnan, -6.0f32, -4.0f32, 0.0f32, -7.0f32, qnan, -8.0f32]);
-    let ok: bool = |flt|::to_bits(|f32x8|::reduce_min(@min_input)) == 2147483648u32 && |flt|::to_bits(|f32x8|::reduce_max(@max_input)) == 0u32
+    let ok: bool8 = |flt|::to_bits(|f32x8|::reduce_min(@min_input)) == 2147483648u32 && |flt|::to_bits(|f32x8|::reduce_max(@max_input)) == 0u32
         && signed.values[0] == -2147418113i32 && signed.values[1] == -2147419132i32 && signed.values[2] == 30i32 && signed.values[3] == -147i32
         && converted.values[2] == 30.0f32 && converted.values[7] == 32455.0f32
         && signed.values[4] == 56i32 && signed.values[5] == -240i32 && signed.values[6] == -820i32 && signed.values[7] == 32455i32 && mixed.values[0] == 2147353087i32

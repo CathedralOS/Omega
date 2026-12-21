@@ -179,7 +179,7 @@ machine narrow_shared_slice<'a>(view: @'a [u8]) -> @'a [u8]
     (
         "pick_branch_leaf_first",
         r#"
-machine pick_branch_leaf_first<'a>(bank: @'a mutable Bank, flag: bool, item_index: u64) -> @'a mutable u64
+machine pick_branch_leaf_first<'a>(bank: @'a mutable Bank, flag: bool8, item_index: u64) -> @'a mutable u64
     requires item_index < 4u64
 {
     match flag {
@@ -192,7 +192,7 @@ machine pick_branch_leaf_first<'a>(bank: @'a mutable Bank, flag: bool, item_inde
     (
         "pick_transition_leaf_first",
         r#"
-machine pick_transition_leaf_first<'a>(bank: @'a mutable Bank, flag: bool, item_index: u64) -> @'a mutable u64
+machine pick_transition_leaf_first<'a>(bank: @'a mutable Bank, flag: bool8, item_index: u64) -> @'a mutable u64
     requires item_index < 4u64
 {
     transition flag {
@@ -205,7 +205,7 @@ machine pick_transition_leaf_first<'a>(bank: @'a mutable Bank, flag: bool, item_
     (
         "pick_branch_bytes",
         r#"
-machine pick_branch_bytes<'a>(bank: @'a mutable Bank, flag: bool) -> @'a mutable [u8]
+machine pick_branch_bytes<'a>(bank: @'a mutable Bank, flag: bool8) -> @'a mutable [u8]
     ensures result.length == 4u64
 {
     match flag {
@@ -218,7 +218,7 @@ machine pick_branch_bytes<'a>(bank: @'a mutable Bank, flag: bool) -> @'a mutable
     (
         "pick_transition_bytes",
         r#"
-machine pick_transition_bytes<'a>(bank: @'a mutable Bank, flag: bool) -> @'a mutable [u8]
+machine pick_transition_bytes<'a>(bank: @'a mutable Bank, flag: bool8) -> @'a mutable [u8]
     ensures result.length == 4u64
 {
     transition flag {
@@ -663,7 +663,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(40u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let item_index: u64 = 2u64;
     let chosen: @mutable u64 = match flag {{
         true -> @mutable bank.lanes[0u64].items[item_index].first,
@@ -688,7 +688,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable bank: Bank = make_bank(40u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let item_index: u64 = 2u64;
     let chosen: @mutable u64 = match flag {{
         true -> @mutable bank.lanes[0u64].items[item_index].first,
@@ -710,7 +710,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(50u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
@@ -736,7 +736,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable bank: Bank = make_bank(50u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
@@ -758,7 +758,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(56u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, 1u64));
     bank.tag = 804u64;
     $chosen = 904u64;
@@ -775,7 +775,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(56u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, 1u64));
     bank.lanes[0u64].items[1u64].first = 3u64;
     $chosen = 904u64;
@@ -820,8 +820,8 @@ fn generate_stress_matrix() -> Vec<StressCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(80u64);
-    let outer_flag: bool = {outer_flag};
-    let inner_flag: bool = {inner_flag};
+    let outer_flag: bool8 = {outer_flag};
+    let inner_flag: bool8 = {inner_flag};
     let item_index: u64 = 1u64;
     let chosen: @mutable u64 = match outer_flag {{
         true -> match inner_flag {{
@@ -845,8 +845,8 @@ fn generate_stress_matrix() -> Vec<StressCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(85u64);
-    let outer_flag: bool = {outer_flag};
-    let inner_flag: bool = {inner_flag};
+    let outer_flag: bool8 = {outer_flag};
+    let inner_flag: bool8 = {inner_flag};
     let joined: @mutable [u8] = match outer_flag {{
         true -> match inner_flag {{
             true -> @mutable bank.lanes[0u64].bytes[1u64..4u64],
@@ -876,8 +876,8 @@ fn generate_stress_matrix() -> Vec<StressCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(80u64);
-    let outer_flag: bool = true;
-    let inner_flag: bool = false;
+    let outer_flag: bool8 = true;
+    let inner_flag: bool8 = false;
     let item_index: u64 = 1u64;
     let chosen: @mutable u64 = match outer_flag {{
         true -> match inner_flag {{
@@ -964,7 +964,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         ),
         (
             "match_two_subslice_helpers",
-            "let flag: bool = true;\n    let view: @mutable [u8] = match flag {\n        true -> chained_pick_lane0_subslice(@mutable bank),\n        false -> chained_pick_lane1_subslice(@mutable bank)\n    };",
+            "let flag: bool8 = true;\n    let view: @mutable [u8] = match flag {\n        true -> chained_pick_lane0_subslice(@mutable bank),\n        false -> chained_pick_lane1_subslice(@mutable bank)\n    };",
             "view[0u64] = 86u8;",
             "bank.lanes[0u64].bytes[3u64] == 86u8",
             "bank.lanes[1u64].bytes[3u64] = 6u8;",
@@ -972,7 +972,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         ),
         (
             "match_two_leaf_helpers",
-            "let flag: bool = false;\n    let target: @mutable u64 = match flag {\n        true -> pick_lane0_leaf_first(@mutable bank, 1u64),\n        false -> pick_lane1_leaf_first(@mutable bank, 1u64)\n    };",
+            "let flag: bool8 = false;\n    let target: @mutable u64 = match flag {\n        true -> pick_lane0_leaf_first(@mutable bank, 1u64),\n        false -> pick_lane1_leaf_first(@mutable bank, 1u64)\n    };",
             "$target = 708u64;",
             "bank.lanes[1u64].items[1u64].first == 708u64",
             "bank.lanes[0u64].items[1u64].first = 8u64;",
@@ -1158,7 +1158,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         ),
         (
             "match_joined",
-            "let flag: bool = true;\n    let view: @mutable [u8] = match flag {\n        true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],\n        false -> @mutable bank.lanes[1u64].bytes[1u64..5u64]\n    };",
+            "let flag: bool8 = true;\n    let view: @mutable [u8] = match flag {\n        true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],\n        false -> @mutable bank.lanes[1u64].bytes[1u64..5u64]\n    };",
             "bank.lanes[0u64].bytes[1u64] == 16u8",
             "bank.lanes[1u64].bytes[1u64]",
             true,
@@ -1230,7 +1230,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         ),
         (
             "match_joined",
-            "let flag: bool = true;\n    let view: @mutable [u8] = match flag {\n        true -> @mutable bank.lanes[0u64].bytes[2u64..6u64],\n        false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]\n    };",
+            "let flag: bool8 = true;\n    let view: @mutable [u8] = match flag {\n        true -> @mutable bank.lanes[0u64].bytes[2u64..6u64],\n        false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]\n    };",
             "bank.lanes[0u64].bytes[2u64] == 15u8",
             "bank.lanes[1u64].bytes[2u64] = 9u8;",
             true,
@@ -1315,7 +1315,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                         needs_terminates: false,
                         body: format!(
                             r#"    mutable bank: Bank = make_bank(400u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable bank.lanes[{lane_index}u64].bytes[{outer_start}u64..{outer_end}u64],
         false -> @mutable bank.lanes[{other_lane}u64].bytes[{outer_start}u64..{outer_end}u64]
@@ -1342,7 +1342,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                         needs_terminates: false,
                         body: format!(
                             r#"    mutable bank: Bank = make_bank(400u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable bank.lanes[{lane_index}u64].bytes[{outer_start}u64..{outer_end}u64],
         false -> @mutable bank.lanes[{other_lane}u64].bytes[{outer_start}u64..{outer_end}u64]

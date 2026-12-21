@@ -210,7 +210,7 @@ data Summary [copy] {
     bounded_next: u64;
 }
 
-machine update_outer(first: bool, second: bool) -> Summary {
+machine update_outer(first: bool8, second: bool8) -> Summary {
     mutable count: u64 = 0;
     mutable pair: Pair = Pair { left: 1, right: 2 };
     match first {
@@ -251,7 +251,7 @@ machine main() crashes? Trap {
     let tf: Summary = update_outer(true, false);
     let ft: Summary = update_outer(false, true);
     let ff: Summary = update_outer(false, false);
-    let ok: bool = tt.count == 4 && tt.bounded_next == 2 && tt.pair.left == 7 && tt.pair.right == 8
+    let ok: bool8 = tt.count == 4 && tt.bounded_next == 2 && tt.pair.left == 7 && tt.pair.right == 8
         && tf.count == 1 && tf.bounded_next == 2 && tf.pair.left == 7 && tf.pair.right == 8
         && ft.count == 5 && ft.bounded_next == 1 && ft.pair.left == 1 && ft.pair.right == 2
         && ff.count == 0 && ff.bounded_next == 1 && ff.pair.left == 1 && ff.pair.right == 2

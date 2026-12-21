@@ -75,7 +75,7 @@ machine main() crashes? Trap {
     let plain_c: i32 = kept_fact as -PositiveB;
     let parcel_a: Parcel in PosA = Parcel { n: 9u16 } as +PosA;
     let parcel_b: Parcel in PosB = swap_parcel(parcel_a);
-    let ok: bool = plain_a == 3 && plain_b == 5 && plain_c == 5 && parcel_b.n == 9u16;
+    let ok: bool8 = plain_a == 3 && plain_b == 5 && plain_c == 5 && parcel_b.n == 9u16;
     transition ok {
         true -> done(),
         _ -> fail()
@@ -124,7 +124,7 @@ machine take(d: i32 in Km) -> i32 ensures result == (d as -Km) {
     d as -Km
 }
 
-machine pick(flag: bool) -> i32 in Positive
+machine pick(flag: bool8) -> i32 in Positive
 ensures (result as -Positive) <= 2
 {
     match flag {
@@ -197,7 +197,7 @@ machine main() crashes? Trap {
              machine take_plain(d: i32) -> i32 {{ d }}
              {extra}
              machine main() {{
-                 let flag: bool = true;
+                 let flag: bool8 = true;
                  let pos: i32 in Positive = 3 as +Positive;
                  let km: i32 in Km = 4 as +Km;
                  let both: i32 in Km & Positive = 5 as +Km +Positive;
@@ -224,7 +224,7 @@ machine main() crashes? Trap {
     let dist: i32 in Km = 10 as +Km;
     let adj: i32 = (dist as -Km) + 3;
     let exact_frac: u32 = ((5 / 2) * 2) as u32;
-    let ok: bool = (far as -Metres) == 5i64 && bumped == 8u32 && adj == 13 && exact_frac == 5u32;
+    let ok: bool8 = (far as -Metres) == 5i64 && bumped == 8u32 && adj == 13 && exact_frac == 5u32;
     transition ok {
         true -> done(),
         _ -> fail()
@@ -391,7 +391,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 domain u16::Small requires self < 100u16;
 
-machine > Small::greater(left: u16 in Small, right: u16) -> bool
+machine > Small::greater(left: u16 in Small, right: u16) -> bool8
 ensures result == ((left as -Small) > right)
 {
     (left as -Small) > right
@@ -401,7 +401,7 @@ machine main() crashes? Trap {
     let s: u16 in Small = 42u16 as +Small;
     let w: u16 in |numeric_policy|::Wrapping = 65535u16 as + |numeric_policy|::Wrapping;
     let w2: u16 in |numeric_policy|::Wrapping = w + 1u16;
-    let ok: bool = (s > 10u16) && !(s > 50u16) && (w2 == 0u16);
+    let ok: bool8 = (s > 10u16) && !(s > 50u16) && (w2 == 0u16);
     transition ok {
         true -> done(),
         _ -> fail()
@@ -416,8 +416,8 @@ machine main() crashes? Trap {
         (
             "builtin_cmp_body",
             "domain u16::Small requires self < 100u16;
-             machine cmp(a: u16 in Small, b: u16) -> bool { a > b }
-             machine main() { let _ok: bool = cmp(5u16 as +Small, 2u16); }",
+             machine cmp(a: u16 in Small, b: u16) -> bool8 { a > b }
+             machine main() { let _ok: bool8 = cmp(5u16 as +Small, 2u16); }",
         ),
         (
             "builtin_add_body",
@@ -503,7 +503,7 @@ machine main() crashes? Trap {
     let s3: i32 = measure_scalar(s);
 
     let issued: u32 in Issued = make_issued();
-    let ok: bool = r1 == 1 && r2 == 1 && r3 == 2
+    let ok: bool8 = r1 == 1 && r2 == 1 && r3 == 2
         && s1 == 3 && s2 == 3 && s3 == 4
         && (issued as -Issued) == 11u32;
     transition ok {
@@ -711,7 +711,7 @@ machine main() crashes? Trap {
     pos_arr[0] = 5 as +Positive;
     pos_arr[1] = 6 as +Positive;
 
-    let ok: bool =
+    let ok: bool8 =
         plain_d.length == 2
             && plain_from_tagged.length == 2
             && plain_from_tagged[0] == 10
@@ -928,7 +928,7 @@ fn nested_membership_refuses_an_uncheckable_parent() {
 #[test]
 fn domain_integer_literal_comparison_preserves_the_qualification() {
     let source = r#"domain u32::Small requires self <= 100u32;
-machine read(now: u32 in Small) -> bool { now > 100u32 }
+machine read(now: u32 in Small) -> bool8 { now > 100u32 }
 machine main() crashes? Trap {
     let now: u32 in Small = 99u32 as +Small;
     match read(now) { true -> { crash Trap; }, false -> {} }

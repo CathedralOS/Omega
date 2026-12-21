@@ -18,18 +18,18 @@ public machine main()
     let woke: bool8 = blocks? |api|::WindowHost::wait(@window);
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
-            let idle: bool = !|api|::DragCapture::begin(@mutable window) && !|api|::DragCapture::release(@mutable window);
+            let idle: bool8 = !|api|::DragCapture::begin(@mutable window) && !|api|::DragCapture::release(@mutable window);
             mutable pixels: [u32; 12288];
             pixels[0] = 0x118844;
-            let first: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
-            let second: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
-            let busy: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let first: bool8 = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let second: bool8 = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let busy: bool8 = |api|::WindowHost::present(@mutable window, @pixels[..]);
             let resized: bool8 = resize(@mutable window, @pixels[..]);
             mutable event: |api|::Event;
             _ = |api|::WindowHost::poll(@mutable window, @mutable event);
-            let reported: bool = (window.display_size.width > 0 && window.display_size.height > 0) || (window.backend == 1 && window.display_size.width == 0
+            let reported: bool8 = (window.display_size.width > 0 && window.display_size.height > 0) || (window.backend == 1 && window.display_size.width == 0
                 && window.display_size.height == 0);
-            let correct: bool = resized && !woke && idle && reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
+            let correct: bool8 = resized && !woke && idle && reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
             |api|::WindowHost::close(@mutable window);
             transition correct && !|api|::WindowHost::resize_surface(@mutable window, 64, 48) && window.backend == 0 && window.display_size.width == 0
                     && window.display_size.height == 0 {

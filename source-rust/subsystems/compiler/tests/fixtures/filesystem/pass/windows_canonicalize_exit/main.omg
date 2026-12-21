@@ -37,7 +37,7 @@ reaches |filesystem_authority|::FilesystemMetadataQuery blocks? {
 }
 
 data Main {
-    windows: bool;
+    windows: bool8;
     unit_result: |filesystem|::UnitResult;
     canon: [u8; 1024];
 }
@@ -89,7 +89,7 @@ blocks? {
 
 // Native POSIX paths start with '/'. Windows returns a DOS path prefix or the
 // hermetic receiver's stored relative key. The selected entry supplies the OS.
-machine canonical_prefix_is_valid(windows: bool, byte: u8) -> bool {
+machine canonical_prefix_is_valid(windows: bool8, byte: u8) -> bool8 {
     transition windows { true -> (byte == 92 || byte == 111), false -> (byte == 47) }
 }
 

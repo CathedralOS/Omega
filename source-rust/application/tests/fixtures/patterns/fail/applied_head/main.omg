@@ -1,6 +1,6 @@
 data Pair<T> { first: T; second: T; }
 
-machine check(pair: @Pair<u8>) -> bool {
+machine check(pair: @Pair<u8>) -> bool8 {
     let Pair<u16> { first, second } = pair;
     first == 7u8 && second == 9u8
 }

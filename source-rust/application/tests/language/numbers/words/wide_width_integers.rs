@@ -210,15 +210,15 @@ data Pair {
     unsigned: u128;
 }
 
-machine signed_value(p: @Pair, flag: bool) -> i128 {
+machine signed_value(p: @Pair, flag: bool8) -> i128 {
     transition flag { true -> p.signed, false -> 0i128 }
 }
 
-machine unsigned_value(p: @Pair, flag: bool) -> u128 {
+machine unsigned_value(p: @Pair, flag: bool8) -> u128 {
     transition flag { true -> p.unsigned, false -> 0u128 }
 }
 
-machine verify(p: @Pair, flag: bool) -> bool {
+machine verify(p: @Pair, flag: bool8) -> bool8 {
     signed_value(p, flag) == -154742504910672534362390636i128
         && unsigned_value(p, flag) == 170141183460469231731687303715884105729u128
 }
@@ -250,7 +250,7 @@ machine main() crashes? Trap {
 fn wide_width_control_flow_joins_signed_div_rem_and_boundary_widths_agree_natively_and_on_psi() {
     program::assert_silent_return(
         r"
-machine choose_u128(flag: bool, a: u128, b: u128) -> u128 {
+machine choose_u128(flag: bool8, a: u128, b: u128) -> u128 {
     match flag {
         true -> a,
         false -> b,

@@ -7,7 +7,7 @@ const FORWARDERS: &str = r#"
 machine forward(value: address) -> address { value }
 machine again(value: address) -> address { forward(forward(value)) }
 machine second(ignored: address, answer: address) -> address { forward(answer) }
-machine choose(flag: bool, left: address, right: address) -> address {
+machine choose(flag: bool8, left: address, right: address) -> address {
     transition flag { true -> left, false -> right }
 }
 "#;
@@ -17,7 +17,7 @@ fn source_result(formation: &str) -> Program {
         &format!(
             r#"
 {FORWARDERS}
-machine expose<'a>(incoming: address, flag: bool) -> @'a u8 {{
+machine expose<'a>(incoming: address, flag: bool8) -> @'a u8 {{
     let local: u8 = 3u8;
     let address: address = {formation};
     |native|::borrow_at::<u8>(address)
@@ -138,7 +138,7 @@ machine read(location: address) -> u8 {
     $byte
 }
 machine relay(ignored: address, selected: address) -> u8 { read(selected) }
-machine optional(needed: bool, location: address) -> u8 {
+machine optional(needed: bool8, location: address) -> u8 {
     transition needed { true -> read(location), false -> 31u8 }
 }
 machine main() crashes? Trap {

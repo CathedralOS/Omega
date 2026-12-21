@@ -27,7 +27,7 @@ fn selected_names_retain_exact_paths_and_skip_application_arguments() {
 
     let source = trees
         .text
-        .retain(Arc::from("Envelope::<u32>::Body::<bool>::Value"));
+        .retain(Arc::from("Envelope::<u32>::Body::<bool8>::Value"));
     let selected = |start, end, member| StaticMachineArgument {
         path: Box::new([Identifier::source_backed(
             source,
@@ -42,7 +42,7 @@ fn selected_names_retain_exact_paths_and_skip_application_arguments() {
     };
     let leaf = trees
         .expressions
-        .insert_static_member(selected(31, 36, Default::default()));
+        .insert_static_member(selected(32, 37, Default::default()));
     let body = trees
         .expressions
         .insert_static_member(selected(17, 21, leaf));
@@ -50,7 +50,7 @@ fn selected_names_retain_exact_paths_and_skip_application_arguments() {
     assert_eq!(joined.as_str(&trees), "Envelope::Body::Value");
     assert_eq!(
         joined.source_span(),
-        SourceSpan::new(SourceId(17), Span::new(0, 36))
+        SourceSpan::new(SourceId(17), Span::new(0, 37))
     );
 }
 

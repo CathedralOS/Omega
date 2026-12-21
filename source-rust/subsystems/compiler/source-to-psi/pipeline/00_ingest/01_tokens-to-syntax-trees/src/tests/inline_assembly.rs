@@ -41,7 +41,7 @@ fn rejected_assembly_bodies_leave_previous_operands_intact() {
 #[test]
 fn preserves_authored_mnemonics_operands_and_facts() {
     let source = r#"
-        data Main { port: u16; value: u8; ready: bool; }
+        data Main { port: u16; value: u8; ready: bool8; }
         asm machine Main::main(main: @mutable Main) registers eax = 1 requires main.ready ensures main.ready {
             transition -> first;
             asm machine first requires main.ready {

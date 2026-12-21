@@ -55,21 +55,21 @@ machine windows_directory_open(path: @[u8] in |paths|::Path) -> i64 in |private_
     2 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
 
-machine scan(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, count: u64, first_only: bool) -> |win_fs|::WindowsDirectoryCountResult
+machine scan(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, count: u64, first_only: bool8) -> |win_fs|::WindowsDirectoryCountResult
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
 reaches |authority|::DirectoryEnumeration blocks? terminates? {
     mutable record: |directory_io|::WindowsNativeDirectoryNameInfo;
     blocks? windows_directory_scan_names(handle, @mutable record, count, first_only)
 }
 
-machine has_count(result: |win_fs|::WindowsDirectoryCountResult, expected: u64) -> bool {
+machine has_count(result: |win_fs|::WindowsDirectoryCountResult, expected: u64) -> bool8 {
     transition result {
         |win_fs|::WindowsDirectoryCountResult::Count { count } -> (count == expected),
         |win_fs|::WindowsDirectoryCountResult::Error { code } -> false
     }
 }
 
-machine has_error(result: |win_fs|::WindowsDirectoryCountResult, expected: u32) -> bool {
+machine has_error(result: |win_fs|::WindowsDirectoryCountResult, expected: u32) -> bool8 {
     transition result {
         |win_fs|::WindowsDirectoryCountResult::Count { count } -> false,
         |win_fs|::WindowsDirectoryCountResult::Error { code } -> (code == expected)

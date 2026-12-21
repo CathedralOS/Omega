@@ -118,7 +118,7 @@ data LeafTag [copy] {
 
 data LeafRecord [copy] {
     weight: u16;
-    active: bool;
+    active: bool8;
     tag: LeafTag;
 }
 
@@ -140,7 +140,7 @@ data Envelope [copy] {
     case Shutdown;
 }
 
-machine score_leaf_tag(tag: LeafTag, weight: u16, active: bool) -> u64 {
+machine score_leaf_tag(tag: LeafTag, weight: u16, active: bool8) -> u64 {
     match (active, tag) {
         (false, _) -> 1u64,
         (true, LeafTag::Zero) -> 3u64,
@@ -242,7 +242,7 @@ machine main() crashes? Trap {
         },
     };
 
-    let ok: bool =
+    let ok: bool8 =
         score_envelope(e0) == 9u64
         && score_envelope(e1) == 11u64
         && score_envelope(e2) == 21u64
@@ -278,7 +278,7 @@ data Frame [copy] {
     b: u16;
     c: u32;
     d: u64;
-    flag: bool;
+    flag: bool8;
     kind: Kind;
 }
 
@@ -327,7 +327,7 @@ machine main() crashes? Trap {
     let f3: Frame = Frame { a: 2u8, b: 4u16, c: 7u32, d: 10u64, flag: false, kind: Kind::Beta { n: 6u32 } };
     let f4: Frame = Frame { a: 9u8, b: 1u16, c: 2u32, d: 3u64, flag: true, kind: Kind::Alpha };
 
-    let ok: bool =
+    let ok: bool8 =
         classify_named(@f0) == 10u64
         && classify_named(@f1) == 48u64
         && classify_named(@f2) == 6u64
@@ -356,7 +356,7 @@ data Event [copy] {
     case Close;
 }
 
-machine bump(counter: @mutable u32, pass: bool) -> bool {
+machine bump(counter: @mutable u32, pass: bool8) -> bool8 {
     $counter = $counter +% 1u32;
     pass
 }
@@ -374,7 +374,7 @@ machine dispatch_event(event: @Event, checks: @mutable u32) -> u32 {
     }
 }
 
-machine bool_tuple_matrix(a: bool, b: bool, tag: u8) -> u32 {
+machine bool_tuple_matrix(a: bool8, b: bool8, tag: u8) -> u32 {
     match (a, b, tag) {
         (true, true, 0u8) -> 1u32,
         (true, true, _) -> 2u32,
@@ -416,7 +416,7 @@ machine main() crashes? Trap {
     let r6: u32 = dispatch_event(@ev_resize_zero, @mutable checks);
     let r7: u32 = dispatch_event(@ev_resize_ok, @mutable checks);
 
-    let ok: bool =
+    let ok: bool8 =
         r0 == 1u32 && c0 == 0u32
         && r1 == 100u32 && c1 == 1u32
         && r2 == 213u32 && c2 == 3u32
@@ -452,7 +452,7 @@ data Ticket {
 }
 
 data Verdict {
-    accepted: bool;
+    accepted: bool8;
     score: u64;
 }
 
@@ -460,7 +460,7 @@ machine consume_ticket(ticket: Ticket, multiplier: u64) -> Verdict {
     Verdict { accepted: true, score: ticket.code *% multiplier +% (ticket.tier as u64) }
 }
 
-machine route_subjectless(ready: bool, limit: u64, ticket: Ticket) -> Verdict {
+machine route_subjectless(ready: bool8, limit: u64, ticket: Ticket) -> Verdict {
     transition {
         ready && ticket.code >= limit -> fast_path(ticket),
         ready -> standard_path(ticket),
@@ -495,7 +495,7 @@ machine main() crashes? Trap {
     let v2: Verdict = route_subjectless(false, 10u64, Ticket { code: 9u64, tier: 0u8 });
     let v3: Verdict = route_subjectless(false, 10u64, Ticket { code: 7u64, tier: 3u8 });
 
-    let ok: bool =
+    let ok: bool8 =
         v0.accepted && v0.score == 122u64
         && v1.accepted && v1.score == 13u64
         && !v2.accepted && v2.score == 5u64
@@ -541,7 +541,7 @@ machine build_aggregate(selector: u8, seed: u64) -> Wrapper {
     }
 }
 
-machine select_item_view<'a>(flag: bool, first: @'a Item, second: @'a Item) -> @'a Item {
+machine select_item_view<'a>(flag: bool8, first: @'a Item, second: @'a Item) -> @'a Item {
     match flag {
         true -> first,
         false -> second,
@@ -555,7 +555,7 @@ machine select_nested_view<'a>(wrapper: @'a Wrapper) -> @'a Item {
     }
 }
 
-machine select_slice_view<'a>(holder: @'a BufferHolder<'a>, prefer_fallback: bool) -> @'a[u8] {
+machine select_slice_view<'a>(holder: @'a BufferHolder<'a>, prefer_fallback: bool8) -> @'a[u8] {
     match holder {
         BufferHolder::Primary { bytes } -> bytes,
         BufferHolder::Fallback { tag, bytes } if prefer_fallback && tag > 0u8 -> bytes,
@@ -580,7 +580,7 @@ machine main() crashes? Trap {
     let s0: @[u8] = select_slice_view(@h0, false);
     let s1: @[u8] = select_slice_view(@h1, true);
 
-    let ok: bool =
+    let ok: bool8 =
         v0.id == 5u64 && v0.weight == 1u32
         && v1.id == 15u64 && v1.weight == 2u32
         && v2.id == 16u64 && v2.weight == 3u32
@@ -632,7 +632,7 @@ machine swap_boxed(boxed: Boxed) -> Boxed {
     Boxed { primary: secondary, secondary: primary }
 }
 
-machine process_job(job: Job, keep_first: bool) -> Token {
+machine process_job(job: Job, keep_first: bool8) -> Token {
     match job {
         Job::Single { token } -> token,
         Job::Pair { first, second as _ } if keep_first -> first,
@@ -695,7 +695,7 @@ machine main() crashes? Trap {
         job: Job::Empty,
     });
 
-    let ok: bool =
+    let ok: bool8 =
         r0 == 1u64
         && r1 == 41u64
         && r2 == 57u64
@@ -766,7 +766,7 @@ machine main() crashes? Trap {
         },
     };
 
-    let ok: bool =
+    let ok: bool8 =
         inspect_borrowed(@c0) == 1u64
         && inspect_borrowed(@c1) == 17u64
         && inspect_borrowed(@c2) == 35u64
@@ -945,7 +945,7 @@ machine main() { let _: u64 = bad(Job::Empty); }
     const MOVE_IN_ARM_AND_AFTER: &str = r#"
 data Token { id: u64; }
 machine consume(token: Token) -> u64 { token.id }
-machine bad(flag: bool, token: Token) -> u64 {
+machine bad(flag: bool8, token: Token) -> u64 {
     let first: u64 = match flag {
         true -> consume(token),
         false -> 0u64,
@@ -963,7 +963,7 @@ machine main() { let _: u64 = bad(true, Token { id: 1u64 }); }
     const MOVE_IN_GUARD_AND_BODY: &str = r#"
 data Token { id: u64; }
 data Job { case One(token: Token); case Empty; }
-machine consume_bool(token: Token) -> bool { token.id > 0u64 }
+machine consume_bool(token: Token) -> bool8 { token.id > 0u64 }
 machine consume(token: Token) -> u64 { token.id }
 machine bad(job: Job) -> u64 {
     match job {

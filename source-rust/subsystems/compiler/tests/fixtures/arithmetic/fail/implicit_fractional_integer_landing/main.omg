@@ -10,7 +10,7 @@ machine identity(value: u64) -> u64 { value }
 
 machine returned() -> u64 { (7 / 2) * 2 }
 
-machine joined(flag: bool) -> u64 {
+machine joined(flag: bool8) -> u64 {
     match flag {
         true -> (9 / 4) * 4,
         false -> 14 / 2

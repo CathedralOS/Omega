@@ -54,7 +54,7 @@ machine nested_array(
 machine conditional(
     rows: @[Row],
     position: u64,
-    select: bool
+    select: bool8
 )
     requires position <= rows.length
     terminates by rows.length - position

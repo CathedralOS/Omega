@@ -109,19 +109,19 @@ use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {system}/console/console.omg as console;
 use {system}/program_launch/program_launch.omg as plaunch;
 
-machine eq_bytes(a: @[u8], b: @[u8]) -> bool terminates? {
+machine eq_bytes(a: @[u8], b: @[u8]) -> bool8 terminates? {
     transition a.length == b.length {
         true -> walk(a, b, 0),
         false -> false
     }
-    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool8
     requires a.length == b.length terminates? {
         transition i < a.length {
             true -> step(a, b, i),
             false -> true
         }
     }
-    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool8
     requires a.length == b.length && i < a.length terminates? {
         transition a[i] == b[i] {
             true -> walk(a, b, i + 1),
@@ -130,15 +130,15 @@ machine eq_bytes(a: @[u8], b: @[u8]) -> bool terminates? {
     }
 }
 
-machine all_byte(buf: @[u8], expected: u8) -> bool terminates? {
+machine all_byte(buf: @[u8], expected: u8) -> bool8 terminates? {
     walk(buf, expected, 0)
-    machine walk(buf: @[u8], expected: u8, i: u64) -> bool terminates? {
+    machine walk(buf: @[u8], expected: u8, i: u64) -> bool8 terminates? {
         transition i < buf.length {
             true -> step(buf, expected, i),
             false -> true
         }
     }
-    machine step(buf: @[u8], expected: u8, i: u64) -> bool
+    machine step(buf: @[u8], expected: u8, i: u64) -> bool8
     requires i < buf.length terminates? {
         transition buf[i] == expected {
             true -> walk(buf, expected, i + 1),
@@ -147,21 +147,21 @@ machine all_byte(buf: @[u8], expected: u8) -> bool terminates? {
     }
 }
 
-machine check_exited(res: |plaunch|::RunResult, expected: u32) -> bool terminates? {
+machine check_exited(res: |plaunch|::RunResult, expected: u32) -> bool8 terminates? {
     match res {
         |plaunch|::RunResult::Exited { status } -> status == expected,
         _ -> false
     }
 }
 
-machine check_timed_out(res: |plaunch|::RunResult) -> bool terminates? {
+machine check_timed_out(res: |plaunch|::RunResult) -> bool8 terminates? {
     match res {
         |plaunch|::RunResult::TimedOut -> true,
         _ -> false
     }
 }
 
-machine write_ok(ok: bool)
+machine write_ok(ok: bool8)
 reaches |proc_auth|::StandardOutput {
     let pass: [u8; 4] = "PASS";
     let fail: [u8; 4] = "FAIL";
@@ -189,7 +189,7 @@ terminates? {
     );
     let exp_out: [u8; 13] = "hello stdout\n";
     let exp_err: [u8; 13] = "hello stderr\n";
-    let ok1: bool = check_exited(cap.outcome, 0)
+    let ok1: bool8 = check_exited(cap.outcome, 0)
         && cap.stdout_len == 13
         && cap.stderr_len == 13
         && !cap.stdout_truncated
@@ -210,7 +210,7 @@ terminates? {
         @mutable small_out[..],
         @mutable small_err[..]
     );
-    let ok2: bool = check_exited(cap_big.outcome, 0)
+    let ok2: bool8 = check_exited(cap_big.outcome, 0)
         && cap_big.stdout_len == 32
         && cap_big.stderr_len == 16
         && cap_big.stdout_truncated
@@ -227,7 +227,7 @@ terminates? {
         @mutable out_buf[..],
         @mutable err_buf[..]
     );
-    let ok3: bool = check_exited(cap_nz.outcome, 42) && cap_nz.stdout_len == 2;
+    let ok3: bool8 = check_exited(cap_nz.outcome, 42) && cap_nz.stdout_len == 2;
 
     // 4. Staged read-only input + writable output commit.
     let cp_args: [@[u8]; 1] = ["copy-file"];
@@ -238,7 +238,7 @@ terminates? {
         @mutable out_buf[..],
         @mutable err_buf[..]
     );
-    let ok4: bool = check_exited(cap_cp.outcome, 0) && cap_cp.stdout_len == 6;
+    let ok4: bool8 = check_exited(cap_cp.outcome, 0) && cap_cp.stdout_len == 6;
 
     // 5. Timeout yields TimedOut.
     let sl_args: [@[u8]; 1] = ["sleep"];
@@ -247,7 +247,7 @@ terminates? {
         @sl_args[..],
         0
     );
-    let ok5: bool = check_timed_out(r_tmo);
+    let ok5: bool8 = check_timed_out(r_tmo);
 
     // 6. Plain launch_program yields Exited(0).
     let r_plain: |plaunch|::RunResult = blocks? |plaunch|::ProgramLauncher::launch_program(
@@ -255,7 +255,7 @@ terminates? {
         @echo_args[..],
         0
     );
-    let ok6: bool = check_exited(r_plain, 0);
+    let ok6: bool8 = check_exited(r_plain, 0);
 
     write_ok(ok1 && ok2 && ok3 && ok4 && ok5 && ok6);
 }
@@ -388,11 +388,11 @@ terminates? {
         @mutable out_buf[..],
         @mutable err_buf[..]
     );
-    let ok_exit: bool = match cap.outcome {
+    let ok_exit: bool8 = match cap.outcome {
         |plaunch|::RunResult::Exited { status } -> status == 0,
         _ -> false
     };
-    let ok: bool = ok_exit
+    let ok: bool8 = ok_exit
         && cap.stdout_len == 13
         && cap.stderr_len == 13
         && !cap.stdout_truncated
@@ -843,7 +843,7 @@ terminates? {{
         @mutable out_buf[..],
         @mutable err_buf[..]
     );
-    let ok: bool = match cap.outcome {{
+    let ok: bool8 = match cap.outcome {{
         |plaunch|::RunResult::Exited {{ status }} -> status == 0 && cap.stdout_len == 13,
         _ -> false
     }};

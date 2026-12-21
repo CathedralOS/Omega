@@ -564,7 +564,7 @@ fn parses_generic_standalone_conformance_arguments() {
         trait Converter<Source, Target> {
         }
 
-        ScalarConversion satisfies Converter<i32, bool> {}
+        ScalarConversion satisfies Converter<i32, bool8> {}
     "#;
 
     let parsed = crate::tests::parse_source(source);
@@ -579,7 +579,7 @@ fn parses_generic_standalone_conformance_arguments() {
     ));
     assert!(matches!(
         parsed.type_references.type_reference(arguments[1]),
-        TypeReferenceNode::Named(name) if name.as_str(&parsed) == "bool"
+        TypeReferenceNode::Named(name) if name.as_str(&parsed) == "bool8"
     ));
     assert_eq!(
         conformance
@@ -738,7 +738,7 @@ fn data_subject_satisfaction_is_rejected() {
 #[test]
 fn qualified_trait_requirement_names_are_rejected() {
     let error = crate::tests::parse_error(
-        "trait Ranked<Item> { machine Self::before(value: @Item, other: @Item) -> bool; }",
+        "trait Ranked<Item> { machine Self::before(value: @Item, other: @Item) -> bool8; }",
     );
     crate::tests::expect_error(&error, "must use a bare name");
 }
@@ -757,7 +757,7 @@ fn retired_conformance_alias_order_is_rejected() {
 fn parses_closed_conformance_block_members() {
     let source = r#"
         trait Ranked<Item> {
-            machine before(value: @Item, other: @Item) -> bool;
+            machine before(value: @Item, other: @Item) -> bool8;
             machine rank_value(value: @Item) -> u32;
         }
 
@@ -766,7 +766,7 @@ fn parses_closed_conformance_block_members() {
         machine Card::stable_rank_value(value: @Card) -> u32 { }
 
         PowerOrder satisfies Ranked<Card> {
-            machine before(value: @Card, other: @Card) -> bool { }
+            machine before(value: @Card, other: @Card) -> bool8 { }
 
             machine rank_value(value: @Card) -> u32 { Card::stable_rank_value(value) }
         }
@@ -828,10 +828,10 @@ fn selection_row_names_its_slot_and_the_existing_machine() {
 #[test]
 fn closed_conformance_member_carries_one_exact_edge_for_its_own_requirement() {
     let source = r#"
-        trait Ranked<Item> { machine before(value: @Item, other: @Item) -> bool; }
+        trait Ranked<Item> { machine before(value: @Item, other: @Item) -> bool8; }
         data Card { }
         PowerOrder satisfies Ranked<Card> {
-            machine before(value: @Card, other: @Card) -> bool
+            machine before(value: @Card, other: @Card) -> bool8
                 satisfies Ranked<Card>::before
             { }
         }

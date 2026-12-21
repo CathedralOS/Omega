@@ -8,8 +8,8 @@ public machine main()
     mutable bytes: [u8; 515];
     bytes[0] = 47;
     bytes[514] = 89;
-    let empty: bool = blocks? |random|::fill(@mutable bytes[1..1]);
-    let filled: bool = blocks? |random|::fill(@mutable bytes[1..514]);
+    let empty: bool8 = blocks? |random|::fill(@mutable bytes[1..1]);
+    let filled: bool8 = blocks? |random|::fill(@mutable bytes[1..514]);
     transition empty && filled && bytes[0] == 47 && bytes[514] == 89 {
         true -> |proc_exit|::ProcessExit::exit_process(0),
         false -> |proc_exit|::ProcessExit::exit_process(1)

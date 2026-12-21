@@ -60,7 +60,7 @@ fn an_open_supplier_must_still_discharge_its_private_alternative() {
         .replace(
             "public machine supplied(flag: @Flag) terminates? { await_release(flag); }",
             "data Choice<'s> { flag: @'s Flag; }
-         public machine supplied(flag: @Flag, first: bool) terminates? {
+         public machine supplied(flag: @Flag, first: bool8) terminates? {
              mutable local: Flag;
              local.word.store(0, Publish);
              let chosen: Choice = match first {

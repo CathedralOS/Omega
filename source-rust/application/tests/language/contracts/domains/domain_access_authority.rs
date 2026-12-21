@@ -64,7 +64,7 @@ requires a in A::Positive
     a.x - 1u32
 }
 
-machine check_compound_exec(a: A) -> bool {
+machine check_compound_exec(a: A) -> bool8 {
     (a in A::Positive) || a.x == 0u32
 }
 
@@ -87,12 +87,12 @@ machine check_generic_record(b: Box<u16> in Tagged<u16>) -> u16 {
 machine main() crashes? Trap {
     let a: A = A { x: 4u32 };
     let r1: u32 = check_record(a);
-    let r2: bool = check_compound_exec(a);
+    let r2: bool8 = check_compound_exec(a);
     let r3: u32 = check_indexed_scalar(7u32);
     let r4: u32 = check_indexed_record(a);
     let boxed: Box<u16> in Tagged<u16> = Box::<u16> { value: 9u16 } as +Tagged<u16>;
     let r5: u16 = check_generic_record(boxed);
-    let ok_exec: bool = (a in A::Positive) && (7u32 in AtMost::<10u32>) && (a in A::Cap::<10u32>);
+    let ok_exec: bool8 = (a in A::Positive) && (7u32 in AtMost::<10u32>) && (a in A::Cap::<10u32>);
     transition ok_exec && r1 == 3u32 && r2 && r3 == 3u32 && r4 == 6u32 && r5 == 9u16 {
         true -> done(),
         false -> wrong()
@@ -131,8 +131,8 @@ machine main() { let _x: u32 = bad(B { x: 1u32 }); }
 data A [copy] { x: u32; }
 data B [copy] { x: u32; }
 domain A::Positive requires self.x > 0u32;
-machine bad(b: B) -> bool { b in A::Positive }
-machine main() { let _x: bool = bad(B { x: 1u32 }); }
+machine bad(b: B) -> bool8 { b in A::Positive }
+machine main() { let _x: bool8 = bad(B { x: 1u32 }); }
 "#,
         ),
         (
@@ -149,8 +149,8 @@ machine main() {}
             "indexed_scalar_wrong_carrier",
             r#"
 domain<const N: u32> u32::AtMost<N> requires self <= N;
-machine bad(v: u8) -> bool { v in AtMost::<10u32> }
-machine main() { let _x: bool = bad(7u8); }
+machine bad(v: u8) -> bool8 { v in AtMost::<10u32> }
+machine main() { let _x: bool8 = bad(7u8); }
 "#,
         ),
         (
@@ -159,8 +159,8 @@ machine main() { let _x: bool = bad(7u8); }
 data A [copy] { x: u32; }
 data B [copy] { x: u32; }
 domain<const N: u32> A::Cap<N> requires self.x <= N;
-machine bad(b: B) -> bool { b in A::Cap::<10u32> }
-machine main() { let _x: bool = bad(B { x: 4u32 }); }
+machine bad(b: B) -> bool8 { b in A::Cap::<10u32> }
+machine main() { let _x: bool8 = bad(B { x: 4u32 }); }
 "#,
         ),
         (

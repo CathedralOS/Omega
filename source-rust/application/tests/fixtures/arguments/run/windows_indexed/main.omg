@@ -1,11 +1,11 @@
 use {system}/arguments/arguments.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 
-machine require(condition: bool) crashes? Trap {
+machine require(condition: bool8) crashes? Trap {
     transition condition { true -> {}, false -> { crash Trap; } }
 }
 
-machine equal(actual: @[u8], expected: @[u8], remaining: u64) -> bool terminates by remaining {
+machine equal(actual: @[u8], expected: @[u8], remaining: u64) -> bool8 terminates by remaining {
     transition {
         remaining == 0 -> true,
         remaining <= actual.length && remaining <= expected.length -> {

@@ -4,7 +4,7 @@ use {omega}/language/core/process/program_launch.omg as authority;
 
 // Fill only through the nonblocking path. A timeout must not enqueue a
 // delayed byte that appears once the consumer starts draining.
-machine fill(writer: @|pipes|::PipeWriter, remaining: u64) -> bool
+machine fill(writer: @|pipes|::PipeWriter, remaining: u64) -> bool8
     terminates by remaining
     blocks?
     reaches |authority|::ProgramLaunch {
@@ -21,15 +21,15 @@ machine fill(writer: @|pipes|::PipeWriter, remaining: u64) -> bool
     }
 }
 
-machine exercise(reader: @|pipes|::PipeReader, writer: @|pipes|::PipeWriter) -> bool
+machine exercise(reader: @|pipes|::PipeReader, writer: @|pipes|::PipeWriter) -> bool8
     blocks?
     reaches |authority|::ProgramLaunch {
     let child: |pipes|::ChildProcess = |pipes|::ChildProcess { handle: 0, job_handle: 0 };
     let absent: |pipes|::PipeReader = |pipes|::PipeReader { handle: 0 };
     blocks? |pipes|::PipeProbe::wait_activity(@child, reader, @absent, 0);
-    let sent: bool = blocks? |pipes|::PipeProbe::wait_or_write(@child, @absent, writer, 65, 50);
+    let sent: bool8 = blocks? |pipes|::PipeProbe::wait_or_write(@child, @absent, writer, 65, 50);
     blocks? |pipes|::PipeProbe::wait_activity(@child, @absent, reader, 50);
-    let ready: bool = match blocks? |pipes|::PipeProbe::available(reader) {
+    let ready: bool8 = match blocks? |pipes|::PipeProbe::available(reader) {
         |pipes|::PipeTransferOutcome::Ok { count } -> count == 1,
         _ -> false
     };
@@ -38,16 +38,16 @@ machine exercise(reader: @|pipes|::PipeReader, writer: @|pipes|::PipeWriter) -> 
         false -> false
     }
 
-    machine check(reader: @|pipes|::PipeReader, writer: @|pipes|::PipeWriter, child: @|pipes|::ChildProcess, absent: @|pipes|::PipeReader) -> bool
+    machine check(reader: @|pipes|::PipeReader, writer: @|pipes|::PipeWriter, child: @|pipes|::ChildProcess, absent: @|pipes|::PipeReader) -> bool8
         blocks?
         reaches |authority|::ProgramLaunch {
         mutable data: [u8; 4096];
-        let received: bool = match blocks? |pipes|::ConsoleProcessService::read_pipe(reader, @mutable data[..], 1) {
+        let received: bool8 = match blocks? |pipes|::ConsoleProcessService::read_pipe(reader, @mutable data[..], 1) {
             |pipes|::PipeTransferOutcome::Ok { count } -> count == 1 && data[0] == 65,
             _ -> false
         };
-        let full: bool = blocks? fill(writer, 128);
-        let overflow: bool = blocks? |pipes|::PipeProbe::wait_or_write(child, absent, writer, 66, 1);
+        let full: bool8 = blocks? fill(writer, 128);
+        let overflow: bool8 = blocks? |pipes|::PipeProbe::wait_or_write(child, absent, writer, 66, 1);
         let before: u64 = blocks? queued(reader);
         let removed: u64 = match before > 0 {
             true -> match blocks? |pipes|::ConsoleProcessService::read_pipe(reader, @mutable data[..], 4096) {
@@ -73,10 +73,10 @@ machine exercise(reader: @|pipes|::PipeReader, writer: @|pipes|::PipeWriter) -> 
 public machine main()
     blocks?
     reaches |exit|::ProcessExit + |authority|::ProgramLaunch {
-    let passed: bool = match blocks? |pipes|::ConsoleProcessService::create_pipe() {
+    let passed: bool8 = match blocks? |pipes|::ConsoleProcessService::create_pipe() {
         |pipes|::PipePairOutcome::Ok { reader, writer } -> {
             let mode: |pipes|::ProcessUnitOutcome = |pipes|::ConsoleProcessService::set_writer_nonblocking(@writer);
-            let ok: bool = match mode {
+            let ok: bool8 = match mode {
                 |pipes|::ProcessUnitOutcome::Ok -> blocks? exercise(@reader, @writer),
                 _ -> false
             };

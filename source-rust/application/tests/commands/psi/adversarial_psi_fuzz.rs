@@ -271,7 +271,7 @@ machine compute(x: u32, y: u64) -> u64 {
         scratch.path(),
         "seed_b",
         r#"
-machine branchy(flag: bool, n: u32) -> u32 crashes? Trap {
+machine branchy(flag: bool8, n: u32) -> u32 crashes? Trap {
     transition flag {
         true -> ok(n +% 1u32),
         false -> fail(),

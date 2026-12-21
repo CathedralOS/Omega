@@ -9,13 +9,13 @@ data Signal [copy] {
 data Context [copy] { signal: Signal; calls: u32; }
 data Message [copy] { case Empty; case Number(value: i32); }
 MessageEquality satisfies |equality|::Equatable<Message> {
-    machine equals(left: @Message, right: @Message) -> bool { false }
+    machine equals(left: @Message, right: @Message) -> bool8 { false }
 }
 data Key [copy] { case A; case B; }
-machine == key_equal(left: Key, right: Key) -> bool { false }
-machine same(left: Signal, right: Signal) -> bool { left == right }
-machine different(left: Signal, right: Signal) -> bool { left != right }
-machine borrowed(left: @Signal, right: @Signal) -> bool { left == right }
+machine == key_equal(left: Key, right: Key) -> bool8 { false }
+machine same(left: Signal, right: Signal) -> bool8 { left == right }
+machine different(left: Signal, right: Signal) -> bool8 { left != right }
+machine borrowed(left: @Signal, right: @Signal) -> bool8 { left == right }
 machine marked(context: @mutable Context, next: Signal) -> Signal {
     context.calls = context.calls +% 1u32;
     context.signal = next;
@@ -32,14 +32,14 @@ machine main() crashes? Trap {
     };
     let waiting: Signal = Signal::Waiting;
     mutable context: Context = Context { signal: ready, calls: 0u32 };
-    let snapshot: bool = context.signal == marked(@mutable context, waiting);
-    let ordered: bool = marked(@mutable context, ready) != marked(@mutable context, Signal::Done);
-    let computed: bool = (match true { true -> ready, false -> waiting }) == ready;
+    let snapshot: bool8 = context.signal == marked(@mutable context, waiting);
+    let ordered: bool8 = marked(@mutable context, ready) != marked(@mutable context, Signal::Done);
+    let computed: bool8 = (match true { true -> ready, false -> waiting }) == ready;
     let message: Message = Message::Number { value: 17 };
-    let selected: bool = message == message;
-    let selected_different: bool = message != message;
+    let selected: bool8 = message == message;
+    let selected_different: bool8 = message != message;
     let key: Key = Key::A;
-    let operator_selected: bool = key == key;
+    let operator_selected: bool8 = key == key;
     transition same(ready, ready) && same(waiting, waiting)
         && different(ready, waiting) && different(waiting, Signal::Done)
         && borrowed(@ready, @ready) && computed && snapshot == false && ordered

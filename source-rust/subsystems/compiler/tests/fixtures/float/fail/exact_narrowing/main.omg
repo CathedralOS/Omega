@@ -5,11 +5,11 @@ machine roundtrip(value: f32) -> f32 requires true {
     wide as f32
 }
 
-machine finite(value: f32, expected: f32) -> bool requires true {
+machine finite(value: f32, expected: f32) -> bool8 requires true {
     roundtrip(value) == expected
 }
 
-machine probe() -> bool requires true {
+machine probe() -> bool8 requires true {
     let zero: f32 = 0.0f32;
     let positive: f32 = roundtrip(zero);
     let negative: f32 = roundtrip(-0.0f32);

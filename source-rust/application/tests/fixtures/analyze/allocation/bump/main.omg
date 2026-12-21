@@ -15,7 +15,7 @@ public machine repeat(
     ) -> |bump|::Attempt
         terminates?
     {
-        let finished: bool = remaining <= 1;
+        let finished: bool8 = remaining <= 1;
         let attempt: |bump|::Attempt = |bump|::try_allocate(strategy, 64);
         transition finished {
             true -> done(attempt),

@@ -37,7 +37,7 @@ machine f64_fma_step(
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
 {

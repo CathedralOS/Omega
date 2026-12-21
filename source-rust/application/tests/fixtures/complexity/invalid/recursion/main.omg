@@ -1,6 +1,6 @@
 machine recurse(
     count: u64
-) -> bool
+) -> bool8
     terminates by count
 {
     transition count == 0 {

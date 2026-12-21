@@ -1,11 +1,11 @@
-data Flag<T> [copy] { case Set(value: bool); case Clear; }
+data Flag<T> [copy] { case Set(value: bool8); case Clear; }
 data Bits<X> = Flag<X>;
-machine set(f: @Flag<u32>) -> bool {
+machine set(f: @Flag<u32>) -> bool8 {
     transition f { Bits::<u32>::Set { value } -> set(value), Bits::<u32>::Clear -> clear() }
-    machine set(value: bool) -> bool { value }
-    machine clear() -> bool { false }
+    machine set(value: bool8) -> bool8 { value }
+    machine clear() -> bool8 { false }
 }
-machine matched(f: @Flag<u32>) -> bool {
+machine matched(f: @Flag<u32>) -> bool8 {
     match f {
         Bits::<u32>::Set { value } -> value,
         Bits::<u32>::Clear -> false,

@@ -55,14 +55,14 @@ public machine main()
         let salt: u32 = trial as u32;
         let expected: u64 = ((4294967295 + delta) - distance) ^ trial;
         let small: u64 = (distance + delta) ^ trial;
-        let ok: bool = sum_words(left, right, salt) == expected && sum_words(right, left, salt) == expected && sum_words(distance as u32, right, salt) == small;
+        let ok: bool8 = sum_words(left, right, salt) == expected && sum_words(right, left, salt) == expected && sum_words(distance as u32, right, salt) == small;
         transition ok && trial > 0 {
             true -> visit(trial - 1),
             false -> finish(ok)
         }
     }
     machine finish(
-        ok: bool
+        ok: bool8
     )
         crashes? Trap
     {

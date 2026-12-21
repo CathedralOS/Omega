@@ -70,7 +70,7 @@ machine main() { let _: Found = leak(); }",
     // 47. Return ref selected in `transition` mixing param ref and local ref
     assert_evil_rejected(
         "return_transition_mixing_param_and_local_ref",
-        r"machine leak<'a>(input: @'a i64, flag: bool) -> @'a i64 {
+        r"machine leak<'a>(input: @'a i64, flag: bool8) -> @'a i64 {
     let local: i64 = 99;
     transition flag {
         true -> input,

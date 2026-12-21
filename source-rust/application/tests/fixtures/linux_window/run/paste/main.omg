@@ -57,7 +57,7 @@ public machine main()
             crash Trap;
         },
         true -> {
-            let ok: bool = blocks? verify(descriptors[0], descriptors[1]);
+            let ok: bool8 = blocks? verify(descriptors[0], descriptors[1]);
             _ = Test::close(descriptors[0]);
             _ = Test::close(descriptors[1]);
             transition ok {
@@ -74,7 +74,7 @@ public machine main()
 machine verify(
     client: i32,
     server: i32
-) -> bool
+) -> bool8
     blocks?
     terminates? {
     mutable window: |api|::Window;
@@ -106,21 +106,21 @@ machine verify(
             packet[4] = 0x616c702f;
             packet[5] = 0x00006e69;
             |wire|::observe(@mutable window, @mutable event, @packet);
-            let pending: bool = window.selection.offer == 0;
+            let pending: bool8 = window.selection.offer == 0;
             packet[0] = window.selection.device;
             packet[1] = 0xC0005;
             packet[2] = 0xFF000011;
             |wire|::observe(@mutable window, @mutable event, @packet);
             let denied: |pipes|::PipeReader = blocks? |clipboard|::request(@window);
-            let refused: bool = !|pipes|::pipe_reader_is_open(@denied);
+            let refused: bool8 = !|pipes|::pipe_reader_is_open(@denied);
             _ = |pipes|::ConsoleProcessService::close_reader(denied);
             window.input.focused = true;
             let reader: |pipes|::PipeReader = blocks? |clipboard|::request(@window);
-            let ok: bool = |pipes|::pipe_reader_is_open(@reader) && read_request(server, 24, 0x180001, true) && blocks? received(@reader);
+            let ok: bool8 = |pipes|::pipe_reader_is_open(@reader) && read_request(server, 24, 0x180001, true) && blocks? received(@reader);
             _ = |pipes|::ConsoleProcessService::close_reader(reader);
             packet[2] = 0;
             |wire|::observe(@mutable window, @mutable event, @packet);
-            let passed: bool = ok && refused && pending && window.selection.offer == 0 && read_request(server, 8, 0x80002, false) && blocks? check_copy(
+            let passed: bool8 = ok && refused && pending && window.selection.offer == 0 && read_request(server, 8, 0x80002, false) && blocks? check_copy(
                 @mutable window,
                 server
             );
@@ -132,7 +132,7 @@ machine verify(
 
 machine received(
     reader: @|pipes|::PipeReader
-) -> bool
+) -> bool8
     blocks? {
     mutable output: [u8; 3];
     let result_read: |pipes|::PipeTransferOutcome = blocks? |pipes|::ConsoleProcessService::read_pipe(reader, @mutable output[..], 3);
@@ -146,8 +146,8 @@ machine read_request(
     server: i32,
     length: u64,
     opcode: u32,
-    transfer: bool
-) -> bool {
+    transfer: bool8
+) -> bool8 {
     mutable packet: [u32; 64];
     let vector: |transport|::Vector = |transport|::Vector { base: address_of(@mutable packet[0]), length: 256 };
     mutable control: |transport|::Control;
@@ -161,7 +161,7 @@ machine read_request(
         flags: 0
     };
     let received_count: i64 = |transport|::InputTransport::receive(server, @mutable header, 0x40000040);
-    let valid: bool = received_count >= 0 && (received_count as u64) == length && packet[1] == opcode;
+    let valid: bool8 = received_count >= 0 && (received_count as u64) == length && packet[1] == opcode;
     transition header.size >= 20 && control.level == 1 && control.kind == 1 {
         true -> {
             let payload: [u8; 3] = [65, 206, 169];
@@ -178,10 +178,10 @@ machine read_request(
 machine check_copy(
     window: @mutable |api|::Window,
     server: i32
-) -> bool
+) -> bool8
     blocks?
     terminates? {
-    let refused: bool = !|clipboard|::claim(window);
+    let refused: bool8 = !|clipboard|::claim(window);
     mutable key: [u32; 1024];
     mutable event: |api|::Event;
     window.pointer_inside = true;
@@ -197,9 +197,9 @@ machine check_copy(
             let pair: |pipes|::PipePairOutcome = blocks? |pipes|::ConsoleProcessService::create_pipe();
             transition pair {
                 |pipes|::PipePairOutcome::Ok { reader, writer } -> {
-                    let sent: bool = send_event(server, window.selection.active, |posix|::writer_descriptor(@writer));
+                    let sent: bool8 = send_event(server, window.selection.active, |posix|::writer_descriptor(@writer));
                     _ = |pipes|::ConsoleProcessService::close_writer(writer);
-                    let ok: bool = sent && blocks? answer(window) && blocks? received(@reader);
+                    let ok: bool8 = sent && blocks? answer(window) && blocks? received(@reader);
                     _ = |pipes|::ConsoleProcessService::close_reader(reader);
                     ok && blocks? ignore_request(window, server) && replace(window, server)
                 },
@@ -212,16 +212,16 @@ machine check_copy(
 machine ignore_request(
     window: @mutable |api|::Window,
     server: i32
-) -> bool
+) -> bool8
     blocks?
     terminates? {
     let pair: |pipes|::PipePairOutcome = blocks? |pipes|::ConsoleProcessService::create_pipe();
     transition pair {
         |pipes|::PipePairOutcome::Ok { reader, writer } -> {
-            let sent: bool = send_event(server, window.selection.active, |posix|::writer_descriptor(@writer));
+            let sent: bool8 = send_event(server, window.selection.active, |posix|::writer_descriptor(@writer));
             _ = |pipes|::ConsoleProcessService::close_writer(writer);
             mutable event: |api|::Event;
-            let pending: bool = sent && |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::SELECTION_REQUEST;
+            let pending: bool8 = sent && |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::SELECTION_REQUEST;
             _ = |api|::WindowHost::poll(window, @mutable event);
             mutable buffer: [u8; 1];
             let result_read: |pipes|::PipeTransferOutcome = blocks? |pipes|::ConsoleProcessService::read_pipe(@reader, @mutable buffer[..], 1);
@@ -237,7 +237,7 @@ machine ignore_request(
 
 machine answer(
     window: @mutable |api|::Window
-) -> bool
+) -> bool8
     blocks?
     terminates? {
     mutable event: |api|::Event;
@@ -245,7 +245,7 @@ machine answer(
         true -> {
             let writer: |pipes|::PipeWriter = |clipboard|::take_writer(window);
             let duplicate: |pipes|::PipeWriter = |clipboard|::take_writer(window);
-            let unique: bool = !|pipes|::pipe_writer_is_open(@duplicate);
+            let unique: bool8 = !|pipes|::pipe_writer_is_open(@duplicate);
             _ = |pipes|::ConsoleProcessService::close_writer(duplicate);
             let text: [u8; 3] = [65, 206, 169];
             let sent: |pipes|::PipeTransferOutcome = blocks? |pipes|::ConsoleProcessService::write_pipe(@writer, @text[..]);
@@ -263,7 +263,7 @@ machine send_event(
     server: i32,
     source: u32,
     writer: i32
-) -> bool {
+) -> bool8 {
     let packet: [u32; 6] = [source, 0x180001, 11, 0x74786574, 0x616c702f, 0x6e69];
     let vector: |transport|::Vector = |transport|::Vector { base: address_of(@packet), length: 24 };
     let control: |transport|::Control = |transport|::Control {
@@ -289,7 +289,7 @@ machine send_event(
 machine replace(
     window: @mutable |api|::Window,
     server: i32
-) -> bool
+) -> bool8
     terminates? {
     let previous: u32 = window.selection.active;
     window.selection.can_offer = true;
@@ -318,7 +318,7 @@ machine signal(
     server: i32,
     words: @[u32; 3],
     size: u64
-) -> bool
+) -> bool8
     requires size <= 12 {
     let vector: |transport|::Vector = |transport|::Vector { base: address_of(@words[0]), length: size };
     mutable header: |transport|::Message;

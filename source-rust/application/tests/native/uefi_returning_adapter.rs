@@ -528,7 +528,7 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
     }
 }
 
-machine is_valid(result: |uefi_app|::ValidatedUefiApplicationGrants) -> bool {
+machine is_valid(result: |uefi_app|::ValidatedUefiApplicationGrants) -> bool8 {
     match result {
         |uefi_app|::ValidatedUefiApplicationGrants::Valid {
             image_base,
@@ -543,7 +543,7 @@ machine is_valid(result: |uefi_app|::ValidatedUefiApplicationGrants) -> bool {
     }
 }
 
-machine is_invalid(result: |uefi_app|::ValidatedUefiApplicationGrants) -> bool {
+machine is_invalid(result: |uefi_app|::ValidatedUefiApplicationGrants) -> bool8 {
     match result {
         |uefi_app|::ValidatedUefiApplicationGrants::Valid {
             image_base,
@@ -653,7 +653,7 @@ public machine main()
 
     // 1. Positive: valid bounds, retained_suffix_start inside image, disjoint storage,
     //    live stack inside retained suffix (allowed!), system table outside both.
-    let ok_private_stack: bool = is_valid(|uefi_app|::validate_uefi_application_grants(
+    let ok_private_stack: bool8 = is_valid(|uefi_app|::validate_uefi_application_grants(
         good_image,
         0x110000,
         good_storage,
@@ -663,10 +663,10 @@ public machine main()
         120
     ));
     // 2. Negative: retained_suffix_start at image_base or past image_end.
-    let bad_suffix_at_base: bool = is_invalid(|uefi_app|::validate_uefi_application_grants(
+    let bad_suffix_at_base: bool8 = is_invalid(|uefi_app|::validate_uefi_application_grants(
         good_image, 0x100000, good_storage, 16, 0x500000, 0x600000, 120
     ));
-    let bad_suffix_at_end: bool = is_invalid(|uefi_app|::validate_uefi_application_grants(
+    let bad_suffix_at_end: bool8 = is_invalid(|uefi_app|::validate_uefi_application_grants(
         good_image, 0x140000, good_storage, 16, 0x500000, 0x600000, 120
     ));
     // 3. Negative: wrapping image bounds.
@@ -675,7 +675,7 @@ public machine main()
         image_base: 0xFFFFFFFFFFFFF000,
         image_size: 0x2000,
     };
-    let bad_image_wrap: bool = is_invalid(|uefi_app|::validate_uefi_application_grants(
+    let bad_image_wrap: bool8 = is_invalid(|uefi_app|::validate_uefi_application_grants(
         wrapping_image, 0xFFFFFFFFFFFFF800, good_storage, 16, 0x500000, 0x600000, 120
     ));
     // 4. Negative: storage overlapping usable image prefix OR retained suffix.
@@ -689,24 +689,24 @@ public machine main()
         base: 0x138000,
         pages: 16,
     };
-    let bad_overlap_usable: bool = is_invalid(|uefi_app|::validate_uefi_application_grants(
+    let bad_overlap_usable: bool8 = is_invalid(|uefi_app|::validate_uefi_application_grants(
         good_image, 0x110000, overlap_usable, 16, 0x500000, 0x600000, 120
     ));
-    let bad_overlap_suffix: bool = is_invalid(|uefi_app|::validate_uefi_application_grants(
+    let bad_overlap_suffix: bool8 = is_invalid(|uefi_app|::validate_uefi_application_grants(
         good_image, 0x110000, overlap_suffix, 16, 0x500000, 0x600000, 120
     ));
     // 5. Negative: live stack inside usable image prefix OR inside initial storage.
-    let bad_stack_in_image: bool = is_invalid(|uefi_app|::validate_uefi_application_grants(
+    let bad_stack_in_image: bool8 = is_invalid(|uefi_app|::validate_uefi_application_grants(
         good_image, 0x110000, good_storage, 16, 0x100800, 0x600000, 120
     ));
-    let bad_stack_in_storage: bool = is_invalid(|uefi_app|::validate_uefi_application_grants(
+    let bad_stack_in_storage: bool8 = is_invalid(|uefi_app|::validate_uefi_application_grants(
         good_image, 0x110000, good_storage, 16, 0x204000, 0x600000, 120
     ));
     // 6. Negative: retained system table overlapping usable image prefix OR initial storage.
-    let bad_table_in_image: bool = is_invalid(|uefi_app|::validate_uefi_application_grants(
+    let bad_table_in_image: bool8 = is_invalid(|uefi_app|::validate_uefi_application_grants(
         good_image, 0x110000, good_storage, 16, 0x500000, 0x10FFF0, 120
     ));
-    let bad_table_in_storage: bool = is_invalid(|uefi_app|::validate_uefi_application_grants(
+    let bad_table_in_storage: bool8 = is_invalid(|uefi_app|::validate_uefi_application_grants(
         good_image, 0x110000, good_storage, 16, 0x500000, 0x200000, 120
     ));
 

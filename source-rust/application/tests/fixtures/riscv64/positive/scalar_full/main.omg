@@ -2,7 +2,7 @@
 // wrapping shifts, and mixed signed/unsigned comparisons.
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
 {

@@ -4,7 +4,7 @@ use {allocation}/container.omg as slots;
 public machine retry(
     strategy: @mutable |bump|::Bump,
     container: |slots|::BumpContainer,
-    retry_allowed: bool
+    retry_allowed: bool8
 ) -> |slots|::BumpGrowOutcome
     terminates?
     requires container.length <= 16
@@ -15,7 +15,7 @@ public machine retry(
     machine step(
         strategy: @mutable |bump|::Bump,
         container: |slots|::BumpContainer,
-        retry_allowed: bool
+        retry_allowed: bool8
     ) -> |slots|::BumpGrowOutcome
         terminates?
         requires container.length <= 16
@@ -30,7 +30,7 @@ public machine retry(
     machine check(
         strategy: @mutable |bump|::Bump,
         container: |slots|::BumpContainer,
-        retry_allowed: bool
+        retry_allowed: bool8
     ) -> |slots|::BumpGrowOutcome
         terminates?
     {
@@ -42,7 +42,7 @@ public machine retry(
     machine retry_if_small(
         strategy: @mutable |bump|::Bump,
         container: |slots|::BumpContainer,
-        retry_allowed: bool
+        retry_allowed: bool8
     ) -> |slots|::BumpGrowOutcome
         terminates?
     {

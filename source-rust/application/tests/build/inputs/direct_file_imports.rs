@@ -124,7 +124,7 @@ fn imported_domains_with_the_same_name_select_the_subjects_carrier() {
     ] {
         let source = format!(
             "use limits.omg;\n\
-             machine small(value: {carrier} in |limits|::Small) -> bool {{ value in |limits|::Small }}\n\
+             machine small(value: {carrier} in |limits|::Small) -> bool8 {{ value in |limits|::Small }}\n\
              public machine main() {{ _ = small({value}{carrier} as + |limits|::Small); }}"
         );
         project::write(root, &[("main.omg", &source)]);

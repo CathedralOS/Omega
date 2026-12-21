@@ -4,7 +4,7 @@ use {system}/network/readiness.omg as poll;
 use {system}/network/network.omg as net;
 
 machine test_udp_loopback(
-) -> bool
+) -> bool8
     blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
     let loopback: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 0);
@@ -16,7 +16,7 @@ machine test_udp_loopback(
 
     machine with_server(
         listener: |net|::DatagramSocket
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
         let server_endpoint: |net|::EndpointAddress = listener.local;
@@ -34,25 +34,25 @@ machine test_udp_loopback(
         server: |net|::DatagramSocket,
         client: |net|::DatagramSocket,
         server_endpoint: |net|::EndpointAddress
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
         mutable listener: |net|::DatagramSocket = move server;
         mutable slots: [|poll|::Slot; 2];
-        let switched: bool = |poll|::Readiness::set_nonblocking(@mutable listener.socket, true);
-        let rejected: bool = !|poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, false, false);
-        let invalid_timeout: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 2147483648u32) {
+        let switched: bool8 = |poll|::Readiness::set_nonblocking(@mutable listener.socket, true);
+        let rejected: bool8 = !|poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, false, false);
+        let invalid_timeout: bool8 = match blocks? |poll|::Readiness::wait(@mutable slots[..], 2147483648u32) {
             |net|::TransferOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::InvalidInput,
             _ -> false
         };
-        let watch_client: bool = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, true, false);
-        let watch_server: bool = |poll|::Readiness::watch(@mutable slots[..], 1, @listener.socket, true, false);
-        let idle: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 0) {
+        let watch_client: bool8 = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, true, false);
+        let watch_server: bool8 = |poll|::Readiness::watch(@mutable slots[..], 1, @listener.socket, true, false);
+        let idle: bool8 = match blocks? |poll|::Readiness::wait(@mutable slots[..], 0) {
             |net|::TransferOutcome::Ok { count } -> count == 0,
             _ -> false
         };
         mutable empty: [u8; 8];
-        let blocked: bool = match switched {
+        let blocked: bool8 = match switched {
             true ->
                 match blocks? |net|::NetworkService::receive_datagram(@listener, @mutable empty[..], 8) {
                     |net|::DatagramReceiveOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::WouldBlock,
@@ -61,18 +61,18 @@ machine test_udp_loopback(
             false -> false
         };
         let sent: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram_to(@client, server_endpoint, "ping");
-        let ready: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1000) {
+        let ready: bool8 = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1000) {
             |net|::TransferOutcome::Ok { count } -> count == 1,
             _ -> false
         };
         let first: |poll|::Events = |poll|::Readiness::events(@slots[..], 0);
         let second: |poll|::Events = |poll|::Readiness::events(@slots[..], 1);
         mutable received: [u8; 16];
-        let sent_ping: bool = match sent {
+        let sent_ping: bool8 = match sent {
             |net|::TransferOutcome::Ok { count } -> count == 4,
             _ -> false
         };
-        let received_ping: bool = match switched && ready && second.readable {
+        let received_ping: bool8 = match switched && ready && second.readable {
             true ->
                 match blocks? |net|::NetworkService::receive_datagram(@listener, @mutable received[..], 16) {
                     |net|::DatagramReceiveOutcome::Ok { count, peer } ->
@@ -81,21 +81,21 @@ machine test_udp_loopback(
                 },
             false -> false
         };
-        let again: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1) {
+        let again: bool8 = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1) {
             |net|::TransferOutcome::Ok { count } -> count == 0,
             _ -> false
         };
         let after: |poll|::Events = |poll|::Readiness::events(@slots[..], 1);
-        let configured: bool = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, false, true);
-        let writable: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1000) {
+        let configured: bool8 = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, false, true);
+        let writable: bool8 = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1000) {
             |net|::TransferOutcome::Ok { count } -> count == 1,
             _ -> false
         };
         let output: |poll|::Events = |poll|::Readiness::events(@slots[..], 0);
-        let restored: bool = |poll|::Readiness::set_nonblocking(@mutable listener.socket, false);
+        let restored: bool8 = |poll|::Readiness::set_nonblocking(@mutable listener.socket, false);
         let close_client: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_datagram(client);
         let close_listener: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_datagram(listener);
-        let closed: bool = (close_client in |net|::NetworkUnitOutcome::Ok) && (close_listener in |net|::NetworkUnitOutcome::Ok);
+        let closed: bool8 = (close_client in |net|::NetworkUnitOutcome::Ok) && (close_listener in |net|::NetworkUnitOutcome::Ok);
         rejected && invalid_timeout && configured && writable && output.writable && watch_client && watch_server && switched && idle && blocked
             && ready && !first.readable && second.readable && !second.failed && again && !after.readable && restored && server_endpoint.port > 0
             && sent_ping && received_ping && closed
@@ -112,7 +112,7 @@ machine connect(peer: |net|::EndpointAddress) -> |poll|::Connect
     }
 }
 
-machine test_tcp() -> bool
+machine test_tcp() -> bool8
     blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
     let local: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 0);
@@ -121,11 +121,11 @@ machine test_tcp() -> bool
         _ -> false
     }
 
-    machine listening(listener: |net|::ListenerSocket) -> bool
+    machine listening(listener: |net|::ListenerSocket) -> bool8
         blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
         let peer: |net|::EndpointAddress = listener.local;
-        let exchange: bool = match blocks? connect(peer) {
+        let exchange: bool8 = match blocks? connect(peer) {
             |poll|::Connect::Connected { flow } -> blocks? connected(@listener, flow),
             |poll|::Connect::PendingConnection { attempt } -> {
                 _ = blocks? |poll|::Tcp::cancel(attempt);
@@ -147,12 +147,12 @@ machine test_tcp() -> bool
         }
     }
 
-    machine connected(listener: @|net|::ListenerSocket, client: |net|::ConnectedFlow) -> bool
+    machine connected(listener: @|net|::ListenerSocket, client: |net|::ConnectedFlow) -> bool8
         blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
-        let configured: bool = |poll|::set_no_delay(@client, true);
-        let ended: bool = |poll|::shutdown_write(@client);
-        let exchanged: bool = match blocks? |net|::NetworkService::accept_flow(listener) {
+        let configured: bool8 = |poll|::set_no_delay(@client, true);
+        let ended: bool8 = |poll|::shutdown_write(@client);
+        let exchanged: bool8 = match blocks? |net|::NetworkService::accept_flow(listener) {
             |net|::FlowOutcome::Ok { flow } -> blocks? reply(@client, flow),
             _ -> false
         };
@@ -160,13 +160,13 @@ machine test_tcp() -> bool
         configured && ended && exchanged
     }
 
-    machine reply(client: @|net|::ConnectedFlow, server: |net|::ConnectedFlow) -> bool
+    machine reply(client: @|net|::ConnectedFlow, server: |net|::ConnectedFlow) -> bool8
         blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
         mutable buffer: [u8; 1];
         mutable slots: [|poll|::Slot; 1];
-        let watched: bool = |poll|::Readiness::watch(@mutable slots[..], 0, @server.socket, true, false);
-        let eof: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 3000) {
+        let watched: bool8 = |poll|::Readiness::watch(@mutable slots[..], 0, @server.socket, true, false);
+        let eof: bool8 = match blocks? |poll|::Readiness::wait(@mutable slots[..], 3000) {
             |net|::TransferOutcome::Ok { count } -> match count == 1 && watched {
                 true -> match blocks? |net|::NetworkService::receive_flow(@server, @mutable buffer[..], 1) {
                     |net|::TransferOutcome::Ok { count as bytes_read } -> bytes_read == 0,
@@ -178,7 +178,7 @@ machine test_tcp() -> bool
         };
         _ = blocks? |net|::NetworkService::send_flow(@server, "X");
         _ = blocks? |net|::NetworkService::close_flow(server);
-        let ready: bool = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, true, false);
+        let ready: bool8 = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, true, false);
         _ = blocks? |poll|::Readiness::wait(@mutable slots[..], 3000);
         transition blocks? |net|::NetworkService::receive_flow(client, @mutable buffer[..], 1) {
             |net|::TransferOutcome::Ok { count } -> eof && ready && count == 1 && buffer[0] == 88,
@@ -190,8 +190,8 @@ machine test_tcp() -> bool
 public machine main()
     blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe + |proc_exit|::ProcessExit {
-    let udp: bool = blocks? test_udp_loopback();
-    let tcp: bool = blocks? test_tcp();
+    let udp: bool8 = blocks? test_udp_loopback();
+    let tcp: bool8 = blocks? test_tcp();
     transition udp && tcp {
         true -> |proc_exit|::ProcessExit::exit_process(0),
         false -> |proc_exit|::ProcessExit::exit_process(1)

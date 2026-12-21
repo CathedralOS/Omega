@@ -1,8 +1,8 @@
-machine main() -> bool {
+machine main() -> bool8 {
     choose(999u64) && !choose(65536u64)
 }
 
-machine choose(raw: u64) -> bool {
+machine choose(raw: u64) -> bool8 {
     match ((raw >> 1u64) -% 32768u64) != 0u64 {
         true -> true,
         false -> false,

@@ -10,18 +10,18 @@ machine exercise(
 )
     blocks?
     reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution + |exit|::ProcessExit {
-    let rejected: bool = match blocks? |loader|::open("relative" as + |paths|::Path) {
+    let rejected: bool8 = match blocks? |loader|::open("relative" as + |paths|::Path) {
         |loader|::LoadResult::Error -> true,
         |loader|::LoadResult::Ok { library } -> {
             _ = blocks? |loader|::close(library);
             false
         }
     };
-    let worked: bool = match blocks? |loader|::open(path) {
+    let worked: bool8 = match blocks? |loader|::open(path) {
         |loader|::LoadResult::Ok { library } -> {
             let found: u64 = blocks? |loader|::symbol(@library, name);
             let absent: u64 = blocks? |loader|::symbol(@library, "omega_missing_export");
-            let closed: bool = blocks? |loader|::close(library);
+            let closed: bool8 = blocks? |loader|::close(library);
             found != 0 && absent == 0 && closed
         },
         _ -> false

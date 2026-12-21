@@ -821,7 +821,7 @@ const Direct: Service = Service {{ go: standalone_go }};
             "{REQUIREMENT}\
 machine fast_go(value: u32) -> u32 satisfies Service::go {CONTRACT} {{ value + 1 }}
 machine slow_go(value: u32) -> u32 satisfies Service::go {CONTRACT} {{ value }}
-machine choose_provider(fast: bool) -> Service reaches none {{
+machine choose_provider(fast: bool8) -> Service reaches none {{
     transition fast {{
         true -> Service {{ go: fast_go }},
         false -> Service {{ go: slow_go }},

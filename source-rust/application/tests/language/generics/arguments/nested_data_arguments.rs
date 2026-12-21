@@ -15,12 +15,12 @@ fn nested_data_preserves_distinct_owner_and_local_parameters() {
 fn an_unused_owner_parameter_still_distinguishes_nested_records() {
     let constructor = "Envelope::<u32>::Marker";
     assert_eq!(ENVELOPE.matches(constructor).count(), 1);
-    let different = ENVELOPE.replace(constructor, "Envelope::<bool>::Marker");
+    let different = ENVELOPE.replace(constructor, "Envelope::<bool8>::Marker");
     let (output, report) = program::invoke(&different, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
         report
-            .contains("requires `Envelope::Marker` with `T = u32`, but this value carries `bool`"),
+            .contains("requires `Envelope::Marker` with `T = u32`, but this value carries `bool8`"),
         "{report}"
     );
 }
@@ -53,11 +53,11 @@ fn case_heads_check_their_owner_even_when_payloads_have_the_same_type() {
     for arm in ["Value { value } ->", "Empty ->"] {
         let head = format!("Envelope::<u32>::Body::{arm}");
         assert_eq!(phantom.matches(&head).count(), 1);
-        let mismatched = phantom.replace(&head, &format!("Envelope::<bool>::Body::{arm}"));
+        let mismatched = phantom.replace(&head, &format!("Envelope::<bool8>::Body::{arm}"));
         let (output, report) = program::invoke(&mismatched, &["--check"]);
         assert!(!output.status.success(), "{report}");
         assert!(
-            report.contains("the case pattern requires `Envelope::Body` with `T = bool`, but this value carries `u32`"),
+            report.contains("the case pattern requires `Envelope::Body` with `T = bool8`, but this value carries `u32`"),
             "{report}"
         );
     }
@@ -82,14 +82,14 @@ data Packet<'a, T, some S> {
     payload: Payload<S>;
     data Payload<U> { head: T; value: @'a U; }
 }
-data Item { flag: bool; }
+data Item { flag: bool8; }
 machine make_outer<'a>(item: @'a Item) -> Outer<'a, Item> {
     Outer::<'a, Item> { inner: Outer::<'a, Item>::Inner { value: item } }
 }
-machine check<'a>(p: @Packet<'a, u32>::Payload<Item>) -> bool {
+machine check<'a>(p: @Packet<'a, u32>::Payload<Item>) -> bool8 {
     p.head == 5u32 && p.value.flag
 }
-machine exercise<'a>(item: @'a Item) -> bool {
+machine exercise<'a>(item: @'a Item) -> bool8 {
     let outer: Outer<'a, Item> = make_outer(item);
     let p: Packet<'a, u32>::Payload<Item> =
         Packet::<'a, u32>::Payload::<Item> { head: 5u32, value: item };
@@ -156,8 +156,8 @@ data Frame<'a, T> {
     data Ref { value: @'a T; }
     data Alias = Ref;
 }
-data Item { flag: bool; }
-machine exercise<'a>(item: @'a Item) -> bool {
+data Item { flag: bool8; }
+machine exercise<'a>(item: @'a Item) -> bool8 {
     let r: Frame<'a, Item>::Alias = Frame::<'a, Item>::Alias { value: item };
     r.value.flag
 }
@@ -186,7 +186,7 @@ machine main() crashes? Trap {
 fn an_imported_nested_generic_record_decomposes_in_a_let_pattern() {
     let env = r#"
 public data Envelope<T> {
-    data Marker [copy] { flag: bool; }
+    data Marker [copy] { flag: bool8; }
 }
 "#;
     let main = r#"
@@ -203,14 +203,14 @@ machine main() crashes? Trap {
 
     let mismatched = main.replace(
         "let |env|::Envelope<u32>::Marker { flag } = m;",
-        "let |env|::Envelope<bool>::Marker { flag } = m;",
+        "let |env|::Envelope<bool8>::Marker { flag } = m;",
     );
     let (output, report) =
         program::invoke_files(&[("env.omg", env), ("main.omg", &mismatched)], &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains(
-            "the record pattern requires `Envelope::Marker` with `T = bool`, but this value carries `u32`"
+            "the record pattern requires `Envelope::Marker` with `T = bool8`, but this value carries `u32`"
         ),
         "{report}"
     );

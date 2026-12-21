@@ -64,7 +64,7 @@ machine next(cells: @Cells) -> u32 {
     let previous: u32 = cells.calls.fetch_add(1, NoOrdering);
     previous
 }
-machine attempt(cells: @Cells) -> bool {
+machine attempt(cells: @Cells) -> bool8 {
     mutable outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32> =
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged;
     outcome = cells.value.compare_exchange_once(next(cells), next(cells), ReceivePublish, Receive);
@@ -107,7 +107,7 @@ fn a_decisive_non_observing_exchange_returns_only_the_owned_operand() {
     let source = r#"
         use {omega}/language/core/memory/layout.omg;
         data State { word: AtomicU32; }
-        machine check(state: @State, expected: u32) -> bool {
+        machine check(state: @State, expected: u32) -> bool8 {
             state.word.store(17, Publish);
             let result: |layout|::AtomicTryExchangeOutcome<u32> =
                 state.word.try_exchange(expected, 83, ReceivePublish, Receive);

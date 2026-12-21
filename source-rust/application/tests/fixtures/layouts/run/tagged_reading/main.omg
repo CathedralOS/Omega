@@ -24,14 +24,14 @@ public machine returned_error() -> |layout|::LayoutStorage<Reading, ReadingLayou
     value
 }
 
-machine temperature_matches(reading: @|layout|::LayoutStorage<Reading, ReadingLayout>) -> bool {
+machine temperature_matches(reading: @|layout|::LayoutStorage<Reading, ReadingLayout>) -> bool8 {
     match $reading {
         Reading::Temperature { degrees } -> degrees == -1i8 && observed_degrees(@reading.degrees) == -1i8,
         Reading::DeviceError { code as _ } -> false,
     }
 }
 
-machine error_matches(reading: @|layout|::LayoutStorage<Reading, ReadingLayout>) -> bool {
+machine error_matches(reading: @|layout|::LayoutStorage<Reading, ReadingLayout>) -> bool8 {
     match $reading {
         Reading::Temperature { degrees as _ } -> false,
         Reading::DeviceError { code } -> code == 255u8,
@@ -43,7 +43,7 @@ machine hold<'backing, Item>(value: @'backing Item) -> @'backing Item { value }
 public machine main() crashes? Trap {
     let temperature: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature { degrees: -1i8 };
     mutable error: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature { degrees: -1i8 };
-    let was_temperature: bool = temperature_matches(@error);
+    let was_temperature: bool8 = temperature_matches(@error);
     error = returned_error();
     let temperature_bytes: @[u8; 2] = @temperature as @[u8; 2];
     let error_bytes: @[u8; 2] = @error as @[u8; 2];

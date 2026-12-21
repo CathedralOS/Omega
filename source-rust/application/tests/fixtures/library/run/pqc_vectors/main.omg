@@ -10,7 +10,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= left.length && left.length == right.length
     terminates by left.length - index
 {
@@ -27,7 +27,7 @@ machine bytes_equal(
 machine sha256_matches(
     data_bytes: @[u8],
     expected: @[u8; 32]
-) -> bool
+) -> bool8
     requires data_bytes.length <= 8192u64
 {
     mutable state: |sha256|::Sha256;
@@ -49,7 +49,7 @@ machine sha256_matches(
 }
 
 machine verify_sha3_vectors(
-) -> bool {
+) -> bool8 {
     mutable digest32: [u8; 32];
     let empty: [u8; 0] = [];
     let abc: [u8; 3] = [0x61u8, 0x62u8, 0x63u8];
@@ -89,7 +89,7 @@ machine verify_sha3_vectors(
         0x43u8,
         0x4au8
     ];
-    let ok1: bool = bytes_equal(@digest32[..], @expected_sha3_256_empty[..], 0u64);
+    let ok1: bool8 = bytes_equal(@digest32[..], @expected_sha3_256_empty[..], 0u64);
 
     |sha3|::sha3_256(@abc[..], @mutable digest32);
     let expected_sha3_256_abc: [u8; 32] = [
@@ -126,7 +126,7 @@ machine verify_sha3_vectors(
         0x15u8,
         0x32u8
     ];
-    let ok2: bool = bytes_equal(@digest32[..], @expected_sha3_256_abc[..], 0u64);
+    let ok2: bool8 = bytes_equal(@digest32[..], @expected_sha3_256_abc[..], 0u64);
 
     mutable digest64: [u8; 64];
     |sha3|::sha3_512(@empty[..], @mutable digest64);
@@ -196,7 +196,7 @@ machine verify_sha3_vectors(
         0xcdu8,
         0x26u8
     ];
-    let ok3: bool = bytes_equal(@digest64[..], @expected_sha3_512_empty[..], 0u64);
+    let ok3: bool8 = bytes_equal(@digest64[..], @expected_sha3_512_empty[..], 0u64);
 
     |sha3|::shake128(@empty[..], @mutable digest32[..]);
     let expected_shake128_empty: [u8; 32] = [
@@ -233,7 +233,7 @@ machine verify_sha3_vectors(
         0xefu8,
         0x26u8
     ];
-    let ok4: bool = bytes_equal(@digest32[..], @expected_shake128_empty[..], 0u64);
+    let ok4: bool8 = bytes_equal(@digest32[..], @expected_shake128_empty[..], 0u64);
 
     |sha3|::shake256(@abc[..], @mutable digest32[..]);
     let expected_shake256_abc: [u8; 32] = [
@@ -270,13 +270,13 @@ machine verify_sha3_vectors(
         0x57u8,
         0x39u8
     ];
-    let ok5: bool = bytes_equal(@digest32[..], @expected_shake256_abc[..], 0u64);
+    let ok5: bool8 = bytes_equal(@digest32[..], @expected_shake256_abc[..], 0u64);
 
     ok1 && ok2 && ok3 && ok4 && ok5
 }
 
 machine verify_ml_kem_vectors(
-) -> bool
+) -> bool8
     terminates?
 {
     // NIST ACVP ML-KEM-keyGen-FIPS203 ML-KEM-768 test case 0.
@@ -420,7 +420,7 @@ machine verify_ml_kem_vectors(
     mutable ek: [u8; 1184];
     mutable dk: [u8; 2400];
     |mlkem|::keygen_internal(@seed_d, @seed_z, @mutable ek, @mutable dk);
-    let keygen_ok: bool = sha256_matches(@ek[..], @expected_ek_sha256) && sha256_matches(@dk[..], @expected_dk_sha256);
+    let keygen_ok: bool8 = sha256_matches(@ek[..], @expected_ek_sha256) && sha256_matches(@dk[..], @expected_dk_sha256);
 
     let randomness_m: [u8; 32] = [
         0xe6u8,
@@ -458,31 +458,31 @@ machine verify_ml_kem_vectors(
     ];
     mutable ct: [u8; 1088];
     mutable ss_enc: [u8; 32];
-    let enc_ok: bool = |mlkem|::encaps_internal(@ek, @randomness_m, @mutable ct, @mutable ss_enc);
+    let enc_ok: bool8 = |mlkem|::encaps_internal(@ek, @randomness_m, @mutable ct, @mutable ss_enc);
 
     mutable ss_dec: [u8; 32];
-    let dec_ok: bool = |mlkem|::decaps(@dk, @ct, @mutable ss_dec);
-    let ss_match: bool = bytes_equal(@ss_enc[..], @ss_dec[..], 0u64);
+    let dec_ok: bool8 = |mlkem|::decaps(@dk, @ct, @mutable ss_dec);
+    let ss_match: bool8 = bytes_equal(@ss_enc[..], @ss_dec[..], 0u64);
 
     // Implicit rejection on tampered ciphertext.
     ct[0] = ct[0] ^ 0x01u8;
     mutable ss_rej: [u8; 32];
-    let rej_ok: bool = |mlkem|::decaps(@dk, @ct, @mutable ss_rej) && !bytes_equal(@ss_rej[..], @ss_enc[..], 0u64);
+    let rej_ok: bool8 = |mlkem|::decaps(@dk, @ct, @mutable ss_rej) && !bytes_equal(@ss_rej[..], @ss_enc[..], 0u64);
 
     // Reject invalid ek (>= 3329 coefficient) and corrupted dk hash.
     ek[0] = 0x01u8;
     ek[1] = 0x0du8;
     mutable bad_ct: [u8; 1088];
     mutable bad_ss: [u8; 32];
-    let bad_ek_rej: bool = !|mlkem|::encaps_internal(@ek, @randomness_m, @mutable bad_ct, @mutable bad_ss);
+    let bad_ek_rej: bool8 = !|mlkem|::encaps_internal(@ek, @randomness_m, @mutable bad_ct, @mutable bad_ss);
     dk[2336] = dk[2336] ^ 0x80u8;
-    let bad_dk_rej: bool = !|mlkem|::decaps(@dk, @ct, @mutable bad_ss);
+    let bad_dk_rej: bool8 = !|mlkem|::decaps(@dk, @ct, @mutable bad_ss);
 
     keygen_ok && enc_ok && dec_ok && ss_match && rej_ok && bad_ek_rej && bad_dk_rej
 }
 
 machine verify_ml_dsa_vectors(
-) -> bool
+) -> bool8
     terminates?
 {
     // NIST ACVP ML-DSA-keyGen-FIPS204 ML-DSA-65 test case 0.
@@ -592,7 +592,7 @@ machine verify_ml_dsa_vectors(
     mutable pk: [u8; 1952];
     mutable sk: [u8; 4032];
     |mldsa|::keygen_internal(@seed, @mutable pk, @mutable sk);
-    let keygen_ok: bool = sha256_matches(@pk[..], @expected_pk_sha256) && sha256_matches(@sk[..], @expected_sk_sha256);
+    let keygen_ok: bool8 = sha256_matches(@pk[..], @expected_pk_sha256) && sha256_matches(@sk[..], @expected_sk_sha256);
 
     let zero_rnd: [u8; 32] = [
         0u8,
@@ -634,13 +634,13 @@ machine verify_ml_dsa_vectors(
     let bad_context: [u8; 3] = [0x70u8, 0x71u8, 0x64u8];
 
     mutable signature: [u8; 3309];
-    let sign_ok: bool = |mldsa|::sign(@sk, @message[..], @context[..], @zero_rnd, @mutable signature);
-    let verify_ok: bool = |mldsa|::verify(@pk, @message[..], @signature, @context[..]);
-    let bad_msg_rej: bool = !|mldsa|::verify(@pk, @bad_message[..], @signature, @context[..]);
-    let bad_ctx_rej: bool = !|mldsa|::verify(@pk, @message[..], @signature, @bad_context[..]);
+    let sign_ok: bool8 = |mldsa|::sign(@sk, @message[..], @context[..], @zero_rnd, @mutable signature);
+    let verify_ok: bool8 = |mldsa|::verify(@pk, @message[..], @signature, @context[..]);
+    let bad_msg_rej: bool8 = !|mldsa|::verify(@pk, @bad_message[..], @signature, @context[..]);
+    let bad_ctx_rej: bool8 = !|mldsa|::verify(@pk, @message[..], @signature, @bad_context[..]);
 
     signature[0] = signature[0] ^ 0x01u8;
-    let bad_sig_rej: bool = !|mldsa|::verify(@pk, @message[..], @signature, @context[..]);
+    let bad_sig_rej: bool8 = !|mldsa|::verify(@pk, @message[..], @signature, @context[..]);
 
     keygen_ok && sign_ok && verify_ok && bad_msg_rej && bad_ctx_rej && bad_sig_rej
 }

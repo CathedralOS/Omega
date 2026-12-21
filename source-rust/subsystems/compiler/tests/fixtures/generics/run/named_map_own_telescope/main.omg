@@ -6,7 +6,7 @@ Selected<Value, Unused> satisfies Step<Value> {
 }
 machine main() crashes? Trap {
     let first: u32 = Selected::<u32, u64>::apply(3);
-    let second: u32 = Selected::<u32, bool>::apply(7);
+    let second: u32 = Selected::<u32, bool8>::apply(7);
     transition first == 3 && second == 7 { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }

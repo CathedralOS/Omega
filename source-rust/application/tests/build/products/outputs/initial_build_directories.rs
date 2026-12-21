@@ -128,16 +128,16 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
             _ -> failed()
         }
     }
-    machine closed_again(value: |files|::UnitResult) -> bool {
+    machine closed_again(value: |files|::UnitResult) -> bool8 {
         transition value {
             |files|::UnitResult::Error { kind } -> invalid_file(kind),
             _ -> false
         }
-        machine invalid_file(kind: |files|::ErrorKind) -> bool {
+        machine invalid_file(kind: |files|::ErrorKind) -> bool8 {
             transition kind { |files|::ErrorKind::BadDescriptor -> true, _ -> false }
         }
     }
-    machine read_count(value: |files|::IoResult, expected: u64) -> bool {
+    machine read_count(value: |files|::IoResult, expected: u64) -> bool8 {
         transition value { |files|::IoResult::Ok { count } -> { count == expected }, _ -> false }
     }
     machine finish(plan: @mutable BuildPlan, closed: |files|::UnitResult) crashes? Trap {

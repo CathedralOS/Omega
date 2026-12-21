@@ -12,7 +12,7 @@ fn storage_fixture(source: &str) -> terminal_check_tables::program::Elaboration 
 fn borrowed_block_places_must_belong_to_their_parameter_position() {
     let original = storage_fixture(
         "data Point { x: u32; }
-         machine entry(point: @Point, again: bool) -> u32 terminates? {
+         machine entry(point: @Point, again: bool8) -> u32 terminates? {
              transition again { true -> entry(point, false), false -> point.x }
          }",
     );
@@ -53,7 +53,7 @@ fn borrowed_block_places_must_belong_to_their_parameter_position() {
 fn operation_writes_match_the_complete_log_in_order() {
     let input = storage_fixture(
         "data Point [copy] { x: u32; y: u32; }
-         machine entry(flag: bool, x: u32) -> u32 {
+         machine entry(flag: bool8, x: u32) -> u32 {
              let point: Point = Point { x: x, y: 7 };
              match flag { true -> point.x, false -> point.y }
          }",
@@ -602,16 +602,16 @@ fn a_recaptured_index_cannot_identify_a_previous_iterations_cell() {
     let input = storage_fixture(
         r#"// Expected exit: 0
 data Cell [copy] { value: u64; }
-machine entry(cells: @[Cell; 2], index: u64, again: bool, saved: @Cell) -> bool
+machine entry(cells: @[Cell; 2], index: u64, again: bool8, saved: @Cell) -> bool8
 requires index < 2
 terminates? {
     transition { _ -> inspect(cells, index, again, saved, @cells[index]) }
-    machine inspect(cells: @[Cell; 2], index: u64, again: bool, saved: @Cell, fresh: @Cell) -> bool
+    machine inspect(cells: @[Cell; 2], index: u64, again: bool8, saved: @Cell, fresh: @Cell) -> bool8
     requires index < 2
     terminates? {
         let previous: u64 = saved.value;
         let current: u64 = fresh.value;
-        let equal: bool = current == previous;
+        let equal: bool8 = current == previous;
         transition again {
             true -> entry(cells, 1u64 - index, false, fresh),
             false -> equal
@@ -620,8 +620,8 @@ terminates? {
 }
 machine main() terminates? crashes? Trap {
     let cells: [Cell; 2] = [Cell { value: 11 }, Cell { value: 22 }];
-    let changed: bool = entry(@cells, 0, true, @cells[0]);
-    let same: bool = entry(@cells, 0, false, @cells[0]);
+    let changed: bool8 = entry(@cells, 0, true, @cells[0]);
+    let same: bool8 = entry(@cells, 0, false, @cells[0]);
     transition !changed && same { true -> ok(), false -> bad() }
     machine ok() {}
     machine bad() crashes Trap { crash Trap; }
@@ -708,14 +708,14 @@ fn a_copy_trace_scans_its_blocks_and_preserves_every_arrival() {
     for step in 0..count {
         let next = step + 1;
         source.push_str(&format!(
-            "machine hop{step}(p: Point, choose: bool) -> u32 terminates? {{\n\
+            "machine hop{step}(p: Point, choose: bool8) -> u32 terminates? {{\n\
              transition choose {{ true -> left{step}(p, choose), false -> right{step}(p, choose) }}\n\
              }}\n\
-             machine left{step}(p: Point, choose: bool) -> u32 terminates? {{ hop{next}(p, choose) }}\n\
-             machine right{step}(p: Point, choose: bool) -> u32 terminates? {{ hop{next}(p, choose) }}\n"
+             machine left{step}(p: Point, choose: bool8) -> u32 terminates? {{ hop{next}(p, choose) }}\n\
+             machine right{step}(p: Point, choose: bool8) -> u32 terminates? {{ hop{next}(p, choose) }}\n"
         ));
     }
-    source.push_str(&format!("machine hop{count}(p: Point, choose: bool) -> u32 terminates? {{ transition choose {{ true -> p.x, false -> hop0(p, choose) }} }}\n"));
+    source.push_str(&format!("machine hop{count}(p: Point, choose: bool8) -> u32 terminates? {{ transition choose {{ true -> p.x, false -> hop0(p, choose) }} }}\n"));
     let input = crate::test_pipeline::lower_source_with_core_entry(&source, Some("hop0"))
         .expect("reconvergence closure must lower");
     let module = &input.module;
@@ -928,7 +928,7 @@ fn block_entry_snapshots_keep_arrivals_sound_across_vacated_single_and_merged_pa
         r#"
 data Point { x: u32; y: u32; }
 domain Point::Small requires self.x < 100u32;
-machine entry(choose: bool, v: u32) -> u32 requires v < 50u32 {
+machine entry(choose: bool8, v: u32) -> u32 requires v < 50u32 {
 let raw: Point = match choose {
     true -> Point { x: v, y: 0u32 },
     false -> Point { x: 7u32, y: 0u32 }
@@ -1064,12 +1064,12 @@ plain.x
     let cyclic = prepare_storage(
         r#"
 data Point requires self.x < 100u32 { x: u32; y: u32; }
-machine entry(choose: bool, v: u32) -> u32 requires v < 50u32 terminates? {
+machine entry(choose: bool8, v: u32) -> u32 requires v < 50u32 terminates? {
 transition { _ -> blocks? left(choose, v) }
-machine left(choose: bool, v: u32) -> u32 terminates? {
+machine left(choose: bool8, v: u32) -> u32 terminates? {
     transition { _ -> blocks? step(Point { x: v, y: 0u32 }, choose, v) }
 }
-machine step(p: Point, choose: bool, v: u32) -> u32 terminates? {
+machine step(p: Point, choose: bool8, v: u32) -> u32 terminates? {
     let found: u32 = p.x;
     transition choose {
         true -> found,
@@ -1197,7 +1197,7 @@ fn fixed_array_callee_window_reborrow_and_duplicate_conjuncts_stay_canonical() {
                  _ -> (@item.id[0..8])
              }
          }
-         machine check_id(s: @[u8]) -> bool {
+         machine check_id(s: @[u8]) -> bool8 {
              (s.length > 0)
          }
          machine dup_bound(x: u64) -> u64
@@ -1226,7 +1226,7 @@ fn fixed_array_callee_window_reborrow_and_duplicate_conjuncts_stay_canonical() {
                  requires pos < 4 && pos < c.count && acc <= pos
              {
                  let item: @Item = get_item(c, pos);
-                 let ok: bool = check_id(get_id(item));
+                 let ok: bool8 = check_id(get_id(item));
                  transition ok {
                      true -> each(c, pos + 1, acc + 1),
                      _ -> each(c, pos + 1, acc)
@@ -1527,7 +1527,7 @@ fn retained_transparent_mutable_reference_keeps_exact_store_and_read_facts() {
         machine entry(input: Choice) -> u64 {
             mutable choice: Choice = input;
             mutable other: Choice = Choice::Full { value: 7 };
-            let saved: bool = capture(@mutable choice, @mutable other) in Choice::Full;
+            let saved: bool8 = capture(@mutable choice, @mutable other) in Choice::Full;
             clear(@mutable other);
             let _from_case: u64 = match saved {
                 true -> choice.value,
@@ -1666,7 +1666,7 @@ fn solved_initialization_reuses_nested_joins_and_rejects_uninitialized_and_mutat
             b: u64;
             c: u64;
         }
-        machine entry(input: Pair, flag1: bool, flag2: bool, flag3: bool) -> Pair {
+        machine entry(input: Pair, flag1: bool8, flag2: bool8, flag3: bool8) -> Pair {
             let joined: Pair = match flag1 {
                 true -> Pair { a: input.a, b: input.b, c: 1u64 },
                 false -> match flag2 {
@@ -1700,7 +1700,7 @@ fn solved_initialization_reuses_nested_joins_and_rejects_uninitialized_and_mutat
         machine consume(value: Boxed) -> u64 {
             value.a
         }
-        machine entry(flag1: bool, flag2: bool) -> u64 {
+        machine entry(flag1: bool8, flag2: bool8) -> u64 {
             let item: Boxed = Boxed { a: 1u64, b: 2u64 };
             let _: u64 = match flag1 {
                 true -> 0u64,
@@ -1728,7 +1728,7 @@ fn solved_initialization_reuses_nested_joins_and_rejects_uninitialized_and_mutat
             value: u64;
         }
         machine require_ten(v: u64) -> u64 requires v == 10u64 { v }
-        machine entry(c: @mutable Counter, flag: bool) -> u64 requires c.value == 10u64 {
+        machine entry(c: @mutable Counter, flag: bool8) -> u64 requires c.value == 10u64 {
             let _: u64 = match flag {
                 true -> {
                     c.value = 20u64;

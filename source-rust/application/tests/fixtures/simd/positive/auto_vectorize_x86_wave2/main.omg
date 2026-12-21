@@ -7,7 +7,7 @@ public trait Wave2Simd {
 }
 
 machine verify(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
 {

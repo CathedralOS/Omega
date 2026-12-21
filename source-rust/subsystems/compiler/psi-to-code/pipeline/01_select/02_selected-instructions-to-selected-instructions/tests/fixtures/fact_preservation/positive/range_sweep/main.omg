@@ -269,25 +269,25 @@ public machine check()
     satisfies SweepTests::run
     crashes? Trap
 {
-    let one_ok: bool = one(1, 1) == 1 && one(2, 1) == 1 && one_wider(2, 1) == 0 && one_wider(3, 1) == 1 && one_direct(2, 1) == 1;
-    let seven_ok: bool = seven(127, 1) == 1 && seven(128, 1) == 1 && seven_wider(128, 1) == 0 && seven_wider(129, 1) == 1 && seven_direct(128, 1) == 1;
-    let sixteen_ok: bool = sixteen(65535, 1) == 1 && sixteen(65536, 1) == 1 && sixteen_wider(65536, 1) == 0 && sixteen_wider(65537, 1) == 1 && sixteen_direct(
+    let one_ok: bool8 = one(1, 1) == 1 && one(2, 1) == 1 && one_wider(2, 1) == 0 && one_wider(3, 1) == 1 && one_direct(2, 1) == 1;
+    let seven_ok: bool8 = seven(127, 1) == 1 && seven(128, 1) == 1 && seven_wider(128, 1) == 0 && seven_wider(129, 1) == 1 && seven_direct(128, 1) == 1;
+    let sixteen_ok: bool8 = sixteen(65535, 1) == 1 && sixteen(65536, 1) == 1 && sixteen_wider(65536, 1) == 0 && sixteen_wider(65537, 1) == 1 && sixteen_direct(
         65536,
         1
     ) == 1;
-    let thirty_one_ok: bool = thirty_one(2147483647, 1) == 1 && thirty_one(2147483648, 1) == 1 && thirty_one_wider(2147483648, 1) == 0 && thirty_one_wider(
+    let thirty_one_ok: bool8 = thirty_one(2147483647, 1) == 1 && thirty_one(2147483648, 1) == 1 && thirty_one_wider(2147483648, 1) == 0 && thirty_one_wider(
         2147483649,
         1
     ) == 1 && thirty_one_direct(2147483648, 1) == 1;
-    let sixty_three_ok: bool = sixty_three(9223372036854775807, 1) == 1 && sixty_three(9223372036854775808, 1) == 1 && sixty_three_wider(9223372036854775808, 1) == 0
+    let sixty_three_ok: bool8 = sixty_three(9223372036854775807, 1) == 1 && sixty_three(9223372036854775808, 1) == 1 && sixty_three_wider(9223372036854775808, 1) == 0
         && sixty_three_wider(9223372036854775809, 1) == 1 && sixty_three_direct(9223372036854775808, 1) == 1;
-    let reversed_ok: bool = reversed(31, 1) == 1 && reversed(32, 1) == 1 && reversed_wider(32, 1) == 0 && reversed_wider(33, 1) == 1 && reversed_direct(32, 1) == 1;
-    let mixed_ok: bool = mixed(63, 1) == 1 && mixed(64, 1) == 1 && mixed_wider(64, 1) == 0 && mixed_wider(65, 1) == 1 && mixed_direct(64, 1) == 1;
-    let masked_ok: bool = masked(255, 256) == 256 && masked(256, 256) == 256 && masked_wider(256, 256) == 0 && masked_wider(257, 256) == 256 && masked_direct(
+    let reversed_ok: bool8 = reversed(31, 1) == 1 && reversed(32, 1) == 1 && reversed_wider(32, 1) == 0 && reversed_wider(33, 1) == 1 && reversed_direct(32, 1) == 1;
+    let mixed_ok: bool8 = mixed(63, 1) == 1 && mixed(64, 1) == 1 && mixed_wider(64, 1) == 0 && mixed_wider(65, 1) == 1 && mixed_direct(64, 1) == 1;
+    let masked_ok: bool8 = masked(255, 256) == 256 && masked(256, 256) == 256 && masked_wider(256, 256) == 0 && masked_wider(257, 256) == 256 && masked_direct(
         256,
         256
     ) == 256;
-    let sparse_ok: bool = sparse(511, 512) == 512 && sparse(512, 512) == 512 && sparse_wider(512, 512) == 0 && sparse_wider(513, 512) == 512 && sparse_direct(
+    let sparse_ok: bool8 = sparse(511, 512) == 512 && sparse(512, 512) == 512 && sparse_wider(512, 512) == 0 && sparse_wider(513, 512) == 512 && sparse_direct(
         2560,
         0
     ) == 2560;

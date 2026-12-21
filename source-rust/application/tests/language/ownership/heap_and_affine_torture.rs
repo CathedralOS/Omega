@@ -214,11 +214,11 @@ machine main() crashes? Trap {
     mutable c4: Counter = Counter { value: 0u64 };
     let r4: u64 = exercise_concurrent_handles(4u64, @mutable a4, @mutable b4, @mutable c4);
 
-    let ok0: bool = r0 == 100u64 && a0.value == 1u64 && b0.value == 0u64 && c0.value == 0u64;
-    let ok1: bool = r1 == 101u64 && a1.value == 1u64 && b1.value == 10u64 && c1.value == 0u64;
-    let ok2: bool = r2 == 201u64 && a2.value == 0u64 && b2.value == 10u64 && c2.value == 100u64;
-    let ok3: bool = r3 == 300u64 && a3.value == 1u64 && b3.value == 10u64 && c3.value == 100u64;
-    let ok4: bool = r4 == 400u64 && a4.value == 1u64 && b4.value == 10u64 && c4.value == 100u64;
+    let ok0: bool8 = r0 == 100u64 && a0.value == 1u64 && b0.value == 0u64 && c0.value == 0u64;
+    let ok1: bool8 = r1 == 101u64 && a1.value == 1u64 && b1.value == 10u64 && c1.value == 0u64;
+    let ok2: bool8 = r2 == 201u64 && a2.value == 0u64 && b2.value == 10u64 && c2.value == 100u64;
+    let ok3: bool8 = r3 == 300u64 && a3.value == 1u64 && b3.value == 10u64 && c3.value == 100u64;
+    let ok4: bool8 = r4 == 400u64 && a4.value == 1u64 && b4.value == 10u64 && c4.value == 100u64;
 
     transition ok0 && ok1 && ok2 && ok3 && ok4 {
         true -> done(),
@@ -489,8 +489,8 @@ machine main() crashes? Trap {
     mutable cd: Counter = Counter { value: 0u64 };
     exercise_sum_overwrites(@mutable ca, @mutable cb, @mutable cc, @mutable cd);
 
-    let ok_seals: bool = left_id == 12u64 && right_id == 126u64;
-    let ok_drops: bool = ca.value == 1u64 && cb.value == 10u64 && cc.value == 100u64 && cd.value == 1000u64;
+    let ok_seals: bool8 = left_id == 12u64 && right_id == 126u64;
+    let ok_drops: bool8 = ca.value == 1u64 && cb.value == 10u64 && cc.value == 100u64 && cd.value == 1000u64;
 
     transition ok_seals && ok_drops {
         true -> done(),
@@ -881,14 +881,14 @@ machine main()
     crashes? Abort
 {
     // 1. OOM / overflow-size refusal paths must return Failed(-22) without trapping.
-    let oom_max_ok: bool = match |vm|::VirtualMemoryHost::try_allocate(18446744073709551615u64) {
+    let oom_max_ok: bool8 = match |vm|::VirtualMemoryHost::try_allocate(18446744073709551615u64) {
         |vm|::VirtualMemoryResult::Ok { extent } -> {
             |vm|::VirtualMemoryHost::deallocate(move extent);
             false
         },
         |vm|::VirtualMemoryResult::Failed { code } -> code == -22i32,
     };
-    let oom_boundary_ok: bool = match |vm|::VirtualMemoryHost::try_allocate(18446744073709547521u64) {
+    let oom_boundary_ok: bool8 = match |vm|::VirtualMemoryHost::try_allocate(18446744073709547521u64) {
         |vm|::VirtualMemoryResult::Ok { extent } -> {
             |vm|::VirtualMemoryHost::deallocate(move extent);
             false
@@ -900,7 +900,7 @@ machine main()
     let churn_sum: u64 = churn_rounds(12u64, 0u64);
 
     // 3. Allocate 4KB -> fill -> grow to 16KB -> verify -> shrink to 4KB -> verify -> free.
-    let grow_shrink_ok: bool = match alloc_page_buffer(4096u64) {
+    let grow_shrink_ok: bool8 = match alloc_page_buffer(4096u64) {
         PageOutcome::Failed { .. } -> false,
         PageOutcome::Ok { buffer } -> {
             mutable initial: PageBuffer = move buffer;
@@ -909,12 +909,12 @@ machine main()
             match resize_buffer(move initial, 16384u64, 128u64) {
                 PageOutcome::Failed { .. } -> false,
                 PageOutcome::Ok { buffer as grown } -> {
-                    let grown_ok: bool = grown.length >= 16384u64
+                    let grown_ok: bool8 = grown.length >= 16384u64
                         && checksum_prefix(|run|::Run::as_slice(@grown.storage), 128u64) == expected_sum;
                     match resize_buffer(move grown, 4096u64, 128u64) {
                         PageOutcome::Failed { .. } -> false,
                         PageOutcome::Ok { buffer as shrunk } -> {
-                            let shrunk_ok: bool = shrunk.length >= 4096u64
+                            let shrunk_ok: bool8 = shrunk.length >= 4096u64
                                 && checksum_prefix(|run|::Run::as_slice(@shrunk.storage), 128u64) == expected_sum;
                             free_page_buffer(move shrunk);
                             grown_ok && shrunk_ok
@@ -1028,7 +1028,7 @@ terminates by remaining_rounds
             let |extent|::VacantExtentParts { taken as raw_b, rest as tail } = move part_b;
 
             // Capacity-limit refusal check: requesting more bytes than remaining tail fails closed.
-            let capacity_refused: bool = 8192u64 > tail.length;
+            let capacity_refused: bool8 = 8192u64 > tail.length;
 
             // Initialize both carved extents as live Runs, write distinct patterns, verify checksums,
             // then zero & retire both back to Vacant extents for interval-conserving reset/reuse!
@@ -1110,7 +1110,7 @@ fn negative_twins_fail_closed_with_zero_escapes_and_zero_ices() {
             r#"
 data Token [linear] { id: u64; }
 machine consume(token: Token) { let Token { id as _ } = move token; }
-machine entry(flag: bool) {
+machine entry(flag: bool8) {
     let token: Token = Token { id: 1u64 };
     transition flag {
         true -> consume(move token),
@@ -1214,7 +1214,7 @@ machine main() -> u64 {
             r#"
 data Inner { value: u64; }
 data Holder { inner: Inner; tag: u64; }
-machine broken(holder: @mutable Holder, flag: bool) {
+machine broken(holder: @mutable Holder, flag: bool8) {
     let taken: Inner = move holder.inner;
     transition flag {
         true -> { holder.inner = move taken; },
@@ -1238,7 +1238,7 @@ machine main() {
             r#"
 data Inner { value: u64; }
 data Holder { inner: Inner; }
-machine broken(holder: @mutable Holder, bail: bool) -> Inner {
+machine broken(holder: @mutable Holder, bail: bool8) -> Inner {
     let taken: Inner = move holder.inner;
     transition bail {
         true -> taken,

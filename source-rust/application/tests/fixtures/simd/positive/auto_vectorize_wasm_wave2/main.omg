@@ -7,7 +7,7 @@ public trait Checks {
 }
 
 machine expect(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
 {

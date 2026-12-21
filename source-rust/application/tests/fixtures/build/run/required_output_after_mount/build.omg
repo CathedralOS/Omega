@@ -13,7 +13,7 @@ machine build(builder: @mutable BuildPlan) suspends? blocks? {
     suspends? Build::prepare_dependency(builder, registration);
     let seven: i32 = helper_value();
     let checked: BuildPath = Build::output_path(builder, held);
-    let passed: bool = seven == 7 && held.length == 10u64;
+    let passed: bool8 = seven == 7 && held.length == 10u64;
     let settled: OutputCompletion = Build::complete_artifact(builder, obligation, checked);
     settle(builder, settled);
     transition passed {

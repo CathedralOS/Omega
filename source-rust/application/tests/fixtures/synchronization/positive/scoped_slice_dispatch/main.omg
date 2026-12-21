@@ -210,7 +210,7 @@ machine check_residents(
         expect_product(@second_output);
         blocks? |worker_pool|::shutdown_float_slice_workers(pool, move handles);
         let expected_completions: u64 = resident_completions(worker_count);
-        let all_residents_completed: bool = check_resident_slots(pool, worker_count, expected_completions);
+        let all_residents_completed: bool8 = check_resident_slots(pool, worker_count, expected_completions);
         transition all_residents_completed {
             true -> {
             },
@@ -222,7 +222,7 @@ machine check_residents(
         pool: @|pool_state|::WorkerPoolState,
         remaining_workers: u64,
         expected_completions: u64
-    ) -> bool
+    ) -> bool8
         requires remaining_workers <= 64u64
         reaches none
         terminates by remaining_workers
@@ -237,7 +237,7 @@ machine check_residents(
         pool: @|pool_state|::WorkerPoolState,
         remaining_workers: u64,
         expected_completions: u64
-    ) -> bool
+    ) -> bool8
         requires remaining_workers <= 64u64, remaining_workers > 0u64
         reaches none
         terminates by remaining_workers

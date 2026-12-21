@@ -20,6 +20,6 @@ machine apply(
 }
 
 machine main(
-) -> bool {
+) -> bool8 {
     apply(sum) == 100u64
 }

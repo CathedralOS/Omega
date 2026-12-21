@@ -191,7 +191,7 @@ machine fill_buffers(
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
 {

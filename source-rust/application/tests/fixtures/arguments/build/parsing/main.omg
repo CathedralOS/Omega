@@ -1,7 +1,7 @@
 use {omega}/language/core/process/arguments.omg as options;
 
 machine require(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
 {
@@ -70,7 +70,7 @@ machine check_number(
 
 machine check_flag(
     parsed: |options|::BoolArgument,
-    expected: bool
+    expected: bool8
 )
     crashes? Trap
 {

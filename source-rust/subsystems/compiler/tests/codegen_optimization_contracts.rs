@@ -221,7 +221,7 @@ fn integer_source() -> String {
     imports
         + &body
         + r#"}
-machine expect(condition: bool) crashes? Trap {
+machine expect(condition: bool8) crashes? Trap {
     transition condition {
         true -> {},
         false -> { crash Trap; }

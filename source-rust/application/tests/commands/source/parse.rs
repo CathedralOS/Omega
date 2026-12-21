@@ -184,7 +184,7 @@ fn compiles_and_diagnoses_deep_typed_binary_chains_on_ordinary_worker_stacks() {
     fs::write(
         &accepted,
         format!(
-            "machine main() {{\n    let x: i32 = {chain};\n    let _ok: bool = x == 250;\n}}\n"
+            "machine main() {{\n    let x: i32 = {chain};\n    let _ok: bool8 = x == 250;\n}}\n"
         ),
     )
     .unwrap();
@@ -303,7 +303,7 @@ fn callable_aliases_and_stack_demands_match_the_hosted_cli() {
     let compare = parser_comparison();
     for source in [
         "data F = machine();",
-        "public data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> bool crashes? Trap;",
+        "public data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> bool8 crashes? Trap;",
         "data F = machine() requires true; trait T { machine f(); }",
         "boundary machine wait() stack /* limit */ 32 bytes reaches none;",
         "boundary trait T { machine get() reaches none stack 32 bytes; }",

@@ -58,7 +58,7 @@ terminates?
 crashes? Trap {
     let cpus: u64 = |worker_pool|::hardware_concurrency();
     let probe: u64 = 7u64;
-    let mismatch_ok: bool = match blocks? |core_wait|::WaitWake::wait(@probe, 8u64) {
+    let mismatch_ok: bool8 = match blocks? |core_wait|::WaitWake::wait(@probe, 8u64) {
         |core_wait|::WaitOutcome::Mismatched -> true,
         |core_wait|::WaitOutcome::Woken -> false
     };
@@ -270,35 +270,35 @@ crashes? Trap {
         @mutable pool, @in_arr[..], @mutable out_arr[..],
         total_units, stride, stride, 1u64, false, 90u64, params
     );
-    let ok1: bool = verify_xor(@in_arr[..], @out_arr[..], bytes, 0u64, 90u8)
+    let ok1: bool8 = verify_xor(@in_arr[..], @out_arr[..], bytes, 0u64, 90u8)
         && r1.total_result_len == bytes && r1.status == 0u64 && r1.strip_count == 1u64;
 
     let r4: |strip_pool|::StripBatchSummary = blocks? |strip_pool|::dispatch_strips(
         @mutable pool, @in_arr[..], @mutable out_arr[..],
         total_units, stride, stride, 4u64, false, 165u64, params
     );
-    let ok4: bool = verify_xor(@in_arr[..], @out_arr[..], bytes, 0u64, 165u8)
+    let ok4: bool8 = verify_xor(@in_arr[..], @out_arr[..], bytes, 0u64, 165u8)
         && r4.total_result_len == bytes && r4.status == 0u64 && r4.strip_count == 4u64;
 
     let r8: |strip_pool|::StripBatchSummary = blocks? |strip_pool|::dispatch_strips(
         @mutable pool, @in_arr[..], @mutable out_arr[..],
         total_units, stride, stride, 8u64, true, 60u64, params
     );
-    let ok8: bool = verify_xor(@in_arr[..], @out_arr[..], bytes, 0u64, 60u8)
+    let ok8: bool8 = verify_xor(@in_arr[..], @out_arr[..], bytes, 0u64, 60u8)
         && r8.total_result_len == bytes && r8.status == 0u64 && r8.strip_count == 8u64;
 
     let bad_in: |strip_pool|::StripBatchSummary = blocks? |strip_pool|::dispatch_strips(
         @mutable pool, @in_arr[0..32], @mutable out_arr[..],
         total_units, stride, stride, 4u64, false, 60u64, params
     );
-    let ok_bad_in: bool = bad_in.status == |strip_pool|::STRIP_ERR_INPUT_BOUNDS
+    let ok_bad_in: bool8 = bad_in.status == |strip_pool|::STRIP_ERR_INPUT_BOUNDS
         && bad_in.total_result_len == 0u64;
 
     let bad_out: |strip_pool|::StripBatchSummary = blocks? |strip_pool|::dispatch_strips(
         @mutable pool, @in_arr[..], @mutable out_arr[0..32],
         total_units, stride, stride, 4u64, true, 60u64, params
     );
-    let ok_bad_out: bool = bad_out.status == |strip_pool|::STRIP_ERR_OUTPUT_BOUNDS;
+    let ok_bad_out: bool8 = bad_out.status == |strip_pool|::STRIP_ERR_OUTPUT_BOUNDS;
 
     |strip_pool|::destroy_pool(move pool);
 
@@ -328,7 +328,7 @@ crashes? Trap {
         machine noop() reaches none {}
     }
 
-    machine verify_xor(src: @[u8], dst: @[u8], n: u64, i: u64, k: u8) -> bool
+    machine verify_xor(src: @[u8], dst: @[u8], n: u64, i: u64, k: u8) -> bool8
     requires n <= src.length, n <= dst.length, i <= n
     reaches none
     terminates? {
@@ -336,7 +336,7 @@ crashes? Trap {
             true -> step(src, dst, n, i, k),
             false -> true
         }
-        machine step(src: @[u8], dst: @[u8], n: u64, i: u64, k: u8) -> bool
+        machine step(src: @[u8], dst: @[u8], n: u64, i: u64, k: u8) -> bool8
         requires n <= src.length, n <= dst.length, i < n
         reaches none
         terminates? {
@@ -479,12 +479,12 @@ machine write_u64(n: u64)
 reaches |process|::StandardOutput {
     write_digits(n, 1000000000u64, false, 10u64);
 
-    machine write_digits(n: u64, div: u64, started: bool, rem: u64)
+    machine write_digits(n: u64, div: u64, started: bool8, rem: u64)
     requires div > 0u64
     reaches |process|::StandardOutput
     terminates by rem {
         let digit: u64 = (n / div) % 10u64;
-        let emit: bool = started || digit > 0u64 || div == 1u64;
+        let emit: bool8 = started || digit > 0u64 || div == 1u64;
         transition emit {
             true -> emit_and_next(n, div, digit, rem),
             false -> next_digit(n, div, false, rem)
@@ -499,7 +499,7 @@ reaches |process|::StandardOutput {
         next_digit(n, div, true, rem)
     }
 
-    machine next_digit(n: u64, div: u64, started: bool, rem: u64)
+    machine next_digit(n: u64, div: u64, started: bool8, rem: u64)
     requires div > 0u64
     reaches |process|::StandardOutput
     terminates by rem {
@@ -516,7 +516,7 @@ reaches |process|::StandardOutput {
 public machine main()
 reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead + |process|::StandardOutput
 crashes? Trap {
-    let qos_ok: bool = |thread|::set_current_thread_high_priority();
+    let qos_ok: bool8 = |thread|::set_current_thread_high_priority();
     let topo: |cpu_topology|::CpuTopology = |cpu_topology|::query();
     let perf: u64 = |cpu_topology|::performance_core_count();
     let eff: u64 = |cpu_topology|::efficiency_core_count();
@@ -532,7 +532,7 @@ crashes? Trap {
     write_u64(topo.logical_cores);
     |console|::Console::write("\n");
 
-    let valid: bool = qos_ok
+    let valid: bool8 = qos_ok
         && topo.logical_cores >= 1u64
         && topo.physical_cores >= 1u64
         && topo.performance_cores >= 1u64
@@ -846,13 +846,13 @@ public machine main()
     mutable pool: |pool_state|::WorkerPoolState;
     |worker_pool|::initialize(@mutable pool);
     blocks? run_inline(@pool, @in0[..], @in1[..], @mutable out[..]);
-    let inline_ok: bool = verify_out(@in0, @in1, @out, 23u8, 0u64);
+    let inline_ok: bool8 = verify_out(@in0, @in1, @out, 23u8, 0u64);
     let handles: |pool_state|::WorkerPoolHandles = blocks? |worker_pool|::start_byte_slice_workers(@pool, 3u64);
     let workers: u64 = match handles.worker_count <= 64u64 { true -> handles.worker_count, false -> 64u64 };
     blocks? |worker_pool|::dispatch_byte_slice_shards(@pool, workers, @in0[..], @in1[..], @mutable out[..], 64u64, 0x5Au64);
     blocks? |worker_pool|::shutdown_byte_slice_workers(@pool, move handles);
 
-    let ok: bool = inline_ok && verify_out(@in0, @in1, @out, 0x5Au8, 0u64);
+    let ok: bool8 = inline_ok && verify_out(@in0, @in1, @out, 0x5Au8, 0u64);
     transition ok {
         true -> |exit_process|::ProcessExit::exit_process(0),
         false -> |exit_process|::ProcessExit::exit_process(1)
@@ -870,7 +870,7 @@ public machine main()
         }
     }
 
-    machine verify_out(a: @[u8; 4096], b: @[u8; 4096], out: @[u8; 4096], salt: u8, i: u64) -> bool
+    machine verify_out(a: @[u8; 4096], b: @[u8; 4096], out: @[u8; 4096], salt: u8, i: u64) -> bool8
     requires i <= 4096u64 terminates? {
         transition i < 4096u64 {
             true -> {

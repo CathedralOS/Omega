@@ -17,6 +17,6 @@ machine start(arguments: @[@[u8]]) crashes? Trap {
     }
 }
 
-machine require(value: bool) crashes? Trap {
+machine require(value: bool8) crashes? Trap {
     transition value { true -> {}, false -> { crash Trap; } }
 }

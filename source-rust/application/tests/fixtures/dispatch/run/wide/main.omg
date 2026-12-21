@@ -1,6 +1,6 @@
 data Handle [linear] { token: u64; }
-data Transfer = machine(handle: Handle, seed: @u64, output: @mutable u64, first: u64, second: u64, third: u64, fourth: u64, fifth: u64, sixth: u64, last: u64) -> bool reaches none;
-machine transfer(handle: Handle, seed: @u64, output: @mutable u64, first: u64, second: u64, third: u64, fourth: u64, fifth: u64, sixth: u64, last: u64) -> bool reaches none {
+data Transfer = machine(handle: Handle, seed: @u64, output: @mutable u64, first: u64, second: u64, third: u64, fourth: u64, fifth: u64, sixth: u64, last: u64) -> bool8 reaches none;
+machine transfer(handle: Handle, seed: @u64, output: @mutable u64, first: u64, second: u64, third: u64, fourth: u64, fifth: u64, sixth: u64, last: u64) -> bool8 reaches none {
     let { token } = move handle;
     $output = last;
     token == $seed && first == 1 && second == 2 && third == 3 && fourth == 4 && fifth == 5 && sixth == 6
@@ -10,7 +10,7 @@ machine main() crashes? Trap {
     mutable output: u64 = 0;
     let handle: Handle = Handle { token: 101 };
     let operation: Transfer = transfer;
-    let valid: bool = (operation)(move handle, @seed, @mutable output, 1, 2, 3, 4, 5, 6, 47);
+    let valid: bool8 = (operation)(move handle, @seed, @mutable output, 1, 2, 3, 4, 5, 6, 47);
     transition valid && output == 47 && seed == 101 {
         true -> done(),
         false -> wrong()

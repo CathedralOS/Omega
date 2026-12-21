@@ -10,16 +10,16 @@ data Envelope<'view> {
 }
 machine store(
     cell: @mutable Cell
-) -> bool {
+) -> bool8 {
     cell.value = 41;
     true
 }
 machine main(
-) -> bool {
+) -> bool8 {
     mutable backing: Cell = Cell { value: 17 };
     mutable message: Message = Message { body: @mutable backing };
     let envelope: Envelope = Envelope::Active { message: @mutable message };
-    let written: bool = match envelope {
+    let written: bool8 = match envelope {
         Envelope::Active { message as active } -> store(active.body),
         Envelope::Empty -> false
     };

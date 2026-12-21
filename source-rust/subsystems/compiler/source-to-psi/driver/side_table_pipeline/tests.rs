@@ -154,7 +154,7 @@ machine keep(record [erased]: @Evidence, runtime: i32, last [erased]: @i32) -> i
 requires record.left == 3
 requires record.right == 5
 requires $last == 7 { runtime }
-public machine main() -> bool {
+public machine main() -> bool8 {
     let record: Evidence = Evidence { left: 3, right: 5 };
     let last: i32 = 7;
     keep(@record, 41, @last) == 41
@@ -368,14 +368,14 @@ fn mixed_signature_publishes_the_stored_types_in_wire_order() {
     let artifact = publish_additive_portable(
         r#"
 data Cell [copy] { value: u64; }
-machine replace(slot: @mutable u64, next: u64, cell: Cell, flag: @bool) -> Cell {
+machine replace(slot: @mutable u64, next: u64, cell: Cell, flag: @bool8) -> Cell {
     $slot = match $flag { true -> next, false -> cell.value };
     cell
 }
 machine read(cell: Cell) -> u64 { cell.value }
 machine main() {
     mutable value: u64 = 1;
-    let flag: bool = true;
+    let flag: bool8 = true;
     let cell: Cell = replace(@mutable value, 7, Cell { value: 2 }, @flag);
     let observed: u64 = read(cell);
 }
@@ -917,7 +917,7 @@ fn from_entry_file_with_imports_loads_sibling_and_bundled_library_modules() {
     // Only the entry file is seeded. The imported guard must keep its
     // private callee reachable even though no arm body calls it.
     let helper_source = "\
-machine has_offset(value: u64) -> bool { value != 0u64 }
+machine has_offset(value: u64) -> bool8 { value != 0u64 }
 public machine add_offset(value: u64) -> u64 {
     match { has_offset(value) -> value +% 10, _ -> 10u64 }
 }
@@ -1784,18 +1784,18 @@ fn assert_main_returns_true(source: &str) {
 fn boolean_integer_casts_evaluate_the_operand_once() {
     assert_main_returns_true(
         "
-        machine take(flag: @mutable bool) -> bool {
-            let old: bool = $flag;
+        machine take(flag: @mutable bool8) -> bool8 {
+            let old: bool8 = $flag;
             $flag = !old;
             old
         }
-        machine main() -> bool {
-            mutable flag: bool = false;
+        machine main() -> bool8 {
+            mutable flag: bool8 = false;
             let first: i8 = take(@mutable flag) as i8;
             let second: u64 = take(@mutable flag) as u64;
-            let pair_ok: bool = first == 0i8 && second == 1u64 && !flag;
+            let pair_ok: bool8 = first == 0i8 && second == 1u64 && !flag;
             let zero: i8 = (take(@mutable flag) && false) as i8;
-            let after_and: bool = flag;
+            let after_and: bool8 = flag;
             let one: u64 = (take(@mutable flag) || true) as u64;
             pair_ok && zero == 0i8 && after_and && one == 1u64 && !flag && (true as u1) == 1u1
         }
@@ -1896,7 +1896,7 @@ machine read<'a>(view: @Envelope<'a>) -> u64
     }
 }
 
-machine main() -> bool {
+machine main() -> bool8 {
     let first: Packet = Packet::Payload { value: 27 };
     let second: Packet = Packet::Empty;
     let left: Envelope = Envelope { packet: @first };
@@ -1922,7 +1922,7 @@ fn nested_matches_keep_each_saved_payload_on_its_selected_case() {
         "
         data Pair [copy] { left: u64; right: u64; }
         data Node [copy] { case Single(item: u64); case Double(item: Pair); }
-        machine choose(x: Node, y: Node) -> bool {
+        machine choose(x: Node, y: Node) -> bool8 {
             match x {
                 Node::Double { item as pair } ->
                     match y {
@@ -1932,7 +1932,7 @@ fn nested_matches_keep_each_saved_payload_on_its_selected_case() {
                 _ -> false
             }
         }
-        machine main() -> bool {
+        machine main() -> bool8 {
             choose(Node::Double { item: Pair { left: 7, right: 10 } }, Node::Single { item: 7 })
         }
     ",
@@ -1971,7 +1971,7 @@ fn resource_callable_selection_retains_the_declared_suspension_bound() {
     let source = "
 data Callback = machine(value: u64) -> u64 suspends? reaches none;
 public machine selected(value: u64) -> u64 suspends? reaches none { value }
-machine main() -> bool suspends? {
+machine main() -> bool8 suspends? {
     let callback: Callback = selected;
     let observed: u64 = suspends? callback(42u64);
     observed == 42u64
@@ -2186,7 +2186,7 @@ fn recursive_dispatch_keeps_the_case_only_for_the_selected_element() {
 data Part [copy] { code: u64; }
 data Choice [copy] { case Empty; case Found(value: Part); }
 data Table { items: [Choice; 2]; }
-machine selected(table: @mutable Table, index: u64) -> bool
+machine selected(table: @mutable Table, index: u64) -> bool8
     terminates by index
 {
     transition index > 0u64 && index <= table.items.length {
@@ -2205,7 +2205,7 @@ machine selected(table: @mutable Table, index: u64) -> bool
         }
     }
 }
-machine main() -> bool {
+machine main() -> bool8 {
     mutable table: Table = Table { items: [Choice::Found { value: Part { code: 7u64 } }, Choice::Empty] };
     selected(@mutable table, 1u64)
 }
@@ -2234,7 +2234,7 @@ fn payload_bindings_read_the_selected_call_and_index() {
     let source = "
 data Choice [copy] { case Empty; case Found(value: u64); }
 machine choose() -> Choice { Choice::Found { value: 7u64 } }
-machine selected(items: @[Choice], index: u64) -> bool {
+machine selected(items: @[Choice], index: u64) -> bool8 {
     transition index < items.length {
         false -> false,
         true -> {
@@ -2245,7 +2245,7 @@ machine selected(items: @[Choice], index: u64) -> bool {
         }
     }
 }
-machine main() -> bool {
+machine main() -> bool8 {
     let items: [Choice; 1] = [choose()];
     match choose() {
         Choice::Found { value } -> value == 7u64 && selected(@items[..], 0u64),
@@ -2260,10 +2260,10 @@ machine main() -> bool {
 fn shared_slices_of_constant_arrays_keep_their_backing() {
     let source = r#"
 const NAME: [u8; 2] = "ab";
-machine starts_with(bytes: @[u8], expected: u8) -> bool {
+machine starts_with(bytes: @[u8], expected: u8) -> bool8 {
     bytes.length > 0u64 && bytes[0u64] == expected
 }
-machine main() -> bool {
+machine main() -> bool8 {
     starts_with(@NAME[..], 97u8) && starts_with(@NAME[1u64..], 98u8)
 }
 "#;
@@ -2412,8 +2412,8 @@ fn simultaneous_temporary_borrows_retain_distinct_values_and_refuse_mutation() {
     };
 
     let source = "
-machine ordered(first: @u64, second: @u64) -> bool { $first < $second }
-machine main() -> bool { ordered(@41u64, @42u64) }
+machine ordered(first: @u64, second: @u64) -> bool8 { $first < $second }
+machine main() -> bool8 { ordered(@41u64, @42u64) }
 ";
     let artifact = publish_additive_portable_for_entry(source, "main", false)
         .expect("two shared temporary arguments");
@@ -2460,7 +2460,7 @@ fn returned_references_slice_views_and_shared_rvalue_borrows_foreign_identity_fi
     let shared_rvalue_borrow_source = "\
 machine read_scalar(value: @u64) -> u64 { $value }
 machine read_first(bytes: @[u8; 2]) -> u8 { bytes[0] }
-machine main() -> bool {
+machine main() -> bool8 {
     let first: u64 = read_scalar(@42);
     let second: u8 = read_first(@[7, 9]);
     first == 42 && second == 7
@@ -2526,7 +2526,7 @@ fn mutable_ref_locals_member_referent_and_match_slice_views_foreign_identity_fix
 data Worker { identifier: u32; }
 data Holder<'view> { worker: @'view Worker; }
 machine read_id(holder: Holder) -> u32 { holder.worker.identifier }
-machine main() -> bool {
+machine main() -> bool8 {
     let worker: Worker = Worker { identifier: 7 };
     let holder: Holder = Holder { worker: @worker };
     read_id(holder) == 7
@@ -3581,7 +3581,7 @@ fn storage_location_twins_use_the_selected_place() {
         "
         machine align_of(x: u64) -> u64 { x }
         machine address_of(x: u64) -> u64 { x }
-        machine main() -> bool { align_of(77u64) == 77u64 && address_of(99u64) == 99u64 }
+        machine main() -> bool8 { align_of(77u64) == 77u64 && address_of(99u64) == 99u64 }
     ",
     );
 }
@@ -3864,9 +3864,9 @@ fn side_table_soundness_five_twins() {
     // Inline positive twins for Atomic<bool in FalseOnly> with qualified operand and
     // generic caller forwarding its own open `@T` parameter.
     let valid_atomic_domain_src = r#"
-domain bool::FalseOnly requires self == false;
-data Cells { flag: Atomic<bool in FalseOnly>; }
-machine write_flag(flag: @Atomic<bool in FalseOnly>, value: bool in FalseOnly) {
+domain bool8::FalseOnly requires self == false;
+data Cells { flag: Atomic<bool8 in FalseOnly>; }
+machine write_flag(flag: @Atomic<bool8 in FalseOnly>, value: bool8 in FalseOnly) {
     flag.store(value, NoOrdering);
 }
 machine main() {
@@ -3875,7 +3875,7 @@ machine main() {
 }
 "#;
     let qualified = publish_additive_portable(valid_atomic_domain_src, false)
-        .expect("qualified Atomic<bool in FalseOnly> store must publish cleanly");
+        .expect("qualified Atomic<bool8 in FalseOnly> store must publish cleanly");
     assert_sealed_psi_artifact(&qualified);
 
     let valid_generic_ref_src = r#"
@@ -3972,7 +3972,7 @@ fn record_extent_twins() {
         data Header { tag: u8; code: u24; flags: u8; }
         data Page { values: [u24; 3]; tail: u8; }
         const HEADER_BYTES: u64 = size_of::<Header>();
-        machine main() -> bool {
+        machine main() -> bool8 {
             HEADER_BYTES == 8u64 && align_of::<Header>() == 4u64
                 && size_of::<Page>() == 16u64 && align_of::<Page>() == 4u64
         }
@@ -3982,7 +3982,7 @@ fn record_extent_twins() {
         "
         machine limit() -> u64 { 4 }
         data Block { prefix: u8; body: [u8; limit()]; tail: u8; }
-        machine main() -> bool {
+        machine main() -> bool8 {
             size_of::<Block>() == 6u64 && align_of::<Block>() == 1u64
         }
         ",
@@ -3992,7 +3992,7 @@ fn record_extent_twins() {
         machine limit() -> u64 { 4 }
         data Block { body: [u8; limit()]; }
         machine size_of<T>() -> u64 { 77 }
-        machine main() -> bool { size_of::<Block>() == 77u64 }
+        machine main() -> bool8 { size_of::<Block>() == 77u64 }
         ",
     );
 }
@@ -5258,20 +5258,20 @@ fn stage06_unproved_guarantee_byte_predicates_and_conformance_bool_twins() {
     // must fail closed on `requires Proof::holds(kept)`.
     let neg_premise = r#"
 trait Kept {
-    machine holds(value: bool) -> bool reaches none;
+    machine holds(value: bool8) -> bool8 reaches none;
 }
-machine no_holds(value: bool) -> bool { false }
+machine no_holds(value: bool8) -> bool8 { false }
 NoKept satisfies Kept {
-    machine holds(value: bool) -> bool { no_holds(value) }
+    machine holds(value: bool8) -> bool8 { no_holds(value) }
 }
-machine project<const Proof: Kept>(kept: bool) -> bool
+machine project<const Proof: Kept>(kept: bool8) -> bool8
 requires kept == true
 requires Proof::holds(kept)
 ensures result == Proof::holds(kept)
 {
     Proof::holds(kept)
 }
-machine main() -> bool {
+machine main() -> bool8 {
     project::<NoKept>(true)
 }
 "#;
@@ -5283,7 +5283,7 @@ machine main() -> bool {
     // Fail-closed negative twin 2: a fixed `[u8; 8]` field without an `Ascii` invariant
     // must NOT satisfy `ensures result in Ascii` via `EstablishElementView` or `ByteSequenceSubslice`.
     let neg_unqualified_bytes = r#"
-public machine ascii_only(bytes: @[u8]) -> bool reaches none;
+public machine ascii_only(bytes: @[u8]) -> bool8 reaches none;
 domain [u8]::Ascii requires ascii_only(@self[..]);
 data RawBuffer requires used <= 8 { storage: [u8; 8]; used: u64; }
 machine bad_live(buffer: @RawBuffer) -> @[u8] in Ascii {
@@ -5887,7 +5887,7 @@ fn short_circuit_boolean_preserves_left_operand_observations_and_obligations() {
     //    operation safety obligations in `lhs` rather than folding `lhs` away.
     for (operator, rhs) in [("||", "true"), ("&&", "false")] {
         let negative_div = format!(
-            "public machine main(divisor: u64) -> bool {{ (10u64 / divisor == 2u64) {operator} {rhs} }}"
+            "public machine main(divisor: u64) -> bool8 {{ (10u64 / divisor == 2u64) {operator} {rhs} }}"
         );
         let errors = check_additive_pipeline(&negative_div)
             .err()
@@ -5902,7 +5902,7 @@ fn short_circuit_boolean_preserves_left_operand_observations_and_obligations() {
         );
 
         let positive_div = format!(
-            "public machine main(divisor: u64) -> bool requires divisor > 0u64 {{ (10u64 / divisor == 2u64) {operator} {rhs} }}"
+            "public machine main(divisor: u64) -> bool8 requires divisor > 0u64 {{ (10u64 / divisor == 2u64) {operator} {rhs} }}"
         );
         check_additive_pipeline(&positive_div).unwrap_or_else(|errors| {
             panic!("proved division on lhs of `{operator} {rhs}` must pass: {errors:?}")
@@ -5910,13 +5910,13 @@ fn short_circuit_boolean_preserves_left_operand_observations_and_obligations() {
 
         let negative_call = format!(
             r#"
-machine require_positive(value: u64) -> bool
+machine require_positive(value: u64) -> bool8
     requires value > 0u64
 {{
     value == 1u64
 }}
 
-public machine main(value: u64) -> bool {{
+public machine main(value: u64) -> bool8 {{
     require_positive(value) {operator} {rhs}
 }}
 "#
@@ -5935,13 +5935,13 @@ public machine main(value: u64) -> bool {{
 
         let positive_call = format!(
             r#"
-machine require_positive(value: u64) -> bool
+machine require_positive(value: u64) -> bool8
     requires value > 0u64
 {{
     value == 1u64
 }}
 
-public machine main(value: u64) -> bool
+public machine main(value: u64) -> bool8
     requires value > 0u64
 {{
     require_positive(value) {operator} {rhs}
@@ -5956,24 +5956,24 @@ public machine main(value: u64) -> bool
     // 2. Runtime side-effect preservation: `lhs || true` and `lhs && false` must
     //    still execute `lhs`, while `true || rhs` and `false && rhs` short-circuit `rhs`.
     let side_effects_source = r#"
-machine bump_and_false(hits: @mutable u64) -> bool {
+machine bump_and_false(hits: @mutable u64) -> bool8 {
     $hits = $hits +% 1u64;
     false
 }
 
-machine bump_and_true(hits: @mutable u64) -> bool {
+machine bump_and_true(hits: @mutable u64) -> bool8 {
     $hits = $hits +% 1u64;
     true
 }
 
-public machine main() -> bool {
+public machine main() -> bool8 {
     mutable evaluated_hits: u64 = 0u64;
-    let first: bool = bump_and_false(@mutable evaluated_hits) || true;
-    let second: bool = bump_and_true(@mutable evaluated_hits) && false;
+    let first: bool8 = bump_and_false(@mutable evaluated_hits) || true;
+    let second: bool8 = bump_and_true(@mutable evaluated_hits) && false;
 
     mutable skipped_hits: u64 = 0u64;
-    let third: bool = true || bump_and_true(@mutable skipped_hits);
-    let fourth: bool = false && bump_and_true(@mutable skipped_hits);
+    let third: bool8 = true || bump_and_true(@mutable skipped_hits);
+    let fourth: bool8 = false && bump_and_true(@mutable skipped_hits);
 
     first && !second && third && !fourth && evaluated_hits == 2u64 && skipped_hits == 0u64
 }
@@ -5984,7 +5984,7 @@ public machine main() -> bool {
     //    type-equality guards like `T == u64 && ...`).
     for (lhs, operator) in [("true", "||"), ("false", "&&")] {
         let short_circuited = format!(
-            "public machine main(divisor: u64) -> bool {{ {lhs} {operator} (10u64 / divisor == 2u64) }}"
+            "public machine main(divisor: u64) -> bool8 {{ {lhs} {operator} (10u64 / divisor == 2u64) }}"
         );
         check_additive_pipeline(&short_circuited).unwrap_or_else(|errors| {
             panic!(
@@ -6039,21 +6039,21 @@ fn state_specialization_preserves_branch_guards_for_contract_proofs() {
     // must not fold the `ctx <= 2u64` branch guard into `true`, or Pass 2
     // loses the edge proposition needed to discharge `callee`'s requires clause.
     let source = r#"
-public machine main(above: bool, left: bool, skip: bool) -> bool {
+public machine main(above: bool8, left: bool8, skip: bool8) -> bool8 {
     let ctx: u64 = match {
         above && left -> 2u64,
         above || left -> 1u64,
         _ -> 0u64
     };
-    let accepted: bool = ctx <= 2u64 && (skip || callee(ctx));
-    let more: bool = match !skip && ctx <= 2u64 {
+    let accepted: bool8 = ctx <= 2u64 && (skip || callee(ctx));
+    let more: bool8 = match !skip && ctx <= 2u64 {
         true -> callee(ctx),
         false -> false
     };
     accepted && more
 }
 
-machine callee(ctx: u64) -> bool
+machine callee(ctx: u64) -> bool8
 requires ctx <= 2u64 {
     ctx < 3u64
 }
@@ -6159,7 +6159,7 @@ public machine main() -> u64 {
 
     // 3. User-written `flag == true` must preserve BooleanEqual in unoptimized Psi.
     let bool_eq_source = r#"
-public machine main(flag: bool) -> bool {
+public machine main(flag: bool8) -> bool8 {
     flag == true
 }
 "#;
@@ -6220,10 +6220,10 @@ fn applied_domain_predicate_preserves_the_selected_type() {
     let program = r#"
 data Payload [copy] {
     case Number(value: i32);
-    case Flag(value: bool);
+    case Flag(value: bool8);
 }
 domain<T> Payload::Typed<T> requires ((self in Payload::Number) && T == i32)
-    || ((self in Payload::Flag) && T == bool);
+    || ((self in Payload::Flag) && T == bool8);
 public machine main() -> u64 {
     let number: Payload in Typed<i32> = (Payload::Number { value: 7 }) as + Typed<i32>;
     0u64
@@ -6231,7 +6231,7 @@ public machine main() -> u64 {
 "#;
     let publish = |source| publish_inline_with_bundled_library("applied_domain", source);
     assert_sealed_psi_artifact(&publish(program).expect("the number case carries i32"));
-    let wrong = program.replace("Typed<i32>", "Typed<bool>");
+    let wrong = program.replace("Typed<i32>", "Typed<bool8>");
     let errors = publish(&wrong).expect_err("a number cannot establish the flag predicate");
     assert!(
         errors
@@ -6350,7 +6350,7 @@ requires window.length >= 2 {
     window[1] = 11 as + |numeric_policy|::Wrapping;
 }
 
-public machine main() -> bool {
+public machine main() -> bool8 {
     mutable left: [i64 in |numeric_policy|::Wrapping; 4] = [
         1 as + |numeric_policy|::Wrapping,
         2 as + |numeric_policy|::Wrapping,
@@ -6406,7 +6406,7 @@ machine visit(rows: @mutable [Row; 2]) {
     }
 }
 
-public machine main() -> bool {
+public machine main() -> bool8 {
     mutable rows: [Row; 2];
     visit(@mutable rows);
     rows[1].cells[1] == 42 && rows[1].cells[0] == 0
@@ -6440,7 +6440,7 @@ machine visit(rows: @mutable [Row; 2]) {
     }
 }
 
-public machine main() -> bool {
+public machine main() -> bool8 {
     mutable rows: [Row; 2];
     visit(@mutable rows);
     rows[1].cells[1] == 42
@@ -6537,7 +6537,7 @@ public machine project<'storage>(value: @'storage Cell) -> @'storage u64 {
     view
 }
 
-public machine main() -> bool {
+public machine main() -> bool8 {
     let cell: Cell = Cell { value: 19u64 };
     let view: @u64 = project(@cell);
     $view == 19u64
@@ -6555,7 +6555,7 @@ public machine project_mut<'storage>(value: @'storage mutable Cell) -> @'storage
     view
 }
 
-public machine main() -> bool {
+public machine main() -> bool8 {
     mutable cell: Cell = Cell { value: 19u64 };
     let view: @mutable u64 = project_mut(@mutable cell);
     $view = 42u64;
@@ -6575,7 +6575,7 @@ public machine escape<'storage>(value: @'storage Cell) -> @'storage u64 {
     view
 }
 
-public machine main() -> bool {
+public machine main() -> bool8 {
     let cell: Cell = Cell { value: 19u64 };
     let view: @u64 = escape(@cell);
     $view == 19u64
@@ -6693,7 +6693,7 @@ ForwardingProvider satisfies Forwarding {
     }
 }
 
-public machine main() -> bool reaches Identity<Word>, Forwarding {
+public machine main() -> bool8 reaches Identity<Word>, Forwarding {
     let payload: Payload in Tagged<Word> = Payload { value: 29u64 } as +Tagged<Word>;
     let result: Payload in Tagged<Word> = Forwarding::forward::<Word, Other>(payload);
     result.value == 29u64
@@ -6739,7 +6739,7 @@ ForwardingProvider satisfies Forwarding {
     }
 }
 
-public machine main() -> bool reaches Identity<Word>, Identity<Other>, Forwarding {
+public machine main() -> bool8 reaches Identity<Word>, Identity<Other>, Forwarding {
     let payload: Payload in Tagged<Word> = Payload { value: 29u64 } as +Tagged<Word>;
     let result: Payload in Tagged<Word> = Forwarding::forward::<Word, Other>(payload);
     result.value == 29u64
@@ -6771,7 +6771,7 @@ public machine main() { _ = diff_u(5u, 10u); }
 machine diff_u(left: u, right: u) -> u
 requires right <= left
 { left - right }
-public machine main() -> bool { diff_u(10u, 5u) == 5u }
+public machine main() -> bool8 { diff_u(10u, 5u) == 5u }
 "#;
     check_additive_pipeline(unbounded_valid)
         .unwrap_or_else(|err| panic!("guarded unbounded u subtraction must pass: {err:?}"));
@@ -6984,7 +6984,7 @@ fn resource_loan_array_and_domain_diagnostics() {
     // 1. Exclusive byte view stored in a fixed array literal: valid 1-byte slice checks,
     //    empty 0-byte slice fails with index bound proof failure (not persistent-loan shape error).
     let valid_byte_view = r#"
-public machine main() -> bool {
+public machine main() -> bool8 {
     mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[0..1]];
     let selected: [@mutable [u8]; 1] = windows;
@@ -6995,7 +6995,7 @@ public machine main() -> bool {
         .unwrap_or_else(|errors| panic!("valid stored exclusive byte view must check: {errors:?}"));
 
     let invalid_byte_view = r#"
-public machine main() -> bool {
+public machine main() -> bool8 {
     mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[0..0]];
     let selected: [@mutable [u8]; 1] = windows;
@@ -7326,8 +7326,8 @@ machine capture<'storage, Value>(choice: Value, other: @mutable Choice) -> Value
 machine probe(input: Choice) -> u64 {
     mutable choice: Choice = input;
     mutable other: Choice = Choice::Full { amount: 7 as +Divisor };
-    let saved: bool = capture::<@mutable Choice>(@mutable choice, @mutable other) in Choice::Full;
-    let alias: bool = saved;
+    let saved: bool8 = capture::<@mutable Choice>(@mutable choice, @mutable other) in Choice::Full;
+    let alias: bool8 = saved;
     clear(@mutable other);
     let result: u64 = match alias { true -> 490 / (choice.amount as -Divisor), false -> 0 };
     transition other in Choice::Empty { true -> result, false -> 777 }
@@ -7507,7 +7507,7 @@ data Mode [copy] {
     case Off;
 }
 
-machine score(mode: Mode, boost: bool) -> u64 ensures result > 0u64 {
+machine score(mode: Mode, boost: bool8) -> u64 ensures result > 0u64 {
     match mode {
         Mode::Fast { level } -> match level > 0u64 { true -> level, false -> 1u64 },
         _ if boost -> 10u64,
@@ -7623,7 +7623,7 @@ reaches none
     selected(value)
 }
 
-public machine main() -> bool {
+public machine main() -> bool8 {
     observe(100u64) == 100u64
 }
 "#;
@@ -7757,14 +7757,14 @@ public machine main() -> f64 {
 #[test]
 fn sibling_subslices_end_before_the_next_iteration() {
     let source = r#"
-machine pair(name: @[u8], owner: @[u8]) -> bool {
+machine pair(name: @[u8], owner: @[u8]) -> bool8 {
     transition name.length > 0 && owner.length > 0 {
         true -> name[0] == 3u8 && owner[0] == 1u8,
         false -> false
     }
 }
 
-machine walk(text: @[u8], index: u64) -> bool
+machine walk(text: @[u8], index: u64) -> bool8
     requires index <= text.length
     terminates by text.length - index {
     transition {
@@ -7780,7 +7780,7 @@ machine walk(text: @[u8], index: u64) -> bool
     }
 }
 
-machine main() -> bool {
+machine main() -> bool8 {
     let good: [u8; 6] = [1u8, 2u8, 3u8, 1u8, 2u8, 3u8];
     let bad: [u8; 6] = [1u8, 2u8, 3u8, 1u8, 2u8, 4u8];
     walk(@good[..], 0) && !walk(@bad[..], 0)
@@ -7796,11 +7796,11 @@ fn borrowed_field_view_survives_short_circuit_reslicing() {
         r#"
 data Text { length: u64; bytes: [u8; 12]; }
 data Page { text: Text; }
-data Book { page: Page; enabled: bool; }
+data Book { page: Page; enabled: bool8; }
 data Library { book: Book; }
 
 machine page(book: @Book) -> @Page { @book.page }
-machine enabled(book: @Book) -> bool { book.enabled }
+machine enabled(book: @Book) -> bool8 { book.enabled }
 machine view(text: @Text) -> @[u8] {
     transition text.length <= 12 {
         true -> (@text.bytes[0..text.length]),
@@ -7808,7 +7808,7 @@ machine view(text: @Text) -> @[u8] {
     }
 }
 machine size(bytes: @[u8]) -> u64 { bytes.length }
-machine matches(first: @[u8], second: @[u8]) -> bool { first.length == second.length }
+machine matches(first: @[u8], second: @[u8]) -> bool8 { first.length == second.length }
 
 machine read(library: @Library, expected: @[u8]) -> u64 {
     let current: @Book = @library.book;
@@ -7821,7 +7821,7 @@ machine read(library: @Library, expected: @[u8]) -> u64 {
     }
 }
 
-machine main() -> bool {
+machine main() -> bool8 {
     mutable library: Library;
     library.book.enabled = true;
     library.book.page.text.length = 3;

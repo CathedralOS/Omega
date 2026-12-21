@@ -23,7 +23,7 @@ machine run(executable: @[u8], arguments: @[@[u8]]) -> u32
         |cp|::SpawnOutcome::Error { .. } -> 2
     }
 
-    machine finish(child: |cp|::SpawnedChild) -> bool
+    machine finish(child: |cp|::SpawnedChild) -> bool8
         blocks?
         reaches none
         terminates? {

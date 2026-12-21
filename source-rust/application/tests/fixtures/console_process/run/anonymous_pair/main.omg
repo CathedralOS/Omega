@@ -4,20 +4,20 @@ use {omega}/language/core/process/process_exit.omg as exit;
 machine exchange(
     reader: |pipes|::PipeReader,
     writer: |pipes|::PipeWriter
-) -> bool
+) -> bool8
     blocks?
     reaches none {
-    let sent: bool = match blocks? |pipes|::ConsoleProcessService::write_pipe(@writer, "abc") {
+    let sent: bool8 = match blocks? |pipes|::ConsoleProcessService::write_pipe(@writer, "abc") {
         |pipes|::PipeTransferOutcome::Ok { count } -> count == 3,
         _ -> false
     };
     let writer_closed: |pipes|::ProcessUnitOutcome = |pipes|::ConsoleProcessService::close_writer(writer);
     mutable bytes: [u8; 8];
-    let received: bool = match blocks? |pipes|::ConsoleProcessService::read_pipe(@reader, @mutable bytes[..], 8) {
+    let received: bool8 = match blocks? |pipes|::ConsoleProcessService::read_pipe(@reader, @mutable bytes[..], 8) {
         |pipes|::PipeTransferOutcome::Ok { count } -> count == 3 && bytes[0] == 97 && bytes[1] == 98 && bytes[2] == 99,
         _ -> false
     };
-    let ended: bool = match blocks? |pipes|::ConsoleProcessService::read_pipe(@reader, @mutable bytes[..], 8) {
+    let ended: bool8 = match blocks? |pipes|::ConsoleProcessService::read_pipe(@reader, @mutable bytes[..], 8) {
         |pipes|::PipeTransferOutcome::Ok { count } -> count == 0,
         _ -> false
     };
@@ -28,7 +28,7 @@ machine exchange(
 public machine main()
     blocks?
     reaches |exit|::ProcessExit {
-    let passed: bool = match blocks? |pipes|::ConsoleProcessService::create_pipe() {
+    let passed: bool8 = match blocks? |pipes|::ConsoleProcessService::create_pipe() {
         |pipes|::PipePairOutcome::Ok { reader, writer } -> blocks? exchange(reader, writer),
         _ -> false
     };

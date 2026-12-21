@@ -7,7 +7,7 @@ use {omega}/language/core/process/process_exit.omg as exit;
 
 machine exercise(
     file: |fs|::File
-) -> bool
+) -> bool8
     blocks?
     reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery {
     let mapped: |mapping|::MapResult = blocks? |mapping|::map(file);
@@ -16,10 +16,10 @@ machine exercise(
         |mapping|::MapResult::Ok { mapping } -> {
             mutable bytes: [u8; 3];
             let count: u64 = |mapping|::length(@mapping);
-            let valid: bool = blocks? |mapping|::read(@mapping, 2, @mutable bytes[..]);
-            let overflow: bool = blocks? |mapping|::read(@mapping, 3, @mutable bytes[..]);
-            let far: bool = blocks? |mapping|::read(@mapping, 18446744073709551615u64, @mutable bytes[..]);
-            let released: bool = blocks? |mapping|::unmap(mapping);
+            let valid: bool8 = blocks? |mapping|::read(@mapping, 2, @mutable bytes[..]);
+            let overflow: bool8 = blocks? |mapping|::read(@mapping, 3, @mutable bytes[..]);
+            let far: bool8 = blocks? |mapping|::read(@mapping, 18446744073709551615u64, @mutable bytes[..]);
+            let released: bool8 = blocks? |mapping|::unmap(mapping);
             (closed in |fs|::UnitResult::Ok) && count == 5 && valid && !overflow && !far && bytes[0] == 101 && bytes[1] == 103 && bytes[2] == 97
                 && released
         },
@@ -27,23 +27,23 @@ machine exercise(
     }
 }
 
-machine update(file: |fs|::File) -> bool
+machine update(file: |fs|::File) -> bool8
     blocks?
     reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery {
-    let invalid: bool = match blocks? |mapping|::map_range(file, 4, 2) {
+    let invalid: bool8 = match blocks? |mapping|::map_range(file, 4, 2) {
         |mapping|::MapResult::Error -> true,
         |mapping|::MapResult::Ok { mapping } -> {
             _ = blocks? |mapping|::unmap(mapping);
             false
         }
     };
-    let changed: bool = match blocks? |mapping|::map_writable(file, 1, 2) {
+    let changed: bool8 = match blocks? |mapping|::map_writable(file, 1, 2) {
         |mapping|::MapResult::Ok { mapping } -> {
             mutable view: |mapping|::Mapping = move mapping;
-            let refused: bool = blocks? |mapping|::write(@mutable view, 1, "XX");
-            let wrote: bool = blocks? |mapping|::write(@mutable view, 0, "ME");
-            let flushed: bool = blocks? |mapping|::flush(@view);
-            let released: bool = blocks? |mapping|::unmap(view);
+            let refused: bool8 = blocks? |mapping|::write(@mutable view, 1, "XX");
+            let wrote: bool8 = blocks? |mapping|::write(@mutable view, 0, "ME");
+            let flushed: bool8 = blocks? |mapping|::flush(@view);
+            let released: bool8 = blocks? |mapping|::unmap(view);
             !refused && wrote && flushed && released
         },
         _ -> false
@@ -52,9 +52,9 @@ machine update(file: |fs|::File) -> bool
         |mapping|::MapResult::Ok { mapping } -> {
             mutable view: |mapping|::Mapping = move mapping;
             mutable buffer: [u8; 4];
-            let denied: bool = blocks? |mapping|::write(@mutable view, 0, "x");
-            let read_ok: bool = blocks? |mapping|::read(@view, 0, @mutable buffer[..]);
-            let closed: bool = blocks? |mapping|::unmap(view);
+            let denied: bool8 = blocks? |mapping|::write(@mutable view, 0, "x");
+            let read_ok: bool8 = blocks? |mapping|::read(@view, 0, @mutable buffer[..]);
+            let closed: bool8 = blocks? |mapping|::unmap(view);
             !denied && read_ok && closed && changed && invalid && buffer[0] == 111 && buffer[1] == 77 && buffer[2] == 69 && buffer[3] == 103
         },
         _ -> false
@@ -66,16 +66,16 @@ public machine main()
     terminates?
     reaches |exit|::ProcessExit + |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     let written: |fs|::UnitResult = blocks? |fs|::Filesystem::write_all("mapped.bin" as + |paths|::Path, "omega");
-    let worked: bool = match blocks? |fs|::Filesystem::open("mapped.bin" as + |paths|::Path) {
+    let worked: bool8 = match blocks? |fs|::Filesystem::open("mapped.bin" as + |paths|::Path) {
         |fs|::OpenResult::Ok { file } -> blocks? exercise(file),
         _ -> false
     };
     let options: |fs|::OpenOptions = |fs|::OpenOptions {
         read: true, write: true, append: false, truncate: false, create: false, create_new: false
     };
-    let edited: bool = match blocks? |fs|::Filesystem::open_with("mapped.bin" as + |paths|::Path, options) {
+    let edited: bool8 = match blocks? |fs|::Filesystem::open_with("mapped.bin" as + |paths|::Path, options) {
         |fs|::OpenResult::Ok { file } -> {
-            let correct: bool = blocks? update(file);
+            let correct: bool8 = blocks? update(file);
             _ = blocks? |fs|::Filesystem::close(file);
             correct
         },

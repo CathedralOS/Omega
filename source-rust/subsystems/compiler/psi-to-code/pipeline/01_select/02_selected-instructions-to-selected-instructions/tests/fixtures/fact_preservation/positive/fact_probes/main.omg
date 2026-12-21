@@ -24,7 +24,7 @@ machine ordered(
     low: u64,
     middle: u64,
     high: u64
-) -> bool
+) -> bool8
     requires low < middle && middle <= high
 {
     transition {
@@ -36,7 +36,7 @@ machine ordered_equal(
     low: u64,
     middle: u64,
     high: u64
-) -> bool
+) -> bool8
     requires low <= middle && middle <= high
 {
     transition {
@@ -151,15 +151,15 @@ public machine check()
     satisfies FactTests::run
     crashes? Trap
 {
-    let masks: bool = masked(512) == 512 && masked(767) == 767 && masked_wider(768) == 512;
-    let order: bool = ordered(4, 5, 5) && ordered_equal(5, 5, 5) == false && ordered_equal(4, 5, 5);
+    let masks: bool8 = masked(512) == 512 && masked(767) == 767 && masked_wider(768) == 512;
+    let order: bool8 = ordered(4, 5, 5) && ordered_equal(5, 5, 5) == false && ordered_equal(4, 5, 5);
     let bytes: [u8; 2] = [7, 9];
-    let bounds: bool = read_here(@bytes[..], 1) == 9 && read_next(@bytes[..], 1) == 0 && read_next(@bytes[..], 0) == 7;
+    let bounds: bool8 = read_here(@bytes[..], 1) == 9 && read_next(@bytes[..], 1) == 0 && read_next(@bytes[..], 0) == 7;
     mutable pair: Pair = Pair { left: 1, right: 10 };
     let first: u64 = sibling(@mutable pair, 5);
     let second: u64 = same_field(@mutable pair, 6);
-    let fields: bool = first == 0 && second == 12 && pair.left == 5 && pair.right == 6;
-    let loops: bool = invariant(56, 0) == 0 && invariant(56, 3) == 7 && invariant(56, 2) == 0 && varying(56, 2) == 4;
+    let fields: bool8 = first == 0 && second == 12 && pair.left == 5 && pair.right == 6;
+    let loops: bool8 = invariant(56, 0) == 0 && invariant(56, 3) == 7 && invariant(56, 2) == 0 && varying(56, 2) == 4;
     transition masks && order && bounds && fields && loops {
         true -> done(),
         false -> wrong()

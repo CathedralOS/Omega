@@ -21,7 +21,7 @@ blocks? crashes? Trap terminates? {
     machine check_lock(file: |fs|::File, other: |fs|::File) blocks? crashes? Trap terminates? {
         let lock: |fs|::TryLockResult = blocks? |fs|::Filesystem::try_lock(other);
         let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(other);
-        let busy: bool = match lock { |fs|::TryLockResult::WouldBlock -> true, _ -> false };
+        let busy: bool8 = match lock { |fs|::TryLockResult::WouldBlock -> true, _ -> false };
         transition busy && ok(closed) { true -> blocks? transfer(file), false -> bad() }
     }
     machine transfer(file: |fs|::File) blocks? crashes? Trap terminates? {
@@ -45,7 +45,7 @@ blocks? crashes? Trap terminates? {
     }
     machine check_rights(file: |fs|::File) blocks? crashes? Trap terminates? {
         let write: |fs|::IoResult = blocks? |fs|::Filesystem::write_at(file, "!", 0);
-        let denied: bool = match write {
+        let denied: bool8 = match write {
             |fs|::IoResult::Error { kind } -> match kind {
                 |fs|::ErrorKind::PermissionDenied -> true, |fs|::ErrorKind::BadDescriptor -> true, _ -> false
             },
@@ -64,9 +64,9 @@ blocks? crashes? Trap terminates? {
     machine bad() crashes? Trap { crash Trap; }
 }
 
-machine ok(result: |fs|::UnitResult) -> bool {
+machine ok(result: |fs|::UnitResult) -> bool8 {
     transition result { |fs|::UnitResult::Ok -> true, _ -> false }
 }
-machine count(result: |fs|::IoResult, expected: u64) -> bool {
+machine count(result: |fs|::IoResult, expected: u64) -> bool8 {
     transition result { |fs|::IoResult::Ok { count } -> (count == expected), _ -> false }
 }

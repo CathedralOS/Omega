@@ -5,7 +5,7 @@ trait Checks {
     machine windows() crashes? Trap;
 }
 
-machine endpoints(window: @[f32; 8], first: f32, last: f32) -> bool {
+machine endpoints(window: @[f32; 8], first: f32, last: f32) -> bool8 {
     window[0] == first && window[7] == last
 }
 
@@ -16,9 +16,9 @@ machine offset_windows() satisfies Checks::windows crashes? Trap {
     ];
     let slice: @[f32] = @values[..];
     let first: @[f32; 8] = @slice[0..8] as @[f32; 8];
-    let zero_ok: bool = endpoints(first, 1.0f32, 8.0f32);
+    let zero_ok: bool8 = endpoints(first, 1.0f32, 8.0f32);
     let second: @[f32; 8] = @slice[8..16] as @[f32; 8];
-    let offset_ok: bool = endpoints(second, 9.0f32, 16.0f32);
+    let offset_ok: bool8 = endpoints(second, 9.0f32, 16.0f32);
     transition zero_ok && offset_ok {
         true -> done(),
         _ -> fail()

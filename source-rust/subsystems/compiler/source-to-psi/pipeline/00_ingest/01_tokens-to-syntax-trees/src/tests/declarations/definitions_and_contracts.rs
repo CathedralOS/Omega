@@ -351,7 +351,7 @@ fn rejects_empty_domain_bodies_with_migration_guidance() {
 #[test]
 fn domain_semicolon_preserves_following_mathematical_declarations() {
     for following in [
-        "let same(value: u64): bool = value == value;",
+        "let same(value: u64): bool8 = value == value;",
         "let identity(value: u64): u64 = value;",
     ] {
         let source = format!("domain u64::Positive requires self > 0;\n{following}");
@@ -487,11 +487,11 @@ fn parses_explicit_parameter_with_named_carrier_type() {
 #[test]
 fn parses_explicit_write_only_borrow_with_exact_access_mode() {
     let source = r#"
-        machine fill(destination: @write bool, value: bool) {
+        machine fill(destination: @write bool8, value: bool8) {
             $destination = value;
         }
 
-        machine caller(destination: @mutable bool) {
+        machine caller(destination: @mutable bool8) {
             fill(@write destination, true);
         }
     "#;
@@ -511,9 +511,9 @@ fn parses_explicit_write_only_borrow_with_exact_access_mode() {
 #[test]
 fn parses_explicit_shared_borrow_with_exact_access_mode() {
     let source = r#"
-        machine observe(value: @bool) {}
+        machine observe(value: @bool8) {}
 
-        machine caller(source: @bool) {
+        machine caller(source: @bool8) {
             observe(@source);
         }
     "#;
@@ -1663,7 +1663,7 @@ fn parses_evidence_term_member_as_a_distinct_proof_static_argument() {
 #[test]
 fn named_locals_require_a_type_with_or_without_an_initializer() {
     let parsed = crate::tests::parse_source(
-        "machine main() { let value: u64 = produce(); mutable flag: bool = true; let prepared: u64; } machine produce() -> u64 { 29u64 }",
+        "machine main() { let value: u64 = produce(); mutable flag: bool8 = true; let prepared: u64; } machine produce() -> u64 { 29u64 }",
     );
     let machine = crate::tests::root_machine(&parsed, "main is the first machine");
     let state = crate::tests::entry_state(&parsed, machine);
@@ -1860,7 +1860,7 @@ fn record_pattern_marker_carries_its_field_roster() {
 fn record_pattern_head_accepts_a_file_qualified_nested_generic_type() {
     let source = r#"
         use env.omg;
-        machine inspect(marker: |env|::Envelope<u32>::Marker) -> bool {
+        machine inspect(marker: |env|::Envelope<u32>::Marker) -> bool8 {
             let |env|::Envelope<u32>::Marker { flag } = marker;
             flag
         }

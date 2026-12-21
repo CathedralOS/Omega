@@ -489,15 +489,15 @@ public machine main() crashes? Trap {
     |i16x8|::store(@mutable out_and, @and_v);
     |i16x8|::store(@mutable out_andn, @andn_v);
 
-    let ok_abs: bool = out_abs[0] == -32768i16 && out_abs[1] == 5i16 && out_abs[2] == 0i16 && out_abs[3] == 7i16 &&
+    let ok_abs: bool8 = out_abs[0] == -32768i16 && out_abs[1] == 5i16 && out_abs[2] == 0i16 && out_abs[3] == 7i16 &&
                        out_abs[4] == 1i16 && out_abs[5] == 32767i16 && out_abs[6] == 256i16 && out_abs[7] == 255i16;
-    let ok_min: bool = out_min[0] == -32768i16 && out_min[1] == -10i16 && out_min[2] == 0i16 && out_min[3] == 7i16 &&
+    let ok_min: bool8 = out_min[0] == -32768i16 && out_min[1] == -10i16 && out_min[2] == 0i16 && out_min[3] == 7i16 &&
                        out_min[4] == -1i16 && out_min[5] == -1i16 && out_min[6] == -300i16 && out_min[7] == 255i16;
-    let ok_cmp: bool = out_cmp[0] == 0i16 && out_cmp[1] == -1i16 && out_cmp[2] == 0i16 && out_cmp[3] == 0i16 &&
+    let ok_cmp: bool8 = out_cmp[0] == 0i16 && out_cmp[1] == -1i16 && out_cmp[2] == 0i16 && out_cmp[3] == 0i16 &&
                        out_cmp[4] == 0i16 && out_cmp[5] == -1i16 && out_cmp[6] == -1i16 && out_cmp[7] == 0i16;
-    let ok_and: bool = out_and[0] == 42i16 && out_and[1] == 0i16 && out_and[2] == 52i16 && out_and[3] == 4i16 &&
+    let ok_and: bool8 = out_and[0] == 42i16 && out_and[1] == 0i16 && out_and[2] == 52i16 && out_and[3] == 4i16 &&
                        out_and[4] == 4608i16 && out_and[5] == 255i16 && out_and[6] == -123i16 && out_and[7] == 0i16;
-    let ok_andn: bool = out_andn[0] == 0i16 && out_andn[1] == 42i16 && out_andn[2] == 4608i16 && out_andn[3] == 4656i16 &&
+    let ok_andn: bool8 = out_andn[0] == 0i16 && out_andn[1] == 42i16 && out_andn[2] == 4608i16 && out_andn[3] == 4656i16 &&
                         out_andn[4] == 52i16 && out_andn[5] == 0i16 && out_andn[6] == 0i16 && out_andn[7] == -123i16;
 
     transition ok_abs && ok_min && ok_cmp && ok_and && ok_andn {
@@ -540,7 +540,7 @@ fn lane_checks(name: &str, place: &str, suffix: &str, expected: &[String]) -> St
         .enumerate()
         .map(|(lane, value)| format!("{place}[{lane}] == {value}{suffix}"))
         .collect();
-    format!("    let {name}: bool = {};\n", checks.join(" && "))
+    format!("    let {name}: bool8 = {};\n", checks.join(" && "))
 }
 
 fn i16_checks(name: &str, place: &str, expected: &[i16]) -> String {
@@ -804,13 +804,13 @@ public machine main() crashes? Trap {
     mutable out_exact: [f32; 4];
     |f32x4|::store(@mutable out_exact, @fma_exact);
 
-    let ok_basic: bool =
+    let ok_basic: bool8 =
         out_sum[0] == 3.5f32 && out_sum[1] == 1.75f32 && out_sum[2] == 2.5f32 &&
         out_diff[0] == -0.5f32 && out_diff[1] == -6.25f32 && out_diff[2] == 3.5f32 &&
         out_prod[0] == 3.0f32 && out_prod[1] == -9.0f32 && out_prod[2] == -1.5f32 &&
         out_acc1[0] == 3.25f32 && out_acc1[1] == 1.0f32 && out_acc1[2] == 0.0f32 &&
         out_acc2[0] == 7.25f32 && out_acc2[1] == 17.0f32 && out_acc2[2] == 0.25f32;
-    let ok_fma_exact: bool =
+    let ok_fma_exact: bool8 =
         out_exact[0] == -0.000000059604644775390625f32 &&
         out_exact[1] == -0.000000059604644775390625f32 &&
         out_exact[2] == -0.000000059604644775390625f32 &&
@@ -1724,33 +1724,33 @@ public machine main() crashes? Trap terminates? {{
     mutable loop_hsum: [f32; 1];
     compute_hsum_f32x8(@write loop_hsum, @acc);
 
-    let ok_splat: bool =
+    let ok_splat: bool8 =
         v_splat[0] == {splat_val:?}f32 && v_splat[1] == {splat_val:?}f32 &&
         v_splat[2] == {splat_val:?}f32 && v_splat[3] == {splat_val:?}f32 &&
         v_splat[4] == {splat_val:?}f32 && v_splat[5] == {splat_val:?}f32 &&
         v_splat[6] == {splat_val:?}f32 && v_splat[7] == {splat_val:?}f32;
-    let ok_add: bool =
+    let ok_add: bool8 =
         v_add[0] == {add0:?}f32 && v_add[1] == {add1:?}f32 &&
         v_add[2] == {add2:?}f32 && v_add[3] == {add3:?}f32 &&
         v_add[4] == {add4:?}f32 && v_add[5] == {add5:?}f32 &&
         v_add[6] == {add6:?}f32 && v_add[7] == {add7:?}f32;
-    let ok_sub: bool =
+    let ok_sub: bool8 =
         v_sub[0] == {sub0:?}f32 && v_sub[1] == {sub1:?}f32 &&
         v_sub[2] == {sub2:?}f32 && v_sub[3] == {sub3:?}f32 &&
         v_sub[4] == {sub4:?}f32 && v_sub[5] == {sub5:?}f32 &&
         v_sub[6] == {sub6:?}f32 && v_sub[7] == {sub7:?}f32;
-    let ok_mul: bool =
+    let ok_mul: bool8 =
         v_mul[0] == {mul0:?}f32 && v_mul[1] == {mul1:?}f32 &&
         v_mul[2] == {mul2:?}f32 && v_mul[3] == {mul3:?}f32 &&
         v_mul[4] == {mul4:?}f32 && v_mul[5] == {mul5:?}f32 &&
         v_mul[6] == {mul6:?}f32 && v_mul[7] == {mul7:?}f32;
-    let ok_fma: bool =
+    let ok_fma: bool8 =
         v_fma[0] == {fma0:?}f32 && v_fma[1] == {fma1:?}f32 &&
         v_fma[2] == {fma2:?}f32 && v_fma[3] == {fma3:?}f32 &&
         v_fma[4] == {fma4:?}f32 && v_fma[5] == {fma5:?}f32 &&
         v_fma[6] == {fma6:?}f32 && v_fma[7] == {fma7:?}f32;
-    let ok_hsum: bool = v_hsum[0] == {exp_hsum:?}f32;
-    let ok_loop: bool = loop_hsum[0] == {exp_loop_hsum:?}f32;
+    let ok_hsum: bool8 = v_hsum[0] == {exp_hsum:?}f32;
+    let ok_loop: bool8 = loop_hsum[0] == {exp_loop_hsum:?}f32;
 
     transition ok_splat && ok_add && ok_sub && ok_mul && ok_fma && ok_hsum && ok_loop {{
         true -> done(),
@@ -1973,8 +1973,8 @@ public machine main() crashes? Trap terminates? {{
     mutable loop_hsum: [f32; 1];
     compute_hsum_f32x8(@write loop_hsum, @combined);
 
-    let ok_chain: bool = chain_hsum[0] == {exp_chain:?}f32;
-    let ok_loop: bool = loop_hsum[0] == {exp_loop:?}f32;
+    let ok_chain: bool8 = chain_hsum[0] == {exp_chain:?}f32;
+    let ok_loop: bool8 = loop_hsum[0] == {exp_loop:?}f32;
     transition ok_chain && ok_loop {{
         true -> done(),
         false -> wrong()
@@ -2064,7 +2064,7 @@ use {hardware}/simd/u8x16.omg as u8x16;
 public machine main() crashes? Trap {
     let all_t: |mask|::Mask<u8, 16> = |mask|::splat_u8x16(true);
     let all_f: |mask|::Mask<u8, 16> = |mask|::splat_u8x16(false);
-    let flags: [bool; 16] = [
+    let flags: [bool8; 16] = [
         true, false, true, false, false, true, false, false,
         true, true, false, false, false, false, false, true
     ];
@@ -2083,7 +2083,7 @@ public machine main() crashes? Trap {
     let b: |simd|::Lanes<u8, 16> = |u8x16|::splat(85u8);
     let sel: |simd|::Lanes<u8, 16> = |mask|::select_u8x16(@m1, @a, @b);
 
-    let ok: bool =
+    let ok: bool8 =
         |mask|::all_u8x16(@all_t)
         && |mask|::any_u8x16(@all_t)
         && !|mask|::all_u8x16(@all_f)
@@ -2185,7 +2185,7 @@ public machine main() crashes? Trap {
     let r_or: u8 = |u8x16|::reduce_or(@seq);
     let r_xor: u8 = |u8x16|::reduce_xor(@seq);
 
-    let ok: bool =
+    let ok: bool8 =
         dst[0] == 1u8 && dst[1] == 1u8 && dst[2] == 0u8 && dst[5] == 255u8 && dst[17] == 200u8 && dst[18] == 1u8
         && sub.values[0] == 0u8 && sub.values[1] == 255u8 && sub.values[2] == 1u8 && sub.values[4] == 246u8
         && inv.values[0] == 255u8 && inv.values[1] == 128u8 && inv.values[3] == 0u8
@@ -2307,7 +2307,7 @@ public machine main() crashes? Trap {
     let shr16: |simd|::Lanes<u16, 8> = |u16x8|::shift_elements_right(@a16, 2u64);
 
     // a16 = [0x1234, 0x5678, 1, 65535, 10, 20, 30, 40] -> > 1 on all except lane 2 => 255 - 4 = 251
-    let ok: bool =
+    let ok: bool8 =
         sum8.values[0] == -1i8 && sum8.values[3] == -1i8
         && abs8.values[0] == -128i8 && abs8.values[1] == 10i8 && abs8.values[7] == 20i8
         && |mask|::to_bitmask_u8x16(@gt8) == 37450u64
@@ -2400,7 +2400,7 @@ public machine main() crashes? Trap {
     let m64: |mask|::Mask<u64, 2> = |f64x2|::cmp_gt(@half64, @|f64x2|::splat(3.0f64));
     // half64 = [2.0, 4.5] -> > 3.0 on lane 1 only => bitmask = 2
 
-    let ok: bool =
+    let ok: bool8 =
         u32v.values[0] == 0x12345678u32
         && u32_sw.values[0] == 0x78563412u32
         && u32_sub.values[1] == 4294967295u32
@@ -2475,7 +2475,7 @@ public machine main() crashes? Trap {
     // Channel 0 = 1, 4, ..., 46; Channel 1 = 2, 5, ..., 47; Channel 2 = 3, 6, ..., 48.
     // Check middle-slice elements (indices 5..10 of channel 2 = planar[37..42]) and
     // full round-trip agreement across unpromoted and vector-promoted lowering.
-    let ok: bool =
+    let ok: bool8 =
         planar[0] == 1u8 && planar[5] == 16u8 && planar[10] == 31u8 && planar[15] == 46u8
         && planar[16] == 2u8 && planar[21] == 17u8 && planar[26] == 32u8 && planar[31] == 47u8
         && planar[32] == 3u8 && planar[33] == 6u8 && planar[36] == 15u8
@@ -2531,7 +2531,7 @@ public machine main() crashes? Trap {
         (b3 & 255u32) as u8, ((b3 >> 8u32) & 255u32) as u8, ((b3 >> 16u32) & 255u32) as u8, (b3 >> 24u32) as u8
     ];
     let lanes: [f32; 4] = cast_bytes_to_f32x4(@raw);
-    let ok: bool =
+    let ok: bool8 =
         lanes[0] == 3.125f32
         && lanes[1] == 4.25f32
         && lanes[2] == 6.5f32
@@ -2591,8 +2591,8 @@ machine exercise()
     let ones: |x86|::M128i = |x86|::mm_set1_epi8(1i8);
     let sum8: |x86|::M128i = |x86_sse2|::mm_add_epi8(@v, @ones);
     let zero: |x86|::M128i = |x86|::mm_setzero_si128();
-    let tz_true: bool = |x86_sse2|::mm_testz_si128(@v, @zero);
-    let tz_false: bool = |x86_sse2|::mm_testz_si128(@v, @v);
+    let tz_true: bool8 = |x86_sse2|::mm_testz_si128(@v, @zero);
+    let tz_false: bool8 = |x86_sse2|::mm_testz_si128(@v, @v);
 
     // mm_cmplt_epi8(v, ones): signed bytes < 1 => lanes 12..15 (130..160 as i8 are negative)
     // bits 12..15 => 4096 + 8192 + 16384 + 32768 = 61440
@@ -2628,7 +2628,7 @@ machine exercise()
     let y_fma: |x86|::M256 = |x86_fma|::mm256_fmadd_ps(@y_a, @y_b, @y_c);
     let y_sum: f32 = |x86_avx|::mm256_hsum_ps(@y_fma);
 
-    let ok: bool =
+    let ok: bool8 =
         sum8.bytes[0] == 11u8 && sum8.bytes[15] == 161u8
         && tz_true && !tz_false
         && lt8_mask == 61440u32
@@ -2770,7 +2770,7 @@ public machine main() crashes? Trap {
     };
     let tbl_out: |arm|::Uint8x16 = |arm_neon|::vqtbl2q_u8(@t0, @t1, @tbl_idx);
 
-    let ok: bool =
+    let ok: bool8 =
         hi_back.lanes[0] == 9u8 && hi_back.lanes[7] == 16u8
         && dot.lanes[0] == 20u32 && dot.lanes[1] == 36u32 && dot.lanes[2] == 52u32 && dot.lanes[3] == 68u32
         && planes.plane0.lanes[0] == 1u8 && planes.plane0.lanes[1] == 4u8
@@ -2886,7 +2886,7 @@ public machine main() crashes? Trap {
     let d8: |simd|::Lanes<f64, 8> = |f64x8|::abs(@|f64x8|::from_halves(@d4, @d4));
     let d8_sum: f64 = |f64x8|::reduce_sum(@d8);
 
-    let ok: bool =
+    let ok: bool8 =
         b32_bits == 3221225472u64
         && b32_shl.values[0] == 3u8 && b32_shl.values[29] == 32u8 && b32_shl.values[30] == 0u8
         && |u8x32|::reduce_max(@b32_sum) == 42u8
@@ -2988,7 +2988,7 @@ public machine main() crashes? Trap {
     // lanes 2, 3, 4 => 4 + 8 + 16 = 28
     let ptr_hits: u64 = |mask|::to_bitmask_u64x8(@|mask|::and_u64x8(@p_ge, @p_le));
 
-    let ok: bool =
+    let ok: bool8 =
         pair_hits == expected_pair_hits
         && tol_hits == 206u64
         && be_hits == 33794u64
@@ -3061,7 +3061,7 @@ public machine main() crashes? Trap {
     // Clamp vsub into [vmin, vmax] so all three ops chain through vector registers.
     let vclamped: |simd|::Lanes<u8, 16> = |u8x16|::min(@|u8x16|::max(@vsub, @vmin), @vmax);
 
-    let ok_u8: bool =
+    let ok_u8: bool8 =
         vsub.values[0] == 255u8
         && vsub.values[1] == 241u8
         && vsub.values[2] == 255u8
@@ -3119,7 +3119,7 @@ public machine main() crashes? Trap {
     let as1: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [-2i32, 0i32, 2147483647i32, -5i32] };
     let agt32: |arm|::Uint32x4 = |arm_neon|::vcgtq_s32(@as0, @as1);
 
-    let ok_arch: bool =
+    let ok_arch: bool8 =
         xsub.bytes[0] == 255u8
         && xmin.bytes[2] == 127u8
         && xmax.bytes[2] == 128u8
@@ -3136,7 +3136,7 @@ public machine main() crashes? Trap {
         && agt32.lanes[2] == 0u32
         && agt32.lanes[3] == 4294967295u32;
 
-    let ok: bool =
+    let ok: bool8 =
         ok_u8
         && eq_u32_bits == 5u64
         && gt_i32_bits == 9u64
@@ -3191,7 +3191,7 @@ public machine main() crashes? Trap {
     let b32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[3.0f32, 5.0f32, 2.5f32, 4.0f32]);
     let q32: |simd|::Lanes<f32, 4> = |f32x4|::div(@a32, @b32);
     let q32_scaled: |simd|::Lanes<f32, 4> = |f32x4|::mul(@q32, @b32);
-    let ok_f32: bool =
+    let ok_f32: bool8 =
         q32.values[0] == 3.0f32
         && q32.values[1] == -3.0f32
         && q32.values[2] == 3.0f32
@@ -3208,7 +3208,7 @@ public machine main() crashes? Trap {
     let diff64: |simd|::Lanes<f64, 2> = |f64x2|::sub(@sum64, @b64);
     let prod64: |simd|::Lanes<f64, 2> = |f64x2|::mul(@a64, @b64);
     let quot64: |simd|::Lanes<f64, 2> = |f64x2|::div(@prod64, @b64);
-    let ok_f64: bool =
+    let ok_f64: bool8 =
         sum64.values[0] == 15.0f64
         && sum64.values[1] == -6.0f64
         && diff64.values[0] == 12.5f64
@@ -3239,7 +3239,7 @@ public machine main() crashes? Trap {
     let amul64: |arm|::Float64x2 = |arm_neon|::vmulq_f64(@ad0, @ad1);
     let adiv64: |arm|::Float64x2 = |arm_neon|::vdivq_f64(@amul64, @ad1);
 
-    let ok_arch: bool =
+    let ok_arch: bool8 =
         xdiv32.lanes[0] == 4.0f32
         && xdiv32.lanes[3] == 4.0f32
         && xadd64.lanes[0] == 12.5f64
@@ -3257,7 +3257,7 @@ public machine main() crashes? Trap {
         && amul64.lanes[0] == 25.0f64
         && adiv64.lanes[1] == -18.0f64;
 
-    let ok: bool = ok_f32 && ok_f64 && ok_arch;
+    let ok: bool8 = ok_f32 && ok_f64 && ok_arch;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -3319,7 +3319,7 @@ public machine main() crashes? Trap {
     // Chained op to exercise promoted register forms
     let chained: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@hi, @hrs);
 
-    let ok_hi: bool =
+    let ok_hi: bool8 =
         hi.values[0] == 16383i16
         && hi.values[1] == 16384i16
         && hi.values[2] == -16384i16
@@ -3329,7 +3329,7 @@ public machine main() crashes? Trap {
         && hi.values[6] == -16i16
         && hi.values[7] == -1i16;
 
-    let ok_hrs: bool =
+    let ok_hrs: bool8 =
         hrs.values[0] == 32766i16
         && hrs.values[1] == 32767i16
         && hrs.values[2] == -32767i16
@@ -3339,7 +3339,7 @@ public machine main() crashes? Trap {
         && hrs.values[6] == -31i16
         && hrs.values[7] == 0i16;
 
-    let ok_chain: bool =
+    let ok_chain: bool8 =
         chained.values[3] == 12288i16
         && chained.values[6] == -47i16
         && chained.values[7] == -1i16;
@@ -3354,14 +3354,14 @@ public machine main() crashes? Trap {
     let ahi: |arm|::Int16x8 = |arm_neon|::vmulhq_s16(@aa, @ab);
     let ahrs: |arm|::Int16x8 = |arm_neon|::vqrdmulhq_s16(@aa, @ab);
 
-    let ok_arch: bool =
+    let ok_arch: bool8 =
         ahi.lanes[0] == 4096i16
         && ahi.lanes[1] == 16384i16
         && ahrs.lanes[0] == 8192i16
         && ahrs.lanes[1] == 32767i16
         && ahrs.lanes[2] == 14020i16;
 
-    let ok: bool = ok_hi && ok_hrs && ok_chain && ok_arch;
+    let ok: bool8 = ok_hi && ok_hrs && ok_chain && ok_arch;
     check_x86();
     transition ok {
         true -> done(),
@@ -3387,7 +3387,7 @@ machine exercise()
     let xb: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
     let xhi: |x86|::M128i = |x86_sse2|::mm_mulhi_epi16(@xa, @xb);
     let xhrs: |x86|::M128i = |x86_ssse3|::mm_mulhrs_epi16(@xa, @xb);
-    let ok: bool =
+    let ok: bool8 =
         xhi.bytes[0] == 0u8
         && xhi.bytes[1] == 16u8
         && xhrs.bytes[0] == 0u8
@@ -3469,7 +3469,7 @@ public machine main() crashes? Trap {
     let rmin: i16 = |v|::reduce_min(@a);
     let rmax: i16 = |v|::reduce_max(@a);
 
-    let ok_bytes: bool =
+    let ok_bytes: bool8 =
         a.values[0] == -32768i16 && a.values[1] == -1i16 && a.values[4] == 4660i16 && a.values[5] == 32767i16
         && back.values[0] == 0x00u8 && back.values[1] == 0x80u8
         && back.values[8] == 0x34u8 && back.values[9] == 0x12u8
@@ -3479,7 +3479,7 @@ public machine main() crashes? Trap {
     // Lanes > 1: indices 4 (4660), 5 (32767), 7 (42) => 0b1011_0000 = 176
     // Lanes == 1: index 3 => 0b0000_1000 = 8
     // Lanes < 1: indices 0, 1, 2, 6 => 0b0100_0111 = 71
-    let ok_cmp: bool =
+    let ok_cmp: bool8 =
         |mask|::to_bitmask_u16x8(@eq) == 8u64
         && |mask|::to_bitmask_u16x8(@ne) == 247u64
         && |mask|::to_bitmask_u16x8(@gt) == 176u64
@@ -3489,19 +3489,19 @@ public machine main() crashes? Trap {
         && sel.values[0] == 1i16 && sel.values[4] == 4660i16 && sel.values[7] == 42i16
         && mx.values[0] == 1i16 && mx.values[5] == 32767i16 && mx.values[6] == 1i16;
 
-    let ok_bits: bool =
+    let ok_bits: bool8 =
         bxor.values[2] == 1i16 && bxor.values[3] == 0i16
         && bor.values[2] == 1i16 && bor.values[7] == 43i16
         && bnot.values[0] == -2i16;
 
-    let ok_perm: bool =
+    let ok_perm: bool8 =
         shl.values[0] == 0i16 && shl.values[2] == 4660i16 && shl.values[6] == 0i16 && shl.values[7] == 0i16
         && shr.values[0] == 0i16 && shr.values[1] == 0i16 && shr.values[2] == -32768i16 && shr.values[7] == 32767i16
         && rotl.values[0] == 1i16 && rotl.values[5] == -32768i16 && rotl.values[7] == 0i16
         && rotr.values[0] == 32767i16 && rotr.values[1] == -10i16 && rotr.values[2] == 42i16 && rotr.values[3] == -32768i16;
 
     // Sum mod 65536: -32768 + -1 + 0 + 1 + 4660 + 32767 + -10 + 42 = 4691
-    let ok_red: bool = rsum == 4691i16 && rmin == -32768i16 && rmax == 32767i16;
+    let ok_red: bool8 = rsum == 4691i16 && rmin == -32768i16 && rmax == 32767i16;
 
     transition ok_bytes && ok_cmp && ok_bits && ok_perm && ok_red {
         true -> done(),
@@ -3556,7 +3556,7 @@ public machine main() crashes? Trap {
     let isum: |simd|::Lanes<i64, 2> = |i64x2|::wrapping_add(@ia, @ib);
     let idiff: |simd|::Lanes<i64, 2> = |i64x2|::wrapping_sub(@ia, @ib);
 
-    let ok_u64: bool =
+    let ok_u64: bool8 =
         usum.values[0] == 4u64
         && usum.values[1] == 350u64
         && udiff.values[0] == 18446744073709551610u64
@@ -3578,7 +3578,7 @@ public machine main() crashes? Trap {
     let smax2: |simd|::Lanes<i16, 8> = |i16x8|::max(@smax, @seq_raw);
 
     // Equal lanes: 2 (0==0), 3 (7==7), 6 (-1==-1) => 0b0100_1100 = 76
-    let ok_i16: bool =
+    let ok_i16: bool8 =
         smax.values[0] == 32767i16
         && smax.values[1] == -5i16
         && smax.values[2] == 0i16
@@ -3601,7 +3601,7 @@ public machine main() crashes? Trap {
     let db: |simd|::Lanes<u32, 4> = |u32x4|::load(@[1u32, 25u32, 100u32, 1000u32]);
     let dsub: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_sub(@da, @db);
     let dround: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@dsub, @db);
-    let ok_u32: bool =
+    let ok_u32: bool8 =
         dsub.values[0] == 4294967295u32
         && dsub.values[1] == 4294967281u32
         && dsub.values[2] == 4294967195u32
@@ -3641,7 +3641,7 @@ public machine main() crashes? Trap {
     let a32_b: |arm|::Uint32x4 = |arm|::vdupq_n_u32(1u32);
     let a32_sub: |arm|::Uint32x4 = |arm_neon|::vsubq_u32(@a32_a, @a32_b);
 
-    let ok_arch: bool =
+    let ok_arch: bool8 =
         x64_add.bytes[0] == 15u8
         && x64_sub.bytes[0] == 10u8
         && x16_max.bytes[0] == 12u8
@@ -3658,7 +3658,7 @@ public machine main() crashes? Trap {
         && a32_sub.lanes[0] == 4294967295u32
         && a32_sub.lanes[1] == 99u32;
 
-    let ok: bool = ok_u64 && ok_i16 && ok_u32 && ok_arch;
+    let ok: bool8 = ok_u64 && ok_i16 && ok_u32 && ok_arch;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -3731,7 +3731,7 @@ public machine main() crashes? Trap {
     let r32_mid: u32 = check_u32(0x0010_0080u32);
     let r32_msb: u32 = check_u32(0x8000_0000u32);
 
-    let ok_const: bool =
+    let ok_const: bool8 =
         c_tz64_0 == 64u64
         && c_lz64_0 == 64u64
         && c_tz32_0 == 32u32
@@ -3739,19 +3739,19 @@ public machine main() crashes? Trap {
         && c_sw64 == 0x0807060504030201u64
         && c_sw32 == 0x44332211u32;
 
-    let ok_rt64: bool =
+    let ok_rt64: bool8 =
         r64_0 == (64u64 +% (64u64 *% 256u64))
         && r64_1 == (0u64 +% (63u64 *% 256u64))
         && r64_mid == (7u64 +% (11u64 *% 256u64))
         && r64_msb == (63u64 +% (0u64 *% 256u64));
 
-    let ok_rt32: bool =
+    let ok_rt32: bool8 =
         r32_0 == (32u32 +% (32u32 *% 256u32))
         && r32_1 == (0u32 +% (31u32 *% 256u32))
         && r32_mid == (7u32 +% (11u32 *% 256u32))
         && r32_msb == (31u32 +% (0u32 *% 256u32));
 
-    let ok: bool = ok_const && ok_rt64 && ok_rt32;
+    let ok: bool8 = ok_const && ok_rt64 && ok_rt32;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -3811,7 +3811,7 @@ public machine main() crashes? Trap {
     let u8_add: |simd|::Lanes<u8, 16> = |u8x16|::saturating_add(@u8a, @u8b);
     let u8_sub: |simd|::Lanes<u8, 16> = |u8x16|::saturating_sub(@u8a, @u8b);
     let u8_chain: |simd|::Lanes<u8, 16> = |u8x16|::saturating_sub(@u8_add, @u8b);
-    let ok_u8: bool =
+    let ok_u8: bool8 =
         u8_add.values[0] == 255u8 && u8_add.values[1] == 40u8 && u8_add.values[4] == 200u8
         && u8_add.values[5] == 255u8 && u8_add.values[7] == 255u8
         && u8_sub.values[0] == 230u8 && u8_sub.values[1] == 0u8 && u8_sub.values[2] == 0u8
@@ -3829,7 +3829,7 @@ public machine main() crashes? Trap {
     ]);
     let i8_add: |simd|::Lanes<i8, 16> = |i8x16|::saturating_add(@i8a, @i8b);
     let i8_sub: |simd|::Lanes<i8, 16> = |i8x16|::saturating_sub(@i8a, @i8b);
-    let ok_i8: bool =
+    let ok_i8: bool8 =
         i8_add.values[0] == 127i8 && i8_add.values[1] == -128i8
         && i8_add.values[2] == 127i8 && i8_add.values[3] == -128i8
         && i8_add.values[4] == 35i8 && i8_add.values[5] == 15i8
@@ -3846,7 +3846,7 @@ public machine main() crashes? Trap {
     let i16_add: |simd|::Lanes<i16, 8> = |i16x8|::saturating_add(@i16a, @i16b);
     let i16_sub: |simd|::Lanes<i16, 8> = |i16x8|::saturating_sub(@i16a, @i16b);
     let i16_chain: |simd|::Lanes<i16, 8> = |i16x8|::saturating_sub(@i16_add, @i16b);
-    let ok_i16: bool =
+    let ok_i16: bool8 =
         i16_add.values[0] == 32767i16 && i16_add.values[1] == -32768i16
         && i16_add.values[2] == 32767i16 && i16_add.values[3] == -32768i16
         && i16_add.values[4] == 150i16 && i16_sub.values[6] == 32767i16
@@ -3863,7 +3863,7 @@ public machine main() crashes? Trap {
     let u16_sub: |simd|::Lanes<u16, 8> = |u16x8|::saturating_sub(@u16a, @u16b);
     let u16_eq: |mask|::Mask<u16, 8> = |u16x8|::cmp_eq(@u16a, @u16b);
     // Equal lanes: 4, 5, 6 => 0b0111_0000 = 112
-    let ok_u16: bool =
+    let ok_u16: bool8 =
         u16_add.values[0] == 65535u16 && u16_add.values[1] == 350u16
         && u16_add.values[7] == 65535u16 && u16_sub.values[0] == 64000u16
         && u16_sub.values[1] == 0u16 && u16_sub.values[2] == 0u16
@@ -3904,7 +3904,7 @@ public machine main() crashes? Trap {
     let a_qadd_u16: |arm|::Uint16x8 = |arm_neon|::vqaddq_u16(@au16a, @au16b);
     let a_qsub_u16: |arm|::Uint16x8 = |arm_neon|::vqsubq_u16(@au16b, @au16a);
 
-    let ok_arch: bool =
+    let ok_arch: bool8 =
         x_adds_u8.bytes[0] == 255u8 && x_subs_u8.bytes[0] == 0u8
         && x_adds_i8.bytes[0] == 128u8 && x_subs_i8.bytes[0] == 206u8
         && x_adds_i16.bytes[0] == 255u8 && x_adds_i16.bytes[1] == 127u8
@@ -3916,7 +3916,7 @@ public machine main() crashes? Trap {
         && a_qadd_s16.lanes[0] == 32767i16 && a_qsub_s16.lanes[0] == -20000i16
         && a_qadd_u16.lanes[0] == 65535u16 && a_qsub_u16.lanes[0] == 0u16;
 
-    let ok: bool = ok_u8 && ok_i8 && ok_i16 && ok_u16 && ok_arch;
+    let ok: bool8 = ok_u8 && ok_i8 && ok_i16 && ok_u16 && ok_arch;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -3976,7 +3976,7 @@ public machine main() crashes? Trap {
     let i8_lo: |simd|::Lanes<i8, 16> = |i8x16|::min(@i8a, @i8b);
     let i8_hi: |simd|::Lanes<i8, 16> = |i8x16|::max(@i8a, @i8b);
     let i8_chain: |simd|::Lanes<i8, 16> = |i8x16|::min(@i8_hi, @i8a);
-    let ok_i8: bool =
+    let ok_i8: bool8 =
         i8_lo.values[0] == -128i8 && i8_lo.values[1] == -128i8
         && i8_lo.values[2] == -1i8 && i8_lo.values[3] == -1i8
         && i8_lo.values[4] == -50i8 && i8_lo.values[7] == -20i8
@@ -3993,7 +3993,7 @@ public machine main() crashes? Trap {
     ]);
     let u16_lo: |simd|::Lanes<u16, 8> = |u16x8|::min(@u16a, @u16b);
     let u16_hi: |simd|::Lanes<u16, 8> = |u16x8|::max(@u16a, @u16b);
-    let ok_u16: bool =
+    let ok_u16: bool8 =
         u16_lo.values[0] == 0u16 && u16_lo.values[1] == 0u16
         && u16_lo.values[2] == 32767u16 && u16_lo.values[3] == 32767u16
         && u16_lo.values[4] == 10000u16 && u16_hi.values[0] == 65535u16
@@ -4006,7 +4006,7 @@ public machine main() crashes? Trap {
     let i32_lo: |simd|::Lanes<i32, 4> = |i32x4|::min(@i32a, @i32b);
     let i32_hi: |simd|::Lanes<i32, 4> = |i32x4|::max(@i32a, @i32b);
     let i32_chain: |simd|::Lanes<i32, 4> = |i32x4|::max(@i32_lo, @i32a);
-    let ok_i32: bool =
+    let ok_i32: bool8 =
         i32_lo.values[0] == -2147483648i32 && i32_lo.values[1] == -2147483648i32
         && i32_lo.values[2] == -5i32 && i32_lo.values[3] == -1000i32
         && i32_hi.values[0] == 2147483647i32 && i32_hi.values[1] == 2147483647i32
@@ -4018,7 +4018,7 @@ public machine main() crashes? Trap {
     let u32b: |simd|::Lanes<u32, 4> = |u32x4|::load(@[4294967295u32, 1u32, 2147483648u32, 1000000000u32]);
     let u32_lo: |simd|::Lanes<u32, 4> = |u32x4|::min(@u32a, @u32b);
     let u32_hi: |simd|::Lanes<u32, 4> = |u32x4|::max(@u32a, @u32b);
-    let ok_u32: bool =
+    let ok_u32: bool8 =
         u32_lo.values[0] == 0u32 && u32_lo.values[1] == 1u32
         && u32_lo.values[2] == 2147483647u32 && u32_lo.values[3] == 1000000000u32
         && u32_hi.values[0] == 4294967295u32 && u32_hi.values[1] == 4294967295u32
@@ -4045,13 +4045,13 @@ public machine main() crashes? Trap {
     let a_min_u32: |arm|::Uint32x4 = |arm_neon|::vminq_u32(@au32a, @au32b);
     let a_max_u32: |arm|::Uint32x4 = |arm_neon|::vmaxq_u32(@au32a, @au32b);
 
-    let ok_arch: bool =
+    let ok_arch: bool8 =
         a_min_s8.lanes[0] == -10i8 && a_max_s8.lanes[0] == 5i8
         && a_min_u16.lanes[0] == 100u16 && a_max_u16.lanes[0] == 65535u16
         && a_min_s32.lanes[0] == -1i32 && a_max_s32.lanes[0] == 7i32
         && a_min_u32.lanes[0] == 7u32 && a_max_u32.lanes[0] == 4294967295u32;
 
-    let ok: bool = ok_i8 && ok_u16 && ok_i32 && ok_u32 && ok_arch;
+    let ok: bool8 = ok_i8 && ok_u16 && ok_i32 && ok_u32 && ok_arch;
     check_x86();
     transition ok {
         true -> done(),
@@ -4089,7 +4089,7 @@ machine exercise()
     let x_max_i32: |x86|::M128i = |x86_sse4_1|::mm_max_epi32(@xd_a, @xd_b);
     let x_min_u32: |x86|::M128i = |x86_sse4_1|::mm_min_epu32(@xd_a, @xd_b);
     let x_max_u32: |x86|::M128i = |x86_sse4_1|::mm_max_epu32(@xd_a, @xd_b);
-    let ok: bool =
+    let ok: bool8 =
         x_min_i8.bytes[0] == 246u8 && x_max_i8.bytes[0] == 5u8
         && x_min_u16.bytes[0] == 100u8 && x_min_u16.bytes[1] == 0u8
         && x_max_u16.bytes[0] == 255u8 && x_max_u16.bytes[1] == 255u8
@@ -4162,7 +4162,7 @@ public machine main() crashes? Trap {
     let u8x8_b: |simd|::Lanes<u8, 8> = |u8x8|::load(@[0u8, 0u8, 255u8, 255u8, 101u8, 20u8, 128u8, 128u8]);
     let u8x8_avg: |simd|::Lanes<u8, 8> = |u8x8|::avg(@u8x8_a, @u8x8_b);
     let u8x8_raw: [u8; 8] = |u8x16|::avg_u8x8(@u8x8_avg.values, @u8x8_b.values);
-    let ok_u8: bool =
+    let ok_u8: bool8 =
         u8_avg.values[0] == 0u8 && u8_avg.values[1] == 1u8
         && u8_avg.values[2] == 255u8 && u8_avg.values[3] == 255u8
         && u8_avg.values[4] == 101u8 && u8_avg.values[5] == 15u8
@@ -4188,7 +4188,7 @@ public machine main() crashes? Trap {
     // 32768*32768 = 1073741824 >> 16 = 16384
     // 40000*50000 = 2000000000 >> 16 = 30517
     // 50000*2     = 100000     >> 16 = 1
-    let ok_u16: bool =
+    let ok_u16: bool8 =
         u16_avg.values[0] == 1u16 && u16_avg.values[1] == 65535u16
         && u16_avg.values[2] == 65535u16 && u16_avg.values[3] == 32768u16
         && u16_avg.values[4] == 45000u16
@@ -4209,7 +4209,7 @@ public machine main() crashes? Trap {
     // pair 1: 100*300 + (-200)*400 = 30000 - 80000 = -50000
     // pair 2: 32767*2 + 1*(-32768) = 65534 - 32768 = 32766
     // pair 3: (-1000)*(-3) + 500*7 = 3000 + 3500 = 6500
-    let ok_madd: bool =
+    let ok_madd: bool8 =
         madd.values[0] == -2147483648i32
         && madd.values[1] == -50000i32
         && madd.values[2] == 32766i32
@@ -4224,7 +4224,7 @@ public machine main() crashes? Trap {
     let i64b: |simd|::Lanes<i64, 2> = |i64x2|::load(@[5i64, -1000000000000i64]);
     let i64_gt: |mask|::Mask<u64, 2> = |i64x2|::cmp_gt(@i64a, @i64b);
     let i64_eq: |mask|::Mask<u64, 2> = |i64x2|::cmp_eq(@i64a, @i64a);
-    let ok_64: bool =
+    let ok_64: bool8 =
         |mask|::to_bitmask_u64x2(@u64_eq) == 1u64
         && |mask|::to_bitmask_u64x2(@i64_gt) == 2u64
         && |mask|::to_bitmask_u64x2(@i64_eq) == 3u64;
@@ -4249,13 +4249,13 @@ public machine main() crashes? Trap {
     let a_gt64: |arm|::Uint64x2 = |arm_neon|::vcgtq_s64(@as64a, @as64b);
 
     // 1000*2001 = 2001000 >> 16 = 30; madd = 4002000 = 0x003D_10D0 (le bytes 0xD0=208, 0x10=16)
-    let ok_arch: bool =
+    let ok_arch: bool8 =
         a_avg8.lanes[0] == 11u8 && a_avg16.lanes[0] == 45000u16
         && a_mulhu.lanes[0] == 30517u16 && a_madd.lanes[0] == 600i32
         && a_eq64.lanes[0] == 18446744073709551615u64
         && a_gt64.lanes[0] == 18446744073709551615u64;
 
-    let ok: bool = ok_u8 && ok_u16 && ok_madd && ok_64 && ok_arch;
+    let ok: bool8 = ok_u8 && ok_u16 && ok_madd && ok_64 && ok_arch;
     check_x86();
     transition ok {
         true -> done(),
@@ -4293,7 +4293,7 @@ machine exercise()
     let xq2: |x86|::M128i = |x86|::mm_set1_epi64x(0i64);
     let x_eq64: |x86|::M128i = |x86_sse4_1|::mm_cmpeq_epi64(@xq1, @xq1);
     let x_gt64: |x86|::M128i = |x86_sse4_2|::mm_cmpgt_epi64(@xq2, @xq1);
-    let ok: bool =
+    let ok: bool8 =
         x_avg8.bytes[0] == 11u8
         && x_avg16.bytes[0] == 221u8 && x_avg16.bytes[1] == 5u8 // 1501 = 0x05DD
         && x_mulhu.bytes[0] == 30u8 && x_mulhu.bytes[1] == 0u8
@@ -4352,7 +4352,7 @@ public machine main() crashes? Trap {
     let c32_mid: |simd|::Lanes<f32, 4> = |f32x4|::sqrt(@p32);
     let c32: |simd|::Lanes<f32, 4> = |f32x4|::sqrt(@c32_mid);
 
-    let ok_f32: bool =
+    let ok_f32: bool8 =
         |flt|::to_bits(s32.values[0]) == 0x00000000u32
         && s32.values[1] == 2.0f32
         && |flt|::to_bits(s32.values[2]) == 0x3fb504f3u32
@@ -4370,7 +4370,7 @@ public machine main() crashes? Trap {
     let c64_mid: |simd|::Lanes<f64, 2> = |f64x2|::sqrt(@p64);
     let c64: |simd|::Lanes<f64, 2> = |f64x2|::sqrt(@c64_mid);
 
-    let ok_f64: bool =
+    let ok_f64: bool8 =
         |flt|::to_bits(s64.values[0]) == 0x3ff6a09e667f3bcdu64
         && |flt|::to_bits(s64.values[1]) == 0x8000000000000000u64
         && c64.values[0] == 2.0f64
@@ -4387,7 +4387,7 @@ public machine main() crashes? Trap {
     let r64_in: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [2.25f64, 49.0f64] };
     let r64: |arm|::Float64x2 = |arm_neon|::vsqrtq_f64(@r64_in);
 
-    let ok_arch: bool =
+    let ok_arch: bool8 =
         x32.lanes[0] == 1.0f32
         && x32.lanes[1] == 3.0f32
         && x32.lanes[2] == 5.0f32
@@ -4401,7 +4401,7 @@ public machine main() crashes? Trap {
         && r64.lanes[0] == 1.5f64
         && r64.lanes[1] == 7.0f64;
 
-    let ok: bool = ok_f32 && ok_f64 && ok_arch;
+    let ok: bool8 = ok_f32 && ok_f64 && ok_arch;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -4550,11 +4550,11 @@ public machine main() crashes? Trap {{
     let aiq_in: |arm|::Int64x2 = |arm|::Int64x2 {{ lanes: iq_arr }};
     let aiq_l1: |arm|::Int64x2 = |arm_neon|::vshlq_n_s64::<1u64>(@aiq_in);
 
-    let ok_w: bool = ({eq_w_l0}) && ({eq_w_r0}) && ({eq_w_l4}) && ({eq_w_r4})
+    let ok_w: bool8 = ({eq_w_l0}) && ({eq_w_r0}) && ({eq_w_l4}) && ({eq_w_r4})
         && ({eq_w_l15}) && ({eq_w_r15}) && ({eq_uw_ch});
-    let ok_q: bool = ({eq_q_l0}) && ({eq_q_r0}) && ({eq_q_l13}) && ({eq_q_r13})
+    let ok_q: bool8 = ({eq_q_l0}) && ({eq_q_r0}) && ({eq_q_l13}) && ({eq_q_r13})
         && ({eq_q_l63}) && ({eq_q_r63}) && ({eq_q_ch}) && ({eq_iq_l1}) && ({eq_iq_r63});
-    let ok_arch: bool = ({eq_xw_l4}) && ({eq_xw_r4}) && ({eq_xq_l13}) && ({eq_xq_r13})
+    let ok_arch: bool8 = ({eq_xw_l4}) && ({eq_xw_r4}) && ({eq_xq_l13}) && ({eq_xq_r13})
         && ({eq_aw_l4}) && ({eq_auw_ch}) && ({eq_aq_l13}) && ({eq_aq_r13}) && ({eq_aiq_l1});
 
     transition ok_w && ok_q && ok_arch {{
@@ -4743,7 +4743,7 @@ public machine main() crashes? Trap {
     let arm64_gt: |arm|::Uint64x2 = |arm_neon|::vcgtq_f64(@aa64, @ab64);
     let arm64_ge: |arm|::Uint64x2 = |arm_neon|::vcgeq_f64(@aa64, @ab64);
 
-    let ok_f32: bool =
+    let ok_f32: bool8 =
         |mask|::to_bitmask_u32x4(@m32_eq) == 3u64
         && |mask|::to_bitmask_u32x4(@m32_ne) == 12u64
         && |mask|::to_bitmask_u32x4(@m32_lt) == 4u64
@@ -4761,7 +4761,7 @@ public machine main() crashes? Trap {
         && |mask|::to_bitmask_u32x4(@e32_gt) == 0u64
         && |mask|::to_bitmask_u32x4(@e32_ge) == 8u64;
 
-    let ok_f64: bool =
+    let ok_f64: bool8 =
         |mask|::to_bitmask_u64x2(@m64_eq) == 1u64
         && |mask|::to_bitmask_u64x2(@m64_ne) == 2u64
         && |mask|::to_bitmask_u64x2(@m64_lt) == 0u64
@@ -4777,7 +4777,7 @@ public machine main() crashes? Trap {
         && |mask|::to_bitmask_u64x2(@e64_gt) == 0u64
         && |mask|::to_bitmask_u64x2(@e64_ge) == 2u64;
 
-    let ok_x86: bool =
+    let ok_x86: bool8 =
         |flt|::to_bits(x32_eq.lanes[0]) == all32
         && |flt|::to_bits(x32_eq.lanes[1]) == all32
         && |flt|::to_bits(x32_eq.lanes[2]) == 0u32
@@ -4794,7 +4794,7 @@ public machine main() crashes? Trap {
         && |flt|::to_bits(x64_ge.lanes[0]) == all64
         && |flt|::to_bits(x64_ne.lanes[1]) == all64;
 
-    let ok_arm: bool =
+    let ok_arm: bool8 =
         arm32_eq.lanes[0] == all32 && arm32_eq.lanes[1] == all32 && arm32_eq.lanes[2] == 0u32
         && arm32_lt.lanes[2] == all32 && arm32_lt.lanes[3] == 0u32
         && arm32_le.lanes[0] == all32 && arm32_le.lanes[3] == 0u32
@@ -4880,7 +4880,7 @@ public machine main() crashes? Trap {
     let fc8: |simd|::Lanes<f64, 8> = |f64x8|::from_halves(@fc4, @fc4);
     let fma8: |simd|::Lanes<f64, 8> = |f64x8|::fma(@fa8, @fb8, @fc8);
 
-    let ok_fma: bool =
+    let ok_fma: bool8 =
         |flt|::to_bits(fma2.values[0]) == neg_2_m104_bits
         && fma2.values[1] == 6.0f64
         && fma2_chain.values[1] == 32.0f64
@@ -4899,7 +4899,7 @@ public machine main() crashes? Trap {
     ]);
     let ab: |simd|::Lanes<i8, 16> = |i8x16|::wrapping_abs(@sb);
     let ab_add: |simd|::Lanes<i8, 16> = |i8x16|::wrapping_add(@ab, @|i8x16|::splat(1i8));
-    let ok_absb: bool =
+    let ok_absb: bool8 =
         ab.values[0] == -128i8
         && ab.values[1] == 127i8
         && ab.values[2] == 1i8
@@ -4918,7 +4918,7 @@ public machine main() crashes? Trap {
     ]);
     let ad: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_abs(@sd);
     let ad_add: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_add(@ad, @|i32x4|::splat(1i32));
-    let ok_absd: bool =
+    let ok_absd: bool8 =
         ad.values[0] == -2147483648i32
         && ad.values[1] == 2147483647i32
         && ad.values[2] == 0i32
@@ -4938,7 +4938,7 @@ public machine main() crashes? Trap {
     let ai32_in: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [-2147483648i32, -99i32, 0i32, 17i32] };
     let ai32_abs: |arm|::Int32x4 = |arm_neon|::vabsq_s32(@ai32_in);
 
-    let ok_arch: bool =
+    let ok_arch: bool8 =
         |flt|::to_bits(af_fma.lanes[0]) == neg_2_m104_bits
         && af_fma.lanes[1] == 13.0f64
         && ai8_abs.lanes[0] == -128i8
@@ -4982,7 +4982,7 @@ machine exercise(one_plus_eps: f64, one_minus_eps: f64, neg_2_m104_bits: u64)
     let xb_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi8(@xb_in);
     let xi32_in: |x86|::M128i = |x86|::mm_setr_epi32(-2147483648i32, -99i32, 0i32, 17i32);
     let xi32_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi32(@xi32_in);
-    let ok: bool =
+    let ok: bool8 =
         |flt|::to_bits(xd_fma.lanes[0]) == neg_2_m104_bits
         && xd_fma.lanes[1] == 13.0f64
         && xb_abs.bytes[0] == 128u8
@@ -5090,7 +5090,7 @@ public machine main() crashes? Trap {
     let rb_q1: u64 = |bytes|::load_u64_le(@dst[..], 1u64);
     let rb_d11: u32 = |bytes|::load_u32_le(@dst[..], 11u64);
 
-    let ok_loads: bool =
+    let ok_loads: bool8 =
         q0 == 0xefcd_ab89_6745_2301u64
         && q1 == 0xfeef_cdab_8967_4523u64
         && q3 == 0xbadc_feef_cdab_8967u64
@@ -5104,7 +5104,7 @@ public machine main() crashes? Trap {
         && sub_q == 0x7698_badc_feef_cdabu64
         && sub_d == 0xefcd_ab89u32;
 
-    let ok_stores: bool =
+    let ok_stores: bool8 =
         rb_q1 == 0x1122_3344_5566_7788u64
         && rb_d11 == 0xdead_beefu32
         && dst[0] == 0u8
@@ -5191,7 +5191,7 @@ public machine main() crashes? Trap {
         @|i8x16|::splat(-20i8),
         @|i8x16|::splat(20i8)
     );
-    let ok_8: bool =
+    let ok_8: bool8 =
         (u8_ge & 255u64) == 93u64
         && (u8_le & 255u64) == 179u64
         && u8_clamped.values[0] == 10u8
@@ -5215,7 +5215,7 @@ public machine main() crashes? Trap {
         @|i16x8|::splat(-100i16),
         @|i16x8|::splat(50i16)
     );
-    let ok_16: bool =
+    let ok_16: bool8 =
         u16_gt == 76u64
         && u16_ge == 93u64
         && u16_le == 179u64
@@ -5248,7 +5248,7 @@ public machine main() crashes? Trap {
     let i32_lshr: |simd|::Lanes<i32, 4> = |i32x4|::shift_right_logical::<31u64>(@i32a);
     let i32_clamped: |simd|::Lanes<i32, 4> = |i32x4|::clamp(@i32a, @|i32x4|::splat(-10i32), @|i32x4|::splat(100i32));
 
-    let ok_32: bool =
+    let ok_32: bool8 =
         u32_mul.values[0] == 15u32
         && u32_mul.values[1] == 0u32
         && u32_mul.values[2] == 4294967294u32
@@ -5275,7 +5275,7 @@ public machine main() crashes? Trap {
     let i64a: |simd|::Lanes<i64, 2> = |i64x2|::load(@[-1i64, 15i64]);
     let i64b: |simd|::Lanes<i64, 2> = |i64x2|::load(@[255i64, 240i64]);
     let i64_clamped: |simd|::Lanes<i64, 2> = |i64x2|::clamp(@|i64x2|::load(@[-100i64, 100i64]), @|i64x2|::splat(-10i64), @|i64x2|::splat(10i64));
-    let ok_64: bool =
+    let ok_64: bool8 =
         u64_clamped.values[0] == 10u64
         && u64_clamped.values[1] == 100u64
         && |i64x2|::bit_and(@i64a, @i64b).values[0] == 255i64
@@ -5308,7 +5308,7 @@ public machine main() crashes? Trap {
     let w64_8: |simd|::Lanes<u64, 8> = |u64x8|::clamp(@|u64x8|::load(@[1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64]), @|u64x8|::splat(3u64), @|u64x8|::splat(6u64));
     let w64_8_sum: u64 = |u64x8|::reduce_sum(@w64_8);
 
-    let ok_wide_int: bool =
+    let ok_wide_int: bool8 =
         w32_8.values[7] == 8u32
         && w32_8_sh.values[3] == 8u32
         && w32_8_cl.values[0] == 3u32
@@ -5338,7 +5338,7 @@ public machine main() crashes? Trap {
     let f64_8_cl: |simd|::Lanes<f64, 8> = |f64x8|::clamp(@f64_8_div, @|f64x8|::splat(1.5f64), @|f64x8|::splat(2.0f64));
     let f64_8_ne: u64 = |mask|::to_bitmask_u64x8(@|f64x8|::cmp_ne(@f64_8_cl, @|f64x8|::splat(2.0f64)));
 
-    let ok_flt: bool =
+    let ok_flt: bool8 =
         f32_4_cl.values[0] == 0.0f32
         && f32_4_cl.values[3] == 4.0f32
         && f32_8_sq.values[7] == 8.0f32
@@ -5483,7 +5483,7 @@ public machine main() crashes? Trap {
     let i_left: |simd|::Lanes<i8, 16> = |i8x16|::shift_elements_left_const::<3u64>(@iv);
     let i_right: |simd|::Lanes<i8, 16> = |i8x16|::shift_elements_right_const::<3u64>(@iv);
 
-    let ok: bool =
+    let ok: bool8 =
         shl0.values[0] == 10u8 && shl0.values[15] == 25u8
         && shr0.values[0] == 10u8 && shr0.values[15] == 25u8
         && shl1.values[0] == 0u8 && shl1.values[1] == 10u8 && shl1.values[15] == 24u8
@@ -5610,7 +5610,7 @@ public machine main() crashes? Trap {
     ]);
     |u16x8|::store_le_bytes(@mutable buf[..], 3u64, @v_u16);
     let r_u16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@buf[..], 3u64);
-    let ok_u16: bool =
+    let ok_u16: bool8 =
         r_u16.values[0] == 1u16
         && r_u16.values[1] == 258u16
         && r_u16.values[3] == 65535u16
@@ -5622,7 +5622,7 @@ public machine main() crashes? Trap {
     ]);
     |i16x8|::store_le_bytes(@mutable buf[..], 3u64, @v_i16);
     let r_i16: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(@buf[..], 3u64);
-    let ok_i16: bool =
+    let ok_i16: bool8 =
         r_i16.values[0] == -32768i16
         && r_i16.values[1] == -1i16
         && r_i16.values[4] == 32767i16
@@ -5635,7 +5635,7 @@ public machine main() crashes? Trap {
     |u32x4|::store_slice_le(@mutable buf[..], 3u64, @v_u32);
     let r_u32: |simd|::Lanes<u32, 4> = |u32x4|::from_slice_le(@buf[..], 3u64);
     let sw_u32: |simd|::Lanes<u32, 4> = |u32x4|::swap_bytes(@r_u32);
-    let ok_u32: bool =
+    let ok_u32: bool8 =
         r_u32.values[0] == 16909060u32
         && r_u32.values[1] == 305419896u32
         && r_u32.values[2] == 4294967295u32
@@ -5650,7 +5650,7 @@ public machine main() crashes? Trap {
     |i32x4|::store_le_bytes(@mutable buf[..], 3u64, @v_i32);
     let r_i32: |simd|::Lanes<i32, 4> = |i32x4|::from_le_bytes(@buf[..], 3u64);
     let sw_i32: |simd|::Lanes<i32, 4> = |i32x4|::swap_bytes(@r_i32);
-    let ok_i32: bool =
+    let ok_i32: bool8 =
         r_i32.values[0] == -2147483648i32
         && r_i32.values[1] == -1i32
         && r_i32.values[2] == 16909060i32
@@ -5661,7 +5661,7 @@ public machine main() crashes? Trap {
     let v_f32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[-3.5f32, 0.25f32, 128.0f32, 42.125f32]);
     |f32x4|::store_le_bytes(@mutable buf[..], 3u64, @v_f32);
     let r_f32: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(@buf[..], 3u64);
-    let ok_f32: bool =
+    let ok_f32: bool8 =
         r_f32.values[0] == -3.5f32
         && r_f32.values[1] == 0.25f32
         && r_f32.values[2] == 128.0f32
@@ -5673,7 +5673,7 @@ public machine main() crashes? Trap {
     |u64x2|::store_le_bytes(@mutable buf[..], 3u64, @v_u64);
     let r_u64: |simd|::Lanes<u64, 2> = |u64x2|::from_le_bytes(@buf[..], 3u64);
     let sw_u64: |simd|::Lanes<u64, 2> = |u64x2|::swap_bytes(@r_u64);
-    let ok_u64: bool =
+    let ok_u64: bool8 =
         r_u64.values[0] == 72623859790382856u64
         && r_u64.values[1] == 18446744073709551615u64
         && sw_u64.values[0] == 578437695752307201u64
@@ -5682,14 +5682,14 @@ public machine main() crashes? Trap {
     let v_i64: |simd|::Lanes<i64, 2> = |i64x2|::load(@[-9223372036854775808i64, 72623859790382856i64]);
     |i64x2|::store_le_bytes(@mutable buf[..], 3u64, @v_i64);
     let r_i64: |simd|::Lanes<i64, 2> = |i64x2|::from_le_bytes(@buf[..], 3u64);
-    let ok_i64: bool =
+    let ok_i64: bool8 =
         r_i64.values[0] == -9223372036854775808i64
         && r_i64.values[1] == 72623859790382856i64;
 
     let v_f64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[-12.75f64, 1024.0625f64]);
     |f64x2|::store_le_bytes(@mutable buf[..], 3u64, @v_f64);
     let r_f64: |simd|::Lanes<f64, 2> = |f64x2|::from_le_bytes(@buf[..], 3u64);
-    let ok_f64: bool = r_f64.values[0] == -12.75f64 && r_f64.values[1] == 1024.0625f64;
+    let ok_f64: bool8 = r_f64.values[0] == -12.75f64 && r_f64.values[1] == 1024.0625f64;
 
     // Wider 256/512-bit store_le_bytes -> from_le_bytes roundtrips at unaligned offset = 3.
     let w_u32_16: |simd|::Lanes<u32, 16> = |u32x16|::from_halves(
@@ -5720,7 +5720,7 @@ public machine main() crashes? Trap {
     |f64x8|::store_le_bytes(@mutable buf[..], 3u64, @w_f64_8);
     let r_f64_8: |simd|::Lanes<f64, 8> = |f64x8|::from_le_bytes(@buf[..], 3u64);
 
-    let ok_wide: bool =
+    let ok_wide: bool8 =
         r_u32_16.values[0] == 16909060u32
         && r_u32_16.values[4] == 67305985u32
         && r_u32_16.values[15] == 2147483648u32
@@ -5807,7 +5807,7 @@ public machine main() crashes? Trap {
     let i_b: |simd|::Lanes<i32, 4> = |i32x4|::load(@[-2147483648i32, 1i32, -1i32, 123456i32]);
     let f_b: |simd|::Lanes<f32, 4> = |f32x4|::from_i32x4(@i_b);
 
-    let ok_i2f: bool =
+    let ok_i2f: bool8 =
         f_a.values[0] == 0.0f32
         && f_a.values[1] == -42.0f32
         && f_a.values[2] == 16777216.0f32
@@ -5835,7 +5835,7 @@ public machine main() crashes? Trap {
     let f_neg_sqrt: |simd|::Lanes<f32, 4> = |f32x4|::sqrt(@|f32x4|::load(@[-1.0f32, 4.0f32, 9.0f32, -9.0f32]));
     let r_neg_sqrt: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@f_neg_sqrt);
 
-    let ok_f2i: bool =
+    let ok_f2i: bool8 =
         r_inrange.values[0] == 0i32
         && r_inrange.values[1] == 0i32
         && r_inrange.values[2] == 3i32
@@ -5869,7 +5869,7 @@ public machine main() crashes? Trap {
     let f16_out: |simd|::Lanes<f32, 16> = |f32x16|::from_i32x16(@i16_in);
     let i16_rt: |simd|::Lanes<i32, 16> = |f32x16|::to_i32x16_saturating(@f16_out);
 
-    let ok_wide: bool =
+    let ok_wide: bool8 =
         f8_out.values[0] == -10.0f32
         && i8_rt.values[0] == -10i32
         && i8_rt.values[6] == 2147483647i32
@@ -5891,7 +5891,7 @@ public machine main() crashes? Trap {
     let a_f: |aarch64|::Float32x4 = |aarch64_neon|::vcvtq_f32_s32(@a_i);
     let a_rt: |aarch64|::Int32x4 = |aarch64_neon|::vcvtq_s32_f32(@a_f);
 
-    let ok_arch: bool =
+    let ok_arch: bool8 =
         x_f.lanes[0] == -7.0f32
         && x_f.lanes[2] == 19.0f32
         && x_f.lanes[3] == 2147483648.0f32
@@ -6018,7 +6018,7 @@ public machine main() crashes? Trap {
     let arm_shi: |aarch64|::Int8x16 = |aarch64|::Int8x16 { lanes: s_hi.values };
     let arm_sres: |aarch64|::Int8x16 = |aarch64_neon|::vextq_s8::<5u64>(@arm_slo, @arm_shi);
 
-    let ok: bool =
+    let ok: bool8 =
         a0.values[0] == 0u8 && a0.values[15] == 15u8
         && a1.values[0] == 1u8 && a1.values[14] == 15u8 && a1.values[15] == 16u8
         && a4.values[0] == 4u8 && a4.values[11] == 15u8 && a4.values[12] == 16u8 && a4.values[15] == 19u8
@@ -6057,7 +6057,7 @@ machine exercise(hi_arr: [u8; 16], lo_arr: [u8; 16])
     let x_hi: |x86_64|::M128i = |x86_64|::M128i { bytes: hi_arr };
     let x_lo: |x86_64|::M128i = |x86_64|::M128i { bytes: lo_arr };
     let x_res: |x86_64|::M128i = |x86_64_ssse3|::mm_alignr_epi8::<4u64>(@x_hi, @x_lo);
-    let ok: bool =
+    let ok: bool8 =
         x_res.bytes[0] == 4u8 && x_res.bytes[12] == 16u8 && x_res.bytes[15] == 19u8;
     transition ok {
         true -> done(),
@@ -6168,7 +6168,7 @@ public machine main() crashes? Trap {
     let as_dup2: |aarch64|::Int32x4 = |aarch64_neon|::vdupq_laneq_s32::<2u64>(@as_);
     let af_dup1: |aarch64|::Float32x4 = |aarch64_neon|::vdupq_laneq_f32::<1u64>(@af);
 
-    let ok: bool =
+    let ok: bool8 =
         u_rev.values[0] == 40u32 && u_rev.values[1] == 30u32 && u_rev.values[2] == 20u32 && u_rev.values[3] == 10u32
         && u_splat2.values[0] == 30u32 && u_splat2.values[1] == 30u32 && u_splat2.values[2] == 30u32 && u_splat2.values[3] == 30u32
         && u_id.values[0] == 10u32 && u_id.values[3] == 40u32
@@ -6326,7 +6326,7 @@ public machine main() crashes? Trap {
     let x64_mn: |x86|::M128d = |x86_sse2|::mm_min_pd(@x64_a, @x64_b);
     let x64_mx: |x86|::M128d = |x86_sse2|::mm_max_pd(@x64_a, @x64_b);
 
-    let ok32: bool =
+    let ok32: bool8 =
         mn32.values[0] == -3.5f32
         && |flt|::to_bits(mn32.values[1]) == 2147483648u32
         && |flt|::to_bits(mn32.values[2]) == 2147483648u32
@@ -6346,7 +6346,7 @@ public machine main() crashes? Trap {
         && nmx32.values[2] != nmx32.values[2]
         && nmx32.values[3] == 3.0f32;
 
-    let ok64: bool =
+    let ok64: bool8 =
         |flt|::to_bits(mn64.values[0]) == 9223372036854775808u64
         && mn64.values[1] == ninf_64
         && |flt|::to_bits(mx64.values[0]) == 0u64
@@ -6360,7 +6360,7 @@ public machine main() crashes? Trap {
         && nn_mx64.values[0] != nn_mx64.values[0]
         && |flt|::to_bits(nn_mx64.values[1]) == 0u64;
 
-    let ok_wrappers: bool =
+    let ok_wrappers: bool8 =
         w32_mn.values[0] == -3.5f32
         && w32_mn.values[4] == 7.25f32
         && w64_mx.values[1] == inf_64
@@ -6412,7 +6412,7 @@ public machine main() crashes? Trap {
 fn if_convert_trampoline_diamond_and_flag_reuse_match_psi_and_native() {
     let source = r#"
 machine step(off_s: u64, rng1: u64, pos_state: u64, neg_state: u64) -> u64 {
-    let ge: bool = off_s >= rng1;
+    let ge: bool8 = off_s >= rng1;
     let next_off: u64 = match ge {
         true -> off_s -% rng1,
         false -> off_s
@@ -6428,7 +6428,7 @@ public machine main() crashes? Trap {
     let r0: u64 = step(10u64, 25u64, 3u64, 7u64);
     let r1: u64 = step(25u64, 25u64, 3u64, 7u64);
     let r2: u64 = step(40u64, 25u64, 3u64, 7u64);
-    let ok: bool =
+    let ok: bool8 =
         r0 == (10u64 +% (3u64 <<% 16u64))
         && r1 == (0u64 +% (7u64 <<% 16u64))
         && r2 == (15u64 +% (7u64 <<% 16u64));
@@ -6527,7 +6527,7 @@ public machine main() crashes? Trap {
     mutable f32_dst: [f32; 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32];
     slice_f32_copy_add(@f32_src[..], @mutable f32_dst[..], 1u64, 3u64);
 
-    let ok_neg: bool =
+    let ok_neg: bool8 =
         |flt|::to_bits(n0.values[0]) == 2147483648u32
         && |flt|::to_bits(n0.values[1]) == 0u32
         && n0.values[2] == -1.5f32
@@ -6537,7 +6537,7 @@ public machine main() crashes? Trap {
         && n1.values[2] == 3.25f32
         && n1.values[3] == -42.0f32;
 
-    let ok_sel: bool =
+    let ok_sel: bool8 =
         sel.values[0] == 10.0f32
         && sel.values[1] == -2.0f32
         && sel.values[2] == 30.0f32
@@ -6549,7 +6549,7 @@ public machine main() crashes? Trap {
         && x_sel.lanes[0] == 10.0f32
         && x_sel.lanes[3] == -4.0f32;
 
-    let ok_idx: bool = s_i32 == 66i32 && f32_dst[3] == 7.5f32;
+    let ok_idx: bool8 = s_i32 == 66i32 && f32_dst[3] == 7.5f32;
 
     transition ok_neg && ok_sel && ok_idx {
         true -> done(),
@@ -6598,7 +6598,7 @@ use {hardware}/simd/i32x4.omg as i32x4;
 use {hardware}/simd/u32x4.omg as u32x4;
 use {hardware}/simd/f32x4.omg as f32x4;
 
-machine check_u8(x: u8) -> bool {
+machine check_u8(x: u8) -> bool8 {
     let z: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let zv: |simd|::Lanes<u8, 16> = |u8x16|::load(@z);
     let sv: |simd|::Lanes<u8, 16> = |u8x16|::splat(x);
@@ -6608,7 +6608,7 @@ machine check_u8(x: u8) -> bool {
     out[0] == x && out[1] == x && out[7] == x && out[8] == x && out[15] == x
 }
 
-machine check_i8(x: i8) -> bool {
+machine check_i8(x: i8) -> bool8 {
     let z: [i8; 16] = [0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8];
     let zv: |simd|::Lanes<i8, 16> = |i8x16|::load(@z);
     let sv: |simd|::Lanes<i8, 16> = |i8x16|::splat(x);
@@ -6618,7 +6618,7 @@ machine check_i8(x: i8) -> bool {
     out[0] == x && out[1] == x && out[7] == x && out[8] == x && out[15] == x
 }
 
-machine check_i16(x: i16) -> bool {
+machine check_i16(x: i16) -> bool8 {
     let z: [i16; 8] = [0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16];
     let zv: |simd|::Lanes<i16, 8> = |i16x8|::load(@z);
     let sv: |simd|::Lanes<i16, 8> = |i16x8|::splat(x);
@@ -6628,7 +6628,7 @@ machine check_i16(x: i16) -> bool {
     out[0] == x && out[1] == x && out[3] == x && out[4] == x && out[7] == x
 }
 
-machine check_u16(x: u16) -> bool {
+machine check_u16(x: u16) -> bool8 {
     let z: [u16; 8] = [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16];
     let zv: |simd|::Lanes<u16, 8> = |u16x8|::load(@z);
     let sv: |simd|::Lanes<u16, 8> = |u16x8|::splat(x);
@@ -6638,7 +6638,7 @@ machine check_u16(x: u16) -> bool {
     out[0] == x && out[1] == x && out[3] == x && out[4] == x && out[7] == x
 }
 
-machine check_i32(x: i32) -> bool {
+machine check_i32(x: i32) -> bool8 {
     let z: [i32; 4] = [0i32, 0i32, 0i32, 0i32];
     let zv: |simd|::Lanes<i32, 4> = |i32x4|::load(@z);
     let sv: |simd|::Lanes<i32, 4> = |i32x4|::splat(x);
@@ -6648,7 +6648,7 @@ machine check_i32(x: i32) -> bool {
     out[0] == x && out[1] == x && out[2] == x && out[3] == x
 }
 
-machine check_u32(x: u32) -> bool {
+machine check_u32(x: u32) -> bool8 {
     let z: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let zv: |simd|::Lanes<u32, 4> = |u32x4|::load(@z);
     let sv: |simd|::Lanes<u32, 4> = |u32x4|::splat(x);
@@ -6658,7 +6658,7 @@ machine check_u32(x: u32) -> bool {
     out[0] == x && out[1] == x && out[2] == x && out[3] == x
 }
 
-machine check_f32_bits(bits: u32) -> bool {
+machine check_f32_bits(bits: u32) -> bool8 {
     let x: f32 = |flt|::from_bits(bits);
     let one: [f32; 4] = [1.0f32, 1.0f32, 1.0f32, 1.0f32];
     let ov: |simd|::Lanes<f32, 4> = |f32x4|::load(@one);
@@ -6673,24 +6673,24 @@ machine check_f32_bits(bits: u32) -> bool {
 }
 
 public machine main() crashes? Trap {
-    let ok_u8: bool = check_u8(0u8) && check_u8(1u8) && check_u8(127u8) && check_u8(255u8);
-    let ok_i8: bool = check_i8(-128i8) && check_i8(-1i8) && check_i8(0i8) && check_i8(127i8);
-    let ok_i16: bool = check_i16(-32768i16)
+    let ok_u8: bool8 = check_u8(0u8) && check_u8(1u8) && check_u8(127u8) && check_u8(255u8);
+    let ok_i8: bool8 = check_i8(-128i8) && check_i8(-1i8) && check_i8(0i8) && check_i8(127i8);
+    let ok_i16: bool8 = check_i16(-32768i16)
         && check_i16(-1i16)
         && check_i16(0i16)
         && check_i16(1234i16)
         && check_i16(32767i16);
-    let ok_u16: bool = check_u16(0u16) && check_u16(1u16) && check_u16(32768u16) && check_u16(65535u16);
-    let ok_i32: bool = check_i32(-2147483648i32)
+    let ok_u16: bool8 = check_u16(0u16) && check_u16(1u16) && check_u16(32768u16) && check_u16(65535u16);
+    let ok_i32: bool8 = check_i32(-2147483648i32)
         && check_i32(-1i32)
         && check_i32(0i32)
         && check_i32(2147483647i32);
-    let ok_u32: bool = check_u32(0u32)
+    let ok_u32: bool8 = check_u32(0u32)
         && check_u32(1u32)
         && check_u32(2147483648u32)
         && check_u32(4294967295u32);
     // +0.0, -0.0, +1.5, -42.25, canonical quiet NaN
-    let ok_f32: bool = check_f32_bits(0u32)
+    let ok_f32: bool8 = check_f32_bits(0u32)
         && check_f32_bits(2147483648u32)
         && check_f32_bits(1069547520u32)
         && check_f32_bits(3257466880u32)
@@ -6771,10 +6771,10 @@ public machine main() crashes? Trap {
     |i32x4|::store(@mutable out2, @c2);
     |i32x4|::store(@mutable out3, @c3);
 
-    let ok0: bool = out0[0] == -2147483648i32 && out0[1] == 10i32 && out0[2] == -100i32 && out0[3] == 7i32;
-    let ok1: bool = out1[0] == -1i32 && out1[1] == -20i32 && out1[2] == 200i32 && out1[3] == 8i32;
-    let ok2: bool = out2[0] == 0i32 && out2[1] == 30i32 && out2[2] == -300i32 && out2[3] == -9i32;
-    let ok3: bool = out3[0] == 2147483647i32 && out3[1] == -40i32 && out3[2] == 400i32 && out3[3] == -10i32;
+    let ok0: bool8 = out0[0] == -2147483648i32 && out0[1] == 10i32 && out0[2] == -100i32 && out0[3] == 7i32;
+    let ok1: bool8 = out1[0] == -1i32 && out1[1] == -20i32 && out1[2] == 200i32 && out1[3] == 8i32;
+    let ok2: bool8 = out2[0] == 0i32 && out2[1] == 30i32 && out2[2] == -300i32 && out2[3] == -9i32;
+    let ok3: bool8 = out3[0] == 2147483647i32 && out3[1] == -40i32 && out3[2] == 400i32 && out3[3] == -10i32;
 
     transition ok0 && ok1 && ok2 && ok3 {
         true -> done(),
@@ -6890,7 +6890,7 @@ public machine main() crashes? Trap {
     ];
     mutable dst: [u8; 16];
     store_u32_le(@mutable dst[..], 0u64, @src_u32[..], 0u64);
-    let u_ok: bool = dst[0] == 2u8 && dst[4] == 4u8 && dst[8] == 6u8 && dst[12] == 8u8;
+    let u_ok: bool8 = dst[0] == 2u8 && dst[4] == 4u8 && dst[8] == 6u8 && dst[12] == 8u8;
 
     let src_i32: [u8; 16] = [
         255u8, 255u8, 255u8, 255u8,
@@ -6899,7 +6899,7 @@ public machine main() crashes? Trap {
         20u8, 0u8, 0u8, 0u8
     ];
     store_i32_le(@mutable dst[..], 0u64, @src_i32[..], 0u64);
-    let i_ok: bool = dst[0] == 254u8 && dst[3] == 255u8 && dst[4] == 10u8 && dst[8] == 20u8 && dst[12] == 40u8;
+    let i_ok: bool8 = dst[0] == 254u8 && dst[3] == 255u8 && dst[4] == 10u8 && dst[8] == 20u8 && dst[12] == 40u8;
 
     mutable f_in: [u8; 16];
     let vf_arr: [f32; 4] = [1.0f32, -2.0f32, 3.0f32, 4.0f32];
@@ -6907,7 +6907,7 @@ public machine main() crashes? Trap {
     |f32x4|::store_le_bytes(@mutable f_in[..], 0u64, @vf_init);
     store_f32_le(@mutable dst[..], 0u64, @f_in[..], 0u64);
     let f_loaded: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(@dst[..], 0u64);
-    let f_ok: bool = f_loaded.values[0] == 2.0f32
+    let f_ok: bool8 = f_loaded.values[0] == 2.0f32
         && f_loaded.values[1] == -4.0f32
         && f_loaded.values[2] == 6.0f32
         && f_loaded.values[3] == 8.0f32;
@@ -6917,7 +6917,7 @@ public machine main() crashes? Trap {
         5u8, 0u8, 6u8, 0u8, 7u8, 0u8, 8u8, 0u8
     ];
     store_i16_le(@mutable dst[..], 0u64, @src_i16[..], 0u64);
-    let i16_ok: bool = dst[0] == 2u8 && dst[2] == 254u8 && dst[3] == 255u8 && dst[14] == 16u8;
+    let i16_ok: bool8 = dst[0] == 2u8 && dst[2] == 254u8 && dst[3] == 255u8 && dst[14] == 16u8;
 
     let rev_in: [f32; 4] = [1.0f32, -2.0f32, 3.0f32, 4.0f32];
     mutable rev_out: [f32; 4];
@@ -6926,7 +6926,7 @@ public machine main() crashes? Trap {
     let splat2: |simd|::Lanes<f32, 4> = |f32x4|::splat_lane::<2>(@rev);
     let rot_l: |simd|::Lanes<f32, 4> = |f32x4|::rotate_elements_left_const::<1>(@rev);
     let rot_r: |simd|::Lanes<f32, 4> = |f32x4|::rotate_elements_right_const::<1>(@rev);
-    let shuf_ok: bool = rev_out[0] == 8.0f32
+    let shuf_ok: bool8 = rev_out[0] == 8.0f32
         && rev_out[1] == 6.0f32
         && rev_out[2] == -4.0f32
         && rev_out[3] == 2.0f32
@@ -7122,7 +7122,7 @@ public machine main() crashes? Trap {
     let tmp_hi: |simd|::Lanes<i16, 8> = |i16x8|::mul_sub(@s05_hi, @s14_hi, @k5);
     let tap_hi: |simd|::Lanes<i16, 8> = |i16x8|::mul_add(@tmp_hi, @s23_hi, @k20);
 
-    let ok_mla: bool =
+    let ok_mla: bool8 =
         mla.values[0] == 135i16 && mla.values[1] == -80i16
         && mla.values[2] == -32760i16 && mla.values[3] == -32740i16
         && mla.values[4] == 70i16 && mla.values[5] == -40i16
@@ -7130,7 +7130,7 @@ public machine main() crashes? Trap {
         && fused_mla.values[0] == mla.values[0] && fused_mla.values[2] == mla.values[2]
         && fused_mla.values[7] == mla.values[7];
 
-    let ok_mls: bool =
+    let ok_mls: bool8 =
         mls.values[0] == 65i16 && mls.values[1] == -20i16
         && mls.values[2] == 32744i16 && mls.values[3] == 32756i16
         && mls.values[4] == -50i16 && mls.values[5] == 80i16
@@ -7138,7 +7138,7 @@ public machine main() crashes? Trap {
         && fused_mls.values[0] == mls.values[0] && fused_mls.values[3] == mls.values[3]
         && fused_mls.values[7] == mls.values[7];
 
-    let ok_wa: bool =
+    let ok_wa: bool8 =
         wa.values[0] == 0i16 && wa.values[1] == 256i16 && wa.values[2] == 255i16
         && wa.values[3] == 256i16 && wa.values[4] == 300i16 && wa.values[5] == 510i16
         && wa.values[6] == 30i16 && wa.values[7] == 100i16
@@ -7149,7 +7149,7 @@ public machine main() crashes? Trap {
     // Lane 0 of tap_lo: 1120, lane 7 of tap_lo (base=80): 32 * 105 = 3360
     // Lane 0 of tap_hi (base=90): 32 * 115 = 3680
     // e15 = [160, 170, 180, ..., 250, 255, 5, 15, 25, 35, 45]
-    let ok_ext_mc: bool =
+    let ok_ext_mc: bool8 =
         t1.values[0] == 20u8 && t1.values[15] == 170u8
         && t5.values[0] == 60u8 && t5.values[15] == 210u8
         && e15.values[0] == 160u8 && e15.values[1] == 170u8 && e15.values[15] == 45u8
@@ -7220,7 +7220,7 @@ public machine main() crashes? Trap {
         lanes: [9223372036854775808u64, 9223372036854775807u64]
     };
 
-    let ok32: bool =
+    let ok32: bool8 =
         |smask|::to_bitmask_u32x4(@m32_eq) == 13u64
         && |smask|::any_u32x4(@m32_eq)
         && !|smask|::all_u32x4(@m32_eq)
@@ -7230,7 +7230,7 @@ public machine main() crashes? Trap {
         && |smask|::all_u32x4(@m32_all)
         && |smask|::to_bitmask_u32x4(@m32_msb) == 10u64;
 
-    let ok64: bool =
+    let ok64: bool8 =
         |smask|::to_bitmask_u64x2(@m64_eq) == 2u64
         && |smask|::any_u64x2(@m64_eq)
         && !|smask|::all_u64x2(@m64_eq)
@@ -7426,7 +7426,7 @@ public machine main() crashes? Trap {
     // v_lo[0] = src[22] = 40; prod_lanes[0] = 40 * 255 = 10200; acc_lanes[0] = 10200 + 40*6 = 10440.
     // v_lo[7] = src[29] = 255; prod_lanes[7] = 65025; sat0[7] = 255; sat8[7] = min((65025 + 128) >> 8, 255) = 254.
     // prod_lanes[0] = 10200 -> sat0[0] = 255; sat8[0] = (10200 + 128) >> 8 = 40.
-    let ok: bool =
+    let ok: bool8 =
         u == expected_u
         && prod_lanes.values[0] == 10200u16
         && acc_lanes.values[0] == 10440u16
@@ -7739,7 +7739,7 @@ public machine main() crashes? Trap terminates? {
     let uwlo: |simd|::Lanes<u8, 32> = |u8x32|::unpack_low_words_in_lanes(@ua, @ub);
     let uwhi: |simd|::Lanes<u8, 32> = |u8x32|::unpack_high_words_in_lanes(@ua, @ub);
 
-    let ok_16: bool =
+    let ok_16: bool8 =
         add16.values[0] == 15i16 && add16.values[2] == -25536i16
         && add16.values[10] == -32768i16 && add16.values[15] == -522i16
         && sub16.values[0] == 5i16 && sub16.values[1] == -24i16
@@ -7755,13 +7755,13 @@ public machine main() crashes? Trap terminates? {
         && sra16.values[0] == 2i16 && sra16.values[1] == -5i16
         && sra16.values[11] == -8192i16 && sra16.values[15] == -128i16;
 
-    let ok_madd: bool =
+    let ok_madd: bool8 =
         madd.values[0] == 80i32 && madd.values[1] == 8i32
         && madd.values[2] == -700i32 && madd.values[3] == 500i32
         && madd.values[4] == 90i32 && madd.values[5] == 0i32
         && madd.values[6] == 32768i32 && madd.values[7] == 50i32;
 
-    let ok_32: bool =
+    let ok_32: bool8 =
         add32.values[0] == 125i32 && add32.values[1] == -150i32
         && add32.values[4] == 1003i32 && add32.values[7] == -32770i32
         && sub32.values[0] == 75i32 && sub32.values[2] == 60000i32
@@ -7771,7 +7771,7 @@ public machine main() crashes? Trap terminates? {
         && sra32.values[7] == -4096i32;
 
     // Verify linear lane order across both 128-bit halves of pack & narrow!
-    let ok_pack: bool =
+    let ok_pack: bool8 =
         packed16.values[0] == 100i16 && packed16.values[1] == -200i16
         && packed16.values[2] == 32767i16 && packed16.values[3] == -32768i16
         && packed16.values[4] == 1000i16 && packed16.values[5] == -1000i16
@@ -7781,7 +7781,7 @@ public machine main() crashes? Trap terminates? {
         && packed16.values[12] == 3i16 && packed16.values[13] == -4i16
         && packed16.values[14] == 2i16 && packed16.values[15] == -2i16;
 
-    let ok_narrow: bool =
+    let ok_narrow: bool8 =
         narrowed8.values[0] == 0u8 && narrowed8.values[3] == 255u8
         && narrowed8.values[4] == 255u8 && narrowed8.values[6] == 0u8
         && narrowed8.values[8] == 10u8 && narrowed8.values[15] == 80u8
@@ -7789,7 +7789,7 @@ public machine main() crashes? Trap terminates? {
         && narrowed8.values[24] == 0u8 && narrowed8.values[25] == 255u8
         && narrowed8.values[31] == 250u8;
 
-    let ok_widen: bool =
+    let ok_widen: bool8 =
         wide16.values[0] == 0i16 && wide16.values[3] == 128i16
         && wide16.values[5] == 255i16 && wide16.values[8] == 30i16
         && wide16.values[15] == 250i16
@@ -7797,7 +7797,7 @@ public machine main() crashes? Trap terminates? {
         && wide32.values[3] == 32767i32 && wide32.values[4] == -32768i32
         && wide32.values[5] == -1234i32 && wide32.values[7] == -42i32;
 
-    let ok_u8x32: bool =
+    let ok_u8x32: bool8 =
         uadd.values[0] == 30u8 && uadd.values[1] == 4u8 && uadd.values[16] == 0u8
         && usub.values[2] == 251u8 && usub.values[17] == 0u8
         && uxor.values[3] == 0xFFu8 && uxor.values[24] == 0xFFu8
@@ -7808,7 +7808,7 @@ public machine main() crashes? Trap terminates? {
         && ueq.values[7] == 0xFFu8 && ueq.values[15] == 0u8
         && ueq.values[17] == 0xFFu8 && ueq.values[31] == 0xFFu8;
 
-    let ok_in_lanes: bool =
+    let ok_in_lanes: bool8 =
         ulo.values[0] == 10i16 && ulo.values[1] == 5i16
         && ulo.values[6] == -30000i16 && ulo.values[7] == -10000i16
         && ulo.values[8] == 1000i16 && ulo.values[9] == 200i16
@@ -8031,10 +8031,10 @@ terminates by buf.length - idx {
     }
 }
 
-machine check_bulk_zero() -> bool {
+machine check_bulk_zero() -> bool8 {
     mutable small64: [u8; 64];
     mutable big1083: [u8; 1083];
-    let z0: bool = or_bytes(@small64[..], 0u64, 0u64) == 0u64 && or_bytes(@big1083[..], 0u64, 0u64) == 0u64;
+    let z0: bool8 = or_bytes(@small64[..], 0u64, 0u64) == 0u64 && or_bytes(@big1083[..], 0u64, 0u64) == 0u64;
     small64[0] = 3u8;
     small64[63] = 5u8;
     big1083[0] = 7u8;
@@ -8098,7 +8098,7 @@ public machine main() crashes? Trap {
     mutable copy_dst: [u8; 64];
     copy_add_32b(@ua[..], @ub[..], @mutable copy_dst[..], 0u64, 2u64, 32u64);
 
-    let ok: bool =
+    let ok: bool8 =
         u_res.values[0] == 260838u32
         && u_res.values[1] == 1428u32
         && u_res.values[2] == 1978u32
@@ -8413,7 +8413,7 @@ public machine main() crashes? Trap {
     ];
     let xor_key: |simd|::Lanes<u8, 16> = |u8x16|::splat(0x5Au8);
     copy_u8x16_xor(@src_bytes[..], @mutable dst_bytes[..], 5u64, @xor_key);
-    let ok_slice: bool =
+    let ok_slice: bool8 =
         dst_bytes[5] == (5u8 ^ 0x5Au8)
         && dst_bytes[20] == (20u8 ^ 0x5Au8)
         && dst_bytes[4] == 0u8
@@ -8437,7 +8437,7 @@ public machine main() crashes? Trap {
         @mutable out64,
         @mutable out8
     );
-    let ok_splat: bool =
+    let ok_splat: bool8 =
         out32[0] == 3.5f32 && out32[3] == 6.5f32
         && out64[0] == -5.0f64 && out64[1] == 8.0f64
         && out8[0] == 11u8 && out8[7] == 46u8;
@@ -8470,7 +8470,7 @@ public machine main() crashes? Trap {
     // expected red_total: 248 + 110 + 2250 + 1 + 0 + 100 = 2709
     let u16v: |simd|::Lanes<u16, 8> = |u16x8|::load(@[40000u16, 100u16, 65000u16, 5u16, 1000u16, 200u16, 300u16, 400u16]);
     let u32v: |simd|::Lanes<u32, 4> = |u32x4|::load(@[4000000000u32, 10u32, 3000000000u32, 500u32]);
-    let ok_reduce: bool =
+    let ok_reduce: bool8 =
         red_total == 2709i64
         && sel_i16[0] == 50i16 && sel_i16[1] == 10i16 && sel_i16[6] == 100i16
         && sel_i32[0] == 1000i32 && sel_i32[2] == 2000i32
@@ -8500,7 +8500,7 @@ public machine main() crashes? Trap {
     let f32_rt: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(@buf16[..], 4u64);
     |f64x2|::store_le_bytes(@mutable buf16[..], 8u64, @f64v);
     let f64_rt: |simd|::Lanes<f64, 2> = |f64x2|::from_le_bytes(@buf16[..], 8u64);
-    let ok_bytes: bool =
+    let ok_bytes: bool8 =
         w16_rt.values[0] == -50i16 && w16_rt.values[6] == 100i16
         && u16_rt.values[0] == 40000u16 && u16_rt.values[2] == 65000u16
         && d32_rt.values[0] == -1000i32 && d32_rt.values[2] == 2000i32
@@ -8576,7 +8576,7 @@ public machine main() crashes? Trap {
         @mutable av1_i16,
         @mutable av1_u8
     );
-    let ok_av1: bool =
+    let ok_av1: bool8 =
         masks == ((203u64 << 8u64) | 138u64)
         && av1_u16[0] == 0u16 && av1_u16[1] == 3750u16 && av1_u16[2] == 3051u16
         && av1_u16[3] == 33022u16 && av1_u16[4] == 0u16 && av1_u16[5] == 30517u16
@@ -9185,7 +9185,7 @@ public machine main() crashes? Trap terminates? {
     let fmin: |simd|::Lanes<f32, 8> = |f32x8|::min(@fa, @fb);
     let fmax: |simd|::Lanes<f32, 8> = |f32x8|::max(@fa, @fb);
 
-    let ok_minmax: bool =
+    let ok_minmax: bool8 =
         fmin.values[0] == -3.5f32
         && fmin.values[1] == -4.25f32
         && |flt|::to_bits(fmin.values[2]) == |flt|::to_bits(-0.0f32)
@@ -9207,7 +9207,7 @@ public machine main() crashes? Trap terminates? {
         -3.9f32, 42.7f32, 0.0f32, nan, 3000000000.0f32, -3000000000.0f32, pos_inf, neg_inf
     ]);
     let sat_i32: |simd|::Lanes<i32, 8> = |f32x8|::to_i32x8_saturating(@fconv_in);
-    let ok_to_i32: bool =
+    let ok_to_i32: bool8 =
         sat_i32.values[0] == -3i32
         && sat_i32.values[1] == 42i32
         && sat_i32.values[2] == 0i32
@@ -9221,7 +9221,7 @@ public machine main() crashes? Trap terminates? {
         0i32, 1i32, -1i32, 12345i32, -54321i32, 16777216i32, -2147483648i32, 256i32
     ]);
     let from_i32: |simd|::Lanes<f32, 8> = |f32x8|::from_i32x8(@i32_in);
-    let ok_from_i32: bool =
+    let ok_from_i32: bool8 =
         from_i32.values[0] == 0.0f32
         && from_i32.values[1] == 1.0f32
         && from_i32.values[2] == -1.0f32
@@ -9234,7 +9234,7 @@ public machine main() crashes? Trap terminates? {
     let low_half: |simd|::Lanes<f32, 4> = |f32x8|::low(@fa);
     let high_half: |simd|::Lanes<f32, 4> = |f32x8|::high(@fa);
     let rebuilt: |simd|::Lanes<f32, 8> = |f32x8|::from_halves(@low_half, @high_half);
-    let ok_halves: bool =
+    let ok_halves: bool8 =
         low_half.values[0] == -3.5f32
         && low_half.values[1] == 2.25f32
         && |flt|::to_bits(low_half.values[2]) == |flt|::to_bits(-0.0f32)
@@ -9251,7 +9251,7 @@ public machine main() crashes? Trap terminates? {
         && rebuilt.values[7] == 100.0f32;
 
     let neg_fa: |simd|::Lanes<f32, 8> = |f32x8|::neg(@fa);
-    let ok_neg: bool =
+    let ok_neg: bool8 =
         neg_fa.values[0] == 3.5f32
         && neg_fa.values[1] == -2.25f32
         && |flt|::to_bits(neg_fa.values[2]) == |flt|::to_bits(0.0f32)
@@ -9272,7 +9272,7 @@ public machine main() crashes? Trap terminates? {
     let m_gt: |mask|::Mask<u32, 8> = |f32x8|::cmp_gt(@ca, @cb);
     let m_ge: |mask|::Mask<u32, 8> = |f32x8|::cmp_ge(@ca, @cb);
     let selected: |simd|::Lanes<f32, 8> = |f32x8|::select(@m_lt, @ca, @cb);
-    let ok_cmp_select: bool =
+    let ok_cmp_select: bool8 =
         m_eq.lanes[0] == 0xffff_ffffu32
         && m_eq.lanes[1] == 0u32
         && m_eq.lanes[2] == 0u32
@@ -9322,7 +9322,7 @@ public machine main() crashes? Trap terminates? {
         && selected.values[7] == 6.0f32;
 
     let splat_i16: |simd|::Lanes<i16, 8> = |i16x8|::splat(-1234i16);
-    let ok_splat_i16: bool =
+    let ok_splat_i16: bool8 =
         splat_i16.values[0] == -1234i16
         && splat_i16.values[3] == -1234i16
         && splat_i16.values[7] == -1234i16;
@@ -9418,7 +9418,7 @@ public machine main() crashes? Trap {
     ]);
     let hi16: |simd|::Lanes<i16, 16> = |i16x16|::mul_high(@a16, @b16);
 
-    let ok_hi16: bool =
+    let ok_hi16: bool8 =
         hi16.values[0] == 16383i16
         && hi16.values[1] == 16384i16
         && hi16.values[2] == -16384i16
@@ -9454,7 +9454,7 @@ public machine main() crashes? Trap {
     ] };
     let madd8: |simd|::Lanes<i16, 8> = |i16x8|::mul_add_u8_i8_saturating(@u16, @s16);
 
-    let ok_madd8: bool =
+    let ok_madd8: bool8 =
         madd8.values[0] == -32768i16
         && madd8.values[1] == 32767i16
         && madd8.values[2] == -255i16
@@ -9479,7 +9479,7 @@ public machine main() crashes? Trap {
     ] };
     let madd16: |simd|::Lanes<i16, 16> = |i16x16|::mul_add_u8_i8_saturating(@u32v, @s32v);
 
-    let ok_madd16: bool =
+    let ok_madd16: bool8 =
         madd16.values[0] == -32768i16
         && madd16.values[1] == 32767i16
         && madd16.values[2] == -255i16
@@ -9585,15 +9585,15 @@ public machine main() crashes? Trap {
     let al5: |simd|::Lanes<u8, 32> = |u8x32|::align_right_const::<5u64>(@high_u8, @low_u8);
     let al15: |simd|::Lanes<u8, 32> = |u8x32|::align_right_const::<15u64>(@high_u8, @low_u8);
 
-    let ok_al0: bool =
+    let ok_al0: bool8 =
         al0.values[0] == 0u8 && al0.values[15] == 15u8
         && al0.values[16] == 100u8 && al0.values[31] == 115u8;
-    let ok_al5: bool =
+    let ok_al5: bool8 =
         al5.values[0] == 5u8 && al5.values[10] == 15u8
         && al5.values[11] == 20u8 && al5.values[15] == 24u8
         && al5.values[16] == 105u8 && al5.values[26] == 115u8
         && al5.values[27] == 200u8 && al5.values[31] == 204u8;
-    let ok_al15: bool =
+    let ok_al15: bool8 =
         al15.values[0] == 15u8 && al15.values[1] == 20u8 && al15.values[15] == 34u8
         && al15.values[16] == 115u8 && al15.values[17] == 200u8 && al15.values[31] == 214u8;
 
@@ -9613,7 +9613,7 @@ public machine main() crashes? Trap {
     let p28: |simd|::Lanes<i16, 16> = |i16x16|::permute2x128::<0x28u64>(@left_i16, @right_i16);
     let p88: |simd|::Lanes<i16, 16> = |i16x16|::permute2x128::<0x88u64>(@left_i16, @right_i16);
 
-    let ok_perm: bool =
+    let ok_perm: bool8 =
         p20.values[0] == -100i16 && p20.values[7] == -107i16
         && p20.values[8] == 2000i16 && p20.values[15] == 2007i16
         && p31.values[0] == 1000i16 && p31.values[7] == 1007i16
@@ -9634,7 +9634,7 @@ public machine main() crashes? Trap {
     let lo_half: |simd|::Lanes<u8, 16> = |u8x32|::low(@low_u8);
     let hi_half: |simd|::Lanes<u8, 16> = |u8x32|::high(@high_u8);
     let joined: |simd|::Lanes<u8, 32> = |u8x32|::from_halves(@lo_half, @hi_half);
-    let ok_u8x32_sat_and_halves: bool =
+    let ok_u8x32_sat_and_halves: bool8 =
         sat_add.values[0] == 20u8
         && sat_add.values[15] == 50u8
         && sat_add.values[16] == 255u8
@@ -9667,7 +9667,7 @@ public machine main() crashes? Trap {
     let q15_safe16: |simd|::Lanes<i16, 16> = |i16x16|::mul_high_round_scale(@q15_in16, @q15_const16);
     let q15_min16: |simd|::Lanes<i16, 16> = |i16x16|::from_halves(@q15_min8, @q15_min8);
     let q15_ovf16: |simd|::Lanes<i16, 16> = |i16x16|::mul_high_round_scale(@q15_min16, @q15_min16);
-    let ok_i32_and_q15: bool =
+    let ok_i32_and_q15: bool8 =
         joined_i32.values[0] == 10i32
         && joined_i32.values[3] == -40i32
         && joined_i32.values[4] == 50i32
@@ -10048,7 +10048,7 @@ public machine main()
     let v32: |simd|::Lanes<i32, 8> = |i32x8|::splat(99i32);
     let lo32: |simd|::Lanes<i32, 4> = |i32x8|::low(@v32);
     let hi32: |simd|::Lanes<i32, 4> = |i32x8|::high(@v32);
-    let ok: bool =
+    let ok: bool8 =
         lo8.values[0] == 42u8 && lo8.values[15] == 42u8
         && hi8.values[0] == 42u8 && hi8.values[15] == 42u8
         && sum64 == 0u64

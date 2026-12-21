@@ -4,12 +4,12 @@ use {omega}/language/core/process/process_exit.omg as exit;
 
 public machine main()
     reaches |exit|::ProcessExit + |process|::StandardInput + |process|::StandardOutput + |terminal|::TerminalControl {
-    let input: bool = |terminal|::TerminalInfo::input_is_terminal();
-    let output: bool = |terminal|::TerminalInfo::output_is_terminal();
+    let input: bool8 = |terminal|::TerminalInfo::input_is_terminal();
+    let output: bool8 = |terminal|::TerminalInfo::output_is_terminal();
     let size: |terminal|::Size = |terminal|::TerminalInfo::output_size();
-    let restored: bool = match |terminal|::enter_raw() {
+    let restored: bool8 = match |terminal|::enter_raw() {
         |terminal|::ModeResult::Active { token } -> {
-            let success: bool = |terminal|::restore(token);
+            let success: bool8 = |terminal|::restore(token);
             input && success
         },
         |terminal|::ModeResult::Failed -> !input

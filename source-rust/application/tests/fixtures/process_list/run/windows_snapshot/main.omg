@@ -17,7 +17,7 @@ public machine main()
     let small: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[0..0], @mutable names[..]);
     let short: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[..], @mutable names[0..0]);
     let one: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[0..1], @mutable names[..]);
-    let prefix: bool = match one {
+    let prefix: bool8 = match one {
         |listing|::ProcessListResult::InsufficientStorage { count, bytes } -> count == 1 && bytes > 0 && rows[0].name_start == 0 && rows[0].name_end == bytes,
         _ -> false
     };
@@ -41,7 +41,7 @@ public machine main()
 
 machine empty_prefix(
     result: |listing|::ProcessListResult
-) -> bool {
+) -> bool8 {
     transition result {
         |listing|::ProcessListResult::InsufficientStorage { count, bytes } -> count == 0 && bytes == 0,
         _ -> false
@@ -54,8 +54,8 @@ machine valid(
     current: u32,
     index: u64,
     previous: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     reaches |process|::ProcessArguments
     terminates by (index, rows.length) -> |nat|::Nat::BoundedDistance
 {
@@ -63,7 +63,7 @@ machine valid(
         true -> {
             let entry: |listing|::ProcessEntry = rows[index];
             let name: @[u8] = |listing|::name(entry, names);
-            let own: bool = entry.process_id == current;
+            let own: bool8 = entry.process_id == current;
             transition entry.name_start == previous && entry.name_end <= names.length && entry.name_end >= previous && name.length == entry.name_end - previous
                     && (!own || (!found && own_name(name))) {
                 true -> valid(rows, names, current, index + 1, entry.name_end, found || own),
@@ -78,7 +78,7 @@ machine valid(
 // independently decoded program argument against the entire snapshot name.
 machine own_name(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments
 {
     mutable path: [u8; 4096];
@@ -99,7 +99,7 @@ machine own_name(
         actual: @[u8],
         expected: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates by (index, expected.length) -> |nat|::Nat::BoundedDistance
     {
         transition index < actual.length && index < expected.length {

@@ -277,7 +277,7 @@ fn deeply_nested_syntax_constructs_never_panic_or_ice() {
 
     // 100-deep nested match expressions
     {
-        let mut src = String::from("machine main(flag: bool) {\nlet _x: u32 = ");
+        let mut src = String::from("machine main(flag: bool8) {\nlet _x: u32 = ");
         for _ in 0..100 {
             src.push_str("match flag { true -> ");
         }
@@ -451,7 +451,7 @@ fn deterministic_random_syntax_mutations_never_panic_or_ice() {
         "0u64",
         "999999999999999999999u64",
         "u32",
-        "bool",
+        "bool8",
         "_",
         "T",
         "N",

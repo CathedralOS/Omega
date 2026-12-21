@@ -199,7 +199,7 @@ fn axis1_unsigned_bitwidth_extremes_all_policies() {
         writeln!(
             source,
             r#"
-machine wrap_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64, sw: u64) -> bool
+machine wrap_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64, sw: u64) -> bool8
     requires one != 0{ty}
 {{
     let a1: {ty} = max_v +% one;
@@ -226,7 +226,7 @@ machine wrap_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64,
         && sr_w == {max_val}{ty}
 }}
 
-machine sat_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64) -> bool
+machine sat_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64) -> bool8
     requires s0 < {width}u64
     requires sh < {width}u64
 {{
@@ -246,7 +246,7 @@ machine sat_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, 
         && sr_hi == 1{ty}
 }}
 
-machine exact_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64) -> bool
+machine exact_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64) -> bool8
     requires max_m1 <= {max_m1}{ty}
     requires one == 1{ty}
     requires zero == 0{ty}
@@ -272,7 +272,7 @@ machine exact_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64
         && sr_hi == 1{ty}
 }}
 
-machine trap_ok_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64) -> bool
+machine trap_ok_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64) -> bool8
     crashes? Trap
 {{
     let a1: {ty} = max_m1 +! one;
@@ -346,7 +346,7 @@ fn axis1_signed_bitwidth_extremes_all_policies() {
         writeln!(
             source,
             r#"
-machine wrap_i{width}(zero: {ty}, one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v: {ty}, min_p1: {ty}, s0: u64, sh: u64, sw: u64) -> bool
+machine wrap_i{width}(zero: {ty}, one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v: {ty}, min_p1: {ty}, s0: u64, sh: u64, sw: u64) -> bool8
     requires neg1 != 0{ty}
 {{
     let a1: {ty} = max_v +% one;
@@ -373,7 +373,7 @@ machine wrap_i{width}(zero: {ty}, one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {t
         && sr_w == {min_val}{ty}
 }}
 
-machine sat_i{width}(zero: {ty}, one: {ty}, neg1: {ty}, max_v: {ty}, min_v: {ty}, s0: u64, sh: u64) -> bool
+machine sat_i{width}(zero: {ty}, one: {ty}, neg1: {ty}, max_v: {ty}, min_v: {ty}, s0: u64, sh: u64) -> bool8
     requires s0 < {width}u64
     requires sh < {width}u64
 {{
@@ -393,7 +393,7 @@ machine sat_i{width}(zero: {ty}, one: {ty}, neg1: {ty}, max_v: {ty}, min_v: {ty}
         && sr_hi == -1{ty}
 }}
 
-machine exact_i{width}(one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v: {ty}, min_p1: {ty}, s0: u64, sh: u64) -> bool
+machine exact_i{width}(one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v: {ty}, min_p1: {ty}, s0: u64, sh: u64) -> bool8
     requires one == 1{ty}
     requires neg1 == -1{ty}
     requires max_m1 == {max_m1}{ty}
@@ -417,7 +417,7 @@ machine exact_i{width}(one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v: 
         && sr_hi == -1{ty}
 }}
 
-machine trap_ok_i{width}(one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v: {ty}, min_p1: {ty}, s0: u64, sh: u64) -> bool
+machine trap_ok_i{width}(one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v: {ty}, min_p1: {ty}, s0: u64, sh: u64) -> bool8
     crashes? Trap
 {{
     let a1: {ty} = max_m1 +! one;
@@ -1361,7 +1361,7 @@ machine narrow_mix(a: u1, b: u7, c: u13, d: u31, e: u63, f: i7, g: i13, h: i31, 
     let y1: i13 = (g -| 1i13) +% (f as i13);
     let y2: i31 = (h +% 1i31) +| (y1 as i31);
     let y3: i63 = (k -% 1i63) +% (y2 as i63);
-    let ok: bool = y3 == y3;
+    let ok: bool8 = y3 == y3;
     match ok {
         true -> x4 as u64,
         false -> 0u64,

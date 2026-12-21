@@ -120,13 +120,13 @@ fn projected_requirements_keep_both_sibling_paths() {
 
 #[test]
 fn mathematical_assumptions_cannot_decide_runtime_branches_or_results() {
-    let source = "boundary let decide(): bool;
+    let source = "boundary let decide(): bool8;
         machine main() { transition true { true -> yes(), _ -> no() }
             machine yes() {} machine no() {} }";
     checked_image(source, true);
     for replacement in [
         "transition decide()",
-        "let result: bool = decide(); transition result",
+        "let result: bool8 = decide(); transition result",
     ] {
         refuse_change(
             source,

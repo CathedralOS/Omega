@@ -1,10 +1,10 @@
 data Identity<T> = machine(value: T) -> T;
-data Observer<T> = machine(value: @T, seen: @mutable bool);
+data Observer<T> = machine(value: @T, seen: @mutable bool8);
 machine invoke<T, const Apply: Identity<T>>(value: T) -> T { Apply(value) }
-machine observe<T, const Visit: Observer<T>>(value: @T, seen: @mutable bool) { Visit(value, seen); }
+machine observe<T, const Visit: Observer<T>>(value: @T, seen: @mutable bool8) { Visit(value, seen); }
 
 trait IdentityMap<T> {
-    machine relay(value: T, seen: @mutable bool) -> T {
+    machine relay(value: T, seen: @mutable bool8) -> T {
         match true {
             true -> {
                 observe::<T, visit>(@value, seen);
@@ -12,19 +12,19 @@ trait IdentityMap<T> {
             },
             false -> value,
         }
-        machine visit(item: @T, seen: @mutable bool) { $seen = true; }
+        machine visit(item: @T, seen: @mutable bool8) { $seen = true; }
         machine local(value: T) -> T { value }
     }
 }
 
 Selected<Element> satisfies IdentityMap<Element> {}
-machine forward<T>(value: T, seen: @mutable bool) -> T { Selected::<T>::relay(value, seen) }
+machine forward<T>(value: T, seen: @mutable bool8) -> T { Selected::<T>::relay(value, seen) }
 
 machine main() crashes? Trap {
-    mutable first: bool = false;
-    mutable second: bool = false;
+    mutable first: bool8 = false;
+    mutable second: bool8 = false;
     let x: u32 = forward::<u32>(42, @mutable first);
-    let flag: bool = forward::<bool>(true, @mutable second);
+    let flag: bool8 = forward::<bool8>(true, @mutable second);
     transition first && second && flag && x == 42 { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }

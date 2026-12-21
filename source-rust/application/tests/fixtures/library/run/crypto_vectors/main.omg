@@ -7,7 +7,7 @@ machine equal32(
     actual: @[u8; 32],
     expected: @[u8; 32],
     index: u64
-) -> bool
+) -> bool8
     requires index <= 32u64
     terminates by 32u64 - index
 {
@@ -20,7 +20,7 @@ machine equal64(
     actual: @[u8; 64],
     expected: @[u8; 64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= 64u64
     terminates by 64u64 - index
 {
@@ -31,7 +31,7 @@ machine equal64(
 }
 
 machine vector1(
-) -> bool {
+) -> bool8 {
     let seed: [u8; 32] = [
         157,
         97,
@@ -171,13 +171,13 @@ machine vector1(
     mutable signature: [u8; 64];
     |ed|::ed25519_pubkey(@seed, @mutable key);
     |ed|::ed25519_sign(@seed, @message[..], @mutable signature);
-    let valid: bool = equal32(@key, @expected_key, 0u64) && equal64(@signature, @expected_signature, 0u64);
+    let valid: bool8 = equal32(@key, @expected_key, 0u64) && equal64(@signature, @expected_signature, 0u64);
     signature[0] = signature[0] ^ 1u8;
     valid && !equal64(@signature, @expected_signature, 0u64)
 }
 
 machine vector2(
-) -> bool {
+) -> bool8 {
     let seed: [u8; 32] = [
         76,
         205,
@@ -317,14 +317,14 @@ machine vector2(
     mutable signature: [u8; 64];
     |ed|::ed25519_pubkey(@seed, @mutable key);
     |ed|::ed25519_sign(@seed, @message[..], @mutable signature);
-    let valid: bool = equal32(@key, @expected_key, 0u64) && equal64(@signature, @expected_signature, 0u64);
+    let valid: bool8 = equal32(@key, @expected_key, 0u64) && equal64(@signature, @expected_signature, 0u64);
     signature[0] = signature[0] ^ 1u8;
     valid && !equal64(@signature, @expected_signature, 0u64)
 }
 
 // FIPS 180-4 SHA-512 and RFC 4648 padded and URL-safe encodings.
 machine encodings(
-) -> bool {
+) -> bool8 {
     let expected: [u8; 64] = [
         221,
         175,
@@ -395,7 +395,7 @@ machine encodings(
     |sha|::digest(@"abc" [..], @mutable hash);
     mutable dst: [u8; 2048];
     let count: u64 = |base64|::encode(@"fo" [..], @mutable dst, false, true);
-    let padded: bool = count == 4u64 && dst[0] == 90u8 && dst[1] == 109u8 && dst[2] == 56u8 && dst[3] == 61u8;
+    let padded: bool8 = count == 4u64 && dst[0] == 90u8 && dst[1] == 109u8 && dst[2] == 56u8 && dst[3] == 61u8;
     let binary: [u8; 2] = [251, 255];
     let length: u64 = |base64|::encode(@binary[..], @mutable dst, true, false);
     equal64(@hash, @expected, 0u64) && padded && length == 3u64 && dst[0] == 45u8 && dst[1] == 95u8 && dst[2] == 56u8

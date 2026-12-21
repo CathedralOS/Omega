@@ -270,7 +270,7 @@ fn legal_ranked_mutual_recursion_twin_matches_psi_and_native() {
     assert_legal_twin(
         "legal_ranked_mutual_recursion",
         r"use {omega}/language/core/math/nat.omg;
-machine is_even(n: u64) -> bool
+machine is_even(n: u64) -> bool8
 terminates by n -> |nat|::Nat::Descending
 {
     match n == 0u64 {
@@ -278,7 +278,7 @@ terminates by n -> |nat|::Nat::Descending
         false -> is_odd(n - 1u64),
     }
 }
-machine is_odd(n: u64) -> bool
+machine is_odd(n: u64) -> bool8
 terminates by n -> |nat|::Nat::Descending
 {
     match n == 0u64 {

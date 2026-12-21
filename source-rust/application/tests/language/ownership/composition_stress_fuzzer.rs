@@ -207,7 +207,7 @@ machine narrow_shared_slice<'a>(view: @'a [u8]) -> @'a [u8]
         r#"
 machine pick_branch_leaf_first<'a>(
     bank: @'a mutable Bank,
-    flag: bool,
+    flag: bool8,
     item_index: u64
 ) -> @'a mutable u64
     requires item_index < 4u64
@@ -224,7 +224,7 @@ machine pick_branch_leaf_first<'a>(
         r#"
 machine pick_transition_leaf_first<'a>(
     bank: @'a mutable Bank,
-    flag: bool,
+    flag: bool8,
     item_index: u64
 ) -> @'a mutable u64
     requires item_index < 4u64
@@ -241,7 +241,7 @@ machine pick_transition_leaf_first<'a>(
         r#"
 machine pick_branch_bytes<'a>(
     bank: @'a mutable Bank,
-    flag: bool
+    flag: bool8
 ) -> @'a mutable [u8]
     ensures result.length == 4u64
 {
@@ -257,7 +257,7 @@ machine pick_branch_bytes<'a>(
         r#"
 machine pick_transition_bytes<'a>(
     bank: @'a mutable Bank,
-    flag: bool
+    flag: bool8
 ) -> @'a mutable [u8]
     ensures result.length == 4u64
 {
@@ -879,7 +879,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(40u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let item_index: u64 = 2u64;
     let chosen: @mutable u64 = match flag {{
         true -> @mutable bank.lanes[0u64].items[item_index].first,
@@ -910,7 +910,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable bank: Bank = make_bank(40u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let item_index: u64 = 2u64;
     let chosen: @mutable u64 = match flag {{
         true -> @mutable bank.lanes[0u64].items[item_index].first,
@@ -934,7 +934,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(50u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
@@ -962,7 +962,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable bank: Bank = make_bank(50u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
@@ -992,7 +992,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             body: format!(
                 r#"    mutable left_bank: Bank = make_bank(60u64);
     mutable right_bank: Bank = make_bank(70u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable left_bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable right_bank.lanes[0u64].bytes[1u64..5u64]
@@ -1019,7 +1019,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
                 body: format!(
                     r#"    mutable left_bank: Bank = make_bank(60u64);
     mutable right_bank: Bank = make_bank(70u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable left_bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable right_bank.lanes[0u64].bytes[1u64..5u64]
@@ -1043,7 +1043,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             body: format!(
                 r#"    mutable bank: Bank = make_bank(55u64);
     mutable other_bank: Bank = make_bank(56u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);
     let narrowed: @mutable [u8] = narrow_mut_slice(joined);
     other_bank.tag = 803u64;
@@ -1067,7 +1067,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable bank: Bank = make_bank(55u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);
     {conflict_stmt}
     joined[1u64] = 92u8;
@@ -1086,7 +1086,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(56u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let item_index: u64 = 1u64;
     let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, item_index));
     bank.tag = 804u64;
@@ -1105,7 +1105,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(56u64);
-    let flag: bool = {flag_val};
+    let flag: bool8 = {flag_val};
     let item_index: u64 = 1u64;
     let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, item_index));
     bank.lanes[0u64].items[1u64].first = 3u64;
@@ -1148,8 +1148,8 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(80u64);
-    let outer_flag: bool = {outer_flag};
-    let inner_flag: bool = {inner_flag};
+    let outer_flag: bool8 = {outer_flag};
+    let inner_flag: bool8 = {inner_flag};
     let item_index: u64 = 1u64;
     let chosen: @mutable u64 = match outer_flag {{
         true -> match inner_flag {{
@@ -1180,8 +1180,8 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(80u64);
-    let outer_flag: bool = true;
-    let inner_flag: bool = false;
+    let outer_flag: bool8 = true;
+    let inner_flag: bool8 = false;
     let item_index: u64 = 1u64;
     let chosen: @mutable u64 = match outer_flag {{
         true -> match inner_flag {{
@@ -1213,8 +1213,8 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(85u64);
-    let outer_flag: bool = {outer_flag};
-    let inner_flag: bool = {inner_flag};
+    let outer_flag: bool8 = {outer_flag};
+    let inner_flag: bool8 = {inner_flag};
     let joined: @mutable [u8] = match outer_flag {{
         true -> match inner_flag {{
             true -> @mutable bank.lanes[0u64].bytes[1u64..4u64],
@@ -1245,8 +1245,8 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(85u64);
-    let outer_flag: bool = true;
-    let inner_flag: bool = true;
+    let outer_flag: bool8 = true;
+    let inner_flag: bool8 = true;
     let joined: @mutable [u8] = match outer_flag {{
         true -> match inner_flag {{
             true -> @mutable bank.lanes[0u64].bytes[1u64..4u64],
@@ -1290,7 +1290,7 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
         ),
         (
             "branch_return_leaf_helper",
-            "let flag: bool = false;\n    let item_index: u64 = 2u64;\n    let target: @mutable u64 = forward_mut_u64(pick_branch_leaf_first(@mutable bank, flag, item_index));",
+            "let flag: bool8 = false;\n    let item_index: u64 = 2u64;\n    let target: @mutable u64 = forward_mut_u64(pick_branch_leaf_first(@mutable bank, flag, item_index));",
             "$target = 704u64;",
             "bank.lanes[1u64].items[2u64].first == 704u64",
             "bank.lanes[0u64].items[2u64].first = 4u64;",
@@ -1322,7 +1322,7 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
         ),
         (
             "branch_return_subslice_helper",
-            "let flag: bool = true;\n    let outer: @mutable [u8] = pick_branch_bytes(@mutable bank, flag);\n    let view: @mutable [u8] = narrow_mut_slice(outer);",
+            "let flag: bool8 = true;\n    let outer: @mutable [u8] = pick_branch_bytes(@mutable bank, flag);\n    let view: @mutable [u8] = narrow_mut_slice(outer);",
             "view[1u64] = 84u8;",
             "bank.lanes[0u64].bytes[3u64] == 84u8",
             "bank.lanes[1u64].bytes[3u64] = 4u8;",
@@ -1330,7 +1330,7 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
         ),
         (
             "transition_return_subslice_helper",
-            "let flag: bool = false;\n    let outer: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);\n    let view: @mutable [u8] = narrow_mut_slice(outer);",
+            "let flag: bool8 = false;\n    let outer: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);\n    let view: @mutable [u8] = narrow_mut_slice(outer);",
             "view[0u64] = 85u8;",
             "bank.lanes[1u64].bytes[3u64] == 85u8",
             "bank.lanes[0u64].bytes[2u64] = 5u8;",
@@ -1338,7 +1338,7 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
         ),
         (
             "match_over_two_helper_returns",
-            "let flag: bool = true;\n    let view: @mutable [u8] = match flag {\n        true -> chained_pick_lane0_subslice(@mutable bank),\n        false -> chained_pick_lane1_subslice(@mutable bank)\n    };",
+            "let flag: bool8 = true;\n    let view: @mutable [u8] = match flag {\n        true -> chained_pick_lane0_subslice(@mutable bank),\n        false -> chained_pick_lane1_subslice(@mutable bank)\n    };",
             "view[0u64] = 86u8;",
             "bank.lanes[0u64].bytes[3u64] == 86u8",
             "bank.lanes[1u64].bytes[3u64] = 6u8;",
@@ -1346,7 +1346,7 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
         ),
         (
             "match_over_two_leaf_helper_returns",
-            "let flag: bool = false;\n    let item_index: u64 = 1u64;\n    let target: @mutable u64 = match flag {\n        true -> pick_lane0_leaf_first(@mutable bank, item_index),\n        false -> pick_lane1_leaf_first(@mutable bank, item_index)\n    };",
+            "let flag: bool8 = false;\n    let item_index: u64 = 1u64;\n    let target: @mutable u64 = match flag {\n        true -> pick_lane0_leaf_first(@mutable bank, item_index),\n        false -> pick_lane1_leaf_first(@mutable bank, item_index)\n    };",
             "$target = 708u64;",
             "bank.lanes[1u64].items[1u64].first == 708u64",
             "bank.lanes[0u64].items[1u64].first = 8u64;",
@@ -1602,14 +1602,14 @@ fn generate_family_d_provider_dispatch_cases() -> Vec<GeneratedCase> {
         ),
         (
             "match_joined_subslice",
-            "let flag: bool = true;\n    let view: @mutable [u8] = match flag {\n        true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],\n        false -> @mutable bank.lanes[1u64].bytes[1u64..5u64]\n    };",
+            "let flag: bool8 = true;\n    let view: @mutable [u8] = match flag {\n        true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],\n        false -> @mutable bank.lanes[1u64].bytes[1u64..5u64]\n    };",
             "bank.lanes[0u64].bytes[1u64] == 16u8",
             "bank.lanes[1u64].bytes[1u64]",
             true,
         ),
         (
             "transition_helper_narrowed",
-            "let flag: bool = false;\n    let outer: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);\n    let view: @mutable [u8] = narrow_mut_slice(outer);",
+            "let flag: bool8 = false;\n    let outer: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);\n    let view: @mutable [u8] = narrow_mut_slice(outer);",
             "bank.lanes[1u64].bytes[3u64] == 28u8",
             "bank.lanes[0u64].bytes[3u64]",
             false,
@@ -1795,14 +1795,14 @@ fn generate_family_e_loop_transition_view_cases() -> Vec<GeneratedCase> {
         ),
         (
             "match_joined_subslice",
-            "let flag: bool = true;\n    let view: @mutable [u8] = match flag {\n        true -> @mutable bank.lanes[0u64].bytes[2u64..6u64],\n        false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]\n    };",
+            "let flag: bool8 = true;\n    let view: @mutable [u8] = match flag {\n        true -> @mutable bank.lanes[0u64].bytes[2u64..6u64],\n        false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]\n    };",
             "bank.lanes[0u64].bytes[2u64] == 15u8",
             "bank.lanes[1u64].bytes[2u64] = 9u8;",
             true,
         ),
         (
             "transition_helper_subslice",
-            "let flag: bool = false;\n    let outer: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);\n    let view: @mutable [u8] = narrow_mut_slice(outer);",
+            "let flag: bool8 = false;\n    let outer: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);\n    let view: @mutable [u8] = narrow_mut_slice(outer);",
             "bank.lanes[1u64].bytes[3u64] == 26u8",
             "bank.lanes[0u64].bytes[3u64] = 9u8;",
             false,
@@ -2180,7 +2180,7 @@ LocalByteService satisfies ByteService {{
     }}
 }}
 
-machine pick_window<'a>(bank: @'a mutable Bank, flag: bool) -> @'a mutable [u8]
+machine pick_window<'a>(bank: @'a mutable Bank, flag: bool8) -> @'a mutable [u8]
     ensures result.length == 4u64
 {{
     transition flag {{

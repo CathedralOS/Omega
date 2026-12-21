@@ -3,7 +3,7 @@
 // still trap; an incorrectly wrapped result would allow a normal exit.
 machine added(left: u32, right: u32) -> u32 crashes? Trap { left +! right }
 
-machine computed(left: u32, right: u32) -> bool crashes? Trap {
+machine computed(left: u32, right: u32) -> bool8 crashes? Trap {
     let sum: u32 = left +! right;
     let difference: u32 = sum -! right;
     let product: u32 = difference *! right;

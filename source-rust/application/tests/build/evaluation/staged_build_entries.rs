@@ -82,7 +82,7 @@ fn a_returned_build_requires_the_filename_even_when_the_namespace_exists() {
     let prepare = r#"machine build(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::InterpretedBuild { entry: "stage.omg" };
     }"#;
-    let helper = "public machine enabled() -> bool { true }";
+    let helper = "public machine enabled() -> bool8 { true }";
     let stage = r#"use helpers/board.omg;
 machine build(plan: @mutable BuildPlan) {
     transition |board|::enabled() {
@@ -507,7 +507,7 @@ fn the_returned_product_is_the_last_value_in_the_plan() {
     let name: @[u8] = choose_name(true);
     declare(plan, name);
 }
-machine choose_name(flag: bool) -> @[u8] {
+machine choose_name(flag: bool8) -> @[u8] {
     match flag { true -> "final_package", _ -> "invalid-name" }
 }
 machine declare<'s>(plan: @mutable BuildPlan<'s>, name: @'s [u8]) {
@@ -681,7 +681,7 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }
-machine selected<'source, 'other>(witness: @'source u64, other: @'other u64) -> bool {
+machine selected<'source, 'other>(witness: @'source u64, other: @'other u64) -> bool8 {
     let ready: |reflect|::CaseInfo = |reflect|::case_of(|outcomes|::Outcome::<'source>::Ready);
     let payload: |reflect|::FieldInfo = |reflect|::field(|outcomes|::Outcome::<'source>::Ready::value);
     let other_field: |reflect|::FieldInfo = |reflect|::field(|outcomes|::Outcome::<'other>::Ready::value);

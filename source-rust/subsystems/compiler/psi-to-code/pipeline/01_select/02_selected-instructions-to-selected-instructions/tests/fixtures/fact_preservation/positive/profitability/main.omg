@@ -1,6 +1,6 @@
 // Research policy. Unknown evidence must fail the corresponding gate.
 machine prefer_mask(
-    proven: bool,
+    proven: bool8,
     dependent_lanes: u64,
     old_depth: u64,
     new_depth: u64,
@@ -8,8 +8,8 @@ machine prefer_mask(
     new_live: u64,
     old_spills: u64,
     new_spills: u64,
-    same_loop_layout: bool
-) -> bool {
+    same_loop_layout: bool8
+) -> bool8 {
     transition {
         _ -> proven && dependent_lanes == 1 && new_depth < old_depth && new_live <= old_live && new_spills <= old_spills && same_loop_layout
     }
@@ -44,17 +44,17 @@ public machine check()
     satisfies PolicyTests::run
     crashes? Trap
 {
-    let boundary: bool = fold_flags(31, 32) == 32 && fold_flags(32, 32) == 32 && wider(32, 32) == 0 && fold_flags(1056, 1) == 1057;
-    let word: bool = prefer_mask(true, 1, 3, 2, 4, 2, 0, 0, true);
-    let salt: bool = prefer_mask(true, 1, 2, 1, 4, 2, 0, 0, true);
-    let unproven: bool = prefer_mask(false, 1, 3, 2, 4, 2, 0, 0, true);
-    let independent_calls: bool = prefer_mask(true, 0, 3, 2, 4, 2, 0, 0, true);
-    let two_chains: bool = prefer_mask(true, 2, 3, 2, 4, 2, 0, 0, true);
-    let same_depth: bool = prefer_mask(true, 1, 2, 2, 4, 2, 0, 0, true);
-    let pressure: bool = prefer_mask(true, 1, 3, 2, 4, 5, 0, 0, true);
-    let spill: bool = prefer_mask(true, 1, 3, 2, 4, 2, 0, 1, true);
-    let moved: bool = prefer_mask(true, 1, 3, 2, 4, 2, 0, 0, false);
-    let reject: bool = unproven || independent_calls || two_chains || same_depth || pressure || spill || moved;
+    let boundary: bool8 = fold_flags(31, 32) == 32 && fold_flags(32, 32) == 32 && wider(32, 32) == 0 && fold_flags(1056, 1) == 1057;
+    let word: bool8 = prefer_mask(true, 1, 3, 2, 4, 2, 0, 0, true);
+    let salt: bool8 = prefer_mask(true, 1, 2, 1, 4, 2, 0, 0, true);
+    let unproven: bool8 = prefer_mask(false, 1, 3, 2, 4, 2, 0, 0, true);
+    let independent_calls: bool8 = prefer_mask(true, 0, 3, 2, 4, 2, 0, 0, true);
+    let two_chains: bool8 = prefer_mask(true, 2, 3, 2, 4, 2, 0, 0, true);
+    let same_depth: bool8 = prefer_mask(true, 1, 2, 2, 4, 2, 0, 0, true);
+    let pressure: bool8 = prefer_mask(true, 1, 3, 2, 4, 5, 0, 0, true);
+    let spill: bool8 = prefer_mask(true, 1, 3, 2, 4, 2, 0, 1, true);
+    let moved: bool8 = prefer_mask(true, 1, 3, 2, 4, 2, 0, 0, false);
+    let reject: bool8 = unproven || independent_calls || two_chains || same_depth || pressure || spill || moved;
     transition boundary && word && salt && reject == false {
         true -> done(),
         false -> wrong()

@@ -5,11 +5,11 @@ domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
 machine verify(ticket: @Ticket) -> i32 { ticket.number }
 machine verify_stamped(ticket: @Ticket in Stamped) -> i32 { ticket.number }
-machine through_join(choice: bool, incoming: @Ticket) -> i32 {
+machine through_join(choice: bool8, incoming: @Ticket) -> i32 {
     let joined: @Ticket = match choice { true -> incoming, _ -> incoming };
     verify(joined)
 }
-machine through_stamped_join(choice: bool, incoming: @Ticket in Stamped) -> i32 {
+machine through_stamped_join(choice: bool8, incoming: @Ticket in Stamped) -> i32 {
     let joined: @Ticket in Stamped = match choice { true -> incoming, _ -> incoming };
     verify_stamped(joined)
 }

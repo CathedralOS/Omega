@@ -416,7 +416,7 @@ terminates? reaches |process_exit|::ProcessExit {
 
     // Pin exact deterministic results across Psi and native targets.
     // live40_i32x4(1, 2): iter 0 sum(2..41)=860 per lane, iter 1 sum(861..900)=35220 per lane -> 4 lanes = 140880.
-    let ok: bool = b64 != 0u64
+    let ok: bool8 = b64 != 0u64
         && b32 != 0u32
         && ri4 == 140880i32
         && bf4 != 0u32

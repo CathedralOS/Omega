@@ -22,8 +22,8 @@ public machine main()
     |bytes|::store_u32_le(@mutable wave[..], 40, 2);
     wave[44] = 128;
     wave[45] = 128;
-    let valid: bool = |speaker|::valid_wave(@wave[..]);
-    let short: bool = |speaker|::valid_wave(@wave[0..43]);
+    let valid: bool8 = |speaker|::valid_wave(@wave[..]);
+    let short: bool8 = |speaker|::valid_wave(@wave[0..43]);
     wave[40] = 4;
     let invalid: i32 = blocks? |speaker|::AudioPlayback::play(@wave[..]);
     transition valid && !short && invalid < 0 {

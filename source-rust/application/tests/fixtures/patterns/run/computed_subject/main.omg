@@ -1,15 +1,15 @@
-data Reading [copy] { first: bool; second: bool; }
+data Reading [copy] { first: bool8; second: bool8; }
 
-machine read_then_clear(flag: @mutable bool) -> Reading {
-    let before: bool = $flag;
+machine read_then_clear(flag: @mutable bool8) -> Reading {
+    let before: bool8 = $flag;
     $flag = false;
     Reading { first: before, second: before }
 }
 
 machine main() crashes? Trap {
-    mutable flag: bool = true;
+    mutable flag: bool8 = true;
     let (first, second) = read_then_clear(@mutable flag);
-    mutable discarded: bool = true;
+    mutable discarded: bool8 = true;
     let { .. } = read_then_clear(@mutable discarded);
     let (left, right) = Reading { first: true, second: false };
     transition first && second && !flag && !discarded && left && !right { true -> done(), _ -> wrong() }

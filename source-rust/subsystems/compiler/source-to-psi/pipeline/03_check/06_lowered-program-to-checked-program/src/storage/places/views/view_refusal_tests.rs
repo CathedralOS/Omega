@@ -89,7 +89,7 @@ machine need_ascii(bytes: @[u8]) requires |byte_observation|::ascii_only(bytes) 
 machine check_first() {
     mutable buf: [u8; 2] = [65u8, 66u8];
     let view: @mutable [u8] = @mutable buf[0..2];
-    let ok: bool = |byte_observation|::ascii_only(view);
+    let ok: bool8 = |byte_observation|::ascii_only(view);
     transition ok {
         true -> need_ascii(view),
         false -> done()

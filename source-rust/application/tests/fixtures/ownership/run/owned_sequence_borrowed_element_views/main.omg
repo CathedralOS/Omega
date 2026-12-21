@@ -4,7 +4,7 @@
 data Cell [copy] { value: u32; }
 data Entry<'a> { view: @'a Cell; tag: u32; }
 
-machine check_entries<'s, 'v>(entries: @'s [Entry<'v>]) -> bool
+machine check_entries<'s, 'v>(entries: @'s [Entry<'v>]) -> bool8
 requires entries.length == 2u64
 {
     entries[0u64].view.value == 10u32
@@ -19,7 +19,7 @@ requires index < entries.length
     entries[index].view
 }
 
-machine verify_owned<'v>(first: @'v Cell, second: @'v Cell) -> bool {
+machine verify_owned<'v>(first: @'v Cell, second: @'v Cell) -> bool8 {
     let entries: [Entry<'v>] = [
         Entry { view: first, tag: 3u32 },
         Entry { view: second, tag: 4u32 }
@@ -40,7 +40,7 @@ requires index < 2u64
 machine main() crashes? Trap {
     mutable first: Cell = Cell { value: 10u32 };
     mutable second: Cell = Cell { value: 25u32 };
-    let ok: bool = verify_owned(@first, @second);
+    let ok: bool8 = verify_owned(@first, @second);
     let chosen: @Cell = select_from_owned(@first, @second, 1u64);
     let chosen_val: u32 = chosen.value;
     first.value = 99u32;

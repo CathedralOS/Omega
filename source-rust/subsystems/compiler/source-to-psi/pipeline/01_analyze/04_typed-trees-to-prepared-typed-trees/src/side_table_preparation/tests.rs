@@ -3186,7 +3186,7 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == PrepareRefusalKind::BinderContract),
-        "visitor excluding Subject.second: bool must fail closed with BinderContract"
+        "visitor excluding Subject.second: bool8 must fail closed with BinderContract"
     );
 }
 

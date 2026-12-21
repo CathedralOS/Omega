@@ -82,19 +82,19 @@ fn assertion_selection_and_partial_crash_exclusions_match_spec_acceptance() {
     let host_name = host.target_name();
     let base_program = r#"
 public boundary trait Assert {
-    machine check(ok: bool) reaches none crashes? Trap;
+    machine check(ok: bool8) reaches none crashes? Trap;
 }
 public Checking satisfies Assert {
-    machine check(ok: bool) reaches none crashes? Trap {
+    machine check(ok: bool8) reaches none crashes? Trap {
         transition ok { true -> done(), false -> fail() }
         machine done() {}
         machine fail() crashes? Trap { crash Trap; }
     }
 }
 public NoOp satisfies Assert {
-    machine check(ok: bool) reaches none crashes? Trap {}
+    machine check(ok: bool8) reaches none crashes? Trap {}
 }
-machine predicate_traps() -> bool crashes? Trap {
+machine predicate_traps() -> bool8 crashes? Trap {
     crash Trap;
 }
 machine dormant_trap() crashes? Trap {

@@ -1,12 +1,12 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
-machine take(flag: @mutable bool) -> bool {
-    let old: bool = $flag;
+machine take(flag: @mutable bool8) -> bool8 {
+    let old: bool8 = $flag;
     $flag = !old;
     old
 }
 
 machine main() crashes? Trap {
-    mutable flag: bool = false;
+    mutable flag: bool8 = false;
     let first: i8 = take(@mutable flag) as i8;
     let second: u64 in |numeric_policy|::Wrapping = (take(@mutable flag) as u64) as + |numeric_policy|::Wrapping;
     transition first == 0i8 && (second as - |numeric_policy|::Wrapping) == 1u64 && !flag {

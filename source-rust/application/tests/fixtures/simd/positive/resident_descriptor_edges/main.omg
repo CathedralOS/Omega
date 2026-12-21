@@ -169,7 +169,7 @@ public machine main() terminates? crashes? Trap {
     machine wrong() crashes Trap { crash Trap; }
 }
 
-machine matches_output(actual: @[u8; 33], expected: @[u8; 33]) -> bool {
+machine matches_output(actual: @[u8; 33], expected: @[u8; 33]) -> bool8 {
     actual[0] == expected[0] && actual[1] == expected[1]
         && actual[2] == expected[2] && actual[3] == expected[3]
         && actual[4] == expected[4] && actual[5] == expected[5]

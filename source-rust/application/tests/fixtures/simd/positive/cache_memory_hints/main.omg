@@ -65,7 +65,7 @@ public machine check_streaming_stores()
     let floats_value: |simd|::Lanes<f32, 8> = |floats|::load(@float_input);
     |bytes|::store_stream(@mutable output, @bytes_value);
     |floats|::store_stream(@mutable float_output, @floats_value);
-    let float_bits_match: bool = |flt|::to_bits(float_output[0]) == 0x80000000u32 && |flt|::to_bits(float_output[1]) == 0x00000001u32 && |flt|::to_bits(float_output[2]) == 0x7fc12345u32
+    let float_bits_match: bool8 = |flt|::to_bits(float_output[0]) == 0x80000000u32 && |flt|::to_bits(float_output[1]) == 0x00000001u32 && |flt|::to_bits(float_output[2]) == 0x7fc12345u32
         && |flt|::to_bits(float_output[3]) == 0xff800000u32 && |flt|::to_bits(float_output[4]) == 0x3f800000u32 && |flt|::to_bits(float_output[5]) == 0xc0000000u32
         && |flt|::to_bits(float_output[6]) == 0x40600000u32 && |flt|::to_bits(float_output[7]) == 0xc0800000u32;
     transition float_bits_match && output[0] == 255u8 && output[1] == 126u8 && output[2] == 13u8 && output[3] == 45u8 && output[4] == 221u8 && output[5] == 98u8

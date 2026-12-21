@@ -8,6 +8,6 @@ requires Count >= 1u64 && Count <= 4u64 {
     output
 }
 
-public machine check() -> bool {
+public machine check() -> bool8 {
     SHORT[0u64] == 9u64 && LONG[0u64] == 11u64
 }

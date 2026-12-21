@@ -299,29 +299,29 @@ data WidthBank {
     signed_wide: AtomicI64;
 }
 
-machine check_bool(bank: @WidthBank) -> bool {
+machine check_bool(bank: @WidthBank) -> bool8 {
     bank.flag.store(false, NoOrdering);
-    let load_relaxed: bool = bank.flag.load(NoOrdering);
+    let load_relaxed: bool8 = bank.flag.load(NoOrdering);
     bank.flag.store(true, Publish);
-    let load_receive: bool = bank.flag.load(Receive);
+    let load_receive: bool8 = bank.flag.load(Receive);
     bank.flag.store(false, GlobalOrder);
-    let load_global: bool = bank.flag.load(GlobalOrder);
+    let load_global: bool8 = bank.flag.load(GlobalOrder);
 
-    let swap_relaxed: bool = bank.flag.swap(true, NoOrdering);
-    let swap_receive: bool = bank.flag.swap(false, Receive);
-    let swap_publish: bool = bank.flag.swap(true, Publish);
-    let swap_acqrel: bool = bank.flag.swap(false, ReceivePublish);
-    let swap_global: bool = bank.flag.swap(true, GlobalOrder);
+    let swap_relaxed: bool8 = bank.flag.swap(true, NoOrdering);
+    let swap_receive: bool8 = bank.flag.swap(false, Receive);
+    let swap_publish: bool8 = bank.flag.swap(true, Publish);
+    let swap_acqrel: bool8 = bank.flag.swap(false, ReceivePublish);
+    let swap_global: bool8 = bank.flag.swap(true, GlobalOrder);
 
-    let cas_hit: bool = match bank.flag.compare_exchange(true, false, GlobalOrder, GlobalOrder) {
+    let cas_hit: bool8 = match bank.flag.compare_exchange(true, false, GlobalOrder, GlobalOrder) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false,
     };
-    let cas_miss_observed: bool = match bank.flag.compare_exchange(true, true, ReceivePublish, Receive) {
+    let cas_miss_observed: bool8 = match bank.flag.compare_exchange(true, true, ReceivePublish, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> !observed,
     };
-    let cas_once_hit: bool = match bank.flag.compare_exchange_once(false, true, Publish, NoOrdering) {
+    let cas_once_hit: bool8 = match bank.flag.compare_exchange_once(false, true, Publish, NoOrdering) {
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> false,
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> !observed,
@@ -340,7 +340,7 @@ machine check_bool(bank: @WidthBank) -> bool {
         && cas_once_hit
 }
 
-machine check_u8(bank: @WidthBank) -> bool {
+machine check_u8(bank: @WidthBank) -> bool8 {
     // Test wrapping boundary 255 -> 0 -> 255 and all bitwise RMW ops.
     bank.byte_cell.store(254u8, Publish);
     let prev_add: u8 = bank.byte_cell.fetch_add(3u8, ReceivePublish); // 254 -> 1
@@ -350,11 +350,11 @@ machine check_u8(bank: @WidthBank) -> bool {
     let prev_xor: u8 = bank.byte_cell.fetch_xor(0xFFu8, GlobalOrder); // 0xF5 -> 0x0A
     let prev_swap: u8 = bank.byte_cell.swap(0x3Cu8, ReceivePublish);  // 0x0A -> 0x3C
 
-    let cas_miss_ok: bool = match bank.byte_cell.compare_exchange(0x00u8, 0x77u8, Receive, NoOrdering) {
+    let cas_miss_ok: bool8 = match bank.byte_cell.compare_exchange(0x00u8, 0x77u8, Receive, NoOrdering) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> observed == 0x3Cu8,
     };
-    let cas_hit_ok: bool = match bank.byte_cell.compare_exchange(0x3Cu8, 0x81u8, GlobalOrder, Receive) {
+    let cas_hit_ok: bool8 = match bank.byte_cell.compare_exchange(0x3Cu8, 0x81u8, GlobalOrder, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false,
     };
@@ -371,7 +371,7 @@ machine check_u8(bank: @WidthBank) -> bool {
         && final_value == 0x81u8
 }
 
-machine check_u32(bank: @WidthBank) -> bool {
+machine check_u32(bank: @WidthBank) -> bool8 {
     // Exercise high-bit 0x8000_0000 and full 32-bit wraparound.
     bank.word_cell.store(0xFFFF_FFFEu32, GlobalOrder);
     let prev_add: u32 = bank.word_cell.fetch_add(5u32, GlobalOrder);         // -> 3
@@ -381,11 +381,11 @@ machine check_u32(bank: @WidthBank) -> bool {
     let prev_xor: u32 = bank.word_cell.fetch_xor(0x8000_00FFu32, NoOrdering);// -> 0x0F00_0000
     let prev_swap: u32 = bank.word_cell.swap(0xDEAD_BEEFu32, GlobalOrder);
 
-    let cas_miss_ok: bool = match bank.word_cell.compare_exchange(0x1234_5678u32, 0u32, NoOrdering, NoOrdering) {
+    let cas_miss_ok: bool8 = match bank.word_cell.compare_exchange(0x1234_5678u32, 0u32, NoOrdering, NoOrdering) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> observed == 0xDEAD_BEEFu32,
     };
-    let cas_hit_ok: bool = match bank.word_cell.compare_exchange(0xDEAD_BEEFu32, 0xCAFE_BABEu32, ReceivePublish, Receive) {
+    let cas_hit_ok: bool8 = match bank.word_cell.compare_exchange(0xDEAD_BEEFu32, 0xCAFE_BABEu32, ReceivePublish, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false,
     };
@@ -402,7 +402,7 @@ machine check_u32(bank: @WidthBank) -> bool {
         && final_value == 0xCAFE_BABEu32
 }
 
-machine check_u64(bank: @WidthBank) -> bool {
+machine check_u64(bank: @WidthBank) -> bool8 {
     bank.wide_cell.store(0xFFFF_FFFF_FFFF_FFFAu64, Publish);
     let prev_add: u64 = bank.wide_cell.fetch_add(10u64, GlobalOrder);                    // -> 4
     let prev_sub: u64 = bank.wide_cell.fetch_sub(6u64, ReceivePublish);                  // -> 0xFFFF_FFFF_FFFF_FFFE
@@ -411,11 +411,11 @@ machine check_u64(bank: @WidthBank) -> bool {
     let prev_xor: u64 = bank.wide_cell.fetch_xor(0xF0F0_0F0F_0000_0000u64, Receive);     // -> 0x0000_0000_AAAA_5555
     let prev_swap: u64 = bank.wide_cell.swap(0x0123_4567_89AB_CDEFu64, ReceivePublish);
 
-    let cas_miss_ok: bool = match bank.wide_cell.compare_exchange(0u64, 1u64, Publish, NoOrdering) {
+    let cas_miss_ok: bool8 = match bank.wide_cell.compare_exchange(0u64, 1u64, Publish, NoOrdering) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> observed == 0x0123_4567_89AB_CDEFu64,
     };
-    let cas_hit_ok: bool = match bank.wide_cell.compare_exchange(0x0123_4567_89AB_CDEFu64, 0xFEDC_BA98_7654_3210u64, GlobalOrder, GlobalOrder) {
+    let cas_hit_ok: bool8 = match bank.wide_cell.compare_exchange(0x0123_4567_89AB_CDEFu64, 0xFEDC_BA98_7654_3210u64, GlobalOrder, GlobalOrder) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false,
     };
@@ -432,7 +432,7 @@ machine check_u64(bank: @WidthBank) -> bool {
         && final_value == 0xFEDC_BA98_7654_3210u64
 }
 
-machine check_signed_and_u16(bank: @WidthBank) -> bool {
+machine check_signed_and_u16(bank: @WidthBank) -> bool8 {
     bank.short_cell.store(65530u16, NoOrdering);
     let u16_prev: u16 = bank.short_cell.fetch_add(12u16, ReceivePublish); // -> 6
     let u16_now: u16 = bank.short_cell.load(Receive);
@@ -462,11 +462,11 @@ machine check_signed_and_u16(bank: @WidthBank) -> bool {
 
 public machine main() crashes? Trap {
     mutable bank: WidthBank;
-    let bool_ok: bool = check_bool(@bank);
-    let u8_ok: bool = check_u8(@bank);
-    let u32_ok: bool = check_u32(@bank);
-    let u64_ok: bool = check_u64(@bank);
-    let signed_ok: bool = check_signed_and_u16(@bank);
+    let bool_ok: bool8 = check_bool(@bank);
+    let u8_ok: bool8 = check_u8(@bank);
+    let u32_ok: bool8 = check_u32(@bank);
+    let u64_ok: bool8 = check_u64(@bank);
+    let signed_ok: bool8 = check_signed_and_u16(@bank);
 
     transition bool_ok && u8_ok && u32_ok && u64_ok && signed_ok {
         true -> accepted(),
@@ -555,14 +555,14 @@ terminates by retries_left {
     }
 }
 
-machine run_cas_torture(state: @LockFreeState, step: u64, remaining: u64) -> bool
+machine run_cas_torture(state: @LockFreeState, step: u64, remaining: u64) -> bool8
 terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
         false -> body(state, step, remaining)
     }
 
-    machine body(state: @LockFreeState, step: u64, remaining: u64) -> bool
+    machine body(state: @LockFreeState, step: u64, remaining: u64) -> bool8
     requires remaining > 0u64 {
         // Deliberately pass a stale guess (step as u8 ^ 0x55) to force CAS mismatch retry.
         let stale_byte: u8 = ((step & 255u64) as u8) ^ 0x55u8;
@@ -589,7 +589,7 @@ public machine main() crashes? Trap {
     state.protected_sum.store(44u64, Publish);
 
     // 128-iteration CAS retry torture across u8, u32 (compare_exchange_once), and u64.
-    let completed: bool = run_cas_torture(@state, 0u64, 128u64);
+    let completed: bool8 = run_cas_torture(@state, 0u64, 128u64);
 
     // - byte_acc: 128 * 3 = 384 mod 256 = 128
     // - word_acc: each of the 16 low bits toggled 8 times (even) -> 0
@@ -699,11 +699,11 @@ data SpscRing {
 }
 
 data PopResult {
-    has_value: bool;
+    has_value: bool8;
     value: u64;
 }
 
-machine ring_push(ring: @SpscRing, item: u64) -> bool {
+machine ring_push(ring: @SpscRing, item: u64) -> bool8 {
     let tail: u64 = ring.tail.load(NoOrdering);
     let head: u64 = ring.head.load(Receive);
     transition (tail -% head) >= 16u64 {
@@ -711,7 +711,7 @@ machine ring_push(ring: @SpscRing, item: u64) -> bool {
         false -> commit_push(ring, tail, item)
     }
 
-    machine commit_push(ring: @SpscRing, tail: u64, item: u64) -> bool {
+    machine commit_push(ring: @SpscRing, tail: u64, item: u64) -> bool8 {
         let slot_index: u64 = tail & 15u64;
         ring.slots[slot_index].store(item, NoOrdering);
         ring.tail.store(tail +% 1u64, Publish);
@@ -745,7 +745,7 @@ terminates by count {
     machine push_one(ring: @SpscRing, next_item: u64, count: u64) -> u64
     requires count > 0u64 {
         let encoded: u64 = (next_item *% 1315423911u64) ^ 0xA5A5_5A5Au64;
-        let pushed: bool = ring_push(ring, encoded);
+        let pushed: bool8 = ring_push(ring, encoded);
         transition pushed {
             true -> push_burst(ring, next_item +% 1u64, count - 1u64),
             false -> 0xFFFF_FFFF_FFFF_FFFFu64
@@ -777,14 +777,14 @@ terminates by count {
 }
 
 // Run 512 items (32 full ring wraparounds) with varying burst sizes (1..=16).
-machine run_spsc_rounds(ring: @SpscRing, produced: u64, consumed: u64, round: u64, remaining: u64, checksum: u64) -> bool
+machine run_spsc_rounds(ring: @SpscRing, produced: u64, consumed: u64, round: u64, remaining: u64, checksum: u64) -> bool8
 terminates by remaining {
     transition remaining == 0u64 {
         true -> produced == 512u64 && consumed == 512u64 && checksum != 0u64,
         false -> step_round(ring, produced, consumed, round, remaining, checksum)
     }
 
-    machine step_round(ring: @SpscRing, produced: u64, consumed: u64, round: u64, remaining: u64, checksum: u64) -> bool
+    machine step_round(ring: @SpscRing, produced: u64, consumed: u64, round: u64, remaining: u64, checksum: u64) -> bool8
     requires remaining > 0u64 {
         let raw_burst: u64 = ((round *% 5u64) & 15u64) +% 1u64;
         let burst: u64 = pick_min(raw_burst, remaining);
@@ -819,20 +819,20 @@ public machine main() crashes? Trap {
 
     // 1. Empty-ring pop must return has_value == false.
     let empty_pop: PopResult = ring_pop(@ring);
-    let empty_ok: bool = !empty_pop.has_value;
+    let empty_ok: bool8 = !empty_pop.has_value;
 
     // 2. Fill all 16 slots, verify 17th push is rejected (full-buffer backpressure), then drain.
     let filled_count: u64 = push_burst(@ring, 0u64, 16u64);
-    let overflow_rejected: bool = !ring_push(@ring, 0xBADu64);
+    let overflow_rejected: bool8 = !ring_push(@ring, 0xBADu64);
     let drained_checksum: u64 = pop_and_verify_burst(@ring, 0u64, 16u64, 0x1234_5678u64);
-    let backpressure_ok: bool = filled_count == 16u64 && overflow_rejected && drained_checksum != 0u64;
+    let backpressure_ok: bool8 = filled_count == 16u64 && overflow_rejected && drained_checksum != 0u64;
 
     // Reset indices and run 512-item wraparound stress.
     ring.head.store(0u64, GlobalOrder);
     ring.tail.store(0u64, GlobalOrder);
-    let rounds_ok: bool = run_spsc_rounds(@ring, 0u64, 0u64, 0u64, 512u64, 0x9E37_79B9_7F4A_7C15u64);
-    let phases_match: bool = ring.producer_phase.load(GlobalOrder) == ring.consumer_phase.load(GlobalOrder);
-    let ring_empty_at_end: bool = ring.head.load(GlobalOrder) == 512u64 && ring.tail.load(GlobalOrder) == 512u64;
+    let rounds_ok: bool8 = run_spsc_rounds(@ring, 0u64, 0u64, 0u64, 512u64, 0x9E37_79B9_7F4A_7C15u64);
+    let phases_match: bool8 = ring.producer_phase.load(GlobalOrder) == ring.consumer_phase.load(GlobalOrder);
+    let ring_empty_at_end: bool8 = ring.head.load(GlobalOrder) == 512u64 && ring.tail.load(GlobalOrder) == 512u64;
 
     transition empty_ok && backpressure_ok && rounds_ok && phases_match && ring_empty_at_end {
         true -> accepted(),
@@ -896,8 +896,8 @@ public machine main() terminates? crashes? Trap {
     // 64 iterations over 8 stripes: each u8 stripe incremented 8 times; total_u64 = sum(1..=64) = 2080.
     let stripe0_u8: u8 = registry.counters_u8[0u64].load(Receive);
     let stripe7_u32: u32 = registry.counters_u32[7u64].load(Receive); // 8 * 8 = 64
-    let flag0: bool = registry.flags[0u64].load(Receive); // last touched at index 56 (even) -> true
-    let flag1: bool = registry.flags[1u64].load(Receive); // last touched at index 57 (odd) -> false
+    let flag0: bool8 = registry.flags[0u64].load(Receive); // last touched at index 56 (even) -> true
+    let flag1: bool8 = registry.flags[1u64].load(Receive); // last touched at index 57 (odd) -> false
 
     transition tag == 0x5150_C0DEu64
         && total_u64 == 2080u64
@@ -939,11 +939,11 @@ machine publish_message(channel: @BoolChannel, wide_value: u64, word_value: u32)
     channel.ready.store(true, Publish);
 }
 
-machine receive_message(channel: @BoolChannel, expected_wide: u64, expected_word: u32) -> bool {
-    let seen: bool = channel.ready.load(Receive);
+machine receive_message(channel: @BoolChannel, expected_wide: u64, expected_word: u32) -> bool8 {
+    let seen: bool8 = channel.ready.load(Receive);
     let observed_wide: u64 = channel.payload_u64.load(NoOrdering);
     let observed_word: u32 = channel.payload_u32.load(NoOrdering);
-    let cleared: bool = match channel.ready.compare_exchange(true, false, ReceivePublish, Receive) {
+    let cleared: bool8 = match channel.ready.compare_exchange(true, false, ReceivePublish, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false,
     };
@@ -954,10 +954,10 @@ public machine main() crashes? Trap {
     mutable channel: BoolChannel;
     channel.ready.store(false, NoOrdering);
     publish_message(@channel, 0x1234_5678_9ABC_DEF0u64, 0xCAFE_BABEu32);
-    let first_ok: bool = receive_message(@channel, 0x1234_5678_9ABC_DEF0u64, 0xCAFE_BABEu32);
+    let first_ok: bool8 = receive_message(@channel, 0x1234_5678_9ABC_DEF0u64, 0xCAFE_BABEu32);
 
     publish_message(@channel, 0x0FED_CBA9_8765_4321u64, 0xDEAD_BEEFu32);
-    let second_ok: bool = receive_message(@channel, 0x0FED_CBA9_8765_4321u64, 0xDEAD_BEEFu32);
+    let second_ok: bool8 = receive_message(@channel, 0x0FED_CBA9_8765_4321u64, 0xDEAD_BEEFu32);
 
     transition first_ok && second_ok {
         true -> accepted(),
@@ -994,8 +994,8 @@ machine publish_fenced(channel: @FenceChannel, value: u64) {
     channel.ready.store(true, NoOrdering);
 }
 
-machine receive_fenced(channel: @FenceChannel, expected: u64) -> bool {
-    let seen: bool = channel.ready.load(NoOrdering);
+machine receive_fenced(channel: @FenceChannel, expected: u64) -> bool8 {
+    let seen: bool8 = channel.ready.load(NoOrdering);
     |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);
     let observed: u64 = channel.payload_u64.load(NoOrdering);
     |atomic|::fence(|fence_ordering|::FenceOrdering::ReceivePublish);
@@ -1006,7 +1006,7 @@ public machine main() crashes? Trap {
     mutable channel: FenceChannel;
     channel.ready.store(false, NoOrdering);
     publish_fenced(@channel, 0x1234_5678_9ABC_DEF0u64);
-    let ok: bool = receive_fenced(@channel, 0x1234_5678_9ABC_DEF0u64);
+    let ok: bool8 = receive_fenced(@channel, 0x1234_5678_9ABC_DEF0u64);
     transition ok {
         true -> accepted(),
         false -> rejected()
@@ -1061,7 +1061,7 @@ fn boolean_atomic_updates_require_integer_storage() {
             "public machine main() {{
                 mutable flag: AtomicBool;
                 flag.store(false, Publish);
-                let _: bool = flag.{method}(true, ReceivePublish);
+                let _: bool8 = flag.{method}(true, ReceivePublish);
             }}"
         );
         fs::write(root.join("main.omg"), source).unwrap();
@@ -1121,7 +1121,7 @@ fn negative_refusal_twins_fail_closed_without_ice() {
             r#"public machine main() {
     mutable cell: AtomicBool;
     cell.store(true, Publish);
-    let _: bool = cell.load(ReceivePublish);
+    let _: bool8 = cell.load(ReceivePublish);
 }"#,
         ),
         (
@@ -1207,7 +1207,7 @@ public machine main() {
             r#"public machine main() {
     mutable flag: AtomicBool;
     flag.store(false, Publish);
-    let _: bool = flag.fetch_add(true, ReceivePublish);
+    let _: bool8 = flag.fetch_add(true, ReceivePublish);
 }"#,
         ),
         (
@@ -1215,7 +1215,7 @@ public machine main() {
             r#"public machine main() {
     mutable flag: AtomicBool;
     flag.store(true, Publish);
-    let _: bool = flag.fetch_sub(true, ReceivePublish);
+    let _: bool8 = flag.fetch_sub(true, ReceivePublish);
 }"#,
         ),
         // --- Non-atomic shared mutation ---

@@ -104,7 +104,7 @@ fn deeply_nested_asts_refuse_cleanly_with_depth_limit_on_1mib_stack() {
     let refused_cases = [
         (
             "nested_unary_expr_1500",
-            format!("machine main() -> bool {{ {}true }}", "!".repeat(1500)),
+            format!("machine main() -> bool8 {{ {}true }}", "!".repeat(1500)),
         ),
         (
             "binary_chain_expr_1500",

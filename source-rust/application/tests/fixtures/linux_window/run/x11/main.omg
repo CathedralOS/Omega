@@ -54,10 +54,10 @@ public machine main()
                     let output: |surface|::Surface = |surface|::default_surface(display);
                     let damage: |surface|::Rectangle = |surface|::Rectangle { left: 1, top: 1, width: 1, height: 1 };
                     let pixels: [u32; 4] = [0xFFFF00, 0, 0, 0x118844];
-                    let short: bool = |surface|::present(@output, window, @pixels[0..3], 2, 2, @damage);
+                    let short: bool8 = |surface|::present(@output, window, @pixels[0..3], 2, 2, @damage);
                     let outside: |surface|::Rectangle = |surface|::Rectangle { left: 1, top: 1, width: 2, height: 1 };
-                    let overrun: bool = |surface|::present(@output, window, @pixels[..], 2, 2, @outside);
-                    let ok: bool = |surface|::present(@output, window, @pixels[..], 2, 2, @damage);
+                    let overrun: bool8 = |surface|::present(@output, window, @pixels[..], 2, 2, @outside);
+                    let ok: bool8 = |surface|::present(@output, window, @pixels[..], 2, 2, @damage);
                     let image: u64 = Readback::read_image(display, window, 0, 0, 2, 2, 0xFFFF_FFFF, 2);
                     transition image == 0 {
                         true -> {
@@ -119,8 +119,8 @@ machine check_events()
     event.words[5] = 2;
     event.words[6] = 32;
     event.words[7] = 3;
-    let close: bool = |x11|::close_requested(@event, 1, @atoms);
-    let other: bool = |x11|::close_requested(@event, 2, @atoms);
+    let close: bool8 = |x11|::close_requested(@event, 1, @atoms);
+    let other: bool8 = |x11|::close_requested(@event, 2, @atoms);
     event.words[6] = 8;
     transition width == 800 && height == 600 && close && !other && !|x11|::close_requested(@event, 1, @atoms) {
         true -> {},

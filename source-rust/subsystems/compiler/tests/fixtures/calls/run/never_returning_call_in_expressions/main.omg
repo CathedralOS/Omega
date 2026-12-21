@@ -6,7 +6,7 @@
 // never runs and is reported once. The twin
 // `fail/calls/never_returning_call_in_expressions` differs only in `&&`,
 // which goes on past `stop` when `count < 10` is false.
-machine stop() -> bool crashes? Trap {
+machine stop() -> bool8 crashes? Trap {
     crash Trap;
 }
 machine halt() -> u32 crashes? Trap {
@@ -16,7 +16,7 @@ machine settle(count: u32) -> u32
 requires true
 crashes? Trap
 {
-    let ok: bool = count < 10 || stop();
+    let ok: bool8 = count < 10 || stop();
     count + 1
 }
 machine main() crashes? Trap {

@@ -607,7 +607,7 @@ const TORTURE_PROGRAMS: &[TortureProgram] = &[
         enable_inlining: true,
         source: r#"data TinyPair {
     tag: u8;
-    flag: bool;
+    flag: bool8;
     count: u16;
     delta: i32;
 }
@@ -724,7 +724,7 @@ data FloatBundle {
 }
 
 machine fail() crashes Trap { crash Trap; }
-machine expect(cond: bool) crashes? Trap {
+machine expect(cond: bool8) crashes? Trap {
     transition cond { true -> ok(), false -> fail() }
     machine ok() {}
 }
@@ -847,7 +847,7 @@ public machine entry() crashes? Trap {
     header.marker = 166u8;
     header.mode = 5u3;
     header.channel = 27u5;
-    let first_ok: bool = header.mode == 5u3 && header.channel == 27u5;
+    let first_ok: bool8 = header.mode == 5u3 && header.channel == 27u5;
     header.mode = 2u3;
     let raw_bytes: @[u8; 2] = @header as @[u8; 2];
     transition first_ok && header.mode == 2u3 && header.channel == 27u5
@@ -1205,7 +1205,7 @@ machine redeem(ticket: Ticket, bonus: i64) -> i64 {
     ((id & 0x7fff_ffffu64) as i64) +% weight +% bonus
 }
 
-machine route_ticket(ticket: Ticket, flag: bool) -> i64 {
+machine route_ticket(ticket: Ticket, flag: bool8) -> i64 {
     transition flag {
         true -> redeem(move ticket, 10i64),
         false -> redeem(move ticket, 20i64)
@@ -1350,7 +1350,7 @@ data Instruction {
 
 data VmState {
     regs: [i64; 4];
-    halted: bool;
+    halted: bool8;
     steps: u64;
 }
 

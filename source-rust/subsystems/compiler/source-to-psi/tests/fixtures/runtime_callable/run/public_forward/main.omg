@@ -32,6 +32,6 @@ public machine forward(
     apply(first, value)
 }
 machine main(
-) -> bool {
+) -> bool8 {
     forward(increment, identity, 9u64) == 10u64
 }

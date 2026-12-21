@@ -6,14 +6,14 @@ public machine choose(a: u32, b: u32) -> u32 {
     machine same() -> u32 { 3 }
     machine different() -> u32 { 7 }
 }
-machine read_then_clear(flag: @mutable bool) -> bool {
-    let prior: bool = $flag;
+machine read_then_clear(flag: @mutable bool8) -> bool8 {
+    let prior: bool8 = $flag;
     $flag = false;
     prior
 }
-public machine captured(input: bool) -> u32 {
-    mutable flag: bool = input;
-    let seen: bool = read_then_clear(@mutable flag);
+public machine captured(input: bool8) -> u32 {
+    mutable flag: bool8 = input;
+    let seen: bool8 = read_then_clear(@mutable flag);
     match { seen == false -> 3, seen != false -> 7 }
 }
 machine main() crashes? Trap {

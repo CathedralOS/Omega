@@ -12,7 +12,7 @@ domain TestCell::TestStorage;
 
 machine check(
     count: u64
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -21,7 +21,7 @@ machine check(
         |pages|::ZeroedAllocation::Ready { storage } -> {
             mutable run: |runs|::Run<TestCell in TestCell::TestStorage, TestCell> in |runs|::Run::Live<TestCell in TestCell::TestStorage, TestCell> = move storage;
             let bytes: @mutable [TestCell] = |runs|::Run::as_mut_slice::<TestCell in TestCell::TestStorage, TestCell>(@mutable run);
-            let valid: bool = match bytes.length == 3 {
+            let valid: bool8 = match bytes.length == 3 {
                 true -> {
                     bytes[0].second = 73;
                     bytes[2].first = 41;

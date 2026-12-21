@@ -4,7 +4,7 @@ use {system}/program_launch/program_launch.omg as launch;
 machine main() reaches |authority|::ProgramLaunch blocks? crashes? Trap {
     let args: [@[u8]; 5] = ["notes draft", "", "a\"b", "trail \\", "é😀"];
     let outcome: |launch|::RunResult = blocks? |launch|::ProgramLauncher::launch_program("/tools/reader", @args[..], 0);
-    let plain_ok: bool = match outcome {
+    let plain_ok: bool8 = match outcome {
         |launch|::RunResult::Exited { status } -> status == 0,
         _ -> false
     };
@@ -17,7 +17,7 @@ machine main() reaches |authority|::ProgramLaunch blocks? crashes? Trap {
         @mutable out_buf[..],
         @mutable err_buf[..]
     );
-    let captured_ok: bool = match captured.outcome {
+    let captured_ok: bool8 = match captured.outcome {
         |launch|::RunResult::Exited { status } -> status == 0 && captured.stdout_len == 0 && captured.stderr_len == 0,
         _ -> false
     };
