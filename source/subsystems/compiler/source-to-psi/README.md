@@ -10,10 +10,9 @@ to the same Stage 06 checker as a source batch. The checker clears the
 previous verdict before inspecting the lowered program. If lowering failed,
 the program retains its diagnostic and the verdict stays unadmitted.
 
-The [standalone driver package](driver/source_to_psi_driver/source_to_psi_driver.omg)
-exercises request staging and provider policy separately. Its own
-[test group](driver/source_to_psi_driver/source_to_psi_driver_test.omg)
-covers the paging and handoff checks.
+The [entry tests](driver/source_batch/tests/entry) exercise the Build
+receiver, root bindings and retained programs. The [entry contracts](driver/compile_product/entries/entry_targets_and_contracts)
+check target ownership and slot selection.
 
 | Follow the work | Read first | Follow the result |
 | --- | --- | --- |

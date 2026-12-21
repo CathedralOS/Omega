@@ -586,7 +586,6 @@ const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
             "resolve_and_type",
             "rewrite_analysis",
             "source_batch",
-            "source_to_psi_driver",
         ],
     ),
     (

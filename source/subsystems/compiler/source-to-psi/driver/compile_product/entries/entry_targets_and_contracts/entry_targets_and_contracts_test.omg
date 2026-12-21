@@ -359,6 +359,11 @@ public machine test_entry_slot_selection_and_refusals()
     );
     require_true(dup_res.status == |contracts|::ENTRY_SLOT_DUPLICATE_SAME);
 
+    // A matching slot name cannot stand in for a qualified owner.
+    let unqualified: [|contracts|::RootSlotBindingInput; 1] = [|contracts|::RootSlotBindingInput { is_target_qualified: false, owner_id: 10, slot_name_id: 1000 }];
+    let unqualified_result: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(@unqualified[..], target_list[0], @target_list[..]);
+    require_true(unqualified_result.status == |contracts|::ENTRY_SLOT_UNQUALIFIED);
+
     // Unknown owner refusal
     let unknown_bindings: [|contracts|::RootSlotBindingInput; 1] = [|contracts|::RootSlotBindingInput { is_target_qualified: true, owner_id: 99u64, slot_name_id: 1000u64 }];
     let unknown_res: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
