@@ -94,8 +94,7 @@ pub use boundary_application::{
     BoundaryNativeParameterShape, BoundaryOpaqueApplication, BoundarySignatureGeometry,
     CallbackDataGeometry, CallbackInlineFieldGeometry, CallbackSlotGeometry, NativeCallProjection,
     NativeParameterTelescope, PrivateCallbackPlacements, TerminalCallingTelescope,
-    callback_destination_slot, encode_private_callback_placements,
-    validate_fresh_native_parameter_identity,
+    encode_private_callback_placements, validate_fresh_native_parameter_identity,
 };
 pub use boundary_values::{
     BoundaryOpaqueRepresentationMovementRole, BoundaryValueClass, BoundaryValueField,

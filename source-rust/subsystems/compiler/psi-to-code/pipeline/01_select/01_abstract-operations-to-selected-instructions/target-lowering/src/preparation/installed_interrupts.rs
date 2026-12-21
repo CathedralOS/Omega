@@ -4,7 +4,6 @@
 use provider_admission::AdmittedInstalledInterruptCohort;
 use provider_admission::installed_interrupt_helpers::{PreparedInstalledInterruptHelpers, Rows};
 use semantic_vocabulary::{MachineId, OperationId};
-use terminal_psi::TerminalModule;
 
 pub(crate) struct PreparedInstallationSources<'a> {
     operations: Rows<&'a abstract_operations::AbstractOperation>,
@@ -39,7 +38,7 @@ impl<'a> PreparedInstallationSources<'a> {
 /// Source-to-target operand preservation belongs to the independent audit.
 pub(crate) fn authorize_target(
     target: &target_operations::TargetOperationPlan,
-    module: &TerminalModule,
+    helpers: &PreparedInstalledInterruptHelpers,
     cohort: &AdmittedInstalledInterruptCohort,
 ) -> Result<(), crate::preparation::LegalizationError> {
     use target_operations::{InstallationCallRole, TargetUnitOperation};
@@ -52,7 +51,7 @@ pub(crate) fn authorize_target(
             "interrupt helper cohort belongs to another Terminal program",
         ));
     }
-    let mut helpers = None;
+
     let mut scopes = None;
     for (machine, row) in target.functions.iter().flat_map(|function| {
         function
@@ -70,9 +69,6 @@ pub(crate) fn authorize_target(
                 operation,
                 ..
             } => helpers
-                .get_or_insert_with(|| {
-                    PreparedInstalledInterruptHelpers::new(target.psi, module, cohort)
-                })
                 .verify((machine, *psi_operation), *operation)
                 .map_err(|reason| fail(Some(*psi_operation), reason))?,
             TargetUnitOperation::InstallStaticInterrupt {
@@ -108,12 +104,7 @@ pub(crate) fn authorize_target(
                         "installation changed its admitted operands or selected helper calls",
                     ));
                 }
-                if module
-                    .boundary_machine(*boundary)
-                    .and_then(|row| row.declaration.as_ref())
-                    .and_then(|row| row.execution.static_interrupt_operation())
-                    != Some(language_core::static_interrupts::StaticInterruptOperation::Install)
-                {
+                if !helpers.admits_installer(*boundary) {
                     return Err(fail(
                         Some(*psi_operation),
                         "installation changed its authenticated declaration",
@@ -128,11 +119,11 @@ pub(crate) fn authorize_target(
 
 pub(crate) fn validate_target(
     target: &target_operations::TargetOperationPlan,
-    module: &TerminalModule,
+    helpers: &PreparedInstalledInterruptHelpers,
     cohort: &AdmittedInstalledInterruptCohort,
     abstract_plan: &abstract_operations::AbstractOperationPlan,
 ) -> Result<(), crate::preparation::LegalizationError> {
-    authorize_target(target, module, cohort)?;
+    authorize_target(target, helpers, cohort)?;
     let has_interrupt_ops = target.functions.iter().any(|function| {
         function.graph.operations().any(|row| {
             matches!(

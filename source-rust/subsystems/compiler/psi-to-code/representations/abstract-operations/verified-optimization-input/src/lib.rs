@@ -497,7 +497,14 @@ impl VerifiedPsiOptimizationInput {
     /// Split the verified input into its abstract plan and the admitted facts
     /// that authorize lowering it.
     pub fn into_plan_and_lowering_facts(self) -> (AbstractOperationPlan, AdmittedLoweringFacts) {
+        let interrupt_helpers =
+            provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::new(
+                self.plan.psi,
+                self.context.artifact.artifact().semantic_module(),
+                &self.admitted_installed_interrupts,
+            );
         let facts = AdmittedLoweringFacts {
+            interrupt_helpers,
             borrowed_storage: self.borrowed_storage,
             native_calls: self.native_calls,
             terminal: self.plan.psi,
@@ -588,6 +595,8 @@ impl VerifiedPsiOptimizationContext {
 // its verified input; later stages borrow the sealed association.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedLoweringFacts {
+    interrupt_helpers:
+        provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers,
     native_calls: native_calls::NativeCalls,
     boundary_calls: std::sync::Arc<target_vocabulary::foreign_calls::BoundaryCalls>,
     settled_entry: Option<std::sync::Arc<target_vocabulary::program_entry::ProgramEntryFacts>>,
@@ -605,6 +614,11 @@ pub struct AdmittedLoweringFacts {
 }
 
 impl AdmittedLoweringFacts {
+    pub fn interrupt_helpers(
+        &self,
+    ) -> &provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers {
+        &self.interrupt_helpers
+    }
     pub fn additional_exports(&self) -> &[semantic_vocabulary::MachineId] {
         self.native_execution_scope
             .as_deref()

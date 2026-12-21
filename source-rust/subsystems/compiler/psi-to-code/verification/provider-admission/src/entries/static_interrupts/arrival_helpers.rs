@@ -967,8 +967,7 @@ pub(super) fn acknowledgement_entry(
         let (Some(layout), None) = (destinations.next(), destinations.next()) else {
             return Err("installed callback has no unique selected destination layout".into());
         };
-        let slot =
-            calling_conventions::callback_destination_slot(module, profile, registrar, layout)?;
+        let slot = crate::callback_destination_slot(module, profile, registrar, layout)?;
         if slot.application_commitment == registration.slot_commitment {
             if slot.application_encoding.as_ref() != registration.slot_encoding.as_slice() {
                 return Err(

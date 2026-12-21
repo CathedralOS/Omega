@@ -185,6 +185,7 @@ pub(crate) mod optimized {
                 evidence,
                 boundary_origins(&lowering_facts, installation.as_ref()),
                 lowering_facts.installed_interrupts(),
+                lowering_facts.interrupt_helpers(),
                 &types,
                 optimized
                     .selections()

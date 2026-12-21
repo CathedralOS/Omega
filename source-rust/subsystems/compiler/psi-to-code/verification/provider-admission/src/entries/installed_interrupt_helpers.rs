@@ -9,7 +9,9 @@ use provider_cohorts::helpers::{
 pub use provider_cohorts::helpers::{Rows, checked_helpers};
 use terminal_psi::{OperationKind, TerminalModule, TerminalPsiIdentity};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedInstalledInterruptHelpers {
+    installers: Vec<semantic_vocabulary::BoundaryMachineId>,
     psi: TerminalPsiIdentity, // Identity of the module being verified; must match `cohort_psi`.
     cohort_psi: TerminalPsiIdentity, // Identity recorded on the admitted cohort; mismatches reject in `verify`.
     answers: Vec<(OperationSite, HelperAnswer)>, // Pre-adjudicated `(kind, Result)` per helper site, ordered by `PreparedHelperCohort`.
@@ -21,10 +23,25 @@ impl PreparedInstalledInterruptHelpers {
         module: &TerminalModule,
         cohort: &AdmittedInstalledInterruptCohort,
     ) -> Self {
+        let mut installers: Vec<_> = cohort
+            .scopes()
+            .iter()
+            .map(|scope| scope.boundary())
+            .collect();
+        installers.sort_unstable();
+        installers.dedup();
+        installers.retain(|boundary| {
+            module
+                .boundary_machine(*boundary)
+                .and_then(|row| row.declaration.as_ref())
+                .and_then(|row| row.execution.static_interrupt_operation())
+                == Some(StaticInterruptOperation::Install)
+        });
         if cohort.helpers().is_empty() || psi != cohort.psi() {
             return Self {
                 psi,
                 cohort_psi: cohort.psi(),
+                installers,
                 answers: Vec::new(),
             };
         }
@@ -125,8 +142,13 @@ impl PreparedInstalledInterruptHelpers {
         Self {
             psi,
             cohort_psi: cohort.psi(),
+            installers,
             answers,
         }
+    }
+
+    pub fn admits_installer(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
+        self.installers.binary_search(&boundary).is_ok()
     }
 
     pub fn verify(
