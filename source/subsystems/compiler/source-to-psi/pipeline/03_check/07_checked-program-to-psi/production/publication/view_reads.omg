@@ -335,12 +335,11 @@ machine emit_element_view(
                                                                 @mutable workspace.input
                                                             )
                                                     };
-                                                    let subslice_guard_index: u32 = match bounded {
-                                                        true -> inst.imm_u64 as u32,
-                                                        false -> inst.arg_b
-                                                    };
-                                                    let guarded_subslice: bool8 = guard.collection == inst.arg_a && guard.index == subslice_guard_index
-                                                        && subslice_guard_index != 0u32;
+                                                    // A window can end at the source length. Its checked relation
+                                                    // belongs to all three operands, including an omitted endpoint.
+                                                    let origin: |checked_verdict|::WindowOrigin = verdict.window_origin[slot];
+                                                    let guarded_subslice: bool8 = origin.collection != 0 && origin.collection == inst.arg_a && origin.start == inst.arg_b
+                                                        && verdict.window_end[slot] as u64 == inst.imm_u64;
                                                     |suffix|::view_subslice_guarded(
                                                         @mutable workspace.input,
                                                         work_state.machine_id,

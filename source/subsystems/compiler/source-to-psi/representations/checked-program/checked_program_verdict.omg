@@ -104,6 +104,13 @@ public data GuardedIndex [copy] {
     index: u32;
 }
 
+// At a checked window, start <= end <= collection.length. Zero start
+// denotes an omitted lower endpoint. A zero collection carries no proof.
+public data WindowOrigin [copy] {
+    collection: u32;
+    start: u32;
+}
+
 // Unsigned left <= carrier maximum - right at this addition. The
 // instruction retains both operand identities for evidence publication.
 public data BoundedSum [copy] {
@@ -139,7 +146,8 @@ public data CheckedProgramVerdict {
     // Zero records no positive lower bound, including for an empty suffix.
     index_minimum_length: [u64; MAX_CHECKED_VALUES];
     guarded_index: [GuardedIndex; MAX_CHECKED_VALUES];
-    // Explicit exclusive endpoint validated against this window's source.
+    window_origin: [WindowOrigin; MAX_CHECKED_VALUES];
+    // Zero denotes the source length for an omitted exclusive endpoint.
     window_end: [u32; MAX_CHECKED_VALUES];
     // Definedness and a known result range are separate proof facts.
     exact_arithmetic_proved: [bool8; MAX_CHECKED_VALUES];
@@ -226,6 +234,7 @@ public machine init_checked_verdict(
             // Reused storage must lose every prior proof, including the tail
             // beyond the next program. Clear the dense columns in bulk.
             verdict.ranges = zero_value::<[Interval; MAX_CHECKED_VALUES]>();
+            verdict.window_origin = zero_value::<[WindowOrigin; MAX_CHECKED_VALUES]>();
             verdict.window_end = zero_value::<[u32; MAX_CHECKED_VALUES]>();
             verdict.guarded_index = zero_value::<[GuardedIndex; MAX_CHECKED_VALUES]>();
             verdict.index_minimum_length = zero_value::<[u64; MAX_CHECKED_VALUES]>();

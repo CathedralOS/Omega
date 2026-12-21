@@ -1230,6 +1230,7 @@ machine check_instruction(
                                 },
                                 false -> {}
                             };
+                            verdict.window_origin[inst_slot] = |cverdict|::WindowOrigin { collection: inst.arg_a, start: inst.arg_b };
                             match inst.imm_u64 != 0 && inst.imm_u64 <= program.insts.length {
                                 true -> {
                                     verdict.window_end[inst_slot] = inst.imm_u64 as u32;

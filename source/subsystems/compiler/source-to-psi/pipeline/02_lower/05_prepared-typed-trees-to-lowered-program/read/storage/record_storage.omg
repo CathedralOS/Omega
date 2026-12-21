@@ -592,7 +592,7 @@ public machine plain_storage(
                             }
                         ),
                     |decl|::DataMember::Variant { identity, payload, retired,.. } ->
-                        !identity.some && retired.count == 0 && payload_fields(
+                        (!defaulting || !identity.some) && retired.count == 0 && payload_fields(
                             policy_enabled,
                             tables,
                             resolved,

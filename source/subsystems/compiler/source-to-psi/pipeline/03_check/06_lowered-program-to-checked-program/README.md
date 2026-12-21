@@ -64,7 +64,9 @@ The [checked value table](../../../representations/checked-program/checked_progr
 
 For each proved index read, write or window, the [checker](index_bounds.omg) records the minimum source length at that instruction in [the verdict](../../../representations/checked-program/checked_program_verdict.omg). On the true arm of `bytes.length > 3`, a read of `bytes[3]` carries a lower bound of four. The weaker guard `bytes.length >= 3` permits `bytes[3..]` and records a source bound of three, even when the suffix itself is empty. A later read of the same local can have a different bound. Zero means no positive bound. [Publication](../07_checked-program-to-psi/README.md#index-bounds) can use the bound without repeating control-flow analysis.
 
-A minimum of one says little about `value % bytes.length` when the slice has thousands of elements. When [the index check](index_bounds.omg) uses exact remainder or subtraction against the same live length, it also records the collection and selector IDs in `guarded_index`. The same column carries a comparison proved on a dominating edge. Each entry belongs to one read. For a window with an explicit end, `window_end` names the endpoint whose bounds the checker verified.
+A minimum of one says little about `value % bytes.length` when the slice has thousands of elements. When [the index check](index_bounds.omg) uses exact remainder or subtraction against the same live length, it also records the collection and selector IDs in `guarded_index`. The same column carries a comparison proved on a dominating edge. Each entry belongs to one read.
+
+For a window, `window_origin` records the collection and start after the checker proves both bounds. The `window_end` column records the exclusive endpoint. A zero start means the beginning of the collection and a zero end means its length. A zero collection carries no proof.
 
 ## Payload observations
 

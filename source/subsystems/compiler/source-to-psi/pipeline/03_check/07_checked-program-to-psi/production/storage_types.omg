@@ -1106,8 +1106,7 @@ machine variants(
             let id: u64 = row.symbol as u64;
             let end: u64 = consumed +| (row.count as u64);
             transition {
-                row.explicit_identity || row.has_retired || id == 0 || id >(resolved.symbol_count as u64) || id > |resolved_table|::MAX_SYMBOLS ->
-                    Declaration::Unsupported,
+                row.has_retired || id == 0 || id >(resolved.symbol_count as u64) || id > |resolved_table|::MAX_SYMBOLS -> Declaration::Unsupported,
                 resolved.symbol_parent[id - 1] != owner || resolved.symbol_kind[id - 1] != |resolved_table|::KIND_VARIANT || typed.variant_owner[id - 1] != owner || typed.variant_arity[id - 1] != row.count ->
                     Declaration::Unsupported,
                 (row.first as u64) != base +| consumed || end < consumed || end > fields.length -> Declaration::Unsupported,
@@ -1122,6 +1121,8 @@ machine variants(
                             transition result in Declaration::Ready {
                                 false -> result,
                                 true -> {
+                                    // The parser checks schema numbers for completeness and uniqueness.
+                                    // Psi case IDs follow declaration order even for numbered sums.
                                     input.structural_cases[at] = |canonical_publish|::PublishedStructuralCase {
                                         id: at + 1,
                                         name_start: name.start,

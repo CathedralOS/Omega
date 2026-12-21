@@ -77,12 +77,21 @@ machine fixed_nested_scalar_array(
     fixed_scalar_array(typed, ty) || (fixed_scalar_array(typed, |tside|::type_data_a(@typed.pool, ty)) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal)
 }
 
+// An applied record or sum retains its argument span. Stage 07 selects
+// the concrete layout and checks each field against that same receiver.
+machine nominal_value(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
+) -> bool8 {
+    |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA || |tside|::valid_data_application(typed, type_id)
+}
+
 machine direct_value(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
 ) -> bool8 {
     |field_storage|::scalar_field(typed, |tside|::runtime_carrier(typed, type_id)) || type_id == |tside|::TYPE_ADDRESS || local_integer(typed, type_id)
-        || |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA
+        || nominal_value(typed, type_id)
 }
 
 machine expression_result(

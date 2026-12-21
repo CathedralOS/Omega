@@ -143,3 +143,125 @@ public machine test_closed_true_guarantees_leave_no_pending_result_constraint()
         }
     }
 }
+
+public machine test_applied_case_constructor_requires_live_type_arguments()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    mutable work: |frontend|::Stage06Workspace;
+    let source: @[u8] = "data Choice<T> { case Some(value: T); case Empty; } machine wrap(value: u64) -> Choice<u64> { Choice::Some { value: value } } machine main() { let choice: Choice<u64> = wrap(7); }";
+    match |frontend|::parse_through_check_text(source, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match accepts(@work) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    work.typed.pool.args_count = 0;
+    transition accepts(@work) {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    }
+
+    machine accepts(
+        work: @|frontend|::Stage06Workspace
+    ) -> bool8 {
+        |frontend|::supported_expressions(@work.parsed.roots, @work.resolved, @work.typed, @work.prepared, 0)
+    }
+}
+
+machine suffix_program(
+) -> @[u8] {
+    "machine consume(bytes: @[u8]) {} machine suffix(bytes: @[u8], start: u64) requires start <= bytes.length { consume(bytes[start..]); } machine main() { suffix(\"abc\", 3); }"
+}
+
+public machine test_suffix_accepts_the_end_of_a_borrowed_slice()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    publish(suffix_program());
+}
+
+public machine test_suffix_refuses_unrelated_bounds()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    mutable work: |frontend|::Stage06Workspace;
+    let source: @[u8] = suffix_program();
+    match |frontend|::parse_through_check_text(source, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let count: u64 = work.lowered.inst_count as u64;
+    let slot: u64 = suffix_slot(@work, count);
+    transition slot < work.verdict.window_origin.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let original: u32 = work.verdict.window_origin[slot].collection;
+            work.verdict.window_origin[slot].collection = 0;
+            refuse(@work);
+            work.verdict.window_origin[slot].collection = original;
+            work.verdict.window_origin[slot].start = 0;
+            refuse(@work);
+        }
+    }
+
+    machine suffix_slot(
+        work: @|frontend|::Stage06Workspace,
+        count: u64
+    ) -> u64
+        terminates by count {
+        transition {
+            count == 0 || count > work.verdict.window_origin.length -> work.verdict.window_origin.length,
+            work.verdict.window_origin[count - 1].start != 0 -> count - 1,
+            _ -> suffix_slot(work, count - 1)
+        }
+    }
+
+    machine refuse(
+        work: @|frontend|::Stage06Workspace
+    )
+        crashes? Trap {
+        mutable application: |frontend|::ApplicationPublicationWorkspace;
+        mutable bytes: [u8; 32768];
+        transition |frontend|::publish_checked_application("main", 1, work, @mutable application, @mutable bytes[..]).ok {
+            true -> {
+                crash Trap;
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_borrowed_case_field_keeps_the_subject_reference()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    publish("data Choice { case Some(value: u64); case Empty; } machine read(choice: @Choice) -> u64 { transition choice { Choice::Some { value } -> (value), Choice::Empty -> (0) } } machine main() { let choice: Choice = Choice::Some { value: 7 }; let result: u64 = read(@choice); }");
+}
+
+public machine test_case_numbers_are_independent_of_psi_case_ids()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    publish("data Choice { # 99 case Some(value: u64); # 7 case Empty; } machine main() { let choice: Choice = Choice::Some { value: 7 }; }");
+}
+
+public machine test_duplicate_case_numbers_are_refused_before_publication()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    mutable work: |frontend|::Stage06Workspace;
+    let source: @[u8] = "data Choice { # 99 case Some(value: u64); # 99 case Empty; } machine main() { let choice: Choice = Choice::Some { value: 7 }; }";
+    transition |frontend|::parse_through_check_text(source, @mutable work) in |frontend|::ParseThroughCheckResult::ParseFailed {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
