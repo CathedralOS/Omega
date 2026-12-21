@@ -2,9 +2,14 @@
 
 use crate::source_acquisition::limits::{SOURCE_BYTE_ABSOLUTE_LIMIT, SOURCE_ENTRY_ABSOLUTE_LIMIT};
 use crate::source_acquisition::tree::filesystem::require_unchanged_entry;
-use platform_custody::capability::fs::Metadata;
+use platform_custody::capability::{
+    ambient_authority,
+    fs::{Dir as CapabilityDir, FollowSymlinks, Metadata, OpenOptions as CapabilityOpenOptions},
+};
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 struct Observation {
@@ -89,22 +94,101 @@ impl SourceReads {
     }
 }
 
-/// Discovery is advisory. Only bytes read through a stable regular file
-/// handle can be reused later, after the capability walk selects that file.
-pub fn discovery_text(path: &Path) -> std::io::Result<Arc<str>> {
-    use std::io::Read;
-    let Some(reads) = current() else {
-        return std::fs::read_to_string(path).map(Arc::from);
+fn split_parent_and_normal_file_name(path: &Path) -> io::Result<(&Path, &OsStr)> {
+    let raw_text = path.to_str().unwrap_or("");
+    if raw_text == "."
+        || raw_text.ends_with(['/', '\\'])
+        || raw_text.ends_with("/.")
+        || raw_text.ends_with("\\.")
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "source discovery path must end in a normal file name",
+        ));
+    }
+    let Some(Component::Normal(file_name)) = path.components().next_back() else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "source discovery path must end in a normal file name",
+        ));
     };
-    let mut file = std::fs::File::open(path)?;
-    let before = Metadata::from_file(&file)?;
-    if let Some(text) = reads.lookup(path, &before) {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    Ok((parent, file_name))
+}
+
+/// Discovery is advisory. Only bytes read through a stable regular non-symlink
+/// file handle within `SOURCE_BYTE_ABSOLUTE_LIMIT` are read or cached, avoiding
+/// hangs on named pipes and unbounded reads before capability capture runs.
+pub fn discovery_text(path: &Path) -> io::Result<Arc<str>> {
+    let (parent, file_name) = split_parent_and_normal_file_name(path)?;
+    let parent_dir = CapabilityDir::open_ambient_dir(parent, ambient_authority())?;
+    let link_meta = parent_dir.symlink_metadata(file_name)?;
+    if link_meta.is_symlink() || !link_meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "source discovery requires a regular non-symlink file",
+        ));
+    }
+    if link_meta.len() > SOURCE_BYTE_ABSOLUTE_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "source discovery file exceeds maximum byte limit",
+        ));
+    }
+    let mut open_options = CapabilityOpenOptions::new();
+    open_options
+        .read(true)
+        .follow(FollowSymlinks::No)
+        .nonblock(true);
+    let capability_file = parent_dir.open_with(file_name, &open_options)?;
+    let before = capability_file.metadata()?;
+    if !before.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "source discovery target changed to a non-regular file",
+        ));
+    }
+    if before.len() > SOURCE_BYTE_ABSOLUTE_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "source discovery file exceeds maximum byte limit",
+        ));
+    }
+    let reads = current();
+    if let Some(reads) = &reads
+        && let Some(text) = reads.lookup(path, &before)
+    {
         return Ok(text);
     }
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
+    let expected_len = usize::try_from(before.len()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "source discovery file exceeds host addressable memory",
+        )
+    })?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(expected_len).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::OutOfMemory,
+            "cannot reserve memory for source discovery file",
+        )
+    })?;
+    let limit = SOURCE_BYTE_ABSOLUTE_LIMIT.saturating_add(1);
+    let file = capability_file.into_std();
+    (&file).take(limit).read_to_end(&mut bytes)?;
+    if (bytes.len() as u64) > SOURCE_BYTE_ABSOLUTE_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "source discovery file exceeds maximum byte limit",
+        ));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     let text: Arc<str> = text.into();
-    if before.is_file()
+    if let Some(reads) = reads
         && before.len() == text.len() as u64
         && let Ok(after) = Metadata::from_file(&file)
         && require_unchanged_entry(&before, &after, path).is_ok()
@@ -112,4 +196,42 @@ pub fn discovery_text(path: &Path) -> std::io::Result<Arc<str>> {
         reads.retain(path, &before, &text);
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{discovery_text, with_source_reads};
+    use platform_custody::temporary_directory::TemporaryDirectory;
+    use std::sync::Arc;
+
+    #[test]
+    fn discovery_text_caches_regular_files_and_rejects_symlinks_and_fifos() {
+        let temp = TemporaryDirectory::create("discovery-reads", false).unwrap();
+        let file_path = temp.path().join("main.omg");
+        std::fs::write(&file_path, "machine Main::main() {}\n").unwrap();
+
+        let outside = discovery_text(&file_path).unwrap();
+        assert_eq!(&*outside, "machine Main::main() {}\n");
+
+        with_source_reads(|| {
+            let first = discovery_text(&file_path).unwrap();
+            let second = discovery_text(&file_path).unwrap();
+            assert!(Arc::ptr_eq(&first, &second));
+        });
+
+        #[cfg(unix)]
+        {
+            let link_path = temp.path().join("link.omg");
+            std::os::unix::fs::symlink(&file_path, &link_path).unwrap();
+            assert!(discovery_text(&link_path).is_err());
+
+            let fifo_path = temp.path().join("pipe.omg");
+            let status = std::process::Command::new("mkfifo")
+                .arg(&fifo_path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            assert!(discovery_text(&fifo_path).is_err());
+        }
+    }
 }
