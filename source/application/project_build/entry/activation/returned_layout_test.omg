@@ -1,3 +1,5 @@
+use activation/schema_fields.omg as inputs;
+use {omega}/language/core/types/option.omg;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/returned_layout.omg as result;
 use {omega}/language/core/memory/layout.omg;
@@ -37,7 +39,7 @@ data Fixture {
     writer: |wire|::WireWriter;
     bytes: [u8; 1024];
     names: [|prefix|::IdentitySlot; 18];
-    records: [|catalog|::StructuralRow; 3];
+    records: [|catalog|::StructuralRow; 4];
     contract: |callable|::MachineContractSummary;
 }
 
@@ -170,7 +172,7 @@ machine decode(
     vm: @|storage|::InterpreterState,
     output: @mutable |layout|::LayoutPlan
 ) -> bool {
-    |result|::read(@fixture.bytes[..], @fixture.names[..], @fixture.records[..], @fixture.contract, vm, output)
+    |result|::read(@fixture.bytes[..], @fixture.names[..], @fixture.records[..3], @fixture.contract, vm, output)
 }
 
 public machine test_projected_record_policy_owns_its_active_placements(
@@ -257,4 +259,176 @@ public machine test_projected_record_policy_owns_its_active_placements(
     check(!decode(@fixture, @buffers.vm, @mutable output));
     check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 4), |values|::bool_val(true)));
     check(decode(@fixture, @buffers.vm, @mutable output) && output.size_is_dynamic);
+}
+
+machine sum(
+    fixture: @mutable Fixture,
+    slot: u64,
+    owner: u64,
+    count: u32
+)
+    requires slot < fixture.records.length
+    crashes? Trap {
+    fixture.records[slot].header.type_id = owner;
+    fixture.records[slot].header.shape.shape_tag = |types|::TAG_SUM;
+    fixture.records[slot].header.shape.offset = fixture.writer.offset;
+    fixture.records[slot].cases_start = fixture.writer.offset;
+    fixture.records[slot].case_count = count as u64;
+    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], count) == 0);
+}
+
+machine variant(
+    fixture: @mutable Fixture,
+    id: u64,
+    identity: u32,
+    fields: u64
+)
+    crashes? Trap {
+    check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], identity, id, identity, fields) == 0);
+}
+
+machine input_declarations(
+    fixture: @mutable Fixture
+)
+    crashes? Trap {
+    fixture.writer = |wire|::writer_new();
+    name(fixture, 1, "key");
+    name(fixture, 2, "size");
+    name(fixture, 3, "align");
+    name(fixture, 4, "identity");
+    name(fixture, 5, "kind");
+    name(fixture, 6, "layout_source");
+    name(fixture, 7, "Optional::Some");
+    name(fixture, 8, "value");
+    name(fixture, 9, "None");
+    name(fixture, 10, "FieldKind::Nested");
+    name(fixture, 11, "FieldKind::Repeated");
+    name(fixture, 12, "Scalar");
+    name(fixture, 13, "Text");
+    name(fixture, 14, "FieldLayoutSource::Scalar");
+    name(fixture, 15, "Default");
+    name(fixture, 16, "Explicit");
+    name(fixture, 17, "Other::Scalar");
+    fixture.records[0].header.type_id = 21;
+    fixture.records[0].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    fixture.records[0].header.shape.declares_requires = true;
+    fixture.records[0].header.shape.offset = fixture.writer.offset;
+    fixture.records[0].field_count = 6;
+    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], 6) == 0);
+    field(fixture, 2, 0);
+    field(fixture, 1, 0);
+    field(fixture, 6, 24);
+    field(fixture, 3, 0);
+    field(fixture, 4, 22);
+    field(fixture, 5, 23);
+    fixture.records[0].payload_end = fixture.writer.offset;
+    sum(fixture, 1, 22, 2);
+    variant(fixture, 41, 7, 1);
+    field(fixture, 8, 0);
+    variant(fixture, 42, 9, 0);
+    fixture.records[1].field_count = 1;
+    fixture.records[1].payload_end = fixture.writer.offset;
+    sum(fixture, 2, 23, 4);
+    variant(fixture, 63, 10, 0);
+    variant(fixture, 64, 11, 0);
+    variant(fixture, 65, 12, 0);
+    variant(fixture, 66, 13, 0);
+    fixture.records[2].payload_end = fixture.writer.offset;
+    sum(fixture, 3, 24, 3);
+    variant(fixture, 81, 14, 0);
+    variant(fixture, 82, 15, 0);
+    variant(fixture, 83, 16, 0);
+    fixture.records[3].payload_end = fixture.writer.offset;
+}
+
+public machine test_schema_fields_use_published_cases_and_complete_tails(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedLayoutTests::run
+    terminates?
+    crashes? Trap {
+    mutable fixture: Fixture;
+    input_declarations(@mutable fixture);
+    let array: |storage|::PathKey = member(|storage|::empty_path(), 37);
+    let root: u64 = |storage|::fresh_root_id(@mutable buffers.vm);
+    check(|storage|::register_array_shape(@mutable buffers.vm, 20, 21, 4));
+    let input: [|layout|::SchemaField; 4] = [
+        |layout|::SchemaField {
+            key: 29,
+            size: 88,
+            align: 8,
+            identity: |option|::Optional::Some { value: 18446744073709551615u64 },
+            kind: |layout|::FieldKind::Repeated,
+            layout_source: |layout|::FieldLayoutSource::Explicit
+        },
+        |layout|::SchemaField {
+            key: 73,
+            size: 4,
+            align: 4,
+            identity: |option|::Optional::Some { value: 0 },
+            kind: |layout|::FieldKind::Scalar,
+            layout_source: |layout|::FieldLayoutSource::Scalar
+        },
+        |layout|::SchemaField {
+            key: 77,
+            size: 16,
+            align: 16,
+            identity: |option|::Optional::None,
+            kind: |layout|::FieldKind::Nested,
+            layout_source: |layout|::FieldLayoutSource::Default
+        },
+        |layout|::SchemaField {
+            key: 0,
+            size: 0,
+            align: 1,
+            identity: |option|::Optional::None,
+            kind: |layout|::FieldKind::Scalar,
+            layout_source: |layout|::FieldLayoutSource::Default
+        }
+    ];
+    check(!stage(@fixture, @mutable buffers.vm, root, array, @input[..3]));
+    let value: |prefix|::IdentitySlot = fixture.names[8];
+    fixture.names[8] = fixture.names[1];
+    check(!stage(@fixture, @mutable buffers.vm, root, array, @input[..]));
+    fixture.names[8] = value;
+    let text: |prefix|::IdentitySlot = fixture.names[13];
+    fixture.names[13] = fixture.names[17];
+    check(!stage(@fixture, @mutable buffers.vm, root, array, @input[..]));
+    fixture.names[13] = text;
+    check(buffers.vm.cell_count == 0 && buffers.vm.case_count == 0);
+    check(stage(@fixture, @mutable buffers.vm, root, array, @input[..]));
+    check(buffers.vm.cell_count == 14 && buffers.vm.case_count == 12);
+    let first: |storage|::PathKey = |storage|::path_append(array, |storage|::SEG_KIND_INDEX, 0);
+    let second: |storage|::PathKey = |storage|::path_append(array, |storage|::SEG_KIND_INDEX, 1);
+    let third: |storage|::PathKey = |storage|::path_append(array, |storage|::SEG_KIND_INDEX, 2);
+    let tail: |storage|::PathKey = |storage|::path_append(array, |storage|::SEG_KIND_INDEX, 3);
+    check(|storage|::cell_get(@buffers.vm, root, member(first, 1)).val.lo == 29);
+    check(|storage|::cell_get(@buffers.vm, root, member(first, 2)).val.lo == 88);
+    check(|storage|::cell_get(@buffers.vm, root, member(first, 3)).val.lo == 8);
+    check(|storage|::case_get(@buffers.vm, root, member(first, 4)).case_id == 41);
+    check(|storage|::case_get(@buffers.vm, root, member(first, 5)).case_id == 64);
+    check(|storage|::case_get(@buffers.vm, root, member(first, 6)).case_id == 83);
+    check(|storage|::case_get(@buffers.vm, root, member(second, 5)).case_id == 65);
+    check(|storage|::case_get(@buffers.vm, root, member(second, 6)).case_id == 81);
+    check(|storage|::case_get(@buffers.vm, root, member(third, 5)).case_id == 63);
+    check(|storage|::cell_get(@buffers.vm, root, member(tail, 3)).val.lo == 1);
+    check(|storage|::case_get(@buffers.vm, root, member(tail, 4)).case_id == 42);
+    check(|storage|::case_get(@buffers.vm, root, member(tail, 6)).case_id == 82);
+    let some: |storage|::PathKey = |storage|::path_append(member(first, 4), |storage|::SEG_KIND_CASE_FIELD, 8);
+    let zero: |storage|::PathKey = |storage|::path_append(member(second, 4), |storage|::SEG_KIND_CASE_FIELD, 8);
+    let none: |storage|::PathKey = |storage|::path_append(member(tail, 4), |storage|::SEG_KIND_CASE_FIELD, 8);
+    check(|storage|::cell_get(@buffers.vm, root, some).val.lo == 18446744073709551615u64);
+    check(|storage|::cell_get(@buffers.vm, root, zero).found);
+    check(!|storage|::cell_get(@buffers.vm, root, none).found);
+    check(!|storage|::cell_get(@buffers.vm, root, member(member(first, 4), 8)).found);
+
+    machine stage(
+        fixture: @Fixture,
+        vm: @mutable |storage|::InterpreterState,
+        root: u64,
+        array: |storage|::PathKey,
+        input: @[|layout|::SchemaField]
+    ) -> bool {
+        |inputs|::write(@fixture.bytes[..], @fixture.names[..], @fixture.records[..], vm, root, array, 20, input)
+    }
 }

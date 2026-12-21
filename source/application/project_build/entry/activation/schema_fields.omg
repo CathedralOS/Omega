@@ -1,0 +1,289 @@
+// Project typed layout-policy inputs into an unpublished interpreter home.
+// Resolve the admitted SchemaField declaration once for the entire array,
+// including its inactive tail. Never manufacture a field by zeroing it.
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/option.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {wire}/record_views.omg as views;
+use activation/returned_product.omg as product;
+
+data Member [copy] {
+    identity: u64;
+    type_id: u64;
+}
+
+machine structural(
+    field: |catalog|::NamedField
+) -> Member {
+    match field {
+        |catalog|::NamedField::Found { value } ->
+            match value.field_type {
+                |fields|::FieldType::Structural { type_id } ->
+                    match value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT {
+                        true -> Member { identity: value.header.identity as u64, type_id: type_id },
+                        false -> Member { .. }
+                    },
+                _ -> Member { .. }
+            },
+        _ -> Member { .. }
+    }
+}
+
+machine unsigned(
+    field: |catalog|::NamedField
+) -> u64 {
+    match field {
+        |catalog|::NamedField::Found { value } ->
+            match value.field_type {
+                |fields|::FieldType::Scalar { value as carrier } ->
+                    match value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && carrier.tag == |places|::SCALAR_INTEGER && carrier.sub_tag == |places|::INT_WIRE_UNSIGNED
+                            && carrier.width_bits == 64 {
+                        true -> value.header.identity as u64,
+                        false -> 0
+                    },
+                _ -> 0
+            },
+        _ -> 0
+    }
+}
+
+data Alternative [copy] {
+    id: u64;
+    payload: u64;
+}
+
+// A qualified label is local to this one sum. Two alternatives with the
+// same final component are ambiguous, even if their full names differ.
+machine alternative(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    owner: u64,
+    count: u64,
+    name: @[u8],
+    payload: bool
+) -> Alternative {
+    let index: u64 = |catalog|::structural_type_position(records, owner);
+    transition {
+        index >= records.length -> Alternative { .. },
+        records[index].header.shape.shape_tag != |types|::TAG_SUM || records[index].header.shape.declares_requires || records[index].header.owns_linear_claim ->
+            Alternative { .. },
+        _ -> {
+            let row: |catalog|::StructuralRow = records[index];
+            let lists: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);
+            let end: u64 = row.payload_end;
+            transition {
+                lists.case_count != count || lists.cases_start == 0 || end > semantic.length -> Alternative { .. },
+                _ -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: lists.cases_start };
+                    scan(semantic, identities, @semantic[..end], @mutable reader, count, name, payload, Alternative { .. })
+                }
+            }
+        }
+    }
+
+    machine scan(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        remaining: u64,
+        name: @[u8],
+        payload: bool,
+        found: Alternative
+    ) -> Alternative
+        terminates by remaining {
+        let invalid: Alternative = Alternative { .. };
+        transition {
+            remaining == 0 && reader.offset == bytes.length -> found,
+            remaining == 0 -> invalid,
+            _ -> {
+                let item: |catalog|::CaseDeclaration = |catalog|::read_case(reader, bytes);
+                transition item.selection {
+                    |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
+                        let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                        transition {
+                            label.length == 0 -> invalid,
+                            !|views|::view_bytes_equal(semantic, label, name) -> scan(semantic, identities, bytes, reader, remaining - 1, name, payload, found),
+                            found.id != 0 || (payload && field_count != 1) || (!payload && field_count != 0) -> invalid,
+                            _ -> {
+                                let value: u64 = match payload {
+                                    true -> unsigned(|catalog|::find_case_field(semantic, identities, item.selection, "value")),
+                                    false -> 0
+                                };
+                                transition payload && value == 0 {
+                                    true -> invalid,
+                                    false ->
+                                        scan(
+                                            semantic,
+                                            identities,
+                                            bytes,
+                                            reader,
+                                            remaining - 1,
+                                            name,
+                                            payload,
+                                            Alternative { id: item.case_id, payload: value }
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    _ -> invalid
+                }
+            }
+        }
+    }
+}
+
+data Binding [copy] {
+    key: u64;
+    size: u64;
+    align: u64;
+    identity: u64;
+    kind: u64;
+    source: u64;
+    none: u64;
+    some: Alternative;
+    scalar: u64;
+    text: u64;
+    nested: u64;
+    repeated: u64;
+    default_source: u64;
+    scalar_source: u64;
+    explicit_source: u64;
+}
+
+machine bind(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    owner: u64
+) -> Binding {
+    let index: u64 = |catalog|::structural_type_position(records, owner);
+    transition {
+        index >= records.length -> Binding { .. },
+        records[index].field_count != 6 || !records[index].header.shape.declares_requires || records[index].header.owns_linear_claim -> Binding { .. },
+        records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED && records[index].header.shape.shape_tag != |types|::TAG_RECORD_AUTHORED ->
+            Binding { .. },
+        _ -> {
+            let identity: Member = structural(|catalog|::find_field(semantic, identities, records, owner, "identity"));
+            let kind: Member = structural(|catalog|::find_field(semantic, identities, records, owner, "kind"));
+            let source: Member = structural(|catalog|::find_field(semantic, identities, records, owner, "layout_source"));
+            Binding {
+                key: unsigned(|catalog|::find_field(semantic, identities, records, owner, "key")),
+                size: unsigned(|catalog|::find_field(semantic, identities, records, owner, "size")),
+                align: unsigned(|catalog|::find_field(semantic, identities, records, owner, "align")),
+                identity: identity.identity,
+                kind: kind.identity,
+                source: source.identity,
+                none: alternative(semantic, identities, records, identity.type_id, 2, "None", false).id,
+                some: alternative(semantic, identities, records, identity.type_id, 2, "Some", true),
+                scalar: alternative(semantic, identities, records, kind.type_id, 4, "Scalar", false).id,
+                text: alternative(semantic, identities, records, kind.type_id, 4, "Text", false).id,
+                nested: alternative(semantic, identities, records, kind.type_id, 4, "Nested", false).id,
+                repeated: alternative(semantic, identities, records, kind.type_id, 4, "Repeated", false).id,
+                default_source: alternative(semantic, identities, records, source.type_id, 3, "Default", false).id,
+                scalar_source: alternative(semantic, identities, records, source.type_id, 3, "Scalar", false).id,
+                explicit_source: alternative(semantic, identities, records, source.type_id, 3, "Explicit", false).id
+            }
+        }
+    }
+}
+
+machine complete(
+    binding: Binding
+) -> bool {
+    binding.key != 0 && binding.size != 0 && binding.align != 0 && binding.identity != 0 && binding.kind != 0 && binding.source != 0 && binding.none != 0
+        && binding.some.id != 0 && binding.some.payload != 0 && binding.scalar != 0 && binding.text != 0 && binding.nested != 0 && binding.repeated != 0
+        && binding.default_source != 0 && binding.scalar_source != 0 && binding.explicit_source != 0
+}
+
+machine member(
+    parent: |storage|::PathKey,
+    identity: u64
+) -> |storage|::PathKey {
+    |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, identity)
+}
+
+machine write_field(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    path: |storage|::PathKey,
+    binding: Binding,
+    field: @|layout|::SchemaField
+) -> bool {
+    let identity: |storage|::PathKey = member(path, binding.identity);
+    let kind: u64 = match field.kind {
+        |layout|::FieldKind::Scalar -> binding.scalar,
+        |layout|::FieldKind::Text -> binding.text,
+        |layout|::FieldKind::Nested -> binding.nested,
+        |layout|::FieldKind::Repeated -> binding.repeated
+    };
+    let source: u64 = match field.layout_source {
+        |layout|::FieldLayoutSource::Default -> binding.default_source,
+        |layout|::FieldLayoutSource::Scalar -> binding.scalar_source,
+        |layout|::FieldLayoutSource::Explicit -> binding.explicit_source
+    };
+    transition {
+        !|storage|::cell_set(vm, root, member(path, binding.key), |values|::u64_val(field.key)) -> false,
+        !|storage|::cell_set(vm, root, member(path, binding.size), |values|::u64_val(field.size)) -> false,
+        !|storage|::cell_set(vm, root, member(path, binding.align), |values|::u64_val(field.align)) -> false,
+        !|storage|::case_set(vm, root, member(path, binding.kind), kind) -> false,
+        !|storage|::case_set(vm, root, member(path, binding.source), source) -> false,
+        _ ->
+            match field.identity {
+                |option|::Optional::None -> |storage|::case_set(vm, root, identity, binding.none),
+                |option|::Optional::Some { value } -> {
+                    let payload: |storage|::PathKey = |storage|::path_append(identity, |storage|::SEG_KIND_CASE_FIELD, binding.some.payload);
+                    |storage|::case_set(vm, root, identity, binding.some.id) && |storage|::cell_set(vm, root, payload, |values|::u64_val(value))
+                }
+            }
+    }
+}
+
+// The caller owns a fresh, unpublished home and discards it on failure.
+// Require the exact closed extent, including fields past the active count.
+public machine write(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    array: |storage|::PathKey,
+    array_type: u64,
+    input: @[|layout|::SchemaField]
+) -> bool {
+    let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, array_type);
+    transition {
+        root == 0 || root > vm.next_root_id || (array.len as u64) + 3 > |storage|::MAX_PATH_DEPTH -> false,
+        shape.element == 0 || shape.extent != input.length -> false,
+        _ -> {
+            let binding: Binding = bind(semantic, identities, records, shape.element);
+            complete(binding) && write_items(vm, root, array, binding, input, 0)
+        }
+    }
+
+    machine write_items(
+        vm: @mutable |storage|::InterpreterState,
+        root: u64,
+        array: |storage|::PathKey,
+        binding: Binding,
+        input: @[|layout|::SchemaField],
+        index: u64
+    ) -> bool
+        requires index <= input.length
+        terminates by input.length - index {
+        transition {
+            index >= input.length -> true,
+            !write_field(vm, root, |storage|::path_append(array, |storage|::SEG_KIND_INDEX, index), binding, @input[index]) -> false,
+            _ -> write_items(vm, root, array, binding, input, index + 1)
+        }
+    }
+}
