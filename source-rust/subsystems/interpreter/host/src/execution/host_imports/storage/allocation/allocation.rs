@@ -459,6 +459,7 @@ fn find_allocation_by_address(allocations: &[Allocation], address: u64) -> Optio
 }
 
 pub(in crate::execution::host_imports) struct AllocationImport {
+    boundary: semantic_vocabulary::BoundaryMachineId,
     signature: TerminalImportSignature,
     operation: AllocationOperation,
     location: admission::AddressLocation,
@@ -504,6 +505,7 @@ impl AllocationImport {
             operation,
         )?;
         Ok(Some(Self {
+            boundary: declaration.id,
             signature,
             operation,
             location,
@@ -526,12 +528,14 @@ impl TerminalImportAdapter for AllocationImport {
 impl TerminalEffectHandler for AllocationImport {
     fn storage_requirements(
         &self,
-        _: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         _arguments: &[terminal_interpreter::TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: if matches!(self.location, admission::AddressLocation::OwnedArgument(_)) {
+            arguments: if boundary == self.boundary
+                && matches!(self.location, admission::AddressLocation::OwnedArgument(_))
+            {
                 &[0]
             } else {
                 &[]
@@ -550,7 +554,12 @@ impl TerminalEffectHandler for AllocationImport {
         let invalid =
             super::super::refusal("allocation arguments do not match the expected signature");
         let call = super::super::call_operands(effect, invalid)?;
-        if *call.result != self.signature.result || !byte_buffers.is_empty() {
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
+            || !byte_buffers.is_empty()
+            || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+            || call.byte_sequence_arguments.iter().any(Option::is_some)
+        {
             return Err(invalid());
         }
         let mut values = self
@@ -637,6 +646,8 @@ impl TerminalEffectHandler for AllocationImport {
                     if !call.arguments.is_empty()
                         || buffer.argument_index() != 0
                         || buffer.access() != terminal_psi::StructuralAccess::Owned
+                        || buffer.structural_type()
+                            != self.signature.structural_parameters[0].structural_type
                         || buffer.structural_type() != argument.structural_type
                         || cell.path != *path
                     {
@@ -669,7 +680,9 @@ impl TerminalEffectHandler for AllocationImport {
                 else {
                     return Err(invalid());
                 };
-                if scalar_type != address_type {
+                if scalar_type != address_type
+                    || !address_type.admits(IntegerValue::Unsigned(address))
+                {
                     return Err(invalid());
                 }
                 values.release(u64::try_from(address).map_err(|_| invalid())?)?;
@@ -710,6 +723,8 @@ impl TerminalEffectHandler for AllocationImport {
                 };
                 if buffer.argument_index() != 0
                     || buffer.access() != terminal_psi::StructuralAccess::Owned
+                    || buffer.structural_type()
+                        != self.signature.structural_parameters[0].structural_type
                     || buffer.structural_type() != argument.structural_type
                     || cell.path != *path
                 {
@@ -732,7 +747,10 @@ impl TerminalEffectHandler for AllocationImport {
                 else {
                     return Err(invalid());
                 };
-                if scalar_type != address_type || *fill != 0 {
+                if scalar_type != address_type
+                    || !address_type.admits(IntegerValue::Unsigned(address))
+                    || *fill != 0
+                {
                     return Err(invalid());
                 }
                 let address = u64::try_from(address).map_err(|_| invalid())?;

@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use calling_conventions::{CallSignature, ValueShape};
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerValue, ScalarType};
 use target::TargetProfile;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
@@ -30,6 +30,7 @@ enum VirtualMemoryOperation {
 
 #[derive(Clone)]
 pub(in crate::execution::host_imports) struct VirtualMemoryImport {
+    boundary: BoundaryMachineId,
     signature: TerminalImportSignature,
     operation: VirtualMemoryOperation,
     values: Arc<Mutex<AllocationValues>>, // Shared with heap/Wasm allocators so page maps count against the same budget.
@@ -49,6 +50,7 @@ impl VirtualMemoryImport {
         validate_signature(&signature, declaration, binding, operation)?;
         let _ = program;
         Ok(Some(Self {
+            boundary: declaration.id,
             signature,
             operation,
             values,
@@ -234,11 +236,13 @@ impl TerminalEffectHandler for VirtualMemoryImport {
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid = refusal("virtual-memory arguments differ from OS ABI contract");
         let call = call_operands(effect, invalid)?;
-        if *call.result != self.signature.result
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
             || call.arguments.len() != self.signature.scalar_parameters.len()
             || !byte_buffers.is_empty()
             || !storage.is_empty()
             || !call.structural_arguments.is_empty()
+            || !call.byte_sequence_arguments.is_empty()
         {
             return Err(invalid());
         }
@@ -461,6 +465,7 @@ mod tests {
             VirtualMemoryOperation::WindowsVirtualFree => (vec![u64_t, u64_t, u32_t], i32_t),
         };
         VirtualMemoryImport {
+            boundary: BoundaryMachineId::new(1).unwrap(),
             signature: TerminalImportSignature {
                 completion: BoundaryCompletion::NormalReturn,
                 scalar_parameters,
@@ -644,6 +649,36 @@ mod tests {
         assert!(
             linux_munmap
                 .handle_effect_with_buffers(&wrong_type_eff, &mut [], &mut [])
+                .is_err()
+        );
+
+        // Mismatched boundary ID and unexpected byte_sequence_arguments are rejected.
+        let mut wrong_boundary_eff = call_effect(
+            vec![u64_val(addr), u64_val(4096)],
+            linux_munmap.signature.result.clone(),
+        );
+        if let TerminalEffect::BoundaryCall { site, .. } = &mut wrong_boundary_eff {
+            site.boundary = BoundaryMachineId::new(9).unwrap();
+        }
+        assert!(
+            linux_munmap
+                .handle_effect_with_buffers(&wrong_boundary_eff, &mut [], &mut [])
+                .is_err()
+        );
+        let mut extra_bytes_eff = call_effect(
+            vec![u64_val(addr), u64_val(4096)],
+            linux_munmap.signature.result.clone(),
+        );
+        if let TerminalEffect::BoundaryCall {
+            byte_sequence_arguments,
+            ..
+        } = &mut extra_bytes_eff
+        {
+            byte_sequence_arguments.push(None);
+        }
+        assert!(
+            linux_munmap
+                .handle_effect_with_buffers(&extra_bytes_eff, &mut [], &mut [])
                 .is_err()
         );
 

@@ -70,8 +70,10 @@ impl TerminalEffectHandler for AffineTransformImport {
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid = super::super::refusal("affine transform expects six f64 arguments");
         let call = super::super::call_operands(effect, invalid)?;
-        if call.arguments.len() != 6
+        if *call.boundary != self.boundary
+            || call.arguments.len() != 6
             || !call.structural_arguments.is_empty()
+            || !call.byte_sequence_arguments.is_empty()
             || *call.result != self.signature.result
         {
             return Err(invalid());
