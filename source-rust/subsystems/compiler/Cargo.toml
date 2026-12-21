@@ -30,6 +30,11 @@ terminal-psi = { path = "psi" }
 psi-authorization = { path = "psi/artifact/authorization" }
 
 [dev-dependencies]
+native-compiler = { path = "psi-to-code", features = ["test-support"] }
+register-environment = { path = "psi-to-code/targets/register-environment" }
+source-lexer = { path = "source-to-psi/pipeline/00_ingest/00_source-files-to-tokens" }
+source-parser = { path = "source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees" }
+selected-instructions = { path = "psi-to-code/representations/selected-instructions" }
 terminal-codec = { path = "psi/artifact/codec" }
 terminal-runtime = { path = "../interpreter/host" }
 terminal-work = { path = "psi/semantics/work" }
