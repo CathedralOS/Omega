@@ -205,30 +205,34 @@ public machine argument(
             false,
         _ -> {
             let required: u32 = trait_symbol(resolved, binder);
-            transition required == 0 {
-                true -> false,
-                false ->
-                    match tables.type_references.nodes[index - 1] {
-                        |types|::TypeReferenceNode::Named { name } -> {
-                            let actual: |symbols|::ImplementationHead = head(source, tables, name, resolved);
-                            let selected: u32 = resolve(resolved, scope, actual, |symbols|::NS_CONFORMANCE);
-                            transition {
-                                selected == 0 && actual.qualifier == 0 && forwarded(resolved, scope, actual) -> false,
-                                selected != 0 && trait_symbol(resolved, selected) == required -> {
-                                    retain_trait(resolved, binder, required);
-                                    retain_trait(resolved, selected, required);
-                                    resolved.type_syms[index - 1] = selected;
-                                    true
-                                },
-                                _ -> {
-                                    let span: |spans|::SyntaxSpan = argument_span(tables, name.path.start);
-                                    |symbols|::record_refusal(resolved, |symbols|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, required, selected);
-                                    true
-                                }
-                            }
+            let node: |types|::TypeReferenceNode = tables.type_references.nodes[index - 1];
+            let name: |types|::StaticName = match node {
+                |types|::TypeReferenceNode::Named { name } -> name,
+                |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name,
+                _ -> |types|::StaticName { .. }
+            };
+            transition {
+                required == 0 || name.path.count == 0 -> false,
+                // Trait applications use the general static argument resolver.
+                (node in |types|::TypeReferenceNode::Generic) && resolved.symbol_kind[owner - 1] == |symbols|::KIND_TRAIT -> false,
+                _ -> {
+                    let actual: |symbols|::ImplementationHead = head(source, tables, name, resolved);
+                    let selected: u32 = resolve(resolved, scope, actual, |symbols|::NS_CONFORMANCE);
+                    transition {
+                        selected == 0 && (node in |types|::TypeReferenceNode::Named) && actual.qualifier == 0 && forwarded(resolved, scope, actual) -> false,
+                        selected != 0 && trait_symbol(resolved, selected) == required -> {
+                            retain_trait(resolved, binder, required);
+                            retain_trait(resolved, selected, required);
+                            resolved.type_syms[index - 1] = selected;
+                            true
                         },
-                        _ -> false
+                        _ -> {
+                            let span: |spans|::SyntaxSpan = argument_span(tables, name.path.start);
+                            |symbols|::record_refusal(resolved, |symbols|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, required, selected);
+                            true
+                        }
                     }
+                }
             }
         }
     }
