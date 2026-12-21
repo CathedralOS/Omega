@@ -66,25 +66,6 @@ machine ensure_no_extra_arguments(
     }
 }
 
-machine find_git_executable(
-    output: |byte_buffer|::ByteBuffer
-) -> |byte_buffer|::BufferGrowOutcome
-    blocks?
-    terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
-    crashes? Trap
-    crashes? Abort {
-    let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
-    transition is_windows {
-        false -> |byte_buffer|::buffer_push_slice(move output, "git"),
-        true ->
-            match blocks? |source_lib|::host_path_exists("C:\\Program Files\\Git\\cmd\\git.exe") {
-                true -> |byte_buffer|::buffer_push_slice(move output, "C:\\Program Files\\Git\\cmd\\git.exe"),
-                false -> |byte_buffer|::buffer_push_slice(move output, "git.exe")
-            }
-    }
-}
-
 machine parent_prefix_length(
     path: @[u8]
 ) -> u64
@@ -740,68 +721,47 @@ machine run_snapshot(
             |stderr_svc|::ErrorConsole::write_line(source_root);
             false
         },
-        true ->
-            match |byte_buffer|::buffer_open(256u64) {
-                |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                |byte_buffer|::BufferOpenOutcome::Ok { buffer as git_init } ->
-                    match blocks? find_git_executable(move git_init) {
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                            |byte_buffer|::buffer_close(move kept_buffer);
-                            false
-                        },
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as git_buffer } -> {
-                            let git_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@git_buffer.run);
-                            let passed: bool = match git_buffer.length <= git_raw.length {
-                                false -> false,
-                                true -> {
-                                    let git_args: [@[u8]; 7] = [
-                                        "-C",
-                                        source_root,
-                                        "ls-files",
-                                        "--cached",
-                                        "--others",
-                                        "--exclude-standard",
-                                        "-z"
-                                    ];
-                                    let no_env: [@[u8]; 0] = [];
-                                    let result: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
-                                        @git_raw[0..git_buffer.length],
-                                        @git_args[..],
-                                        "",
-                                        @no_env[..],
-                                        "",
-                                        120u64
-                                    );
-                                    let run_ok: bool = result.ok && result.exited && result.exit_code == 0u32 && result.stderr_buffer.length == 0u64;
-                                    |byte_buffer|::buffer_close(move result.stderr_buffer);
-                                    let list_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@result.stdout_buffer.run);
-                                    let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
-                                    let copied_ok: bool = match run_ok && result.stdout_buffer.length <= list_raw.length && blocks? |source_lib|::host_ensure_dir_all(destination_root) {
-                                        false -> false,
-                                        true ->
-                                            match |byte_buffer|::buffer_open(256u64) {
-                                                |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                                                |byte_buffer|::BufferOpenOutcome::Ok { buffer as parent_cache } ->
-                                                    blocks? copy_listed_entries(
-                                                        source_root,
-                                                        destination_root,
-                                                        @list_raw[0..result.stdout_buffer.length],
-                                                        0u64,
-                                                        is_windows,
-                                                        move parent_cache,
-                                                        false
-                                                    )
-                                            }
-                                    };
-                                    |byte_buffer|::buffer_close(move result.stdout_buffer);
-                                    copied_ok
-                                }
-                            };
-                            |byte_buffer|::buffer_close(move git_buffer);
-                            passed
-                        }
+        true -> {
+            let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+            let arguments: [@[u8]; 8] = [
+                "git", "-C", source_root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"
+            ];
+            let no_env: [@[u8]; 0] = [];
+            // The POSIX launcher calls execve directly. Let env search PATH
+            // for Git, keeping the repository path a single argument.
+            let result: |proc_lib|::ProcessRunOutcome = match is_windows {
+                false -> blocks? |proc_lib|::run_process("/usr/bin/env", @arguments[..], "", @no_env[..], "", 120u64),
+                true -> {
+                    let git: @[u8] = match blocks? |source_lib|::host_path_exists("C:\\Program Files\\Git\\cmd\\git.exe") {
+                        true -> "C:\\Program Files\\Git\\cmd\\git.exe",
+                        false -> "git.exe"
+                    };
+                    blocks? |proc_lib|::run_process(git, @arguments[1..], "", @no_env[..], "", 120u64)
+                }
+            };
+            let run_ok: bool = result.ok && result.exited && result.exit_code == 0u32 && result.stderr_buffer.length == 0u64;
+            |byte_buffer|::buffer_close(move result.stderr_buffer);
+            let list_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@result.stdout_buffer.run);
+            let copied_ok: bool = match run_ok && result.stdout_buffer.length <= list_raw.length && blocks? |source_lib|::host_ensure_dir_all(destination_root) {
+                false -> false,
+                true ->
+                    match |byte_buffer|::buffer_open(256u64) {
+                        |byte_buffer|::BufferOpenOutcome::Failed -> false,
+                        |byte_buffer|::BufferOpenOutcome::Ok { buffer as parent_cache } ->
+                            blocks? copy_listed_entries(
+                                source_root,
+                                destination_root,
+                                @list_raw[0..result.stdout_buffer.length],
+                                0u64,
+                                is_windows,
+                                move parent_cache,
+                                false
+                            )
                     }
-            }
+            };
+            |byte_buffer|::buffer_close(move result.stdout_buffer);
+            copied_ok
+        }
     }
 }
 
