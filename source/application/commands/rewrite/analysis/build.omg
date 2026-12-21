@@ -1,5 +1,4 @@
 use product_source_test.omg as products;
-use analysis_test.omg as tests;
 use {omega}/build/dependency.omg;
 
 machine build(
@@ -7,25 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "cli_rewrite_analysis" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/source-to-psi" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/source-to-psi/representations/syntax-trees" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/source-to-psi/driver/rewrite_analysis" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/source-to-psi/representations/lowered-program" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" })
-    );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../subsystems/source" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../subsystems/source/rewrite" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/source-text" }));
     _ = Build::dependency(
         builder,
@@ -36,5 +16,4 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
     );
     _ = builder.tests.group::<|products|::ProductSourceTests::run>();
-    _ = builder.tests.group::<|tests|::AnalysisTests::run, |tests|::with_workspace>();
 }

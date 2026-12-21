@@ -14,7 +14,7 @@ use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {application_source_to_native}/application_image.omg as executable;
-use {application_source_to_native}/entry_candidates.omg;
+use {compiler_facade_installed_entry}/entry_candidates.omg;
 
 public domain<T> T::ParsedSlabMemory;
 public domain<T> T::ResolvedSlabMemory;

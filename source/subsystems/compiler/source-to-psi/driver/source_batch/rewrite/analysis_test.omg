@@ -1,8 +1,8 @@
-use analysis.omg;
-use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use driver/source_batch/rewrite/analysis.omg;
+use driver/source_batch/resolve_source_batch.omg as resolver;
+use source-syntax/source_syntax.omg as syntax;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as spans;

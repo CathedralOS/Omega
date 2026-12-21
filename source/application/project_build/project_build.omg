@@ -100,7 +100,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {application_source_to_native}/application_image.omg as executable;
-use {application_source_to_native}/entry_candidates.omg;
+use {compiler_facade_installed_entry}/entry_candidates.omg;
 use {backend_target}/target_profile.omg as targets;
 use project_build/build_directory.omg as output;
 use {omega}/language/core/memory/run.omg;

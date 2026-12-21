@@ -92,6 +92,29 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     if consumer == "facade/geometry" && provider == "source/subsystems/source/analysis" {
         return reads(&["layout/ordering.omg"]);
     }
+    if consumer == "source-to-psi" && provider == "source/subsystems/source/complexity" {
+        return [
+            "inputs_and_estimate.omg",
+            "lengths_and_summaries.omg",
+            "paths.omg",
+            "report.omg",
+        ]
+        .iter()
+        .any(|module| reads_from("/driver/source_batch/complexity.omg", module));
+    }
+    if provider == "source/subsystems/source/rewrite" {
+        return match consumer {
+            "source-to-psi" => {
+                imported.is_none()
+                    || (file
+                        .strip_prefix(owner)
+                        .is_some_and(|path| path.starts_with("/driver/source_batch/rewrite/"))
+                        && reads(&["plan.omg", "rules.omg", "tokens.omg"]))
+            }
+            "facade" => reads_from("/rewrite.omg", "plan.omg"),
+            _ => false,
+        };
+    }
     let Some(input) = provider.strip_prefix(COMPILER) else {
         return false;
     };
@@ -103,6 +126,68 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     }
 
     match (consumer, input) {
+        ("facade", "source-to-psi") => {
+            reads_from("/rewrite.omg", "source_to_psi_envelope.omg")
+                || reads_from("/rewrite.omg", "driver/source_batch/rewrite/analysis.omg")
+        }
+        // Project service identities in the source driver. Target layout
+        // consumes the projection and remains outside the source pipeline.
+        ("source-to-psi", "psi/identities/applications") => {
+            reads_from(
+                "/driver/source_batch/entry/entry_policy.omg",
+                "encoding.omg",
+            ) || reads_from(
+                "/driver/source_batch/entry/entry_methods.omg",
+                "encoding.omg",
+            )
+        }
+        ("source-to-psi", "psi/interfaces/service-surface") => reads_from(
+            "/driver/source_batch/entry/entry_methods.omg",
+            "commitment.omg",
+        ),
+        ("facade/installed_entry", "source-to-psi") => reads(&[
+            "source-syntax/source_syntax.omg",
+            "driver/source_batch/entry/entry_calling.omg",
+            "driver/source_batch/entry/entry_candidates.omg",
+            "driver/source_batch/entry/entry_methods.omg",
+            "driver/source_batch/entry/entry_plan.omg",
+            "driver/source_batch/entry/entry_policy.omg",
+            "driver/source_batch/entry/entry_projection.omg",
+            "driver/source_batch/entry/entry_realization.omg",
+            "driver/source_batch/entry/entry_sources.omg",
+            "driver/source_batch/entry/entry_storage.omg",
+            "driver/source_batch/entry/entry_vocabulary.omg",
+        ]),
+        (
+            "facade/installed_entry",
+            "source-to-psi/driver/compile_product/entries/entry_targets_and_contracts",
+        ) => reads(&["source_targets.omg"]),
+        ("facade/installed_entry", "foundation") => {
+            reads(&["source-provenance/source_provenance.omg"])
+        }
+        ("facade/installed_entry", EXECUTION_INPUTS) => {
+            reads(&["build_imports.omg", "installed/installed_core.omg"])
+        }
+        ("facade/installed_entry", "build/inputs/source/import-resolution") => {
+            reads(&["file_imports.omg"])
+        }
+        ("facade/installed_entry", SELECTION) => reads(&[
+            "entry_contract_seed.omg",
+            "package_selection_and_contracts.omg",
+        ]),
+        ("facade/installed_entry", "psi/identities/applications") => reads(&["encoding.omg"]),
+        ("facade/installed_entry", "psi/interfaces/service-surface") => {
+            reads(&["identities.omg", "service_surface.omg"])
+        }
+        ("facade/installed_entry", "psi/artifact/wire/codecs/providers/service_schema_wire") => {
+            reads(&[
+                "service_schema_wire.omg",
+                "schema/schema_header.omg",
+                "methods/receiver.omg",
+                "methods/service_method.omg",
+                "methods/method_body.omg",
+            ])
+        }
         ("source-to-psi/driver/core_store", WIRE) => {
             [
                 "interface_summary.omg",

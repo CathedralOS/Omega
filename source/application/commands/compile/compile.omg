@@ -1,6 +1,6 @@
 use parsed_file.omg as parsed;
 use commands/compile/profiles.omg;
-use {application_source_to_native}/selected_sources.omg;
+use {compiler_facade_installed_entry}/selected_sources.omg;
 use commands/compile/report.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use saved_program/identities.omg as index_pages;

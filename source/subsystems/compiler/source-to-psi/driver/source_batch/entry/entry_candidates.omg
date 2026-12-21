@@ -217,3 +217,10 @@ machine index_traits(
         }
     }
 }
+
+public machine has_import(
+    workspace: @Workspace,
+    ordinal: u64
+) -> bool8 {
+    ordinal < workspace.page.roots.import_count
+}

@@ -2,9 +2,10 @@
 // supplies machine effects. Parsed roots and resolved name spans identify
 // editable declarations. The exact source supplies tokens and edit spans.
 // Only Changed authorizes a staged recheck. This package never touches disk.
-use call_markers.omg;
-use headers.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use source_to_psi_envelope.omg as frontend;
+use driver/source_batch/rewrite/call_markers.omg;
+use driver/source_batch/rewrite/headers.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg as rw_analysis;
@@ -456,5 +457,25 @@ machine collect_headers(
             };
             collect_headers(roots, table, nodes, root + 1, rule_mask, candidates, next)
         }
+    }
+}
+
+// The editor needs the writable source page as well as checked effects.
+// Only accept one admitted compilation, so a caller cannot substitute roots
+// or name bindings from a different compilation.
+public machine plan_checked(
+    source: @[u8],
+    rule_mask: u8,
+    checked: @|frontend|::Stage06Workspace,
+    workspace: @mutable Workspace,
+    edits: @mutable |rw_plan|::PlannedEditTable,
+    replacement: @mutable [u8]
+) -> Outcome {
+    transition |frontend|::admitted(checked) {
+        false -> {
+            edits.edit_count = 0;
+            Outcome::Refused { reason: Refusal::Planning }
+        },
+        true -> plan(source, rule_mask, @checked.parsed.roots, @checked.resolved, @checked.lowered, workspace, edits, replacement)
     }
 }

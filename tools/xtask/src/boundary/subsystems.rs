@@ -354,6 +354,7 @@ fn facade_driver(owner: &str, provider: &str, name: &str, imported: Option<&str>
                 matches!(
                     path,
                     "driver/source_batch/inspection.omg"
+                        | "driver/source_batch/complexity.omg"
                         | "driver/source_batch/machine_selection.omg"
                         | "driver/source_batch/parse_diagnostics.omg"
                         | "driver/source_batch/source_declarations.omg"

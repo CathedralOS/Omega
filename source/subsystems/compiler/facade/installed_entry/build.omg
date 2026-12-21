@@ -1,0 +1,22 @@
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_facade_installed_entry" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../source-to-psi/driver/compile_product/entries/entry_targets_and_contracts" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/package/selection-and-generated" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/build_execution/build-execution-inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/source/import-resolution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/identities/applications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/interfaces/service-surface" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/artifact/wire/codecs/providers/service_schema_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/target" }));
+}

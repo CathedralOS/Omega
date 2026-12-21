@@ -1,8 +1,8 @@
 // Turn resolved, source-authored calls into marker deletions. The table
 // is indexed by root declaration. A zero symbol means there is no unique
 // checked body for that declaration in this file.
-use headers.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use driver/source_batch/rewrite/headers.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg as analysis;
 use {syntax_trees_text}/expressions/values.omg;

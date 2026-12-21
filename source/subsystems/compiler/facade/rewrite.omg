@@ -1,0 +1,48 @@
+use {compiler_source_to_psi}/driver/source_batch/rewrite/analysis.omg as driver;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {source_rewrite}/plan.omg as edits;
+
+public data Workspace = |driver|::Workspace;
+
+public data Outcome [copy] {
+    case Unchanged;
+    case Changed(edit_count: u64, written_length: u64);
+    case Refused(reason: Refusal);
+}
+
+public data Refusal [copy] {
+    case Encoding;
+    case TokenCapacity;
+    case MachineCapacity;
+    case CandidateCapacity;
+    case Planning;
+    case Application;
+}
+
+public machine plan(
+    source: @[u8],
+    rule_mask: u8,
+    checked: @|frontend|::Stage06Workspace,
+    workspace: @mutable Workspace,
+    output: @mutable |edits|::PlannedEditTable,
+    replacement: @mutable [u8]
+) -> Outcome {
+    transition |driver|::plan_checked(source, rule_mask, checked, workspace, output, replacement) {
+        |driver|::Outcome::Unchanged -> Outcome::Unchanged,
+        |driver|::Outcome::Changed { edit_count, written_length } -> Outcome::Changed { edit_count: edit_count, written_length: written_length },
+        |driver|::Outcome::Refused { reason } -> Outcome::Refused { reason: refusal(reason) }
+    }
+}
+
+machine refusal(
+    reason: |driver|::Refusal
+) -> Refusal {
+    transition reason {
+        |driver|::Refusal::Encoding -> Refusal::Encoding,
+        |driver|::Refusal::TokenCapacity -> Refusal::TokenCapacity,
+        |driver|::Refusal::MachineCapacity -> Refusal::MachineCapacity,
+        |driver|::Refusal::CandidateCapacity -> Refusal::CandidateCapacity,
+        |driver|::Refusal::Planning -> Refusal::Planning,
+        |driver|::Refusal::Application -> Refusal::Application
+    }
+}
