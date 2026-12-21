@@ -385,32 +385,30 @@ impl<'ctx> Plan<'ctx> {
                                 placed = false;
                                 continue;
                             }
-                            match self.node(assign.target)? {
-                                ExpressionNode::Indexed(indexed) => {
-                                    let ExpressionNode::Member(member) =
-                                        self.node(indexed.collection)?
-                                    else {
-                                        return None;
-                                    };
-                                    self.local(member.receiver, plan_name)?;
-                                    if member.member.as_str(syntax) != "fields" {
-                                        return None;
-                                    }
-                                    let slot =
-                                        usize::try_from(self.integer(indexed.index)?).ok()?;
-                                    *entries.get_mut(slot)? =
-                                        Some(self.field_entry(index, assign.value)?);
+                            let target = self.node(assign.target)?;
+                            if let ExpressionNode::Indexed(indexed) = target {
+                                let ExpressionNode::Member(member) =
+                                    self.node(indexed.collection)?
+                                else {
+                                    return None;
+                                };
+                                self.local(member.receiver, plan_name)?;
+                                if member.member.as_str(syntax) != "fields" {
+                                    return None;
                                 }
-                                ExpressionNode::Member(member)
-                                    if member.member.as_str(syntax) == "field_count" =>
-                                {
-                                    self.local(member.receiver, plan_name)?;
-                                    count = usize::try_from(self.integer(assign.value)?).ok()?;
-                                    if count > entries.len() {
-                                        return None;
-                                    }
+                                let slot = usize::try_from(self.integer(indexed.index)?).ok()?;
+                                *entries.get_mut(slot)? =
+                                    Some(self.field_entry(index, assign.value)?);
+                            } else if let ExpressionNode::Member(member) = target
+                                && member.member.as_str(syntax) == "field_count"
+                            {
+                                self.local(member.receiver, plan_name)?;
+                                count = usize::try_from(self.integer(assign.value)?).ok()?;
+                                if count > entries.len() {
+                                    return None;
                                 }
-                                _ => return None,
+                            } else {
+                                return None;
                             }
                         }
                         StatementNode::Assembly(_)
