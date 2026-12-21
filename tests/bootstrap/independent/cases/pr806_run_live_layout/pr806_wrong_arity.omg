@@ -1,0 +1,4 @@
+public data Extent [linear] { base: address; length: u64; }
+public data Run<P, T> [linear] { storage: Extent in Extent::Granted; count: u64; }
+public data Bad [linear] { r: Run<u8> in Run::Live<u8>; }
+machine main() -> u8 { 42 }

@@ -1,0 +1,4 @@
+public data Extent [linear] { base: address; length: u64; }
+public data Other [linear] { y: u64; }
+public data Bad [linear] { storage: Extent in Other::Granted; }
+machine main() -> u8 { 42 }

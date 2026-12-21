@@ -1,0 +1,21 @@
+public data Extent [linear] { base: address; length: u64; }
+public data Run<P, T> [linear] { storage: Extent in Extent::Granted; count: u64; }
+public domain<T> T::ParsedSlabMemory;
+public data ParsedSource { value: u64; }
+public data PageStorage [linear] {
+    additional: Run<ParsedSource in ParsedSlabMemory, ParsedSource> in Run::Live<ParsedSource in ParsedSlabMemory, ParsedSource>;
+}
+public data Allocation {
+    case Ready(slabs: PageStorage);
+    case Failed;
+}
+public data ProjectStorage [linear] {
+    root: PageStorage;
+    child: PageStorage;
+    query: PageStorage;
+}
+public data ProjectAllocation {
+    case Ready(slabs: ProjectStorage);
+    case Failed;
+}
+machine main() -> u8 { 42 }
