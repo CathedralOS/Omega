@@ -252,6 +252,64 @@ machine main() crashes? Trap {
 "#;
 
 #[test]
+fn assigned_entries_restrict_only_the_selected_field() {
+    let source = SOURCE.replace(
+        "|access|::observe(@mutable plan, |reflect|::field(Pair::hidden), |layout|::FieldAccess::Inaccessible);",
+        r#"plan.fields[1] = |layout|::AccessFieldEntry {
+            field: |reflect|::field(Pair::visible),
+            access: |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported }
+        };
+        plan.fields[0] = |layout|::AccessFieldEntry {
+            field: |reflect|::field(Pair::hidden),
+            access: |layout|::FieldAccess::Stable { read: false, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported }
+        };
+        plan.field_count = 2;"#,
+    );
+    program::assert_silent_return(&source);
+    let denied = source.replace("    pair.visible\n", "    pair.hidden\n");
+    let (output, report) = program::invoke(&denied, &["run"]);
+    assert!(
+        !output.status.success() && report.contains("this field observation does not permit reads"),
+        "{report}"
+    );
+}
+
+#[test]
+fn placed_view_uses_returned_entries_and_appended_observations() {
+    let source = PLACED_VIEW_SOURCE.replace(
+        "public FrameAccess satisfies",
+        r#"machine readable<'text>(field: |reflect|::FieldInfo<'text>) -> |layout|::AccessFieldEntry<'text> reaches none {
+    |layout|::AccessFieldEntry {
+        field: field,
+        access: |layout|::FieldAccess::Stable { read: true, take: false, write: false, swap: false, exposure: |layout|::Exposure::Exported }
+    }
+}
+public FrameAccess satisfies"#,
+    ).replace(
+        r#"|access|::observe(@mutable plan, |reflect|::field(Frame::status),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Frame::transmit),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::None, write: true, exposure: |layout|::Exposure::Exported });"#,
+        r#"plan.fields[1] = readable(|reflect|::field(Frame::status));
+        plan.fields[0] = |layout|::AccessFieldEntry {
+            field: |reflect|::field(Frame::transmit),
+            access: |layout|::FieldAccess::External { read: |layout|::ExternalRead::None, write: true, exposure: |layout|::Exposure::Exported }
+        };
+        plan.field_count = 2;"#,
+    );
+    program::assert_silent_return(&source);
+    let denied = source.replace(
+        "let s2: u32 = view.status;",
+        "let s2: u32 = view.transmit as u32;",
+    );
+    let (output, report) = program::invoke(&denied, &["run"]);
+    assert!(
+        !output.status.success() && report.contains("not readable under its access policy"),
+        "{report}"
+    );
+}
+
+#[test]
 fn placed_access_view_reads_and_writes_agree_natively_and_in_psi() {
     program::assert_silent_return(PLACED_VIEW_SOURCE);
 }

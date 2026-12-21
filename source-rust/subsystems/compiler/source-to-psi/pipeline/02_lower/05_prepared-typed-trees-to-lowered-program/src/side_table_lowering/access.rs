@@ -125,7 +125,6 @@ fn policy_plan(
         readers: Vec::new(),
         writers: Vec::new(),
         observations: Vec::new(),
-        has_field_entries: false,
     })
 }
 
@@ -768,7 +767,6 @@ pub(super) fn domain_policy_plan(
             readers: Vec::new(),
             writers: Vec::new(),
             observations: Vec::new(),
-            has_field_entries: false,
         })
     }
 }
@@ -1547,7 +1545,14 @@ pub(super) fn declarations(
                     })
                     .collect()
             };
-        if plan.observations.iter().any(|(_, demand)| demand.is_some()) {
+        // Ordinary storage supplies stable operations. External and atomic
+        // observations still require a separately established backing.
+        if plan.observations.iter().any(|(_, demand)| {
+            !matches!(
+                demand,
+                None | Some((access_vocabulary::ObservationDemand::Stable { .. }, _))
+            )
+        }) {
             return Err(crate::reject(
                 machine,
                 crate::SourceOrigin::of(definition.name.source_span()),
