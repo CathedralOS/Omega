@@ -214,7 +214,6 @@
 1 source/subsystems/compiler/build/inputs/package/compilation-inputs/package_inputs_core.omg
 2 source/subsystems/compiler/build/inputs/package_construction.omg
 2 source/subsystems/compiler/build/inputs/source/anonymous-owner/anonymous_owner.omg
-1 source/subsystems/compiler/build/inputs/source/core-artifact-store/core_artifact_store.omg
 1 source/subsystems/compiler/build/inputs/source/core-artifact-store/declaration_queries.omg
 1 source/subsystems/compiler/build/inputs/source/import-resolution/file_imports.omg
 3 source/subsystems/compiler/build/inputs/source/source-consumption/source_consumption.omg

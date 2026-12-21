@@ -241,7 +241,6 @@
 1 source/subsystems/compiler/build/inputs/package/selection-and-generated/package_selection_and_contracts.omg
 3 source/subsystems/compiler/build/inputs/package_construction.omg
 6 source/subsystems/compiler/build/inputs/source/anonymous-owner/anonymous_owner.omg
-1 source/subsystems/compiler/build/inputs/source/core-artifact-store/core_artifact_store.omg
 1 source/subsystems/compiler/build/inputs/source/import-resolution/import_bindings.omg
 1 source/subsystems/compiler/build/inputs/source/source-consumption/source_consumption.omg
 1 source/subsystems/compiler/build/inputs/trees/captured_source.omg

@@ -11,8 +11,7 @@ public trait CoreArtifactStoreTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> ok_branch(),
         _ -> fail_branch()
@@ -22,8 +21,7 @@ machine require_true(
     }
 
     machine fail_branch()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -43,8 +41,7 @@ machine bytes_eq(
         idx: u64
     ) -> bool
         requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx
-    {
+        terminates by x.length - idx {
         transition idx < x.length {
             true ->
                 match x[idx] == y[idx] {
@@ -58,8 +55,7 @@ machine bytes_eq(
 
 public machine test_blake3_domain_hash_separation_and_chunked_tamper()
     satisfies CoreArtifactStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `core_artifact_store.rs::blake3_domain_hash_separates_domains_and_segment_boundaries`.
     mutable enc: |dde|::DomainDigestEncoder;
     let payload: @[u8] = "payload";
@@ -128,10 +124,9 @@ public machine test_blake3_domain_hash_separation_and_chunked_tamper()
     require_true(hc_t2.ok && !bytes_eq(@hc_base.digest[..], @hc_t2.digest[..]));
 }
 
-public machine test_entry_and_compiler_identity_formatting()
+public machine test_store_entry_name()
     satisfies CoreArtifactStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable out: [u8; 128];
     let w_entry: |cb|::WriteResult = |cas|::format_store_entry_name("parses", "abcd", @mutable out[..]);
     require_true(w_entry.ok && w_entry.next_pos == 15u64);
@@ -139,18 +134,11 @@ public machine test_entry_and_compiler_identity_formatting()
         true -> require_true(bytes_eq(@out[0u64..w_entry.next_pos], "parses-abcd.bin")),
         _ -> require_true(false)
     };
-
-    let dig: [u8; 32] = |dde|::content_identity("compiler");
-    let w_id: |cb|::WriteResult = |cas|::format_compiler_binary_identity(dig, "macos", "aarch64", @mutable out[..]);
-    // 64 + 1 + 5 + 1 + 7 = 78
-    require_true(w_id.ok && w_id.next_pos == 78u64);
-    require_true(out[64u64] == 45u8 && out[70u64] == 45u8);
 }
 
 public machine test_declaration_query_alias_and_profile_dedup()
     satisfies CoreArtifactStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let q1: @[u8] = "|math|::add";
     let a1: |dq|::AliasSpanResult = |dq|::extract_qualified_alias(q1);
     require_true(a1.has_alias && a1.start == 1u64 && a1.len == 4u64);
@@ -205,18 +193,11 @@ public machine test_declaration_query_alias_and_profile_dedup()
 
 public machine test_atomic_formatting_hashing_and_checked_queries()
     satisfies CoreArtifactStoreTests::run
-    crashes? Trap
-{
-    // Short output buffers leave `out` untouched on format_store_entry_name and format_compiler_binary_identity.
+    crashes? Trap {
+    // Short output buffers leave `out` untouched on format_store_entry_name.
     mutable short_out: [u8; 8] = [99u8, 99u8, 99u8, 99u8, 99u8, 99u8, 99u8, 99u8];
     let w_short_name: |cb|::WriteResult = |cas|::format_store_entry_name("parses", "abcd", @mutable short_out[..]);
     require_true(!w_short_name.ok && w_short_name.next_pos == 0u64 && short_out[0u64] == 99u8);
-
-    let dig: [u8; 32] = |dde|::content_identity("compiler");
-    mutable short_id: [u8; 70];
-    short_id[0u64] = 88u8;
-    let w_short_id: |cb|::WriteResult = |cas|::format_compiler_binary_identity(dig, "linux", "x86_64", @mutable short_id[..]);
-    require_true(!w_short_id.ok && w_short_id.next_pos == 0u64 && short_id[0u64] == 88u8);
 
     // Out-of-bounds second segment fails without mutating encoder state.
     mutable enc: |dde|::DomainDigestEncoder;
@@ -275,97 +256,9 @@ public machine test_atomic_formatting_hashing_and_checked_queries()
     require_true(ok_dedup.ok && ok_dedup.count == 3u64 && fit_out[0u64] == 3u8 && fit_out[1u64] == 2u8 && fit_out[2u64] == 4u8);
 }
 
-public machine test_selected_declaration_source_key_v2_and_refusals()
+public machine test_segment_bounds_and_alias_lookup()
     satisfies CoreArtifactStoreTests::run
-    crashes? Trap
-{
-    mutable enc: |dde|::DomainDigestEncoder;
-
-    // 1. Selected core sources digest matches manual blake3_hash_domain under
-    //    `omega-prechecked-core-selected-sources-v1` and changes on selection_digest mutation.
-    let sel_dig: [u8; 32] = |dde|::content_identity("sel-a");
-    let sel_dig_b: [u8; 32] = |dde|::content_identity("sel-b");
-    let enc_src: @[u8] = "encoded-selected-files";
-    let d1: [u8; 32] = |cas|::hash_selected_core_sources_digest(@mutable enc, enc_src, sel_dig);
-    let d2: [u8; 32] = |cas|::hash_selected_core_sources_digest(@mutable enc, enc_src, sel_dig_b);
-    require_true(!bytes_eq(@d1[..], @d2[..]));
-
-    // Cross-check exact domain framing against blake3_hash_domain over concatenated pool.
-    mutable manual_pool: [u8; 54];
-    let wm0: |cb|::WriteResult = |cb|::write_bytes(@mutable manual_pool[..], 0u64, enc_src);
-    let wm1: |cb|::WriteResult = |cb|::write_bytes(@mutable manual_pool[..], wm0.next_pos, @sel_dig[..]);
-    require_true(wm0.ok && wm1.ok && wm1.next_pos == 54u64);
-    let manual_segs: [|cas|::ByteSegment; 2] = [
-        |cas|::ByteSegment { start: 0u64, len: 22u64 },
-        |cas|::ByteSegment { start: 22u64, len: 32u64 }
-    ];
-    let manual_res: |cas|::DomainHashResult = |cas|::blake3_hash_domain(
-        @mutable enc,
-        "omega-prechecked-core-selected-sources-v1",
-        @manual_pool[..],
-        @manual_segs[..]
-    );
-    require_true(manual_res.ok && bytes_eq(@d1[..], @manual_res.digest[..]));
-
-    // 2. Declaration source key v2 encodes (source_id, path, package_root) for selected files only.
-    let pool: @[u8] = "/pkg/src/main.omg/pkg/alt/src/main.omg/alt";
-    let f_main: |cas|::SelectedFileLocation = |cas|::SelectedFileLocation {
-        source_id: 7u64,
-        path: |cas|::ByteSegment { start: 0u64, len: 17u64 },
-        package_root: |cas|::ByteSegment { start: 17u64, len: 4u64 }
-    };
-    let f_reloc: |cas|::SelectedFileLocation = |cas|::SelectedFileLocation {
-        source_id: 7u64,
-        path: |cas|::ByteSegment { start: 21u64, len: 17u64 },
-        package_root: |cas|::ByteSegment { start: 38u64, len: 4u64 }
-    };
-    let f_new_id: |cas|::SelectedFileLocation = |cas|::SelectedFileLocation {
-        source_id: 8u64,
-        path: |cas|::ByteSegment { start: 0u64, len: 17u64 },
-        package_root: |cas|::ByteSegment { start: 17u64, len: 4u64 }
-    };
-
-    mutable scratch: [u8; 256];
-    let s_base: [|cas|::SelectedFileLocation; 1] = [f_main];
-    let s_reloc: [|cas|::SelectedFileLocation; 1] = [f_reloc];
-    let s_id: [|cas|::SelectedFileLocation; 1] = [f_new_id];
-
-    let k_base: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(@mutable enc, d1, "subj", "owner", pool, @s_base[..], @mutable scratch[..]);
-    let k_reloc: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(@mutable enc, d1, "subj", "owner", pool, @s_reloc[..], @mutable scratch[..]);
-    let k_id: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(@mutable enc, d1, "subj", "owner", pool, @s_id[..], @mutable scratch[..]);
-    require_true(k_base.ok && k_reloc.ok && k_id.ok);
-    // Negative twins: relocating path/root or changing source_id invalidates the declaration reuse key.
-    require_true(!bytes_eq(@k_base.digest[..], @k_reloc.digest[..]));
-    require_true(!bytes_eq(@k_base.digest[..], @k_id.digest[..]));
-
-    // Negative twin: out-of-bounds span or tiny scratch fails closed without mutating encoder state.
-    |dde|::dde_init(@mutable enc, "guard");
-    let before_guard: [u8; 32] = |dde|::dde_finish(@enc);
-    |dde|::dde_init(@mutable enc, "guard");
-    let bad_loc: [|cas|::SelectedFileLocation; 1] = [|cas|::SelectedFileLocation { source_id: 7u64, path: |cas|::ByteSegment { start: 40u64, len: 10u64 }, package_root: |cas|::ByteSegment { start: 17u64, len: 4u64 } }];
-    let k_oob: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(@mutable enc, d1, "subj", "owner", pool, @bad_loc[..], @mutable scratch[..]);
-    let after_oob: [u8; 32] = |dde|::dde_finish(@enc);
-    require_true(!k_oob.ok && bytes_eq(@before_guard[..], @after_oob[..]));
-
-    |dde|::dde_init(@mutable enc, "guard");
-    mutable tiny_scratch: [u8; 8];
-    let k_short: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(
-        @mutable enc,
-        d1,
-        "subj",
-        "owner",
-        pool,
-        @s_base[..],
-        @mutable tiny_scratch[..]
-    );
-    let after_short: [u8; 32] = |dde|::dde_finish(@enc);
-    require_true(!k_short.ok && bytes_eq(@before_guard[..], @after_short[..]));
-}
-
-public machine test_wired_core_artifact_store_entrypoints()
-    satisfies CoreArtifactStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable enc: |dde|::DomainDigestEncoder;
     let domain: [u8; 4] = [116u8, 101u8, 115u8, 116u8];
     let pool: [u8; 2] = [97u8, 98u8];
@@ -377,8 +270,8 @@ public machine test_wired_core_artifact_store_entrypoints()
 
     let qual: [u8; 6] = [124u8, 97u8, 124u8, 58u8, 58u8, 98u8];
     let bare: [u8; 2] = [97u8, 98u8];
-    let a_hit: |dq|::AliasSpanResult = |cas|::extract_qualified_alias(@qual[..]);
-    let a_miss: |dq|::AliasSpanResult = |cas|::extract_qualified_alias(@bare[..]);
+    let a_hit: |dq|::AliasSpanResult = |dq|::extract_qualified_alias(@qual[..]);
+    let a_miss: |dq|::AliasSpanResult = |dq|::extract_qualified_alias(@bare[..]);
     require_true(a_hit.has_alias && a_hit.start == 1u64 && a_hit.len == 1u64);
     require_true(!a_miss.has_alias);
 }

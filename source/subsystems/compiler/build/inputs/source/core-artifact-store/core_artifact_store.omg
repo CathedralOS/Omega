@@ -1,5 +1,5 @@
 // Package entry point for `compiler_build_inputs_core_artifact_store`: domain-separated,
-// length-prefixed, chunked BLAKE3 hashing and store entry naming for local core-state
+// length-prefixed, chunked BLAKE3 hashing and store entry naming for local interface
 // and toolchain parse stores.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/core_artifact_store.rs` 1:1.
 //
@@ -10,9 +10,8 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
-use declaration_queries.omg;
 
-// 1 MiB leaf chunk size (`core_artifact_store.rs:11`).
+// 1 MiB leaf chunk size (`driver/core_store.rs`).
 public const PARALLEL_HASH_CHUNK_BYTES: u64 = 1048576u64;
 
 public data ByteSegment [copy] {
@@ -40,8 +39,7 @@ machine hash_segment_chunked(
     chunk_bytes: u64,
     threshold: u64
 )
-    requires chunk_bytes > 0u64
-{
+    requires chunk_bytes > 0u64 {
     let s_len: u64 = slice.length;
     |dde|::dde_u64(enc, s_len);
     match s_len >= threshold {
@@ -49,11 +47,12 @@ machine hash_segment_chunked(
             |dde|::dde_byte(enc, 1u8);
             hash_chunks(enc, slice, 0u64, slice.length, chunk_bytes);
         },
-        _ -> {
+        false -> {
             |dde|::dde_byte(enc, 0u8);
             |dde|::dde_raw(enc, slice);
         }
     };
+
     machine hash_chunks(
         enc: @mutable |dde|::DomainDigestEncoder,
         src: @[u8],
@@ -62,24 +61,23 @@ machine hash_segment_chunked(
         chunk_bytes: u64
     )
         requires pos <= src.length && rem <= src.length - pos && chunk_bytes > 0u64
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let step: u64 = match rem > chunk_bytes {
                     true -> chunk_bytes,
-                    _ -> rem
+                    false -> rem
                 };
                 let leaf: [u8; 32] = |dde|::content_identity(@src[pos..(pos + step)]);
                 |dde|::dde_raw(enc, @leaf[..]);
                 hash_chunks(enc, src, pos + step, rem - step, chunk_bytes)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
 
-// Hashes `domain` and `segments` using exact `core_artifact_store.rs::blake3_hash_domain_with_workers`
+// Hashes `domain` and `segments` using exact `driver/core_store.rs::digest_with_workers`
 // framing with configurable `chunk_bytes` (so tests can exercise multi-chunk leaf folding cleanly).
 public machine blake3_hash_domain_chunked(
     enc: @mutable |dde|::DomainDigestEncoder,
@@ -91,7 +89,7 @@ public machine blake3_hash_domain_chunked(
     mutable fail: DomainHashResult;
     transition chunk_bytes == 0u64 || chunk_bytes > 4611686018427387903u64 {
         true -> fail,
-        _ -> {
+        false -> {
             match segments_in_bounds(pool, segments, 0u64) {
                 false -> fail,
                 true -> {
@@ -101,7 +99,7 @@ public machine blake3_hash_domain_chunked(
                     let ok: bool = hash_segments(enc, pool, segments, chunk_bytes, threshold, 0u64);
                     match ok {
                         true -> DomainHashResult { ok: true, digest: |dde|::dde_finish(enc) },
-                        _ -> fail
+                        false -> fail
                     }
                 }
             }
@@ -114,15 +112,14 @@ public machine blake3_hash_domain_chunked(
         idx: u64
     ) -> bool
         requires idx <= segs.length
-        terminates by segs.length - idx
-    {
+        terminates by segs.length - idx {
         transition idx < segs.length {
             false -> true,
             true -> {
                 let seg: ByteSegment = segs[idx];
                 transition seg.start <= pool.length && seg.len <= pool.length - seg.start {
                     true -> segments_in_bounds(pool, segs, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -137,8 +134,7 @@ public machine blake3_hash_domain_chunked(
         idx: u64
     ) -> bool
         requires idx <= segs.length && chunk_bytes > 0u64
-        terminates by segs.length - idx
-    {
+        terminates by segs.length - idx {
         transition idx < segs.length {
             true -> {
                 let seg: ByteSegment = segs[idx];
@@ -150,15 +146,15 @@ public machine blake3_hash_domain_chunked(
                         hash_segment_chunked(enc, slice, chunk_bytes, threshold);
                         hash_segments(enc, pool, segs, chunk_bytes, threshold, idx + 1u64)
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
 
-// Default 1 MiB chunk threshold (`core_artifact_store.rs::blake3_hash_domain`).
+// Default 1 MiB chunk threshold (`driver/core_store.rs::core_artifact_digest`).
 public machine blake3_hash_domain(
     enc: @mutable |dde|::DomainDigestEncoder,
     domain: @[u8],
@@ -177,19 +173,19 @@ public machine format_store_entry_name(
     let fits: bool = out.length >= 5u64 && sublane.length <= out.length - 5u64 && key_hex.length <= (out.length - 5u64) - sublane.length;
     transition !fits {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-        _ -> {
+        false -> {
             let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, sublane);
             transition !w0.ok {
                 true -> w0,
-                _ -> {
+                false -> {
                     let w1: |cb|::WriteResult = |cb|::write_byte(out, w0.next_pos, 45u8);
                     transition !w1.ok {
                         true -> w1,
-                        _ -> {
+                        false -> {
                             let w2: |cb|::WriteResult = |cb|::write_bytes(out, w1.next_pos, key_hex);
                             transition !w2.ok {
                                 true -> w2,
-                                _ -> |cb|::write_bytes(out, w2.next_pos, ".bin")
+                                false -> |cb|::write_bytes(out, w2.next_pos, ".bin")
                             }
                         }
                     }
@@ -197,202 +193,4 @@ public machine format_store_entry_name(
             }
         }
     }
-}
-
-// Formats `"{hex64}-{os}-{arch}"` into `out` (`core_artifact_store.rs:155-160`).
-public machine format_compiler_binary_identity(
-    compiler_digest: [u8; 32],
-    os_name: @[u8],
-    arch_name: @[u8],
-    out: @mutable [u8]
-) -> |cb|::WriteResult {
-    let fits: bool = out.length >= 66u64 && os_name.length <= out.length - 66u64 && arch_name.length <= (out.length - 66u64) - os_name.length;
-    transition !fits {
-        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-        _ -> {
-            mutable hex_buf: [u8; 64];
-            let hex_res: |dde|::HexEncodeResult = |dde|::hex_encode(@compiler_digest[..], @mutable hex_buf[..]);
-            transition !hex_res.ok {
-                true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                _ -> {
-                    let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @hex_buf[..]);
-                    transition !w0.ok {
-                        true -> w0,
-                        _ -> {
-                            let w1: |cb|::WriteResult = |cb|::write_byte(out, w0.next_pos, 45u8);
-                            transition !w1.ok {
-                                true -> w1,
-                                _ -> {
-                                    let w2: |cb|::WriteResult = |cb|::write_bytes(out, w1.next_pos, os_name);
-                                    transition !w2.ok {
-                                        true -> w2,
-                                        _ -> {
-                                            let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, 45u8);
-                                            transition !w3.ok {
-                                                true -> w3,
-                                                _ -> |cb|::write_bytes(out, w3.next_pos, arch_name)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public data SelectedFileLocation [copy] {
-    source_id: u64;
-    path: ByteSegment;
-    package_root: ByteSegment;
-}
-
-// Computes the selected-sources digest under Rust #19457 domain
-// `b"omega-prechecked-core-selected-sources-v1"` over `[encoded_selected_sources, selection_digest]`.
-public machine hash_selected_core_sources_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    encoded_selected_sources: @[u8],
-    selection_digest: [u8; 32]
-) -> [u8; 32] {
-    |dde|::dde_init(enc, "");
-    |dde|::dde_bytes(enc, "omega-prechecked-core-selected-sources-v1");
-    hash_segment(enc, encoded_selected_sources);
-    hash_segment(enc, @selection_digest[..]);
-    |dde|::dde_finish(enc)
-}
-
-// Encodes selected file locations `(source_id, path, package_root)` together with
-// product subject and activation owner into `scratch_payload` and hashes under
-// Rust #19457 domain `b"omega-declaration-source-v2"`. Fails closed without mutating
-// `enc` if any file span is out of bounds or `scratch_payload` overflows.
-public machine hash_declaration_source_key_v2(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    prechecked_key: [u8; 32],
-    subject_bytes: @[u8],
-    activation_owner_bytes: @[u8],
-    pool: @[u8],
-    selected_files: @[SelectedFileLocation],
-    scratch_payload: @mutable [u8]
-) -> DomainHashResult {
-    mutable fail: DomainHashResult;
-    match locations_in_bounds(pool, selected_files, 0u64) {
-        false -> fail,
-        true -> {
-            let w0: |cb|::WriteResult = write_len_prefixed(scratch_payload, 0u64, subject_bytes);
-            match !w0.ok {
-                true -> fail,
-                false -> {
-                    let w1: |cb|::WriteResult = write_len_prefixed(scratch_payload, w0.next_pos, activation_owner_bytes);
-                    match !w1.ok {
-                        true -> fail,
-                        false -> {
-                            let w2: |cb|::WriteResult = write_selected_files(scratch_payload, w1.next_pos, pool, selected_files, 0u64);
-                            match w2.ok && w2.next_pos <= scratch_payload.length {
-                                false -> fail,
-                                true -> {
-                                    |dde|::dde_init(enc, "");
-                                    |dde|::dde_bytes(enc, "omega-declaration-source-v2");
-                                    hash_segment(enc, @prechecked_key[..]);
-                                    hash_segment(enc, @scratch_payload[0u64..w2.next_pos]);
-                                    DomainHashResult { ok: true, digest: |dde|::dde_finish(enc) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine span_valid(
-        pool: @[u8],
-        seg: ByteSegment
-    ) -> bool {
-        seg.start <= pool.length && seg.len <= pool.length - seg.start
-    }
-
-    machine locations_in_bounds(
-        pool: @[u8],
-        files: @[SelectedFileLocation],
-        idx: u64
-    ) -> bool
-        requires idx <= files.length
-        terminates by files.length - idx
-    {
-        match idx < files.length {
-            false -> true,
-            true -> {
-                let f: SelectedFileLocation = files[idx];
-                match span_valid(pool, f.path) && span_valid(pool, f.package_root) {
-                    true -> locations_in_bounds(pool, files, idx + 1u64),
-                    false -> false
-                }
-            }
-        }
-    }
-
-    machine write_len_prefixed(
-        out: @mutable [u8],
-        pos: u64,
-        bytes: @[u8]
-    ) -> |cb|::WriteResult {
-        let w_len: |cb|::WriteResult = |cb|::write_u64(out, pos, bytes.length);
-        match w_len.ok {
-            false -> w_len,
-            true -> |cb|::write_bytes(out, w_len.next_pos, bytes)
-        }
-    }
-
-    machine write_selected_files(
-        out: @mutable [u8],
-        pos: u64,
-        pool: @[u8],
-        files: @[SelectedFileLocation],
-        idx: u64
-    ) -> |cb|::WriteResult
-        requires idx <= files.length
-        terminates by files.length - idx
-    {
-        match idx < files.length {
-            false -> |cb|::WriteResult { ok: true, next_pos: pos },
-            true -> {
-                let f: SelectedFileLocation = files[idx];
-                let p_start: u64 = f.path.start;
-                let p_len: u64 = f.path.len;
-                let r_start: u64 = f.package_root.start;
-                let r_len: u64 = f.package_root.len;
-                match p_start <= pool.length && p_len <= pool.length - p_start && r_start <= pool.length && r_len <= pool.length - r_start {
-                    false -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                    true -> {
-                        let w_id: |cb|::WriteResult = |cb|::write_u64(out, pos, f.source_id);
-                        match w_id.ok {
-                            false -> w_id,
-                            true -> {
-                                let w_path: |cb|::WriteResult = write_len_prefixed(out, w_id.next_pos, @pool[p_start..(p_start + p_len)]);
-                                match w_path.ok {
-                                    false -> w_path,
-                                    true -> {
-                                        let w_root: |cb|::WriteResult = write_len_prefixed(out, w_path.next_pos, @pool[r_start..(r_start + r_len)]);
-                                        match w_root.ok {
-                                            false -> w_root,
-                                            true -> write_selected_files(out, w_root.next_pos, pool, files, idx + 1u64)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine extract_qualified_alias(
-    name: @[u8]
-) -> |declaration_queries|::AliasSpanResult {
-    |declaration_queries|::extract_qualified_alias(name)
 }
