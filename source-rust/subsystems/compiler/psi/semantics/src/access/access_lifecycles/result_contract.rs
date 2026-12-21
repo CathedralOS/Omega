@@ -149,7 +149,7 @@ pub(crate) fn access_result_contract_with<'module>(
                                     && domain.has_no_required_memberships()
                                     && domain.establishment_routes.is_none()
                                     && domain.content_projection.is_none()
-                                    && domain.access_policy.as_ref().is_none_or(|policy| {
+                                    && (domain.is_pure_predicate() || domain.access_policy.as_ref().is_some_and(|policy| {
                                         policy.issuance.is_none()
                                             && policy.readers.is_empty()
                                             && policy.writers.is_empty()
@@ -158,7 +158,7 @@ pub(crate) fn access_result_contract_with<'module>(
                                                 None | Some((access_vocabulary::ObservationDemand::Stable {
                                                     take: false, write: false, swap: false, ..
                                                 }, _))))
-                                    })
+                                    }))
                                     && domain.byte_predicate.is_none()
                                     && domain.predicate.as_ref().is_some_and(|predicate| {
                                         predicate.proposition
