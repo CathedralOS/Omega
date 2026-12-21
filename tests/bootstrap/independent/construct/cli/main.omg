@@ -1813,7 +1813,7 @@ machine main()
         let dec: |wire_v2|::EpsilonOutcome = decode_run_observation(@run_res);
         let stdout_len: u64 = run_res.stdout_buffer.length;
         let stderr_len: u64 = run_res.stderr_buffer.length;
-        let has_tape: bool = dec.has_header && dec.exit_code == 0i32 && dec.tape_start <= dec.tape_end && dec.tape_end <= stdout_len && dec.tape_end > dec.tape_start;
+        let has_tape: bool = dec.has_header && dec.frame_ok && dec.exit_code == 0i32 && dec.tape_start <= dec.tape_end && dec.tape_end <= stdout_len && dec.tape_end > dec.tape_start;
         let accepted: bool = run_res.ok && run_res.exited && exit_code_value == 0u32 && stderr_len == 0u64 && has_tape;
         let tape_written: bool = match accepted {
             false -> true,

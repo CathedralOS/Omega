@@ -1,3 +1,4 @@
+use {compiler_cases}/alpha_stamp.omg as stamp;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {omega}/language/core/memory/run.omg as memory_run;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -1750,7 +1751,8 @@ public machine decode_epsilon_observation(
                         true ->
                             EpsilonOutcome {
                                 has_header: true,
-                                frame_ok: true,
+                                frame_ok: obs_length > 5u64 && obs_length - 5u64 <= |stamp|::ALPHA_MAX_RAW_TAPE_SIZE
+                                    && !|buffer_lib|::bytes_starts_with(@observation[5u64..obs_length], "\xffOCOUT"),
                                 exit_code: 0i32,
                                 has_source_offset: false,
                                 source_offset: 0u32,

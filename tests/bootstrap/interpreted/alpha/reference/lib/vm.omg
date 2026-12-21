@@ -482,7 +482,7 @@ machine load_tape_into_memory(
                             PageAlloc::Full -> false,
                             PageAlloc::Ok { slot } -> {
                                 let dst_start: u64 = slot *% PAGE_SIZE;
-                                transition slot < max_pages && count <= tape.length && offset <= tape.length - count && count <= page_data.length
+                                match slot < max_pages && count <= tape.length && offset <= tape.length - count && count <= page_data.length
                                         && dst_start <= page_data.length - count {
                                     false -> false,
                                     true -> {

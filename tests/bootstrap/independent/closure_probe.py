@@ -81,6 +81,12 @@ LADDER = (
         out[20] == 19u8 && out[21] == 1u8 && out[22] == 2u8 &&
         out[29] == 0u8 && out[30] == 0u8""",
      "encoding.omg"),
+    ("compiler_source_to_psi", "source-syntax/source_syntax.omg",
+     """mutable workspace: |subject|::ParsedText;
+    let source: @[u8] = "machine answer() -> u8 { 42u8 }";
+    let parsed: |subject|::ParseResult = |subject|::parse_scalar_page(source, 0u32, 1u32, @mutable workspace);
+    match parsed in |subject|::ParseResult::Complete"""),
+    ("alpha_entry", "alpha_entry.omg", "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
     ("lowered_program_names", "values/names.omg",
      """mutable text: [u8; 3] = [77u8, 0u8, 0u8];
     mutable spans: [|subject|::NameSpan; 1];
@@ -95,12 +101,6 @@ LADDER = (
         rendered.ok && rendered.len == 2u64 && output[0] == 111u8 && output[1] == 107u8 &&
         spans[0].start == 1u32 && spans[0].len == 2u32 && !full.ok &&
         text[0] == 77u8 && text[1] == 111u8 && text[2] == 107u8"""),
-    ("compiler_source_to_psi", "source-syntax/source_syntax.omg",
-     """mutable workspace: |subject|::ParsedText;
-    let source: @[u8] = "machine answer() -> u8 { 42u8 }";
-    let parsed: |subject|::ParseResult = |subject|::parse_scalar_page(source, 0u32, 1u32, @mutable workspace);
-    match parsed in |subject|::ParseResult::Complete"""),
-    ("alpha_entry", "alpha_entry.omg", "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
 )
 ROOTS = {name: (Path(root), role) for name, root, role in construct.CLI_PACKAGES}
 
