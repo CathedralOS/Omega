@@ -91,6 +91,11 @@ pub fn admit_component_provider<'receiver>(
         .module()
         .boundary_machine(selected.boundary)
         .ok_or("component export names no producing boundary")?;
+    if receiving.role != terminal_psi::BoundaryDeclarationRole::Callable
+        || supplying.role != terminal_psi::BoundaryDeclarationRole::Callable
+    {
+        return Err("component import/export must name callable boundaries".into());
+    }
     let left = &receiver.module().identities;
     let right = &provider.module().identities;
     if !left
@@ -112,7 +117,9 @@ pub fn admit_component_provider<'receiver>(
         receiver.module(),
         supplying_contract,
         provider.module(),
-    ) || receiving.completion != supplying.completion
+    ) || receiving.kind != supplying.kind
+        || receiving.numeric_intrinsic != supplying.numeric_intrinsic
+        || receiving.completion != supplying.completion
         || receiving.unconditional_termination != supplying.unconditional_termination
         || receiving.parameter_order != supplying.parameter_order
         || receiving.scalar_parameters != supplying.scalar_parameters
@@ -213,4 +220,197 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
         }
         Some(TokenCall::Imported(supplier.progress.clone()))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BlockId, ContractId, EdgeId, Termination};
+    use terminal_psi::{
+        Block, BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+        BoundaryMachineResult, BoundaryRequirementKind, CheckedBoundaryCallable,
+        CheckedBoundaryExecution, CheckedMachineDeclaration, MachineContract,
+        NominalDeclarationIdentity, ProviderCandidateConformance, ProviderRefinement,
+        ProviderSignature, RegisterTargetApplicability, TerminalIdentityTableBuilder,
+        TerminalMachine, TerminalModule, Terminator,
+    };
+
+    fn component_artifact(
+        role: BoundaryDeclarationRole,
+        kind: BoundaryRequirementKind,
+    ) -> (
+        terminal_codec::CanonicalTerminalArtifact,
+        BoundaryMachineId,
+        ProviderInstallationSelection,
+    ) {
+        let boundary_id = BoundaryMachineId::new(1).unwrap();
+        let entry_id = MachineId::new(1).unwrap();
+        let candidate_id = MachineId::new(2).unwrap();
+        let mut module = TerminalModule::for_entry(entry_id);
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let req_id = identities.intern("pkg::Work::run");
+        let prov_id = identities.intern("pkg::Impl::run");
+        let prov_decl = identities.intern("pkg::Impl");
+        let owner_id = identities.intern("pkg::Work");
+        module.identities = identities.build();
+
+        let nominal_owner = NominalDeclarationIdentity::new(owner_id);
+        module
+            .interfaces
+            .boundary_machines
+            .push(BoundaryMachineDeclaration {
+                id: boundary_id,
+                identity: req_id,
+                owner: nominal_owner.clone(),
+                role,
+                kind,
+                completion: BoundaryCompletion::NormalReturn,
+                unconditional_termination: true,
+                attachment: None,
+                parameter_order: Vec::new(),
+                scalar_parameters: Vec::new(),
+                crash_routes: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: BoundaryMachineResult::Unit,
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+                requires: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                service_reach_is_installation_bound: false,
+                owning_service: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+                declaration: Some(CheckedBoundaryCallable {
+                    service_declaration: [1; 32],
+                    execution: CheckedBoundaryExecution::Provider,
+                    method_arguments: Vec::new(),
+                    source: CheckedMachineDeclaration {
+                        crypto_round: None,
+                        machine: nominal_owner.clone(),
+                        state: nominal_owner,
+                        semantic_declaration: req_id,
+                        callable: req_id,
+                        result_type: req_id,
+                        parameter_types: Vec::new(),
+                        contract: [1; 32],
+                        published_may_suspend: false,
+                        published_may_block: false,
+                        specialization: None,
+                    },
+                }),
+                numeric_intrinsic: None,
+            });
+
+        let empty_machine = |id: MachineId, contract_id: u64| {
+            let mut contract = MachineContract::empty(ContractId::new(contract_id).unwrap());
+            contract.termination = Termination::Terminates;
+            let entry_block = BlockId::new(1).unwrap();
+            TerminalMachine {
+                id,
+                entry: entry_block,
+                blocks: vec![Block::plain(
+                    entry_block,
+                    Vec::new(),
+                    Terminator::ReturnUnit {
+                        edge: EdgeId::new(1).unwrap(),
+                        cleanup_actions: Vec::new(),
+                    },
+                )],
+                contract,
+                assembly_target_requirement: RegisterTargetApplicability::Any,
+                attachment: None,
+                ranked_scc: None,
+                call_formations: Vec::new(),
+                structural_places: Vec::new(),
+                block_entry_claims: Vec::new(),
+                loan_completions: Vec::new(),
+                content_identity_reshuffles: Vec::new(),
+                content_partition_compositions: Vec::new(),
+            }
+        };
+        module.machines.push(empty_machine(entry_id, 1));
+        module.machines.push(empty_machine(candidate_id, 2));
+
+        module
+            .interfaces
+            .provider_candidates
+            .push(ProviderCandidateConformance {
+                boundary: boundary_id,
+                requirement_identity: req_id,
+                source_requirement_identity: req_id,
+                declaration_application: Default::default(),
+                receiving_application: Default::default(),
+                receiving_region_arguments: Vec::new(),
+                provider_identity: prov_id,
+                provider_declaration: NominalDeclarationIdentity::new(prov_decl),
+                candidate_identity: prov_id,
+                source_candidate_identity: prov_id,
+                source_candidate_package_identity: None,
+                candidate: candidate_id,
+                signature: ProviderSignature {
+                    parameters: Vec::new(),
+                },
+                refinement: ProviderRefinement {
+                    positional_parameters: Vec::new(),
+                    required_domains: Vec::new(),
+                    realized_service_ceiling: Vec::new(),
+                },
+            });
+
+        let code = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+        let identity = code.identity();
+        let record = terminal_codec::PsiOptimizationExecutionRecord::new(
+            Default::default(),
+            identity,
+            identity,
+        )
+        .unwrap();
+        let artifact =
+            terminal_codec::CanonicalTerminalArtifact::from_closed_parts(code, record, None)
+                .unwrap();
+        let selection = ProviderInstallationSelection {
+            boundary: boundary_id,
+            provider_identity: "pkg::Impl::run".to_owned(),
+            provider_declaration: "pkg::Impl".to_owned(),
+            candidate: candidate_id,
+        };
+        (artifact, boundary_id, selection)
+    }
+
+    #[test]
+    fn admit_component_provider_rejects_non_callable_role_and_kind_mismatch() {
+        let (callable, slot, selection) = component_artifact(
+            BoundaryDeclarationRole::Callable,
+            BoundaryRequirementKind::Trait,
+        );
+        assert!(
+            admit_component_provider(callable.view(), slot, callable.view(), &selection).is_ok()
+        );
+
+        let (evidence, _, _) = component_artifact(
+            BoundaryDeclarationRole::ContractEvidence,
+            BoundaryRequirementKind::Trait,
+        );
+        let role_err = admit_component_provider(evidence.view(), slot, callable.view(), &selection)
+            .unwrap_err();
+        assert!(role_err.contains("callable boundaries"), "{role_err}");
+
+        let (operator_kind, _, _) = component_artifact(
+            BoundaryDeclarationRole::Callable,
+            BoundaryRequirementKind::Operator,
+        );
+        let kind_err =
+            admit_component_provider(callable.view(), slot, operator_kind.view(), &selection)
+                .unwrap_err();
+        assert!(kind_err.contains("callable contracts differ"), "{kind_err}");
+    }
 }

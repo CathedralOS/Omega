@@ -159,8 +159,9 @@ impl SeenMachineSet {
     #[inline]
     fn insert(&mut self, id: semantic_vocabulary::MachineId) -> bool {
         let raw_id = id.get();
-        let word_index = (raw_id >> 6) as usize;
-        if word_index < Self::MAX_DENSE_WORDS {
+        if let Ok(word_index) = usize::try_from(raw_id >> 6)
+            && word_index < Self::MAX_DENSE_WORDS
+        {
             if word_index >= self.dense_words.len() {
                 self.dense_words.resize(word_index + 1, 0);
             }
@@ -1189,7 +1190,17 @@ mod tests {
         assert_eq!(grouped[2], (target_b, vec![CallOrigin::Unresolved]));
 
         let mut seen = SeenMachineSet::default();
-        for raw_id in [1u64, 63, 64, 65_535, 65_536, 100_000, 999_999] {
+        for raw_id in [
+            1u64,
+            63,
+            64,
+            65_535,
+            65_536,
+            100_000,
+            999_999,
+            (1u64 << 40) | 7,
+            u64::MAX,
+        ] {
             let id = MachineId::new(raw_id).unwrap();
             assert!(seen.insert(id));
             assert!(!seen.insert(id));

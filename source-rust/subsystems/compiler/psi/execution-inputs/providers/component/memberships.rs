@@ -23,6 +23,24 @@ pub(super) fn admit_input_memberships(
         .iter()
         .zip(&supplied.structural_parameters)
         .map(|(left, right)| {
+            if left.position != right.position
+                || left.access != right.access
+                || left.multiplicity != right.multiplicity
+            {
+                return Err("component input structural contracts differ".into());
+            }
+            admit_projections(
+                receiver,
+                &left.projected_qualifications,
+                provider,
+                &right.projected_qualifications,
+            )?;
+            admit_projections(
+                receiver,
+                &left.additional_input_qualifications,
+                provider,
+                &right.additional_input_qualifications,
+            )?;
             admit_memberships(
                 receiver,
                 left.structural_type,
@@ -50,6 +68,9 @@ pub(super) fn admit_result_memberships(
             Ok(Vec::new())
         }
         (BoundaryMachineResult::Structural(left), BoundaryMachineResult::Structural(right)) => {
+            if left.multiplicity != right.multiplicity {
+                return Err("component result multiplicities differ".into());
+            }
             admit_projections(
                 provider,
                 &left.projected_qualifications,
@@ -816,5 +837,149 @@ mod tests {
                 .expect_err("an empty issuer denial cannot substitute for unrestricted issuance in either direction");
             assert!(reason.contains("membership theories differ"), "{reason}");
         }
+    }
+
+    #[test]
+    fn component_input_and_result_contracts_reject_access_multiplicity_and_projection_drift() {
+        use semantic_vocabulary::BoundaryMachineId;
+        use terminal_psi::{
+            BoundaryCompletion, BoundaryDeclarationRole, BoundaryRequirementKind,
+            BoundaryStructuralResultDeclaration, StructuralAccess, StructuralMultiplicity,
+            StructuralParameterDeclaration, StructuralPathQualification, StructuralPathSegment,
+        };
+
+        let receiver = module(1, 1, false, true);
+        let provider = module(7, 9, true, true);
+        let make_boundary =
+            |m: &TerminalModule,
+             position: u32,
+             access: StructuralAccess,
+             multiplicity: StructuralMultiplicity,
+             projected: Vec<StructuralPathQualification>,
+             additional: Vec<StructuralPathQualification>,
+             result_multiplicity: StructuralMultiplicity| {
+                let carrier = m.types.structural_types[0].id;
+                let domain = m.types.structural_domains[0].id;
+                BoundaryMachineDeclaration {
+                    id: BoundaryMachineId::new(1).unwrap(),
+                    identity: m.types.structural_types[0].identity,
+                    owner: NominalDeclarationIdentity::new(m.types.structural_types[0].identity),
+                    role: BoundaryDeclarationRole::Callable,
+                    kind: BoundaryRequirementKind::Trait,
+                    completion: BoundaryCompletion::NormalReturn,
+                    unconditional_termination: true,
+                    attachment: None,
+                    parameter_order: vec![terminal_psi::BoundaryParameterKind::Structural],
+                    scalar_parameters: Vec::new(),
+                    crash_routes: Vec::new(),
+                    structural_parameters: vec![StructuralParameterDeclaration {
+                        place: PlaceId::new(1).unwrap(),
+                        position,
+                        structural_type: carrier,
+                        multiplicity,
+                        access,
+                        qualifications: vec![domain],
+                        projected_qualifications: projected,
+                        additional_input_qualifications: additional,
+                    }],
+                    result: BoundaryMachineResult::Structural(
+                        BoundaryStructuralResultDeclaration {
+                            structural_type: carrier,
+                            multiplicity: result_multiplicity,
+                            qualifications: vec![domain],
+                            projected_qualifications: Vec::new(),
+                        },
+                    ),
+                    result_reference_regions: Vec::new(),
+                    result_lifetimes: None,
+                    requires: Vec::new(),
+                    normal_qualifications: Vec::new(),
+                    scalar_domain_requirements: Vec::new(),
+                    membership_requires: Vec::new(),
+                    membership_ensures: Vec::new(),
+                    scalar_requires: Vec::new(),
+                    scalar_ensures: Vec::new(),
+                    reference_outputs: Vec::new(),
+                    program_local_root_introductions: Vec::new(),
+                    content_guarantees: Vec::new(),
+                    fixed_service_reach: Vec::new(),
+                    service_reach_is_installation_bound: false,
+                    owning_service: None,
+                    published_service_ceiling: Vec::new(),
+                    published_synchronous_entries: Vec::new(),
+                    declaration: None,
+                    numeric_intrinsic: None,
+                }
+            };
+        let projection = |m: &TerminalModule| {
+            vec![StructuralPathQualification {
+                path: vec![StructuralPathSegment::Field(
+                    m.types.structural_types[0].identity,
+                )],
+                domain: m.types.structural_domains[0].id,
+            }]
+        };
+
+        let required = make_boundary(
+            &receiver,
+            0,
+            StructuralAccess::SharedBorrow,
+            StructuralMultiplicity::Unrestricted,
+            projection(&receiver),
+            projection(&receiver),
+            StructuralMultiplicity::Unrestricted,
+        );
+        let supplied = make_boundary(
+            &provider,
+            0,
+            StructuralAccess::SharedBorrow,
+            StructuralMultiplicity::Unrestricted,
+            projection(&provider),
+            projection(&provider),
+            StructuralMultiplicity::Unrestricted,
+        );
+        assert!(admit_input_memberships(&receiver, &required, &provider, &supplied).is_ok());
+        assert!(admit_result_memberships(&receiver, &required, &provider, &supplied).is_ok());
+
+        let mut wrong_access = supplied.clone();
+        wrong_access.structural_parameters[0].access = StructuralAccess::MutableBorrow;
+        assert!(admit_input_memberships(&receiver, &required, &provider, &wrong_access).is_err());
+
+        let mut wrong_multiplicity = supplied.clone();
+        wrong_multiplicity.structural_parameters[0].multiplicity = StructuralMultiplicity::Linear;
+        assert!(
+            admit_input_memberships(&receiver, &required, &provider, &wrong_multiplicity).is_err()
+        );
+
+        let mut wrong_position = supplied.clone();
+        wrong_position.structural_parameters[0].position = 1;
+        assert!(admit_input_memberships(&receiver, &required, &provider, &wrong_position).is_err());
+
+        let mut missing_projected = supplied.clone();
+        missing_projected.structural_parameters[0]
+            .projected_qualifications
+            .clear();
+        assert!(
+            admit_input_memberships(&receiver, &required, &provider, &missing_projected).is_err()
+        );
+
+        let mut missing_additional = supplied.clone();
+        missing_additional.structural_parameters[0]
+            .additional_input_qualifications
+            .clear();
+        assert!(
+            admit_input_memberships(&receiver, &required, &provider, &missing_additional).is_err()
+        );
+
+        let mut wrong_result_multiplicity = supplied.clone();
+        let BoundaryMachineResult::Structural(result) = &mut wrong_result_multiplicity.result
+        else {
+            unreachable!()
+        };
+        result.multiplicity = StructuralMultiplicity::Linear;
+        assert!(
+            admit_result_memberships(&receiver, &required, &provider, &wrong_result_multiplicity)
+                .is_err()
+        );
     }
 }
