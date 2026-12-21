@@ -206,9 +206,11 @@ scalar literal directly wherever the continuation reads the integer. A literal
 on the right keeps the store and output produced by the left operand. A
 computed operand still runs once, even when several guards read its value.
 When a binary operator or a scalar transition reads an immutable scalar binding,
-`stepB` checks its integer tag and passes the current store and output
-to `NextI`. Other shapes stop at the read coordinate. Reassigned integers
-read their storage home through `stepI`, which uses the same tag check.
+`stepB` checks its integer tag. `NextB` carries just the scalar. Its continuation
+uses the current store and output names, including any changes made by the
+left operand. Other shapes stop at the read coordinate. Reassigned integers
+read their storage home through `stepI`, which applies the same tag check
+and forwards the store and output from the evaluated expression.
 For addition, subtraction and multiplication, both calling conventions emit
 a direct call to the operation’s checked helper. Two signed 32-bit operands produce a
 result that fits in Delta's signed 64-bit integer. The shared i32 check runs

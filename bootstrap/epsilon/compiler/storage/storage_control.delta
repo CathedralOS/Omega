@@ -298,7 +298,7 @@
                           (match (epsilon_delta_stored_arms context arms scalar nextStore nextOutput)
                             ((EpsilonDeltaCompiled armText)
                               (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then pool operand coordinate
-                                subjectText store output armText)))
+                                subjectText armText)))
                             ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                             ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
                             ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))

@@ -128,15 +128,16 @@
   (coordinate Int) (text Bytes) (store Bytes) (output Bytes)) EpsilonDeltaScalarResult
   (match operand
     (EpsilonDeltaScalarLiteral (EpsilonDeltaScalarResultAt text store output))
-    ((EpsilonDeltaScalarBinding value) (epsilon_delta_scalar_step_result pool coordinate))
+    ((EpsilonDeltaScalarBinding value)
+      (EpsilonDeltaScalarResultAt (epsilon_pool_gen_scalar pool coordinate) store output))
     (EpsilonDeltaScalarExpression (epsilon_delta_scalar_step_result pool coordinate))))
 
 (def epsilon_emit_stored_operand_then ((pool EpsilonDeltaPool) (operand EpsilonDeltaScalarOperand) (coordinate Int)
-  (text Bytes) (store Bytes) (output Bytes) (continuation Bytes)) Bytes
+  (text Bytes) (continuation Bytes)) Bytes
   (match operand
     (EpsilonDeltaScalarLiteral continuation)
     ((EpsilonDeltaScalarBinding value)
-      (epsilon_emit_stored_binding_scalar pool value coordinate store output continuation))
+      (epsilon_emit_stored_binding_scalar pool value coordinate continuation))
     (EpsilonDeltaScalarExpression (epsilon_emit_stored_scalar_then pool coordinate text continuation))))
 
 (def epsilon_delta_stored_binary_right ((context EpsilonDeltaContext) (operator EpsilonBinaryOperator)
@@ -149,7 +150,7 @@
             (match (epsilon_delta_operand_result pool operand rightCoordinate text store output)
               ((EpsilonDeltaScalarResultAt rightScalar nextStore nextOutput)
                 (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then pool operand rightCoordinate text
-                  store output (epsilon_delta_stored_binary_result pool operator leftScalar rightScalar
+                  (epsilon_delta_stored_binary_result pool operator leftScalar rightScalar
                     nextStore nextOutput))))))
           ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
           ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
@@ -167,7 +168,7 @@
                 (match (epsilon_delta_stored_binary_right context operator leftScalar right nextStore nextOutput)
                   ((EpsilonDeltaCompiled rightText)
                     (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then pool operand leftCoordinate leftText
-                      store output (epsilon_delta_stored_binary_left pool operator leftScalar rightText nextStore nextOutput))))
+                      (epsilon_delta_stored_binary_left pool operator leftScalar rightText nextStore nextOutput))))
                   ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                   ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
                   ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
@@ -408,7 +409,7 @@
                           (epsilon_pool_spaced pool baseValue (epsilon_pool_spaced pool basePlace
                             (epsilon_pool_spaced pool scalar (epsilon_pool_spaced pool nextStore nextOutput)))))
                           (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then pool operand coordinate
-                            text store output selected))))))))))
+                            text selected))))))))))
           ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
           ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
           ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))

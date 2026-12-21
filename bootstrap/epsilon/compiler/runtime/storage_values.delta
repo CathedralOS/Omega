@@ -14,6 +14,11 @@
   (NextV EpsilonRuntimeValue EpsilonRuntimeOptionalPlace EpsilonRuntimeStore Bytes)
   (StopV EpsilonEvaluatorOutcome))
 
+; Bound integer reads cannot change the store or output.
+(data EpsilonCompiledBindingStep
+  (NextB Int)
+  (StopB EpsilonEvaluatorOutcome))
+
 (data EpsilonCompiledScalarStep
   (NextI Int EpsilonRuntimeStore Bytes)
   (StopI EpsilonEvaluatorOutcome))
