@@ -560,8 +560,14 @@ machine exercise_product(
     session.last_activation = 3;
     session.host.registrations.owner.activation_id = 3;
     install(@mutable session, owner);
-    execute(@mutable session, 0, 0);
+    // Only the second registration ran. It becomes the first event.
+    execute(@mutable session, 1, 0);
     check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
     check(|returned|::retain(@companion, @session.host.roots, 3, 9, 1, @mutable session.groups));
-    check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_FORMATION_MISSING);
+    let single: |policy|::DeclarationAdmission = run(@session, pool, build, @product, @mutable rows[..1]);
+    check(single.status == |policy|::DECL_OK && single.count == 1);
+    check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));
+    // An extra retained row cannot stand in for a real execution.
+    session.groups.count = 2;
+    check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_ACTIVATION_MISSING);
 }
