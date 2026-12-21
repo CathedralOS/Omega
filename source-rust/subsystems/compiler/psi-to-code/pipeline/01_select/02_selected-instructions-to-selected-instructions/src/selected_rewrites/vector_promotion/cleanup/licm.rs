@@ -235,24 +235,47 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
     places
 }
 
+// Two forms can read the same bytes but produce different lane layouts.
+// All admitted forms have only a byte offset, folded into the root-relative key.
+type PackedLoadKey = (
+    LicmPtrRoot,
+    u32,
+    std::mem::Discriminant<SelectedInstructionKind>,
+);
+
 fn packed_vec_load_info(
     kind: &SelectedInstructionKind,
     features: X86FeatureSet,
 ) -> Option<(u32, u32)> {
+    use SelectedInstructionKind as Kind;
     #[allow(clippy::wildcard_enum_match_arm)]
-    // Targeted packed-vector-load recognizer for LICM; other kinds return None.
-    match *kind {
-        SelectedInstructionKind::PackedLoad512 { byte_offset }
-            if features.contains(X86TargetFeature::Avx512f) =>
-        {
-            Some((byte_offset, 64))
-        }
-        SelectedInstructionKind::PackedLoad256 { byte_offset } => Some((byte_offset, 32)),
-        SelectedInstructionKind::PackedLoad128 { byte_offset } => Some((byte_offset, 16)),
-        SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } => Some((byte_offset, 8)),
-        SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset } => Some((byte_offset, 4)),
-        _ => None,
+    // Admit only single-result loads with a known preheader encoding.
+    match kind {
+        Kind::PackedLoad512 { .. } if features.contains(X86TargetFeature::Avx512f) => (),
+        Kind::PackedBroadcastLoad64To256 { .. } | Kind::PackedBroadcastLoad128To256 { .. }
+            if features.contains(X86TargetFeature::Avx2) => {}
+        Kind::PackedLoad256 { .. }
+        | Kind::PackedLoad128 { .. }
+        | Kind::PackedLoad64ZeroExtend { .. }
+        | Kind::PackedLoad32ZeroExtend { .. } => (),
+        _ => return None,
     }
+    let (false, offset, width) = kind.pointer_access()? else {
+        return None;
+    };
+    Some((offset, u32::try_from(width).ok()?))
+}
+
+fn can_hoist_zmm_broadcast(kind: &SelectedInstructionKind, features: X86FeatureSet) -> bool {
+    let SelectedInstructionKind::PackedBroadcastGpr512 { lane_bytes } = kind else {
+        return false;
+    };
+    features.contains(X86TargetFeature::Avx512f)
+        && match lane_bytes {
+            1 | 2 => features.contains(X86TargetFeature::Avx512bw),
+            4 | 8 => true,
+            _ => false,
+        }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1940,7 +1963,7 @@ fn hoist_invariants(
 
     enum EphemeralVecConsumer {
         VecLoad {
-            cse_key: (LicmPtrRoot, u32, u32),
+            cse_key: PackedLoadKey,
         },
         VecTransfer {
             other_uses: EphemeralVecTransferUses,
@@ -2224,8 +2247,7 @@ fn hoist_invariants(
         let mut hoisted_scalar_load_count = 0usize;
         let mut hoisted_address_offsets: SmallMap<(VirtualRegisterId, u32), VirtualRegisterId> =
             SmallMap::new();
-        let mut hoisted_vec_loads: SmallMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
-            SmallMap::new();
+        let mut hoisted_vec_loads: SmallMap<PackedLoadKey, VirtualRegisterId> = SmallMap::new();
         let mut hoisted_scalar_loads: SmallMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
             SmallMap::new();
         cse_remap.clear();
@@ -2350,21 +2372,28 @@ fn hoist_invariants(
                                 ephemeral_vec_consumers
                                     .get_or_insert_with(ptr_vreg.0, Vec::new)
                                     .push(EphemeralVecConsumer::VecLoad {
-                                        cse_key: (root, total_off, load_width),
+                                        cse_key: (
+                                            root,
+                                            total_off,
+                                            std::mem::discriminant(&inst.kind),
+                                        ),
                                     });
                             }
                             continue;
                         }
                     }
                     if consumer_meta_ok
-                        && matches!(
-                            inst.kind,
-                            SelectedInstructionKind::PackedFromGpr64Pair
-                                | SelectedInstructionKind::PackedFromGpr64ZeroExtend
-                                | SelectedInstructionKind::Float64ToVector128
-                                | SelectedInstructionKind::BitsToFloat32
-                                | SelectedInstructionKind::BitsToFloat64
-                        )
+                        && (can_hoist_zmm_broadcast(&inst.kind, features)
+                            || matches!(
+                                inst.kind,
+                                SelectedInstructionKind::PackedBroadcastGpr { .. }
+                                    | SelectedInstructionKind::PackedBroadcastGpr256 { .. }
+                                    | SelectedInstructionKind::PackedFromGpr64Pair
+                                    | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+                                    | SelectedInstructionKind::Float64ToVector128
+                                    | SelectedInstructionKind::BitsToFloat32
+                                    | SelectedInstructionKind::BitsToFloat64
+                            ))
                     {
                         let all_uses = EphemeralVecTransferUses::from_operands(&inst.operands);
                         for &u in all_uses.as_slice() {
@@ -2455,7 +2484,8 @@ fn hoist_invariants(
                         keep.push(inst);
                         continue;
                     }
-                    let pure_alu_hoistable = is_licm_hoistable_kind(&inst.kind);
+                    let pure_alu_hoistable = is_licm_hoistable_kind(&inst.kind)
+                        || can_hoist_zmm_broadcast(&inst.kind, features);
                     // Non-trapping pure register-only ops (including Exact* ALU ops whose
                     // discharged obligations remain accounted for on the source block's
                     // terminator) can transfer obligations along with work only when no
@@ -2750,7 +2780,7 @@ fn hoist_invariants(
                         };
 
                         if let Some((root, total_off)) = safe_load_key {
-                            let cse_key = (root, total_off, load_width);
+                            let cse_key = (root, total_off, std::mem::discriminant(&inst.kind));
                             if let Some(&existing) = hoisted_vec_loads.get(&cse_key)
                                 && !term_used_vregs.contains(dst_vreg.0)
                                 && !origin_index.has_other(inst.id, dst_vreg)

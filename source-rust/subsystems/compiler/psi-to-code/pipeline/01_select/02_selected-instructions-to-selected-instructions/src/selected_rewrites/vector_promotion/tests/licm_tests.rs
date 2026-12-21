@@ -888,6 +888,178 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
         "MutableBorrow PackedLoad128 must not be hoisted across loop stores"
     );
 
+    // The outer body is the inner preheader. The two reads straddle a
+    // block boundary and a store. Only shared input may reuse the first read.
+    use SelectedInstructionKind as Kind;
+    use target::{
+        X86FeatureSet,
+        X86TargetFeature::{Avx2, Avx512bw, Avx512f, Sse2},
+    };
+    use terminal_psi::StructuralAccess::{MutableBorrow, SharedBorrow};
+    let wide = keys.packed_load_256.unwrap();
+    let zmm = keys.packed_load_512.unwrap();
+    let broadcast64 = Kind::PackedBroadcastLoad64To256 { byte_offset: 0 };
+    let broadcast128 = Kind::PackedBroadcastLoad128To256 { byte_offset: 0 };
+    let broadcast_word = Kind::PackedBroadcastGpr512 { lane_bytes: 2 };
+    for (kind, key, feature, access, expected) in [
+        (broadcast64, wide, Avx2, SharedBorrow, 1),
+        (broadcast64, wide, Sse2, SharedBorrow, 0),
+        (broadcast128, wide, Avx2, SharedBorrow, 1),
+        (broadcast128, wide, Avx2, MutableBorrow, 0),
+        (
+            Kind::PackedLoad256 { byte_offset: 0 },
+            wide,
+            Avx2,
+            SharedBorrow,
+            1,
+        ),
+        (
+            Kind::PackedLoad512 { byte_offset: 0 },
+            zmm,
+            Avx512f,
+            SharedBorrow,
+            1,
+        ),
+        (
+            Kind::PackedBroadcastGpr512 { lane_bytes: 4 },
+            zmm,
+            Avx512f,
+            SharedBorrow,
+            2,
+        ),
+        (broadcast_word, zmm, Avx512f, SharedBorrow, 0),
+        (broadcast_word, zmm, Avx512bw, SharedBorrow, 2),
+    ] {
+        let mut registers = base_vregs[..2].to_vec();
+        let build = |id, kind, constraint, base, value| {
+            selected_instruction_analyses::rewriting::instruction(
+                SelectedInstructionId(id),
+                kind,
+                env.constraint(constraint).unwrap(),
+                &[base, value],
+            )
+        };
+        let address = VirtualRegisterId(2);
+        registers.push(make_vreg(address, gpr_class, SelectedInstructionId(20), 1));
+        let offset = build(
+            20,
+            Kind::AddressOffset { byte_offset: 16 },
+            keys.address_offset.unwrap(),
+            k_ptr,
+            address,
+        );
+        let mut function = wrap_loop(
+            vec![],
+            vec![
+                mk_param(place_k, 0, access),
+                mk_param(place_dst, 1, StructuralAccess::MutableBorrow),
+            ],
+            vec![],
+        );
+        let mut inner = function.blocks[1].clone();
+        inner.id = SelectedBlockId(4);
+        inner.origin = SelectedBlockOrigin::Source(BlockId::new(5).unwrap());
+        let SelectedTerminator::ConditionalBranch {
+            instruction,
+            when_nonzero,
+            when_zero,
+        } = &mut inner.terminator
+        else {
+            unreachable!()
+        };
+        instruction.id = SelectedInstructionId(21);
+        when_nonzero.block = SelectedBlockId(5);
+        when_nonzero.source_target = BlockId::new(6).unwrap();
+        when_nonzero.psi_edge = Some(EdgeId::new(7).unwrap());
+        when_zero.block = SelectedBlockId(1);
+        when_zero.source_target = BlockId::new(2).unwrap();
+        when_zero.psi_edge = Some(EdgeId::new(8).unwrap());
+        function.blocks[2].terminator = mk_jump(90, 4, 5, 4);
+        inner.instructions.push(offset);
+        function.blocks.push(inner);
+        function.blocks.push(SelectedBlock {
+            id: SelectedBlockId(5),
+            origin: SelectedBlockOrigin::Source(BlockId::new(6).unwrap()),
+            instructions: vec![],
+            terminator: mk_jump(92, 4, 5, 9),
+        });
+        for index in 0..2 {
+            let value = VirtualRegisterId(3 + index);
+            let id = 22 + 2 * index;
+            let class = env.constraint(key).unwrap().operands[1].class;
+            registers.push(VirtualRegister {
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, if key == wide { 256 } else { 512 })
+                        .unwrap(),
+                ),
+                ..make_vreg(value, class, SelectedInstructionId(id), 1)
+            });
+            let block = &mut function.blocks[4 + index as usize];
+            block
+                .instructions
+                .push(build(id, kind, key, address, value));
+            let (store, store_key) = if key == wide {
+                (
+                    Kind::PackedStore256 {
+                        byte_offset: 32 * index,
+                    },
+                    keys.packed_store_256.unwrap(),
+                )
+            } else {
+                (
+                    Kind::PackedStore512 {
+                        byte_offset: 64 * index,
+                    },
+                    keys.packed_store_512.unwrap(),
+                )
+            };
+            block.instructions.push(build(
+                id + 1,
+                store,
+                store_key,
+                if access == StructuralAccess::MutableBorrow {
+                    k_ptr
+                } else {
+                    dst_ptr
+                },
+                value,
+            ));
+        }
+        function.virtual_registers = registers;
+        let policies = target::TargetCpuFeaturePolicies::X86_64 {
+            guaranteed: X86FeatureSet::from_feature(feature).with_implied(),
+            disabled: X86FeatureSet::EMPTY,
+        };
+        super::licm::hoist_with_policies(
+            policies,
+            &mut function,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false,
+        );
+        let preheader = &function.blocks[0].instructions;
+        assert_eq!(
+            preheader.first().map(|inst| inst.id),
+            Some(SelectedInstructionId(20))
+        );
+        assert_eq!(
+            preheader.iter().filter(|inst| inst.kind == kind).count(),
+            expected,
+            "{kind:?} {access:?} {feature:?}"
+        );
+        assert!(function.blocks[2].instructions.is_empty());
+        for index in 0..2 {
+            let body = &function.blocks[4 + index].instructions;
+            assert_eq!(body.len(), if expected == 0 { 2 } else { 1 });
+            let source = body.last().unwrap().operands[1].virtual_register;
+            assert_eq!(
+                source,
+                VirtualRegisterId(if expected == 1 { 3 } else { 3 + index as u32 })
+            );
+        }
+    }
+
     // Two identical ZMM loads share one preheader definition only when
     // AVX-512F is already established there and the source cannot alias writes.
     for (access, guaranteed, expected) in [

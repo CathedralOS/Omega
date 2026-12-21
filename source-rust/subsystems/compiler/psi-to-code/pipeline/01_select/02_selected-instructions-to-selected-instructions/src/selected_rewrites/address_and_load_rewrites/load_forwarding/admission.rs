@@ -30,14 +30,14 @@ pub(crate) struct Admission<'source> {
     pub value: VirtualRegisterId, // Register carrying the forwarded stored or previously loaded value.
     pub output: VirtualRegisterId, // Destination register originally defined by the load.
     pub load_access: usize, // Index into `function.memory_accesses` removed when forwarding commits.
-    pub copy: &'source RegisterInstructionConstraint, // Target register constraint for the integer copy/extend.
-    pub kind: SelectedInstructionKind, // `CopyI64` or `ZeroExtendU{8,16,32}` matching the load width.
+    pub copy: &'source RegisterInstructionConstraint, // Target register constraint for the copy/extend.
+    pub kind: SelectedInstructionKind, // Scalar extension or width-matched register copy.
 }
 
 struct Forwarded {
     place: PlaceId,   // Structural place being read by the candidate load.
     byte_offset: u32, // Base byte offset (folded with constant subscript when resolved).
-    byte_count: u32,  // Exact load width in bytes (1, 2, 4, or 8).
+    byte_count: u32,  // Exact load width in bytes including the full packed extent.
     sequence_index: Option<semantic_vocabulary::ValueId>, // Dynamic byte-sequence index when not constant-folded.
 }
 
@@ -97,16 +97,14 @@ pub(crate) fn admit<'source>(
     }
     let load = forwarded_load.id;
     let indexed = matches!(forwarded_load.kind, SelectedInstructionKind::Load8Indexed);
-    #[allow(clippy::wildcard_enum_match_arm)]
-    // Targeted load-kind admission; unmatched instructions return UnsupportedInstruction.
-    let (encoded_offset, width): (u32, u32) = match forwarded_load.kind {
-        SelectedInstructionKind::Load8 { byte_offset } => (byte_offset, 1),
-        SelectedInstructionKind::Load16 { byte_offset } => (byte_offset, 2),
-        SelectedInstructionKind::Load32 { byte_offset } => (byte_offset, 4),
-        SelectedInstructionKind::Load64 { byte_offset } => (byte_offset, 8),
-        SelectedInstructionKind::Load8Indexed => (0, 1),
-        _ => return Err(StoredLoadForwardingError::UnsupportedInstruction),
+    let (encoded_offset, width) = if indexed {
+        (0, 1)
+    } else {
+        direct_load(forwarded_load.kind).ok_or(StoredLoadForwardingError::UnsupportedInstruction)?
     };
+    if width > 8 && forwarded_load.provenance.has_any_obligations() {
+        return Err(StoredLoadForwardingError::UnsupportedUse);
+    }
     let index = match cached_index {
         Some(index) => index,
         None => cached_index.insert(Box::new(ForwardingIndex::build(function, work)?)),
@@ -296,6 +294,9 @@ pub(crate) fn admit<'source>(
                 .into_iter()
                 .filter(|successor| successor.block == current.id);
             let terminator = terminator_instruction(&predecessor.terminator);
+            if terminator.kind.is_call_or_barrier() {
+                return Err(StoredLoadForwardingError::UnsupportedInstruction);
+            }
             if candidate_accesses(
                 function,
                 index,
@@ -539,17 +540,50 @@ pub(crate) fn admit<'source>(
             registers_untouched(terminator, resolved[*walked_block], output)?;
         }
     }
-    let copy = crate::selected_rewrites::rewrites::integer_copy_row(
-        environment,
-        value_register.class,
-        output_register.class,
-        || StoredLoadForwardingError::ConstraintMismatch,
-    )?;
-    let kind = match forwarded.byte_count {
-        8 => SelectedInstructionKind::CopyI64,
-        4 => SelectedInstructionKind::ZeroExtendU32,
-        2 => SelectedInstructionKind::ZeroExtendU16,
-        _ => SelectedInstructionKind::ZeroExtendU8,
+    let mismatch = || StoredLoadForwardingError::ConstraintMismatch;
+    let (kind, copy) = if forwarded.byte_count > 8 {
+        let keys = environment.selected_keys();
+        let (kind, key) = match forwarded.byte_count {
+            32 => (
+                SelectedInstructionKind::PackedCopy256Reg,
+                keys.packed_copy_256_reg,
+            ),
+            64 => (
+                SelectedInstructionKind::PackedCopy512Reg,
+                keys.packed_copy_512_reg,
+            ),
+            _ => return Err(mismatch()),
+        };
+        let row = environment
+            .constraint(key.ok_or_else(mismatch)?)
+            .ok_or_else(mismatch)?;
+        let [input, result] = row.operands.as_slice() else {
+            return Err(mismatch());
+        };
+        if input.access != RegisterOperandAccess::Use
+            || result.access != RegisterOperandAccess::Def
+            || input.class != value_register.class
+            || result.class != output_register.class
+            || input.class != result.class
+        {
+            return Err(mismatch());
+        }
+        (kind, row)
+    } else {
+        let copy = crate::selected_rewrites::rewrites::integer_copy_row(
+            environment,
+            value_register.class,
+            output_register.class,
+            mismatch,
+        )?;
+        let kind = match forwarded.byte_count {
+            8 => SelectedInstructionKind::CopyI64,
+            4 => SelectedInstructionKind::ZeroExtendU32,
+            2 => SelectedInstructionKind::ZeroExtendU16,
+            1 => SelectedInstructionKind::ZeroExtendU8,
+            _ => return Err(mismatch()),
+        };
+        (kind, copy)
     };
     // A successful edit detaches the selected function and removes its load row.
     work.scan(plan.functions.len())?;
@@ -633,6 +667,27 @@ fn interferes<'a>(
     }
 }
 
+// Only plain loads produce the same bits for an equal byte extent. In
+// particular, a memory broadcast cannot supply a narrower scalar read.
+fn direct_load(kind: SelectedInstructionKind) -> Option<(u32, u32)> {
+    use SelectedInstructionKind as Kind;
+    if !matches!(
+        kind,
+        Kind::Load8 { .. }
+            | Kind::Load16 { .. }
+            | Kind::Load32 { .. }
+            | Kind::Load64 { .. }
+            | Kind::PackedLoad256 { .. }
+            | Kind::PackedLoad512 { .. }
+    ) {
+        return None;
+    }
+    let (false, offset, width) = kind.pointer_access()? else {
+        return None;
+    };
+    Some((offset, u32::try_from(width).ok()?))
+}
+
 fn load_reuse_source(
     instruction: &SelectedInstruction,
     row: &SelectedMemoryAccess,
@@ -645,33 +700,11 @@ fn load_reuse_source(
         return None;
     }
     let matches_read = match (instruction.kind, row.role) {
-        (SelectedInstructionKind::Load8 { byte_offset }, SelectedMemoryAccessRole::ReadPlace) => {
+        (kind, SelectedMemoryAccessRole::ReadPlace) => {
             forwarded.sequence_index.is_none()
-                && forwarded.byte_count == 1
-                && byte_offset == forwarded.byte_offset
+                && direct_load(kind) == Some((forwarded.byte_offset, forwarded.byte_count))
                 && row.byte_offset == forwarded.byte_offset
-                && row.byte_count == 1
-        }
-        (SelectedInstructionKind::Load16 { byte_offset }, SelectedMemoryAccessRole::ReadPlace) => {
-            forwarded.sequence_index.is_none()
-                && forwarded.byte_count == 2
-                && byte_offset == forwarded.byte_offset
-                && row.byte_offset == forwarded.byte_offset
-                && row.byte_count == 2
-        }
-        (SelectedInstructionKind::Load32 { byte_offset }, SelectedMemoryAccessRole::ReadPlace) => {
-            forwarded.sequence_index.is_none()
-                && forwarded.byte_count == 4
-                && byte_offset == forwarded.byte_offset
-                && row.byte_offset == forwarded.byte_offset
-                && row.byte_count == 4
-        }
-        (SelectedInstructionKind::Load64 { byte_offset }, SelectedMemoryAccessRole::ReadPlace) => {
-            forwarded.sequence_index.is_none()
-                && forwarded.byte_count == 8
-                && byte_offset == forwarded.byte_offset
-                && row.byte_offset == forwarded.byte_offset
-                && row.byte_count == 8
+                && row.byte_count == forwarded.byte_count
         }
         (
             SelectedInstructionKind::Load8Indexed,
@@ -727,7 +760,8 @@ fn forwarding_source(
     work.scan(instruction.operands.len())?;
     let reject = || StoredLoadForwardingError::AliasingWrite;
     let structural_places = structural_place_declarations(function);
-    if row.place != forwarded.place {
+    // Wide reuse requires a prior load, including on loop backedges.
+    if forwarded.byte_count > 8 || row.place != forwarded.place {
         return Err(reject());
     }
     if let SelectedMemoryAccessRole::WriteByteSequence { index, .. } = row.role {

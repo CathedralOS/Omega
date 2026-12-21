@@ -288,3 +288,141 @@ fn forwarding_into_address_uses_strictly_decreases_the_scheduler_measure() {
         assert_eq!(after + 1, before, "load width {width}");
     }
 }
+
+#[test]
+fn packed_reads_reuse_a_predecessor_value_only_across_disjoint_stores() {
+    use SelectedInstructionKind as Kind;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+
+    let env = baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+    let keys = env.selected_keys();
+    for (width, load, key, copy, copy_key) in [
+        (
+            32,
+            Kind::PackedLoad256 { byte_offset: 0 },
+            keys.packed_load_256,
+            Kind::PackedCopy256Reg,
+            keys.packed_copy_256_reg,
+        ),
+        (
+            64,
+            Kind::PackedLoad512 { byte_offset: 0 },
+            keys.packed_load_512,
+            Kind::PackedCopy512Reg,
+            keys.packed_copy_512_reg,
+        ),
+    ] {
+        assert!(is_load_candidate(load));
+        let row = env.constraint(key.unwrap()).unwrap();
+        for write_offset in [width, width - 1] {
+            let mut function = caller_and_callee(&env).caller;
+            function.calls.clear();
+            function.memory_accesses.clear();
+            let base = VirtualRegisterId(0);
+            function.blocks[0].instructions = vec![instruction(
+                SelectedInstructionId(0),
+                Kind::CopyI64,
+                env.constraint(keys.copy_i64).unwrap(),
+                &[base, VirtualRegisterId(1)],
+            )];
+            let access = |instruction, role, byte_offset, byte_count| SelectedMemoryAccess {
+                instruction,
+                role,
+                byte_offset,
+                byte_count,
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(10).unwrap()),
+                place: PlaceId::new(1).unwrap(),
+            };
+            for block in 0..2 {
+                let id = SelectedInstructionId(3 + block * 2);
+                let mut register = function.virtual_registers[1].clone();
+                register.id = VirtualRegisterId(2 + block);
+                register.class = row.operands[1].class;
+                register.scalar_type = ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, (width * 8) as u16).unwrap(),
+                );
+                register.origin = VirtualRegisterOrigin::InstructionResult {
+                    instruction: id,
+                    source_value: ValueId::new(3 + u64::from(block)).unwrap(),
+                };
+                function.blocks[block as usize]
+                    .instructions
+                    .push(instruction(id, load, row, &[base, register.id]));
+                function.virtual_registers.push(register);
+                function.memory_accesses.push(access(
+                    id,
+                    SelectedMemoryAccessRole::ReadPlace,
+                    0,
+                    width,
+                ));
+            }
+            let store = SelectedInstructionId(4);
+            function.blocks[0].instructions.push(instruction(
+                store,
+                Kind::Store {
+                    byte_offset: write_offset,
+                    byte_size: 1,
+                },
+                env.constraint(keys.store.unwrap()).unwrap(),
+                &[base, base],
+            ));
+            function.memory_accesses.push(access(
+                store,
+                SelectedMemoryAccessRole::WritePlace,
+                write_offset,
+                1,
+            ));
+            let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+            plan.target = env.target();
+            plan.entry = function.machine;
+            plan.functions = vec![function].into();
+            let program = SelectedProgram {
+                work_schedule: plan.work_schedule,
+                plan: Arc::new(plan),
+                optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([1; 32]),
+            };
+            let attempt = stored_load_forwarding_candidate(
+                SelectedProgramRef::new(&program),
+                CandidateSite {
+                    function_index: 0,
+                    block_index: 1,
+                    position: CandidatePosition::Body(0),
+                },
+                &mut PreAllocationAdmissionContext::new(
+                    &env,
+                    OptimizationWorkBudget::new(1, 1, 64_000_000, 1, 1).unwrap(),
+                ),
+            )
+            .unwrap();
+            if write_offset < width {
+                assert!(matches!(
+                    attempt,
+                    CandidateAttempt::Clean { declined: 1, .. }
+                ));
+            } else {
+                let CandidateAttempt::Applied { transformation, .. } = attempt else {
+                    panic!("expected {width}-byte reuse")
+                };
+                let result = &transformation.transformed().functions[0];
+                let replacement = &result.blocks[1].instructions[0];
+                assert_eq!(replacement.kind, copy);
+                assert_eq!(replacement.constraint, copy_key.unwrap());
+                assert_eq!(
+                    replacement.operands[0].virtual_register,
+                    VirtualRegisterId(2)
+                );
+                assert_eq!(
+                    replacement.operands[1].virtual_register,
+                    VirtualRegisterId(3)
+                );
+                assert_eq!(result.memory_accesses.len(), 2);
+                assert!(
+                    result
+                        .memory_accesses
+                        .iter()
+                        .all(|access| access.instruction != replacement.id)
+                );
+            }
+        }
+    }
+}

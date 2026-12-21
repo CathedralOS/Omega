@@ -4,12 +4,12 @@
 // candidates and charging every inspected row to `ForwardingWork`). When every
 // incoming path supplies the exact same byte extent from a governing store or
 // identical load with no intervening aliasing write, barrier, or clobber of the
-// carried register, we replace the load with a register copy (`CopyI64`) or
+// carried register, we replace the load with a scalar or packed register copy or
 // zero-extension (`ZeroExtendU8`/`U16`/`U32`), drop its `memory_accesses` row,
 // invalidate selected value ranges for the machine, and seal a
 // `ValidatedStoredLoadForwarding` receipt.
 //
-// Scope boundary: only `ReadPlace` (`Load8`/`16`/`32`/`64`) and
+// Scope boundary: only `ReadPlace` (scalar, `PackedLoad256`, `PackedLoad512`) and
 // `ReadByteSequence` (`Load8Indexed`) loads are eligible. Backing writes,
 // unaccounted memory ops, calls, fences, and unmerged conflicting paths fail
 // closed.

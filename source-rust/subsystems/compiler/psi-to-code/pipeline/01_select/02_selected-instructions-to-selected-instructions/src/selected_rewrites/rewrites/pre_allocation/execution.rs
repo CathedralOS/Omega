@@ -447,7 +447,10 @@ pub(crate) fn is_load_candidate(kind: SelectedInstructionKind) -> bool {
     is_narrow_load(kind)
         || matches!(
             kind,
-            SelectedInstructionKind::Load64 { .. } | SelectedInstructionKind::Load64Indexed
+            SelectedInstructionKind::Load64 { .. }
+                | SelectedInstructionKind::Load64Indexed
+                | SelectedInstructionKind::PackedLoad256 { .. }
+                | SelectedInstructionKind::PackedLoad512 { .. }
         )
 }
 

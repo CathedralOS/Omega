@@ -1,6 +1,6 @@
 // Lazily decodes the captured canonical Psi module for `byte_site_replay` so
 // scalar substitutions can be checked against typed value identity chains.
-use semantic_vocabulary::ValueId;
+use semantic_vocabulary::{ScalarType, ValueId};
 use terminal_psi::{OperationKind, TerminalMachine, TerminalModule};
 
 #[derive(Default)]
@@ -205,6 +205,23 @@ pub(super) fn check_root(machine: &TerminalMachine, root: &super::super::binding
     }
 }
 
+// Captures from before width-indexed booleans used the debug spelling
+// "Boolean" for the byte-sized type. Never erase an explicit width.
+fn trace_type_matches(ty: ScalarType, kind: &str) -> bool {
+    if kind == "Boolean" {
+        return ty == ScalarType::Boolean;
+    }
+    format!("{ty:?}").replace(' ', "") == kind
+}
+
+#[test]
+fn legacy_boolean_trace_requires_byte_storage() {
+    assert!(trace_type_matches(ScalarType::Boolean, "Boolean"));
+    let bit = ScalarType::boolean_storage_type(1).unwrap();
+    assert!(!trace_type_matches(bit, "Boolean"));
+    assert!(trace_type_matches(bit, "BooleanBits(BooleanWidth(1))"));
+}
+
 // Walk backwards from the authored value. A block parameter may be
 // replaced only if every incoming edge supplies the same representative.
 // A self transfer preserves the incoming value. Require an independent
@@ -224,7 +241,7 @@ pub(in crate::aegraph::byte_site_replay) fn equivalent(
     else {
         return false;
     };
-    if format!("{ty:?}").replace(' ', "") != kind {
+    if !trace_type_matches(ty, kind) {
         return false;
     }
     while let Some(value) = pending.pop() {
