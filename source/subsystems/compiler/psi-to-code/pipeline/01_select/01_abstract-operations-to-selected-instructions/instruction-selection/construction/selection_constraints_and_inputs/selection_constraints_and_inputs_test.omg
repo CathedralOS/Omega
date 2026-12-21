@@ -30,144 +30,6 @@ machine assert_true(
     }
 }
 
-public machine test_fixed_input_pinning_and_dedup()
-    satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap {
-    let views: [|sci|::RegViewBinding; 4] = [
-        |sci|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 },
-        |sci|::RegViewBinding { register_id: 2u64, fixed_view: 20u64 },
-        |sci|::RegViewBinding { register_id: |sci|::REG_X86_RCX, fixed_view: 30u64 },
-        |sci|::RegViewBinding { register_id: |sci|::REG_X86_R11, fixed_view: 40u64 }
-    ];
-    let z: |sci|::FixedInputConstraint = |sci|::FixedInputConstraint {
-        machine_id: 0u64,
-        source_value: 0u64,
-        parameter_index: 0u64,
-        register_id: 0u64,
-        fixed_view: 0u64
-    };
-    mutable inputs: [|sci|::FixedInputConstraint; 8] = [z, z, z, z, z, z, z, z];
-
-    // Normal ABI function: required Register + IndirectRegister pinned, Stack & unrequired skipped, duplicates deduped.
-    let params: [|sci|::ParamLocation; 5] = [
-        |sci|::ParamLocation {
-            param_index: 0u64,
-            source_value: 100u64,
-            loc_kind: |sci|::LOC_REGISTER,
-            register_id: 1u64,
-            required: true
-        },
-        |sci|::ParamLocation {
-            param_index: 0u64,
-            source_value: 100u64,
-            loc_kind: |sci|::LOC_REGISTER,
-            register_id: 1u64,
-            required: true
-        },
-        |sci|::ParamLocation {
-            param_index: 1u64,
-            source_value: 101u64,
-            loc_kind: |sci|::LOC_INDIRECT_REGISTER,
-            register_id: 2u64,
-            required: true
-        },
-        |sci|::ParamLocation {
-            param_index: 2u64,
-            source_value: 102u64,
-            loc_kind: |sci|::LOC_STACK,
-            register_id: 1u64,
-            required: true
-        },
-        |sci|::ParamLocation {
-            param_index: 3u64,
-            source_value: 103u64,
-            loc_kind: |sci|::LOC_REGISTER,
-            register_id: 1u64,
-            required: false
-        }
-    ];
-    let r1: |sci|::CollectFixedInputsResult = |sci|::collect_function_fixed_inputs(
-        7u64,
-        |sci|::HW_ENTRY_NONE,
-        4u64,
-        @params[..],
-        @views[..],
-        @mutable inputs[..],
-        0u64
-    );
-    assert_true(r1.ok && r1.out_len == 2u64);
-    assert_true(inputs[0u64].fixed_view == 10u64 && inputs[1u64].fixed_view == 20u64);
-
-    // Hardware Syscall entry with 3 params: pins param 0 -> X86Rcx (if required) and param 1 -> X86R11 (if required).
-    let sys_params: [|sci|::ParamLocation; 3] = [
-        |sci|::ParamLocation {
-            param_index: 0u64,
-            source_value: 200u64,
-            loc_kind: |sci|::LOC_STACK,
-            register_id: 0u64,
-            required: true
-        },
-        |sci|::ParamLocation {
-            param_index: 1u64,
-            source_value: 201u64,
-            loc_kind: |sci|::LOC_STACK,
-            register_id: 0u64,
-            required: true
-        },
-        |sci|::ParamLocation {
-            param_index: 2u64,
-            source_value: 202u64,
-            loc_kind: |sci|::LOC_STACK,
-            register_id: 0u64,
-            required: true
-        }
-    ];
-    let r2: |sci|::CollectFixedInputsResult = |sci|::collect_function_fixed_inputs(
-        8u64,
-        |sci|::HW_ENTRY_SYSCALL,
-        3u64,
-        @sys_params[..],
-        @views[..],
-        @mutable inputs[..],
-        r1.out_len
-    );
-    assert_true(r2.ok && r2.out_len == 4u64);
-    assert_true(inputs[2u64].register_id == |sci|::REG_X86_RCX && inputs[2u64].fixed_view == 30u64);
-    assert_true(inputs[3u64].register_id == |sci|::REG_X86_R11 && inputs[3u64].fixed_view == 40u64);
-
-    // Fail-closed: capacity overflow and out-of-range starting length return ok == false.
-    mutable tiny: [|sci|::FixedInputConstraint; 1] = [z];
-    let ov: |sci|::CollectFixedInputsResult = |sci|::collect_function_fixed_inputs(
-        7u64,
-        |sci|::HW_ENTRY_NONE,
-        4u64,
-        @params[..],
-        @views[..],
-        @mutable tiny[..],
-        0u64
-    );
-    assert_true(!ov.ok);
-    let bad_start: |sci|::CollectFixedInputsResult = |sci|::collect_function_fixed_inputs(
-        7u64,
-        |sci|::HW_ENTRY_NONE,
-        4u64,
-        @params[..],
-        @views[..],
-        @mutable tiny[..],
-        2u64
-    );
-    assert_true(!bad_start.ok);
-
-    // Unique fixed-input lookup succeeds on unique match, fails on duplicate or out-of-bounds len.
-    let found: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(@inputs[..], r2.out_len, 8u64, 201u64, 1u64, |sci|::REG_X86_R11);
-    assert_true(found.found && found.fixed_view == 40u64);
-    let oob_lookup: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(@inputs[..], 99u64, 8u64, 201u64, 1u64, |sci|::REG_X86_R11);
-    assert_true(!oob_lookup.found);
-    inputs[4u64] = inputs[3u64];
-    let dup: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(@inputs[..], 5u64, 8u64, 201u64, 1u64, |sci|::REG_X86_R11);
-    assert_true(!dup.found);
-}
-
 public machine test_constraint_rows_store_regs_and_receipt()
     satisfies SelectionConstraintsAndInputsTests::run
     crashes? Trap {
@@ -323,7 +185,7 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
 
     // Private helper machine 2 called by machine 1 at ops 10 ([7, 7]) and 11 ([0, 255]).
     // Put call_insts in reverse order (op 11 before op 10) to exercise sorting.
-    let reg_env: [|cr|::RegViewMapRow; 1] = [|cr|::RegViewMapRow { register_id: 1u64, fixed_view: 10u64 }];
+    let reg_env: [|sci|::RegViewBinding; 1] = [|sci|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 }];
     let vregs: [|cr|::VirtualRegisterRow; 3] = [
         |cr|::VirtualRegisterRow {
             machine_id: 1u64,
@@ -2096,7 +1958,7 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     let blk_hit: |sgb|::SgLookupReg = |sgb|::block_containing_operation(@src_ops[..], 102u64);
     assert_true(blk_hit.found && blk_hit.reg_id == 2u64);
 
-    // 2. Hardware Syscall entry (rcx + r11 via |sci|::find_unique_fixed_input_constraint, rsp via FrameAddress(ActivationBase)).
+    // 2. Hardware Syscall entry (rcx + r11 from target views, rsp via FrameAddress(ActivationBase)).
     let views: [|sci|::RegViewBinding; 5] = [
         |sci|::RegViewBinding { register_id: |sci|::REG_X86_RCX, fixed_view: 30u64 },
         |sci|::RegViewBinding { register_id: |sci|::REG_X86_R11, fixed_view: 40u64 },
@@ -2104,46 +1966,10 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
         |sci|::RegViewBinding { register_id: 2u64, fixed_view: 20u64 },
         |sci|::RegViewBinding { register_id: 3u64, fixed_view: 31u64 }
     ];
-    let fixed_inputs: [|sci|::FixedInputConstraint; 5] = [
-        |sci|::FixedInputConstraint {
-            machine_id: 7u64,
-            source_value: 0u64,
-            parameter_index: 0u64,
-            register_id: |sci|::REG_X86_RCX,
-            fixed_view: 30u64
-        },
-        |sci|::FixedInputConstraint {
-            machine_id: 7u64,
-            source_value: 1u64,
-            parameter_index: 1u64,
-            register_id: |sci|::REG_X86_R11,
-            fixed_view: 40u64
-        },
-        |sci|::FixedInputConstraint {
-            machine_id: 8u64,
-            source_value: 0u64,
-            parameter_index: 0u64,
-            register_id: 1u64,
-            fixed_view: 10u64
-        },
-        |sci|::FixedInputConstraint {
-            machine_id: 8u64,
-            source_value: 1u64,
-            parameter_index: 1u64,
-            register_id: 2u64,
-            fixed_view: 20u64
-        },
-        |sci|::FixedInputConstraint {
-            machine_id: 8u64,
-            source_value: 2u64,
-            parameter_index: 2u64,
-            register_id: 3u64,
-            fixed_view: 31u64
-        }
-    ];
+    let ambiguous: [|sci|::RegViewBinding; 2] = [views[0], views[0]];
+    assert_true(|sci|::fixed_register_view(@ambiguous[..], |sci|::REG_X86_RCX) == |sci|::NO_VIEW);
     let syscall_params: [|sgb|::SgEntryParamSpec; 3] = [
         |sgb|::SgEntryParamSpec {
-            param_index: 0u64,
             value_id: 0u64,
             def_site: 1u64,
             scalar_type: |sgb|::SCALAR_TYPE_U64,
@@ -2158,7 +1984,6 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
             needs_carrier_norm: false
         },
         |sgb|::SgEntryParamSpec {
-            param_index: 1u64,
             value_id: 1u64,
             def_site: 2u64,
             scalar_type: |sgb|::SCALAR_TYPE_U64,
@@ -2173,7 +1998,6 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
             needs_carrier_norm: false
         },
         |sgb|::SgEntryParamSpec {
-            param_index: 2u64,
             value_id: 2u64,
             def_site: 3u64,
             scalar_type: |sgb|::SCALAR_TYPE_U64,
@@ -2200,11 +2024,8 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
 
     assert_true(|sgb|::select_entry_parameters(
         @mutable st_sys,
-        7u64,
         |sgb|::HW_KIND_SYSCALL,
         @syscall_params[..],
-        @fixed_inputs[..],
-        5u64,
         @views[..],
         @mutable regs[..],
         @mutable insts[..],
@@ -2216,6 +2037,8 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
         @mutable f64_defs[..],
         @mutable live_floats[..]
     ));
+    assert_true(regs[0].entry_fixed_view == 30 && regs[1].entry_fixed_view == 40);
+    assert_true(regs[0].param_index == 0 && regs[1].param_index == 1);
     assert_true(st_sys.inst_len == 3u64 && insts[0u64].key == 1u64 && insts[1u64].key == 1u64 && insts[2u64].key == 14u64);
     match insts[2u64].kind {
         |sgb|::SgInstKind::FrameAddress { slot } -> {
@@ -2230,15 +2053,48 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     };
     assert_true(|sgb|::get_scalar_def(@gpr_defs[..], 0u64).present && |sgb|::get_scalar_def(@gpr_defs[..], 2u64).present);
 
+    // Missing required views fail before any copy, even after a successful binding.
+    mutable missing: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_x64()));
+    assert_true(!|sgb|::select_entry_parameters(
+        @mutable missing,
+        |sgb|::HW_KIND_SYSCALL,
+        @syscall_params[..],
+        @views[..1],
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0,
+        @foreigns[..0],
+        @mutable gpr_defs[..],
+        @mutable f64_defs[..],
+        @mutable live_floats[..]
+    ));
+    assert_true(missing.inst_len == 0);
+    // An unrecognized entry kind must never be treated as a syscall.
+    mutable unknown: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_x64()));
+    assert_true(!|sgb|::select_entry_parameters(
+        @mutable unknown,
+        99,
+        @syscall_params[..0],
+        @views[..],
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0,
+        @foreigns[..0],
+        @mutable gpr_defs[..],
+        @mutable f64_defs[..],
+        @mutable live_floats[..]
+    ));
+
     // Non-x86_64 hardware entry fails closed.
     mutable st_arm_hw: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_arm64()));
     assert_true(!|sgb|::select_entry_parameters(
         @mutable st_arm_hw,
-        7u64,
         |sgb|::HW_KIND_SYSCALL,
         @syscall_params[..],
-        @fixed_inputs[..],
-        5u64,
         @views[..],
         @mutable regs[..],
         @mutable insts[..],
@@ -2258,7 +2114,6 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     mutable wide_defs2: [|sgb|::SgWideDef; 16];
     let abi_params: [|sgb|::SgEntryParamSpec; 3] = [
         |sgb|::SgEntryParamSpec {
-            param_index: 0u64,
             value_id: 0u64,
             def_site: 1u64,
             scalar_type: |sgb|::SCALAR_TYPE_F64,
@@ -2273,7 +2128,6 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
             needs_carrier_norm: false
         },
         |sgb|::SgEntryParamSpec {
-            param_index: 1u64,
             value_id: 1u64,
             def_site: 2u64,
             scalar_type: |sgb|::SCALAR_TYPE_F64,
@@ -2288,7 +2142,6 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
             needs_carrier_norm: false
         },
         |sgb|::SgEntryParamSpec {
-            param_index: 2u64,
             value_id: 2u64,
             def_site: 3u64,
             scalar_type: |sgb|::SCALAR_TYPE_SUB_INT,
@@ -2305,11 +2158,8 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     ];
     assert_true(|sgb|::select_entry_parameters(
         @mutable st_abi,
-        8u64,
         |sgb|::HW_KIND_NONE,
         @abi_params[..],
-        @fixed_inputs[..],
-        5u64,
         @views[..],
         @mutable regs[..],
         @mutable insts[..],
@@ -2321,6 +2171,7 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
         @mutable f64_defs2[..],
         @mutable live_floats[..]
     ));
+    assert_true(regs[0].entry_fixed_view == 10 && regs[1].entry_fixed_view == 20 && regs[2].entry_fixed_view == 31);
     assert_true(st_abi.live_float_len == 1u64 && insts[0u64].key == 3u64);
     assert_true(|sgb|::get_scalar_def(@f64_defs2[..], 1u64).present && insts[1u64].key == 2u64);
     assert_true(|sgb|::get_scalar_def(@gpr_defs2[..], 2u64).present && insts[2u64].key == 5u64);
@@ -2408,6 +2259,30 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     mutable passes: [u64; 14];
     assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|tp|::target_linux_arm64()), @mutable passes[..]) == 13u64 && passes[11u64] == |sgb|::PASS_SLP_VECTORIZE);
     assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|tp|::target_linux_x64()), @mutable passes[..]) == 12u64 && passes[11u64] == |sgb|::PASS_AUTO_VECTORIZE);
+    // Only the fourth row needs a register view. Keep its source ordinal.
+    let sparse: [|sgb|::SgEntryParamSpec; 4] = [
+        |sgb|::SgEntryParamSpec { is_wide: true, is_required: true, .. },
+        |sgb|::SgEntryParamSpec { is_stack: true, is_required: true, .. },
+        |sgb|::SgEntryParamSpec { is_required: false, .. },
+        abi_params[2]
+    ];
+    mutable sparse_state: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_arm64()));
+    assert_true(|sgb|::select_entry_parameters(
+        @mutable sparse_state,
+        |sgb|::HW_KIND_NONE,
+        @sparse[..],
+        @views[4..],
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0,
+        @foreigns[..0],
+        @mutable gpr_defs[..],
+        @mutable f64_defs[..],
+        @mutable live_floats[..]
+    ));
+    assert_true(sparse_state.inst_len == 1 && regs[0].param_index == 3 && regs[0].entry_fixed_view == 31);
 }
 
 public machine test_wired_all_selection_constraints_and_inputs_entrypoints()
@@ -2691,7 +2566,7 @@ public machine test_caller_ranges_large_reverse_sites_heapsort()
         min_v: |cr|::s128_from_u64(10u64),
         max_v: |cr|::s128_from_u64(67u64)
     };
-    let reg_env: [|cr|::RegViewMapRow; 1] = [|cr|::RegViewMapRow { register_id: 1u64, fixed_view: 10u64 }];
+    let reg_env: [|sci|::RegViewBinding; 1] = [|sci|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 }];
     let callee_contracts: [|cr|::CalleeContractRow; 2] = [
         |cr|::CalleeContractRow { machine_id: 1u64, requires_entry_integer_normalization: true },
         |cr|::CalleeContractRow {
