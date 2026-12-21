@@ -5,6 +5,31 @@ use std::sync::Arc;
 use tokens::*;
 
 #[test]
+#[should_panic(expected = "invalid compact token code")]
+fn unused_raw_codes_cannot_become_whitespace() {
+    let mut stream = TokenStream::with_capacity("word", 1);
+    stream.push_raw(u8::MAX, 0);
+}
+
+#[test]
+#[should_panic(expected = "quoted literals require decoded bytes")]
+fn raw_append_cannot_create_a_literal_without_a_payload() {
+    let mut stream = TokenStream::with_capacity("\"\"", 1);
+    stream.push_raw(CompactTokenKind::STRING_LITERAL, 0);
+}
+
+#[test]
+fn checked_lookup_rejects_unused_codes_from_bulk_writers() {
+    let mut stream = TokenStream::with_capacity("word", 1);
+    stream.extend_raw_with(|kinds, starts| {
+        kinds.push(u8::MAX);
+        starts.push(0);
+    });
+    stream.finish();
+    assert_eq!(stream.get(0), None);
+}
+
+#[test]
 fn token_spans_become_visible_together_at_finish() {
     let mut scratch = TokenScratch::default();
     let mut stream = TokenStream::with_scratch("name\"\"", 2, &mut scratch);

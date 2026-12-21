@@ -1,15 +1,17 @@
 // Keyword vocabulary generating `KeywordKind`, `from_lexeme`, and diagnostic spellings
 // from one table so Rust's string match dispatches by length before comparing bytes.
 
-// @Volatile: keep the variant list in sync with `KEYWORDS`, `encode_keyword_offset`,
-// and the `PUNCT_BASE` / `INT_BASE` / `FLOAT_BASE` offsets in `compact.rs`.
+// Declaration order is the compact code order shared with keywords.omg.
 macro_rules! define_keywords {
     ($($spelling:literal => $kind:ident),* $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[repr(u8)]
         pub enum KeywordKind {
             $($kind,)*
         }
         impl KeywordKind {
+            pub(super) const IN_CODE_ORDER: &[Self] = &[$(Self::$kind,)*];
+
             pub fn from_lexeme(lexeme: &str) -> Option<Self> {
                 match lexeme {
                     $($spelling => Some(Self::$kind),)*
@@ -54,4 +56,19 @@ define_keywords! {
     "use" => Use,
     "when" => When,
     "while" => While,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KeywordKind;
+
+    #[test]
+    fn keyword_candidates_require_exact_spelling() {
+        for &keyword in KeywordKind::IN_CODE_ORDER {
+            assert_eq!(KeywordKind::from_lexeme(keyword.lexeme()), Some(keyword));
+        }
+        for identifier in ["march", "wheel", "calling_conventioN"] {
+            assert_eq!(KeywordKind::from_lexeme(identifier), None);
+        }
+    }
 }
