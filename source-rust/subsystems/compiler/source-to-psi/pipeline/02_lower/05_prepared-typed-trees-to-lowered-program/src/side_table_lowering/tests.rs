@@ -380,9 +380,12 @@ fn lowered_addition() -> super::Elaboration {
 // Selecting an entry would prune the other machines. Keep input construction,
 // worker creation and wire comparison outside the measured interval.
 #[test]
-#[ignore = "release Stage 05 measurement"]
 fn stage05_scale() {
-    let count = 12_288;
+    let (count, trials) = if std::env::var_os("OMEGA_STAGE05_BENCH").is_some() {
+        (12_288, 3)
+    } else {
+        (64, 1)
+    };
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let inputs: Vec<_> = (0..count)
         .map(|ordinal| push_addition(&mut syntax, &format!("sum{ordinal}"), ordinal * 16 + 1))
@@ -419,7 +422,7 @@ fn stage05_scale() {
     for workers in [1, 16] {
         let pool = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
         let mut times = Vec::new();
-        for trial in 0..3 {
+        for trial in 0..trials {
             let (elapsed, (program, _, stats)) = pool.run(|| {
                 let start = std::time::Instant::now();
                 let result = crate::lower_from_side_tables_with_metrics(SideTableLoweringInput {

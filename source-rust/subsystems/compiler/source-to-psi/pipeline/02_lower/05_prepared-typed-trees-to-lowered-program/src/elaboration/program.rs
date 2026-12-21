@@ -8,7 +8,7 @@ use crate::{
     Elaboration, Unpositioned, callables, components, declare, lower, qualifications, read,
     references,
 };
-use arena::IdTable;
+use arena::{IdSet, IdTable};
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 use terminal_check_tables::contracts::RequirementCeilings;
 use terminal_check_tables::{CheckTables, Checked, Construct};
@@ -91,6 +91,18 @@ pub(crate) fn lower_side_table_program_with_options(
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
+    // Component analysis and retry publication use the same nominal owners.
+    // Synthetic machines without a declaration are absent from both sets.
+    let mut eligible = IdSet::new();
+    let mut park_machines = IdSet::new();
+    for declaration in declarations.iter() {
+        if declaration.is_core_synchronization() {
+            eligible.insert(declaration.machine_id());
+            if declaration.name == "park" {
+                park_machines.insert(declaration.machine_id());
+            }
+        }
+    }
     let components = prepare_call_components(
         bodies,
         &mut machine_signatures,
@@ -98,11 +110,7 @@ pub(crate) fn lower_side_table_program_with_options(
         std::iter::empty(),
         publication,
         entry,
-        &|machine| {
-            declarations
-                .iter()
-                .any(|row| row.machine_id() == machine && row.is_core_synchronization())
-        },
+        &|machine| eligible.contains(machine),
         &|machine| {
             let declaration = declarations
                 .iter()
@@ -118,7 +126,7 @@ pub(crate) fn lower_side_table_program_with_options(
         machines: &machine_signatures,
         boundaries,
     };
-    lower_program_with_parallel(
+    let mut program = lower_program_with_parallel(
         entry,
         bodies,
         &components,
@@ -136,7 +144,9 @@ pub(crate) fn lower_side_table_program_with_options(
         build_selections,
         record_declarations,
         worker_budget::current_workers() > 1,
-    )
+    )?;
+    publish_synchronization_retry_rankings(&eligible, &park_machines, &mut program.module)?;
+    Ok(program)
 }
 
 /// Validate call positions and prepare the graph once for this body closure.
@@ -949,27 +959,17 @@ pub(super) fn lower_program_with_parallel(
         signatures.machines,
         &mut program.module,
     )?;
-    publish_synchronization_retry_rankings(declarations, &mut program.module)?;
     Ok(program)
 }
 
 fn publish_synchronization_retry_rankings(
-    declarations: &[crate::side_table_lowering::PlannedDeclaration<'_>],
+    eligible: &IdSet<MachineId>,
+    park_machines: &IdSet<MachineId>,
     module: &mut terminal_psi::TerminalModule,
 ) -> Checked<()> {
-    let eligible: Vec<MachineId> = declarations
-        .iter()
-        .filter(|decl| decl.is_core_synchronization())
-        .map(|decl| decl.machine_id())
-        .collect();
     if eligible.is_empty() {
         return Ok(());
     }
-    let park_machines: Vec<MachineId> = declarations
-        .iter()
-        .filter(|decl| decl.is_core_synchronization() && decl.name == "park")
-        .map(|decl| decl.machine_id())
-        .collect();
     let wait_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = module
         .interfaces
         .boundary_machines
@@ -1011,7 +1011,7 @@ fn publish_synchronization_retry_rankings(
     for machine in &mut module.machines {
         if machine.ranked_scc.is_some()
             || machine.contract.termination != semantic_vocabulary::Termination::Terminates
-            || !eligible.contains(&machine.id)
+            || !eligible.contains(machine.id)
         {
             continue;
         }
@@ -1050,7 +1050,7 @@ fn publish_synchronization_retry_rankings(
                     }
                     op.kind
                         .module_invocation()
-                        .is_some_and(|call| park_machines.contains(&call.callee))
+                        .is_some_and(|call| park_machines.contains(call.callee))
                 });
                 let mismatched_edge = if machine_has_cas {
                     match &block.terminator {
