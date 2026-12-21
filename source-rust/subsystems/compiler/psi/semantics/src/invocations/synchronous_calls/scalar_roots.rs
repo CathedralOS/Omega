@@ -16,7 +16,7 @@ impl SynchronousCallGraph<'_> {
         target: Option<&str>,
     ) -> Result<Vec<TargetMachineCallable>, String> {
         let module = self.module;
-        let selected = &self.boundary_calls;
+        use std::borrow::Cow;
         use std::collections::VecDeque;
         use terminal_psi::{ArrayExtent, OperationKind, StructuralTypeShape};
 
@@ -30,7 +30,18 @@ impl SynchronousCallGraph<'_> {
         let mut proof_entries = Vec::new();
         let mut proof_providers = Vec::new();
         if has_invocation_conditions {
-            proof_providers = proof_provider_edges(scope, selected.iter().copied())?;
+            let providers: Cow<'_, [(semantic_vocabulary::BoundaryMachineId, MachineId)]> =
+                if let Some((boundary, entry)) = self.entry_bridge {
+                    let mut merged = self.boundary_calls.clone();
+                    match merged.binary_search_by_key(&boundary, |(id, _)| *id) {
+                        Ok(index) => merged[index].1 = entry,
+                        Err(index) => merged.insert(index, (boundary, entry)),
+                    }
+                    Cow::Owned(merged)
+                } else {
+                    Cow::Borrowed(&self.boundary_calls)
+                };
+            proof_providers = proof_provider_edges(scope, providers.iter().copied())?;
             proof_entries.reserve(roots.len());
             for &root in roots {
                 proof_entries.push(
@@ -175,10 +186,9 @@ impl SynchronousCallGraph<'_> {
                             if has_invocation_conditions {
                                 let machine = match entry {
                                     TargetMachineCallable::Machine(machine) => Some(machine),
-                                    TargetMachineCallable::Boundary(boundary) => selected
-                                        .binary_search_by_key(&boundary, |(boundary, _)| *boundary)
-                                        .ok()
-                                        .map(|index| selected[index].1),
+                                    TargetMachineCallable::Boundary(boundary) => {
+                                        self.boundary_callee(boundary)?
+                                    }
                                 };
                                 if let Some(machine) = machine {
                                     let declaration = scope
@@ -205,5 +215,186 @@ impl SynchronousCallGraph<'_> {
         }
         evaluated.sort_unstable();
         Ok(evaluated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use numerics::integer_bounds::IntegerBoundStep;
+    use proof_applications::ProofApplicationMachine;
+    use semantic_vocabulary::{
+        BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind, OperationId,
+        ScalarConditionRole, ScalarType,
+    };
+    use terminal_psi::{
+        BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+        NominalDeclarationIdentity, Operation, OperationKind, OperationResult,
+        ProofCallableAssociation, ProofDeclarationId, ProofScopeDeclaration,
+        ScalarConditionSubject, ScalarRangeObservation, ScalarRangeRequirement,
+        TerminalIdentityIndex, TerminalIdentityTableBuilder, TerminalModule,
+    };
+
+    fn boundary_decl(id: u64, identity: TerminalIdentityIndex) -> BoundaryMachineDeclaration {
+        BoundaryMachineDeclaration {
+            id: BoundaryMachineId::new(id).unwrap(),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Machine,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: false,
+            identity,
+            owner: NominalDeclarationIdentity::new(identity),
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn scalar_evaluation_roots_follows_entry_bridge_into_proof_conditions() {
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let req_name = identities.intern("bridge-req");
+
+        let root_id = MachineId::new(1).unwrap();
+        let bridge_body = MachineId::new(2).unwrap();
+        let conditioned_target = MachineId::new(3).unwrap();
+        let shadowed_body = MachineId::new(4).unwrap();
+        let boundary = BoundaryMachineId::new(1).unwrap();
+
+        let mut module = TerminalModule::for_entry(root_id);
+        module.identities = identities.build();
+        module.interfaces.boundary_machines = vec![boundary_decl(1, req_name)];
+
+        let app1 = module
+            .scalars
+            .scalar_applications
+            .insert(ScalarApplication::Evaluate {
+                entry: TargetMachineCallable::Boundary(boundary),
+                scalar_type: ScalarType::Boolean,
+            })
+            .unwrap();
+        let app2 = module
+            .scalars
+            .scalar_applications
+            .insert(ScalarApplication::Evaluate {
+                entry: TargetMachineCallable::Machine(conditioned_target),
+                scalar_type: ScalarType::Boolean,
+            })
+            .unwrap();
+
+        module.machines = vec![
+            crate::module_analyses::tests::machine(
+                1,
+                vec![Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Unit,
+                    OperationKind::ReadScalarApplication { application: app1 },
+                )],
+            ),
+            crate::module_analyses::tests::machine(2, Vec::new()),
+            crate::module_analyses::tests::machine(3, Vec::new()),
+            crate::module_analyses::tests::machine(4, Vec::new()),
+        ];
+
+        let scope = &mut module.scalars.scalar_applications.proof_scope;
+        for _ in 1..=5 {
+            scope
+                .declarations
+                .insert(ProofScopeDeclaration::Nominal(req_name));
+        }
+        for ordinal in [1u32, 2, 3, 4] {
+            scope.plan.machines.insert(ProofApplicationMachine {
+                machine: ProofDeclarationId(ordinal),
+                product_selected: true,
+                ..Default::default()
+            });
+        }
+        scope.callables.insert(ProofCallableAssociation::Callable {
+            declaration: ProofDeclarationId(1),
+            callable: TargetMachineCallable::Machine(root_id),
+        });
+        scope.callables.insert(ProofCallableAssociation::Callable {
+            declaration: ProofDeclarationId(2),
+            callable: TargetMachineCallable::Machine(bridge_body),
+        });
+        scope.callables.insert(ProofCallableAssociation::Callable {
+            declaration: ProofDeclarationId(3),
+            callable: TargetMachineCallable::Machine(conditioned_target),
+        });
+        scope.callables.insert(ProofCallableAssociation::Callable {
+            declaration: ProofDeclarationId(4),
+            callable: TargetMachineCallable::Machine(shadowed_body),
+        });
+        scope.callables.insert(ProofCallableAssociation::Callable {
+            declaration: ProofDeclarationId(5),
+            callable: TargetMachineCallable::Boundary(boundary),
+        });
+
+        module
+            .scalars
+            .scalar_applications
+            .conditions
+            .retain_range(
+                ScalarConditionSubject::Declaration(ProofDeclarationId(2)),
+                ScalarConditionRole::Prerequisite,
+                ScalarRangeRequirement::AddressModel,
+                vec![IntegerBoundStep::Observation(
+                    ScalarRangeObservation::Application(app2),
+                )],
+            )
+            .unwrap();
+
+        // Bridge alone (without `boundary_calls`) must resolve `boundary` into `bridge_body`
+        // and discover `conditioned_target` from `bridge_body`'s proof condition.
+        let bridge_only =
+            SynchronousCallGraph::new(&module, Some((boundary, bridge_body))).unwrap();
+        let roots = bridge_only
+            .scalar_evaluation_roots(&[root_id], None)
+            .unwrap();
+        assert_eq!(
+            roots,
+            vec![
+                TargetMachineCallable::Machine(conditioned_target),
+                TargetMachineCallable::Boundary(boundary),
+            ]
+        );
+
+        // When both `entry_bridge` and `boundary_calls` name `boundary`, `entry_bridge` wins.
+        let bridge_overrides = SynchronousCallGraph::new(&module, Some((boundary, bridge_body)))
+            .unwrap()
+            .with_boundary_calls([(boundary, shadowed_body)])
+            .unwrap();
+        let roots = bridge_overrides
+            .scalar_evaluation_roots(&[root_id], None)
+            .unwrap();
+        assert_eq!(
+            roots,
+            vec![
+                TargetMachineCallable::Machine(conditioned_target),
+                TargetMachineCallable::Boundary(boundary),
+            ]
+        );
     }
 }

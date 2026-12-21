@@ -116,14 +116,30 @@ pub fn selected_candidate_positions(
                 })
                 .collect::<Vec<_>>()
         };
-        let has_duplicate_realization = if matching.len() == 2 {
-            module.interfaces.provider_candidates[matching[0]].requirement_identity
-                == module.interfaces.provider_candidates[matching[1]].requirement_identity
+        let has_duplicate_realization = if matching.len() == 1 {
+            required_identity_text(
+                module,
+                module.interfaces.provider_candidates[matching[0]].requirement_identity,
+            )?;
+            false
+        } else if matching.len() == 2 {
+            let first = required_identity_text(
+                module,
+                module.interfaces.provider_candidates[matching[0]].requirement_identity,
+            )?;
+            let second = required_identity_text(
+                module,
+                module.interfaces.provider_candidates[matching[1]].requirement_identity,
+            )?;
+            first == second
         } else if matching.len() > 2 {
             requirements.clear();
-            requirements.extend(matching.iter().map(|position| {
-                module.interfaces.provider_candidates[*position].requirement_identity
-            }));
+            for position in &matching {
+                requirements.push(required_identity_text(
+                    module,
+                    module.interfaces.provider_candidates[*position].requirement_identity,
+                )?);
+            }
             if !requirements.is_sorted() {
                 requirements.sort_unstable();
             }
@@ -197,15 +213,30 @@ pub fn selected_candidate_positions(
             ) {
                 continue;
             }
+            let required_requirement =
+                required_identity_text(module, required.requirement_identity)?;
             let count = positions
                 .iter()
                 .filter(|position| {
                     let candidate = &module.interfaces.provider_candidates[**position];
-                    candidate.requirement_identity == required.requirement_identity
+                    module.identities.text(candidate.requirement_identity)
+                        == Some(required_requirement)
                         && (required.candidate_identity.is_absent()
-                            || candidate.candidate_identity == required.candidate_identity)
-                        && candidate.declaration_application == required.declaration_application
-                        && candidate.receiving_application == required.receiving_application
+                            || optional_identity_matches(
+                                module,
+                                candidate.candidate_identity,
+                                required.candidate_identity,
+                            ))
+                        && optional_identity_matches(
+                            module,
+                            candidate.declaration_application,
+                            required.declaration_application,
+                        )
+                        && optional_identity_matches(
+                            module,
+                            candidate.receiving_application,
+                            required.receiving_application,
+                        )
                         && candidate.receiving_region_arguments
                             == required.receiving_region_arguments
                 })
@@ -277,14 +308,40 @@ pub(crate) fn boundary_slot_belongs_to_surface(
     let Some(service_identity) = module
         .service(service_id)
         .and_then(|service| module.identities.text(service.identity))
+        .filter(|text| !text.is_empty())
     else {
-        return true;
+        return false;
     };
     surface.receiver_applications.iter().any(|application| {
         let app = surface.identity_text(application.application);
         let name = surface.identity_text(application.trait_name);
         app == service_identity || name == service_identity
     })
+}
+
+fn required_identity_text(
+    module: &TerminalModule,
+    index: TerminalIdentityIndex,
+) -> Result<&str, String> {
+    module
+        .identities
+        .text(index)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| "provider candidate contains an unresolved canonical identity".into())
+}
+
+fn optional_identity_matches(
+    module: &TerminalModule,
+    left: TerminalIdentityIndex,
+    right: TerminalIdentityIndex,
+) -> bool {
+    if left.is_absent() || right.is_absent() {
+        return left.is_absent() && right.is_absent();
+    }
+    matches!(
+        (module.identities.text(left), module.identities.text(right)),
+        (Some(left_text), Some(right_text)) if !left_text.is_empty() && left_text == right_text
+    )
 }
 
 fn receiving_application_matches(
@@ -302,4 +359,209 @@ fn receiving_application_matches(
         Some(receiving)
     };
     surface.matches_receiving_application(requirement, receiving)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind, MachineId, ServiceId,
+    };
+    use service_surface::{ServiceMethod, ServiceReceiverApplication};
+    use terminal_psi::{
+        BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+        NominalDeclarationIdentity, ProviderCandidateConformance, ProviderRefinement,
+        ProviderSignature, ServiceDeclaration,
+    };
+
+    fn test_surface(trait_name: &str, req_name: &str) -> ServiceSurface {
+        let mut surface = ServiceSurface::default();
+        let trait_id = surface.identities.intern(trait_name);
+        let app_id = surface.identities.intern(&format!("{trait_name}()"));
+        let req_id = surface.identities.intern(req_name);
+        let empty = surface.identities.intern("");
+        surface.trait_name = trait_id;
+        surface.receiver_applications = vec![ServiceReceiverApplication {
+            application: app_id,
+            trait_name: trait_id,
+            trait_package_identity: None,
+            argument_identities: Vec::new(),
+            lifetime_argument_identities: Vec::new(),
+            requirement_identities: vec![req_id],
+        }];
+        surface.methods = vec![ServiceMethod {
+            completion: BoundaryCompletion::NormalReturn,
+            name: "step".into(),
+            requirement_owner: trait_name.into(),
+            requirement_owner_package_identity: None,
+            requirement_identity: req_id,
+            parameter_count: 0,
+            parameter_type_identities: Vec::new(),
+            declared_type_signature: [0; 32],
+            entry_claims: Vec::new(),
+            has_result: false,
+            result_type_identity: empty,
+            result_claims: Vec::new(),
+            domain_memberships: Vec::new(),
+            service_reach: Vec::new(),
+            synchronous_invocations: Vec::new(),
+            may_suspend: false,
+            may_block: false,
+            admitted_same_stack_bytes: 0,
+            terminates_guarantee: false,
+            termination_premises: Vec::new(),
+        }];
+        surface
+    }
+
+    fn test_boundary(
+        id: u64,
+        identity: TerminalIdentityIndex,
+        owning_service: Option<ServiceId>,
+    ) -> BoundaryMachineDeclaration {
+        BoundaryMachineDeclaration {
+            id: BoundaryMachineId::new(id).unwrap(),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Trait,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: false,
+            identity,
+            owner: NominalDeclarationIdentity::new(identity),
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn boundary_slot_belongs_to_surface_fails_closed_on_dangling_owning_service() {
+        let surface = test_surface("Svc", "Svc::step");
+        let boundary = BoundaryMachineId::new(1).unwrap();
+        let dangling_service = ServiceId::new(9).unwrap();
+        let valid_service = ServiceId::new(1).unwrap();
+
+        let mut module = TerminalModule::declarations();
+        module.identities = vec![String::new(), "Svc::step".into(), "Svc".into()].into();
+        module.interfaces.boundary_machines = vec![test_boundary(
+            1,
+            TerminalIdentityIndex(1),
+            Some(dangling_service),
+        )];
+        assert!(!boundary_slot_belongs_to_surface(
+            &surface, &module, boundary
+        ));
+
+        // Service exists, but points to an absent identity slot -> still fails closed.
+        module.interfaces.services = vec![ServiceDeclaration {
+            id: dangling_service,
+            identity: TerminalIdentityIndex::ABSENT,
+            parents: Vec::new(),
+        }];
+        assert!(!boundary_slot_belongs_to_surface(
+            &surface, &module, boundary
+        ));
+
+        // Matching resolved service identity succeeds.
+        module.interfaces.services.push(ServiceDeclaration {
+            id: valid_service,
+            identity: TerminalIdentityIndex(2),
+            parents: Vec::new(),
+        });
+        module.interfaces.boundary_machines[0].owning_service = Some(valid_service);
+        assert!(boundary_slot_belongs_to_surface(
+            &surface, &module, boundary
+        ));
+    }
+
+    #[test]
+    fn selected_candidate_positions_rejects_duplicate_text_and_absent_requirement() {
+        let surface = test_surface("Svc", "Svc::step");
+        let make_candidate = |boundary: u64, req_idx: u32| ProviderCandidateConformance {
+            boundary: BoundaryMachineId::new(boundary).unwrap(),
+            requirement_identity: TerminalIdentityIndex(req_idx),
+            source_requirement_identity: TerminalIdentityIndex(1),
+            declaration_application: TerminalIdentityIndex::ABSENT,
+            receiving_application: TerminalIdentityIndex::ABSENT,
+            receiving_region_arguments: Vec::new(),
+            provider_identity: TerminalIdentityIndex(2),
+            provider_declaration: NominalDeclarationIdentity::new(TerminalIdentityIndex(3)),
+            candidate_identity: TerminalIdentityIndex(4),
+            source_candidate_identity: TerminalIdentityIndex(4),
+            source_candidate_package_identity: None,
+            candidate: MachineId::new(1).unwrap(),
+            signature: ProviderSignature::empty(),
+            refinement: ProviderRefinement::empty(),
+        };
+
+        // Two candidates share the same canonical requirement text at distinct identity indices.
+        let mut module = TerminalModule::declarations();
+        module.identities = vec![
+            String::new(),
+            "Svc::step".into(),
+            "Prov".into(),
+            "ProvDecl".into(),
+            "Prov::step".into(),
+            "Svc::step".into(),
+        ]
+        .into();
+        module.interfaces.provider_candidates = vec![make_candidate(1, 1), make_candidate(2, 5)];
+        let row = CheckedProviderRow {
+            requirement: "Svc::step",
+            declared_requirement: "Svc::step",
+            machine: "Prov::step",
+            machine_package: None,
+        };
+        let error = selected_candidate_positions(
+            CheckedProviderQuery {
+                name: "test-plan",
+                declaration: "ProvDecl",
+                provider: "Prov",
+                surface: &surface,
+                rows: std::slice::from_ref(&row),
+            },
+            &module,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("duplicate canonical realizations"),
+            "{error}"
+        );
+
+        // Single candidate with absent requirement identity is rejected.
+        module.interfaces.provider_candidates = vec![make_candidate(1, 0)];
+        let error = selected_candidate_positions(
+            CheckedProviderQuery {
+                name: "test-plan",
+                declaration: "ProvDecl",
+                provider: "Prov",
+                surface: &surface,
+                rows: std::slice::from_ref(&row),
+            },
+            &module,
+        )
+        .unwrap_err();
+        assert!(error.contains("unresolved canonical identity"), "{error}");
+    }
 }
