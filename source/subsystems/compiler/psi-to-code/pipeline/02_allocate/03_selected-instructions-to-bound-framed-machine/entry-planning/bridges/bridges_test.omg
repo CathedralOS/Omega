@@ -42,6 +42,8 @@ machine assert_true(
 public machine test_value_pieces_expansion_sorting_and_gap_rejection()
     satisfies EntryBridgesTests::run
     crashes? Trap {
+    assert_true(|bv|::is_pow2_u16(16u16));
+    assert_true(!|bv|::is_pow2_u16(6u16));
     // Unsorted 13-byte value: stack tail at offset 8 (5B -> 4B + 1B) and register head at offset 0 (8B).
     let locs: [|bv|::ValueLocationSpec; 2] = [
         |bv|::ValueLocationSpec {

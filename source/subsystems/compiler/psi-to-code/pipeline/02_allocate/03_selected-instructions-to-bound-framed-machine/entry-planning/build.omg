@@ -1,4 +1,3 @@
-use entry_planning_envelope_test.omg as ep_env_test;
 use {omega}/build/dependency.omg;
 use entry_planning_test.omg as eptest;
 
@@ -6,16 +5,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_entry_planning" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "body-cpu" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bridges" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "entry-dispatch" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed-activation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "hosted" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "installation-binding" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "native-entry-bridge" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "physical-entry" }));
     _ = builder.tests.group::<|eptest|::EntryPlanningTests::run, |eptest|::with_entry_bufs>();
-    _ = builder.tests.group::<|ep_env_test|::EntryPlanningEnvelopeTests::run, |ep_env_test|::run_entry_planning_envelope_test>();
 }

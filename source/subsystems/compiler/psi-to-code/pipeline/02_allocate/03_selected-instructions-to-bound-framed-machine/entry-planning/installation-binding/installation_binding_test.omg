@@ -352,6 +352,7 @@ public machine test_fault_exclusion_rejections()
 public machine test_installation_binding_entrypoints_wiring()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap {
+    assert_true(!|ib|::is_power_of_two(12u64));
     assert_true(|ib|::is_power_of_two(16u64));
     assert_true(!|ib|::is_power_of_two(0u64));
     let sum_ok: |ib|::CheckedSum = |ib|::checked_add_u64(10u64, 5u64);

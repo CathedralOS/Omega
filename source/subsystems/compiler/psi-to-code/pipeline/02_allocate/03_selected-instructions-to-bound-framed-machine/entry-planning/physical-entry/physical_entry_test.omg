@@ -311,6 +311,11 @@ public machine test_physical_entry_rejections()
         |pe|::ScopeKey { machine: 0u64, operation: 0u64 }
     ];
 
+    mutable denied: |pe|::PhysicalEntryContract = base_contract();
+    denied.arrival_admits_incoming = false;
+    let refused: |pe|::PhysicalEntryPlanResult = |pe|::plan_physical_entry(denied, incoming, @root_reqs[..], @bad_privates[0u64..0u64], @mutable scopes[..]);
+    assert_true(refused.status == |pe|::ERR_ARRIVAL_DEMAND);
+
     let r_non_root: |pe|::PhysicalEntryPlanResult = |pe|::plan_physical_entry(
         base_contract(),
         incoming,

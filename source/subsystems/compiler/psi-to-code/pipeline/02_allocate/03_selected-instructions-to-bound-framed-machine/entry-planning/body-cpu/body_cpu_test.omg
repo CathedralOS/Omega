@@ -41,6 +41,11 @@ machine assert_true(
 public machine test_body_cpu_worklist_calls_and_alternative_families()
     satisfies BodyCpuTests::run
     crashes? Trap {
+    let idle: |cpu|::StateEffectsMask = |cpu|::add_state_footprint(|cpu|::empty_effects(), 0u64, 0u64);
+    assert_true(idle.state_reads == 0u64 && idle.state_writes == 0u64);
+    let active: |cpu|::StateEffectsMask = |cpu|::add_state_footprint(idle, 1u64, 2u64);
+    assert_true(active.state_reads == 1u64 && active.state_writes == 2u64);
+
     // Machine 1 directly calls Machine 2 (cycle back to 1) and Machine 2 executes FxStateRestore.
     let positions: [|cpu|::FunctionPosRow; 2] = [
         |cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 },

@@ -76,6 +76,8 @@ machine empty_state(
 public machine test_ordinary_call_return_bridge_x64_and_aarch64()
     satisfies NativeEntryBridgeTests::run
     crashes? Trap {
+    assert_true(|pr|::reg_bit(63u64) == 9223372036854775808u64);
+    assert_true(|pr|::reg_bit(64u64) == 0u64);
     let src_p0: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
         class_kind: |pr|::CLASS_INTEGER,
         byte_size: 8u32,

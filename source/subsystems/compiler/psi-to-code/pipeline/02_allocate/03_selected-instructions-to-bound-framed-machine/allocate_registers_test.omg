@@ -1447,7 +1447,9 @@ public machine test_post_alloc_and_recovery()
         |s3_pao_plan|::VirtualRegisterHome { virtual_register: 3u32, class_id: 1u16, view_id: 1u16 },
         |s3_pao_plan|::VirtualRegisterHome { virtual_register: 5u32, class_id: 1u16, view_id: 2u16 }
     ];
-    |s3_pao_plan|::prepare_homes_stable_sort(@mutable homes[..]);
+    mutable home_order: [u64; 3];
+    mutable home_copy: [|s3_pao_plan|::VirtualRegisterHome; 3];
+    require_ok(|s3_pao_plan|::prepare_homes_stable_sort(@mutable homes[..], @mutable home_order[..], @mutable home_copy[..]));
     let hit: |s3_pao_plan|::HomeLookupResult = |s3_pao_plan|::lookup_home_sorted(@homes[..], 5u32);
     require_ok(hit.found && hit.home.view_id == 2u16);
     let miss: |s3_pao_plan|::HomeLookupResult = |s3_pao_plan|::lookup_home_sorted(@homes[..], 7u32);

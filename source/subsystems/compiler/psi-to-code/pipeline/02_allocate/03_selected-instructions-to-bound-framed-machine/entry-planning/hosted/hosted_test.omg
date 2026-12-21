@@ -31,6 +31,8 @@ machine assert_true(
 public machine test_hosted_loader_and_linux_arguments_all_targets()
     satisfies EntryHostedTests::run
     crashes? Trap {
+    assert_true(|he|::reg_bit(63u64) == 9223372036854775808u64);
+    assert_true(|he|::reg_bit(64u64) == 0u64);
     let empty_storage: [|he|::ReceiverStorageSpec; 1] = [|he|::ReceiverStorageSpec { contents_len: 0u64, observation_header_len: 0u64, runtime_position: 0u32 }];
     mutable ops: [|he|::HostedOpRow; 32];
 

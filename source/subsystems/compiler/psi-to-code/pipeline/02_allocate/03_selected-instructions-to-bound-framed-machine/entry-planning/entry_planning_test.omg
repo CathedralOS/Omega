@@ -1,8 +1,6 @@
 use {backend_target}/target_profile.omg as tp;
 use bridge_values.omg as bv;
 use activation_and_imports.omg as ai;
-use entry_planning_envelope.omg as env;
-use entry_planning.omg as entry;
 
 public data EntryTestBufs {
     alloc: |bv|::FrameAllocator;
@@ -394,26 +392,6 @@ public machine test_entry_planning_fail_closed_guards(
     require_ok(!|ai|::fixed_activation_fits(inverted_layout, 4096u64, 256u64));
 }
 
-public machine test_wired_all_entry_planning_entrypoints(
-    _bufs: @mutable EntryTestBufs
-)
-    satisfies EntryPlanningTests::run
-    crashes? Trap {
-    let layout: |ai|::FixedActivationLayout = |ai|::FixedActivationLayout {
-        status: |ai|::PLAN_OK,
-        argument_offset: 0u64,
-        result_offset: 8u64,
-        stack_bottom: 16u64,
-        stack_top: 128u64,
-        alignment: 16u64
-    };
-    require_ok(|entry|::entry_planning_fixed_activation_fits(layout, 4096u64, 256u64));
-    require_ok(|entry|::entry_planning_is_pow2_u16(16u16));
-    require_ok(!|entry|::entry_planning_is_pow2_u16(3u16));
-    let inp: |env|::EntryPlanningClosureInput = |entry|::entry_planning_default_valid_input();
-    require_ok(inp.bridge_align == 8u16);
-}
-
 machine fill_unbounded_call_chain(
     edges: @mutable [|ai|::CallEdge],
     i: u64
@@ -446,7 +424,7 @@ machine insert_reverse_handlers_slice(
                 own_bytes: remaining * 16u64,
                 alignment: 16u64
             };
-            let rc: u8 = |entry|::entry_planning_insert_handler_measurement_slice(rows, count, h);
+            let rc: u8 = |ai|::insert_handler_measurement_slice(rows, count, h);
             match rc == |ai|::PLAN_OK {
                 false -> false,
                 true -> insert_reverse_handlers_slice(rows, count, remaining - 1u64)
@@ -477,7 +455,7 @@ public machine test_activation_and_imports_unbounded_slices(
     mutable rev_callers: [u64; 79];
     mutable queue: [u64; 80];
 
-    require_ok(|entry|::entry_planning_compute_may_suspend_slice(
+    require_ok(|ai|::compute_may_suspend_slice(
         80u64,
         @init_susp[..],
         @edges[..],
@@ -493,7 +471,7 @@ public machine test_activation_and_imports_unbounded_slices(
     // Dirty scratch reuse with only node 79 suspending: nodes 0..75 clear to false, 76..79 become true.
     init_susp[75u64] = false;
     init_susp[79u64] = true;
-    require_ok(|entry|::entry_planning_compute_may_suspend_slice(
+    require_ok(|ai|::compute_may_suspend_slice(
         80u64,
         @init_susp[..],
         @edges[..],
@@ -506,7 +484,7 @@ public machine test_activation_and_imports_unbounded_slices(
     require_ok(!out_susp[0u64] && !out_susp[75u64] && out_susp[76u64] && out_susp[79u64]);
 
     // Negative twins for compute_may_suspend_slice: undersized offsets/rev_callers, out-of-range edge node.
-    require_ok(!|entry|::entry_planning_compute_may_suspend_slice(
+    require_ok(!|ai|::compute_may_suspend_slice(
         80u64,
         @init_susp[..],
         @edges[..],
@@ -516,7 +494,7 @@ public machine test_activation_and_imports_unbounded_slices(
         @mutable rev_callers[..],
         @mutable queue[..]
     ));
-    require_ok(!|entry|::entry_planning_compute_may_suspend_slice(
+    require_ok(!|ai|::compute_may_suspend_slice(
         80u64,
         @init_susp[..],
         @edges[..],
@@ -527,7 +505,7 @@ public machine test_activation_and_imports_unbounded_slices(
         @mutable queue[..]
     ));
     edges[78u64] = |ai|::CallEdge { caller: 78u64, callee: 80u64 };
-    require_ok(!|entry|::entry_planning_compute_may_suspend_slice(
+    require_ok(!|ai|::compute_may_suspend_slice(
         80u64,
         @init_susp[..],
         @edges[..],
@@ -552,7 +530,7 @@ public machine test_activation_and_imports_unbounded_slices(
         own_bytes: 999u64,
         alignment: 16u64
     };
-    require_ok(|entry|::entry_planning_insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, dup_h) == |ai|::PLAN_ERR_DUPLICATE);
+    require_ok(|ai|::insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, dup_h) == |ai|::PLAN_ERR_DUPLICATE);
 
     // Insert 48th handler, verify lookup at both ends and beyond MAX_HANDLERS=32.
     let h48: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
@@ -562,12 +540,12 @@ public machine test_activation_and_imports_unbounded_slices(
         own_bytes: 768u64,
         alignment: 16u64
     };
-    require_ok(|entry|::entry_planning_insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, h48) == |ai|::PLAN_OK);
+    require_ok(|ai|::insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, h48) == |ai|::PLAN_OK);
     require_ok(h_count == 48u64);
 
-    let got1: |ai|::OptHandler = |entry|::entry_planning_lookup_handler_measurement_slice(@handlers[..], h_count, 1u32, 101u32, 1u64);
-    let got48: |ai|::OptHandler = |entry|::entry_planning_lookup_handler_measurement_slice(@handlers[..], h_count, 48u32, 148u32, 48u64);
-    let miss: |ai|::OptHandler = |entry|::entry_planning_lookup_handler_measurement_slice(@handlers[..], h_count, 49u32, 149u32, 49u64);
+    let got1: |ai|::OptHandler = |ai|::lookup_handler_measurement_slice(@handlers[..], h_count, 1u32, 101u32, 1u64);
+    let got48: |ai|::OptHandler = |ai|::lookup_handler_measurement_slice(@handlers[..], h_count, 48u32, 148u32, 48u64);
+    let miss: |ai|::OptHandler = |ai|::lookup_handler_measurement_slice(@handlers[..], h_count, 49u32, 149u32, 49u64);
     require_ok(got1.found && got1.row.own_bytes == 16u64);
     require_ok(got48.found && got48.row.own_bytes == 768u64);
     require_ok(!miss.found);
@@ -580,7 +558,7 @@ public machine test_activation_and_imports_unbounded_slices(
         own_bytes: 64u64,
         alignment: 16u64
     };
-    require_ok(|entry|::entry_planning_insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, h49) == |ai|::PLAN_ERR_CAPACITY);
+    require_ok(|ai|::insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, h49) == |ai|::PLAN_ERR_CAPACITY);
     let bad_align: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
         installation_machine: 50u32,
         operation: 150u32,
@@ -588,7 +566,7 @@ public machine test_activation_and_imports_unbounded_slices(
         own_bytes: 64u64,
         alignment: 12u64
     };
-    require_ok(|entry|::entry_planning_insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, bad_align) == |ai|::PLAN_ERR_INVALID_ALIGNMENT);
+    require_ok(|ai|::insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, bad_align) == |ai|::PLAN_ERR_INVALID_ALIGNMENT);
 }
 
 machine alloc_24_overaligned_homes(
@@ -602,7 +580,7 @@ machine alloc_24_overaligned_homes(
     transition i < 24u64 {
         false -> true,
         true -> {
-            let res: |bv|::AllocResult = |entry|::entry_planning_allocate_home_slice(cursor, homes, count, 32u32, 32u16);
+            let res: |bv|::AllocResult = |bv|::allocate_home_slice(cursor, homes, count, 32u32, 32u16);
             match res.status == |bv|::BRIDGE_OK {
                 false -> false,
                 true -> alloc_24_overaligned_homes(cursor, homes, count, i + 1u64)
@@ -668,13 +646,13 @@ public machine test_bridge_values_unbounded_homes_and_heapsort(
     require_ok(homes[0u64].offset == 0u32 && homes[23u64].offset == 23u32 * 48u32 && homes[23u64].alignment == 32u16);
 
     // Negative twin 1: 25th over-aligned home overflows capacity; ordinary 8-byte home still succeeds without touching aligned_homes.
-    let ovf: |bv|::AllocResult = |entry|::entry_planning_allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 32u32, 32u16);
+    let ovf: |bv|::AllocResult = |bv|::allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 32u32, 32u16);
     require_ok(ovf.status == |bv|::BRIDGE_ERR_FRAME_OVERFLOW && home_count == 24u64);
-    let plain: |bv|::AllocResult = |entry|::entry_planning_allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 8u32, 8u16);
+    let plain: |bv|::AllocResult = |bv|::allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 8u32, 8u16);
     require_ok(plain.status == |bv|::BRIDGE_OK && home_count == 24u64);
 
     // Negative twin 2: non-power-of-two alignment fails closed.
-    let bad_al: |bv|::AllocResult = |entry|::entry_planning_allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 16u32, 24u16);
+    let bad_al: |bv|::AllocResult = |bv|::allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 16u32, 24u16);
     require_ok(bad_al.status == |bv|::BRIDGE_ERR_UNSUPPORTED);
 
     // Part 2: 48 reversed ValuePieces (> MAX_VALUE_PIECES=32) sorted via O(N log N) heapsort, plus O(N) sorted fast path.
@@ -684,13 +662,13 @@ public machine test_bridge_values_unbounded_homes_and_heapsort(
     init_48_pieces_rev(@mutable pieces_rev[..], 0u64);
     init_48_pieces_asc(@mutable pieces_asc[..], 0u64);
 
-    require_ok(|entry|::entry_planning_validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_OK);
-    require_ok(|entry|::entry_planning_validate_contiguous_pieces_with_scratch(@pieces_asc[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_OK);
+    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_OK);
+    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@pieces_asc[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_OK);
 
     // Negative twin 3: undersized scratch slice fails closed.
-    require_ok(|entry|::entry_planning_validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[0u64..47u64]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
+    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[0u64..47u64]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
 
     // Negative twin 4: gap/overlap in piece coverage (piece 20 offset shifted) fails closed.
     pieces_rev[20u64].value_byte_offset = 999u32;
-    require_ok(|entry|::entry_planning_validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
+    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
 }
