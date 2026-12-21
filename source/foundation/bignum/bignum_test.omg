@@ -966,4 +966,27 @@ public machine test_fail_closed_corrupt_limbs_rounding_modes_and_atomic_display(
     require_true(|bn|::bi_eq(|bo|::bi_bitwise(unnorm_zero_neg, |bn|::bi_zero(), |bn|::BITWISE_OR), |bn|::bi_zero()));
     require_true(|bo|::bi_cmp_shifted_mag(unnorm_five, |bn|::bi_from_u64(5u64), 0u64) == |bn|::CMP_EQ);
     require_true(|bo|::bi_cmp_shifted_mag(unnorm_zero_pos, |bn|::bi_zero(), 0u64) == |bn|::CMP_EQ);
+
+    // 6. Full i64 exponent range and checked_sub underflow parity with Rust `DecimalParts::parse`.
+    require_true(|bt|::ef_accepts_decimal("0e10000000000000"));
+    require_true(|bt|::ef_accepts_decimal("0e9223372036854775807"));
+    require_true(|bt|::ef_accepts_decimal("0e+9223372036854775807"));
+    require_true(|bt|::ef_accepts_decimal("-0e-9223372036854775808"));
+    require_true(|bt|::ef_accepts_decimal("1.5e+9223372036854775807"));
+    require_true(|bt|::ef_accepts_decimal("0.0e-9223372036854775807"));
+    require_true(|bt|::ef_accepts_decimal("0e-0"));
+    let zero_max_exp: |bn|::BigRational = |bt|::br_from_decimal("0e9223372036854775807");
+    let neg_zero_min_exp: |bn|::BigRational = |bt|::br_from_decimal("-0e-9223372036854775808");
+    require_true(zero_max_exp.valid != 0u8 && |bn|::br_is_zero(zero_max_exp) && !|bn|::br_is_neg(zero_max_exp));
+    require_true(neg_zero_min_exp.valid != 0u8 && |bn|::br_is_zero(neg_zero_min_exp) && |bn|::br_is_neg(neg_zero_min_exp));
+
+    // Negative twins: i64 exponent overflow and i64::MIN - frac_len underflow fail closed.
+    require_true(!|bt|::ef_accepts_decimal("0e9223372036854775808"));
+    require_true(!|bt|::ef_accepts_decimal("0e-9223372036854775809"));
+    require_true(!|bt|::ef_accepts_decimal("0.0e-9223372036854775808"));
+    require_true(!|bt|::ef_accepts_decimal("0.00e-9223372036854775807"));
+    require_true(|bt|::br_from_decimal("0e9223372036854775808").valid == 0u8);
+    require_true(|bt|::br_from_decimal("0e-9223372036854775809").valid == 0u8);
+    require_true(|bt|::br_from_decimal("0.0e-9223372036854775808").valid == 0u8);
+    require_true(|bt|::br_from_decimal("0.00e-9223372036854775807").valid == 0u8);
 }

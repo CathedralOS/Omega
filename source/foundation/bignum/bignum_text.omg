@@ -996,20 +996,31 @@ machine parse_decimal_parts(
         transition byte_index < text.length {
             true -> {
                 let byte: u8 = text[byte_index];
-                match byte >= 48u8 && byte <= 57u8 && exponent_acc <= 1000000000000u64 {
-                    true ->
-                        read_exp_mag(
-                            text,
-                            is_negative,
-                            whole_start,
-                            whole_len,
-                            frac_start,
-                            frac_len,
-                            exp_neg,
-                            byte_index + 1,
-                            exponent_acc * 10 + ((byte - 48u8) as u64),
-                            invalid
-                        ),
+                match byte >= 48u8 && byte <= 57u8 {
+                    true -> {
+                        let digit: u64 = (byte - 48u8) as u64;
+                        let max_last_digit: u64 = match exp_neg {
+                            true -> 8u64,
+                            _ -> 7u64
+                        };
+                        let within_limit: bool = exponent_acc < 922337203685477580u64 || (exponent_acc == 922337203685477580u64 && digit <= max_last_digit);
+                        match within_limit && exponent_acc <= 922337203685477580u64 && digit <= 9u64 {
+                            true ->
+                                read_exp_mag(
+                                    text,
+                                    is_negative,
+                                    whole_start,
+                                    whole_len,
+                                    frac_start,
+                                    frac_len,
+                                    exp_neg,
+                                    byte_index + 1,
+                                    exponent_acc * 10u64 + digit,
+                                    invalid
+                                ),
+                            _ -> invalid
+                        }
+                    },
                     _ -> invalid
                 }
             },
@@ -1027,45 +1038,55 @@ machine parse_decimal_parts(
         exp_mag: u64,
         invalid: DecimalParts
     ) -> DecimalParts {
-        match exp_neg {
+        match frac_len <= 9223372036854775807u64 {
+            false -> invalid,
             true ->
-                match frac_len <= 18446744073709551615u64 - exp_mag {
+                match exp_neg {
                     true ->
-                        DecimalParts {
-                            ok: true,
-                            negative: is_negative,
-                            whole_start: whole_start,
-                            whole_len: whole_len,
-                            frac_start: frac_start,
-                            frac_len: frac_len,
-                            fractional_scale: true,
-                            places: exp_mag + frac_len
-                        },
-                    _ -> invalid
-                },
-            _ ->
-                match exp_mag >= frac_len {
-                    true ->
-                        DecimalParts {
-                            ok: true,
-                            negative: is_negative,
-                            whole_start: whole_start,
-                            whole_len: whole_len,
-                            frac_start: frac_start,
-                            frac_len: frac_len,
-                            fractional_scale: false,
-                            places: exp_mag - frac_len
+                        match exp_mag <= 9223372036854775808u64 && frac_len <= 9223372036854775808u64 - exp_mag {
+                            true -> {
+                                let total_places: u64 = exp_mag + frac_len;
+                                DecimalParts {
+                                    ok: true,
+                                    negative: is_negative,
+                                    whole_start: whole_start,
+                                    whole_len: whole_len,
+                                    frac_start: frac_start,
+                                    frac_len: frac_len,
+                                    fractional_scale: total_places > 0u64,
+                                    places: total_places
+                                }
+                            },
+                            _ -> invalid
                         },
                     _ ->
-                        DecimalParts {
-                            ok: true,
-                            negative: is_negative,
-                            whole_start: whole_start,
-                            whole_len: whole_len,
-                            frac_start: frac_start,
-                            frac_len: frac_len,
-                            fractional_scale: true,
-                            places: frac_len - exp_mag
+                        match exp_mag <= 9223372036854775807u64 {
+                            false -> invalid,
+                            true ->
+                                match exp_mag >= frac_len {
+                                    true ->
+                                        DecimalParts {
+                                            ok: true,
+                                            negative: is_negative,
+                                            whole_start: whole_start,
+                                            whole_len: whole_len,
+                                            frac_start: frac_start,
+                                            frac_len: frac_len,
+                                            fractional_scale: false,
+                                            places: exp_mag - frac_len
+                                        },
+                                    _ ->
+                                        DecimalParts {
+                                            ok: true,
+                                            negative: is_negative,
+                                            whole_start: whole_start,
+                                            whole_len: whole_len,
+                                            frac_start: frac_start,
+                                            frac_len: frac_len,
+                                            fractional_scale: true,
+                                            places: frac_len - exp_mag
+                                        }
+                                }
                         }
                 }
         }
