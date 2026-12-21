@@ -213,6 +213,8 @@ fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
         ("blocks? |helper|::next(input; proof)", false, Never, May),
         ("(blocks next(input; proof))", false, Never, Must),
         ("blocks (next)(input; proof)", false, Never, Must),
+        ("blocks(next) /* gap */ (input; proof)", false, Never, Must),
+        ("suspends? blocks? (next)(input; proof)", false, May, May),
         ("blocks(input; proof)", true, Never, Never),
         ("suspends(input; proof)", true, Never, Never),
         ("blocks pick().next(input; proof)", false, Never, Must),

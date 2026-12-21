@@ -8,7 +8,7 @@ use {source_parser_token_input}/token_input.omg as input;
 use {stage01_pattern_rows}/dispatch_subjects.omg as subjects;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
-use {psi_tokens}/keywords.omg;
+use {source_parser_expressions}/operators/unary.omg;
 
 public const ARM_TARGET_EMPTY_TERMINAL: u8 = 0u8;
 public const ARM_TARGET_BLOCK_VALUE: u8 = 1u8;
@@ -125,24 +125,23 @@ public machine place_guard(
 // transitions/targets.rs. Classify the complete value, not just its head.
 // A bare call can be a successor. A call used in arithmetic yields a value.
 public machine target_node(
+    source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     table: @|values|::ExpressionTable,
     expression: |relocation|::PageHandle
 ) -> |control_flow|::TransitionTargetNode {
     let id: u64 = expression.arena_index as u64;
-    let code: u8 = |input|::cursor_code(stream, cursor);
     let value: |control_flow|::TransitionTargetNode = |control_flow|::TransitionTargetNode::Value { expression: expression };
-    transition id > 0 && id <= table.nodes.length && cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
-        false -> value,
-        true -> {
+    transition {
+        id == 0 || id > table.count || id > table.nodes.length -> value,
+        !stream.finished || cursor.pos >= cursor.end || cursor.end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS -> value,
+        _ -> {
             transition table.nodes[id - 1] {
                 |values|::ExpressionNode::Call { value as call } -> {
-                    let named: bool = |tokens|::compact_is_identifier_for_parser(code) && code != |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
-                        && code != |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
                     let kind: u8 = classify_transition_arm_target(
                         @stream.kinds[cursor.pos..cursor.end],
-                        named,
+                        |unary|::starts_named_transition_target(source, stream, cursor),
                         call.target_is_static && call.machine_arguments.count == 0,
                         empty_receiver(table, call.receiver)
                     );
@@ -164,7 +163,7 @@ machine empty_receiver(
     let index: u64 = receiver.arena_index as u64;
     transition {
         index == 0 -> true,
-        index > table.nodes.length -> false,
+        index > table.count || index > table.nodes.length -> false,
         _ -> {
             transition table.nodes[index - 1] {
                 |values|::ExpressionNode::Name { members, application,.. } -> members.count == 0 && !|values|::has_application(application),

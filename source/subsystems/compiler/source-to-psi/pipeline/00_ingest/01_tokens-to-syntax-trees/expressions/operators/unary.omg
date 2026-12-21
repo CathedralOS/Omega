@@ -46,6 +46,21 @@ public data Take [copy] {
     case Absent;
 }
 
+// Parentheses disappear from the call node. The prefix distinguishes a call
+// to blocks(input) from a call through the grouped callee in blocks(next)(input).
+public machine starts_named_transition_target(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool
+    requires stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    let prefix: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(source, stream, cursor.pos, cursor.end, false);
+    prefix.status == |classifier|::PREFIX_OK && prefix.next_index <= cursor.end && |classifier|::starts_named_transition_target(
+        @stream.kinds[..cursor.end],
+        prefix
+    )
+}
+
 public machine take_unary_prefix(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
