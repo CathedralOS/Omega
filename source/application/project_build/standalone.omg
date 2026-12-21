@@ -56,6 +56,7 @@ public machine activate(
     crashes? Trap
     crashes? Abort
     terminates? {
+    // Keep the bound application separate from the per-file storage.
     mutable application: |bound|::Workspace;
     transition {
         subject.package_count == 0 || subject.package_count > order.length || subject.package_count > sources.owners.length -> Result::Incomplete,
@@ -86,15 +87,34 @@ machine with_pages(
     application.selected.count = 0;
     mutable additional: [|batch|::ParsedSource; SYNTAX_BLOCKS];
     mutable additional_bindings: [|resolver|::ResolvedPage; FILES];
+    with_publication(bytes, subject, sources, order, output, application, @mutable additional[..], @mutable additional_bindings[..])
+}
+
+// Keep syntax, side tables and the live checker in separate native frames.
+// Publication reuses the same buffers through all owners and the final image.
+machine with_publication(
+    bytes: @[u8],
+    subject: |request|::BuildSubject,
+    sources: @|request|::BuildSources,
+    order: @[u32],
+    output: @mutable [u8],
+    application: @mutable |bound|::Workspace,
+    additional: @mutable [|batch|::ParsedSource],
+    additional_bindings: @mutable [|resolver|::ResolvedPage]
+) -> Result
+    crashes? Trap
+    terminates? {
     mutable typed_pages: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
     mutable prepared_pages: [|preparation|::PreparedPage; SIDE_TABLE_BLOCKS];
+    mutable inputs: |build_sources|::Workspace;
+    mutable publication: |frontend|::ApplicationPublicationWorkspace;
     mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
-        additional: @mutable additional[..],
-        additional_bindings: @mutable additional_bindings[..],
+        additional: additional,
+        additional_bindings: additional_bindings,
         typed_pages: @mutable typed_pages[..],
         prepared_pages: @mutable prepared_pages[..]
     };
-    evaluate(bytes, subject, sources, order, @mutable slabs, output, application)
+    evaluate(bytes, subject, sources, order, @mutable inputs, @mutable slabs, @mutable publication, output, application)
 }
 
 machine evaluate(
@@ -102,15 +122,15 @@ machine evaluate(
     subject: |request|::BuildSubject,
     sources: @|request|::BuildSources,
     order: @[u32],
+    inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8],
     application: @mutable |bound|::Workspace
 ) -> Result
     crashes? Trap
     terminates? {
-    mutable inputs: |build_sources|::Workspace;
     mutable checked: |frontend|::Stage06Workspace;
-    mutable publication: |frontend|::ApplicationPublicationWorkspace;
     mutable execution: |activation|::InterpreterWorkspace;
     mutable artifact: [u8; 8388608];
     let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
@@ -131,10 +151,10 @@ machine evaluate(
         @mutable candidates,
         0,
         @arguments,
-        @mutable inputs,
+        inputs,
         slabs,
         @mutable checked,
-        @mutable publication,
+        publication,
         @mutable artifact[..],
         @mutable execution,
         application
@@ -151,7 +171,7 @@ machine evaluate(
                         application.slot,
                         |bound|::name(application),
                         application.machine_id,
-                        @mutable publication,
+                        publication,
                         output
                     );
                     match published.ok && published.written != 0 && published.written <= output.length {
@@ -434,8 +454,6 @@ machine resume_supplier(
             match |query_pages|::captured(bytes, inventory, range) {
                 |query_pages|::Pinned::Unavailable -> |receiver|::Invocation::MissingQueryProduct,
                 |query_pages|::Pinned::Verified { directory } -> {
-                    mutable work: |queries|::Workspace;
-                    mutable product: |frontend|::Stage03Workspace;
                     mutable additional: [|batch|::ParsedSource; SYNTAX_BLOCKS];
                     mutable bindings: [|resolver|::ResolvedPage; FILES];
                     mutable typed: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
@@ -457,9 +475,7 @@ machine resume_supplier(
                         slabs,
                         directory,
                         execution,
-                        @mutable work,
-                        @mutable pages,
-                        @mutable product
+                        @mutable pages
                     )
                 }
             }
